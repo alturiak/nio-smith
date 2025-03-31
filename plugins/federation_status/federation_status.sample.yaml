@@ -22,4 +22,4 @@
 # report_connectivity_changes: False
 
 # Optional documentation url
-# doc_url: "https://github.com/alturiak/nio-smith/blob/master/plugins/federation_watcher/README.md"
+# doc_url: "https://github.com/alturiak/nio-smith/blob/master/plugins/federation_status/README.md"

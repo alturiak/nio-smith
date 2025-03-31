@@ -43,7 +43,7 @@ def setup():
         "Displays the current status of all federating servers in the room",
         room_id=plugin.read_config("room_list"),
     )
-    plugin.add_command("federation_update", update_federation_status, "Update all known server's data")
+    plugin.add_command("federation_update", update_federation_status, "Update all known server's data", room_id=plugin.read_config("room_list"))
     plugin.add_timer(update_federation_status, frequency=datetime.timedelta(minutes=plugin.read_config("check_frequency")))
 
 
