@@ -110,7 +110,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
         else:
             return
 
-        youtube_error = False
+        youtube_error: bool = False
         youtube_response: requests.Response = requests.Response()
 
         try:
@@ -134,14 +134,18 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             channel_title: str = video.get("snippet").get("channelTitle")
             video_duration: timedelta = parse_duration(video.get("contentDetails").get("duration"))
             youtube_views: int = int(video.get("statistics").get("viewCount"))
-            youtube_likes: int = int(video.get("statistics").get("likeCount"))
+            # check if public likes have been disabled
+            if video.get("statistics").get("likeCount"):
+                youtube_likes: int = int(video.get("statistics").get("likeCount"))
+            else:
+                youtube_likes: str = "❌"
 
         else:
             logger.warning(f"Error in youtube API response: {youtube_response.status_code}")
             youtube_error = True
 
         if plugin.read_config("enable_dislikes"):
-            youtube_dislike_error = False
+            youtube_dislike_error: bool = False
             youtube_dislike_response: requests.Response = requests.Response()
 
             try:
