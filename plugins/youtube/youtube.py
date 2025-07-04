@@ -97,15 +97,19 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
 
     for url in urls:
         parsed_url = URL(url)
+        id_length: int = 12
+        if parsed_url.scheme == "https":
+            if parsed_url.host in ["www.youtube.com", "youtube.com"]:
+                url_data = parse.urlparse(url)
+                query = parse.parse_qs(url_data.query)
+                if "/shorts/" in parsed_url.path:
+                    video_id = parsed_url.path[len("/shorts/"):len("/shorts/")+id_length]
+                elif query:
+                    video_id = query["v"][0]
 
-        if parsed_url.scheme == "https" and parsed_url.host in ["www.youtube.com", "youtube.com"]:
-            url_data = parse.urlparse(url)
-            query = parse.parse_qs(url_data.query)
-            video_id = query["v"][0]
-
-        elif parsed_url.host == "youtu.be":
-            url_data = parse.urlparse(url)
-            video_id = url_data.path[1:]
+            elif parsed_url.host == "youtu.be":
+                url_data = parse.urlparse(url)
+                video_id = url_data.path[1:id_length]
 
         else:
             return
