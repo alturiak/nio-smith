@@ -178,11 +178,11 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
                 link: str = "-"
 
             if video_duration < timedelta(minutes=1):
-                formatted_duration: str = precisedelta(video_duration, minimum_unit="seconds", format="%0.0f")
+                minimum_unit: str = "seconds"
             else:
-                formatted_duration: str = precisedelta(video_duration, minimum_unit="minutes", format="%0.0f")
+                minimum_unit: str = "minutes"
             message: str = (
-                f'{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {formatted_duration} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}'
+                f'{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {precisedelta(video_duration, minimum_unit=minimum_unit, format="%0.0f")} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}'
             )
 
             if plugin.read_config("enable_dislikes") and not youtube_dislike_error:
