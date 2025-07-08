@@ -164,7 +164,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
                 youtube_dislike_dislikes: int = response_json.get("dislikes")
                 try:
                     sample_size: float = youtube_dislike_rawlikes / youtube_dislike_likes * 100
-                except ZeroDivisionError:
+                except (ZeroDivisionError, TypeError):
                     youtube_dislike_error = True
 
             else:
