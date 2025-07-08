@@ -111,6 +111,9 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
                 url_data = parse.urlparse(url)
                 video_id = url_data.path[1:id_length]
 
+            else:
+                return
+
         else:
             return
 
