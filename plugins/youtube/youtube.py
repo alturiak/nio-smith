@@ -94,6 +94,8 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
 
     extractor = URLExtract()
     urls = extractor.find_urls(actual_message)
+    # remove duplicate urls
+    urls = list(dict.fromkeys(urls))
 
     for url in urls:
         parsed_url = URL(url)
@@ -112,10 +114,10 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
                 video_id = url_data.path[1:id_length]
 
             else:
-                return
+                continue
 
         else:
-            return
+            continue
 
         youtube_error: bool = False
         youtube_response: requests.Response = requests.Response()
