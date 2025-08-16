@@ -375,7 +375,7 @@ async def sample_sleep(command: Command):
 
 async def sample_user(command: Command):
     """
-    Respond with the mxid and displayname of the user issuing the command
+    Respond with the mxid, displayname and powerlevel of the user issuing the command
     :param command:
     :return:
     """
@@ -383,7 +383,8 @@ async def sample_user(command: Command):
     mxid: str = command.event.sender
     display_name: str = command.room.user_name(mxid)
     user_link: str = await plugin.link_user(command.client, command.room.room_id, display_name)
-    await plugin.respond_message(command, f"Command received from {display_name} ({mxid}). Userlink: {user_link}")
+    user_power_level: int = command.room.power_levels.get_user_level(command.event.sender)
+    await plugin.respond_message(command, f"Command received from {display_name} ({mxid}) with power level {user_power_level}. Userlink: {user_link}")
 
 
 async def sample_add_config(command: Command):
