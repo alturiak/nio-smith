@@ -141,7 +141,10 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             video_date: str = video.get("snippet").get("publishedAt")
             video_date_dt = datetime.fromisoformat(video_date)
             channel_title: str = video.get("snippet").get("channelTitle")
-            video_duration: timedelta = parse_duration(video.get("contentDetails").get("duration"))
+            try:
+                video_duration: timedelta = parse_duration(video.get("contentDetails").get("duration"))
+            except TypeError:
+                video_duration: timedelta = timedelta(0)
             youtube_views: int = int(video.get("statistics").get("viewCount"))
             # check if public likes have been disabled
             if video.get("statistics").get("likeCount"):
@@ -182,12 +185,16 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             else:
                 link: str = "-"
 
-            if video_duration < timedelta(minutes=1):
-                minimum_unit: str = "seconds"
+            if video_duration > timedelta(seconds=0):
+                if video_duration < timedelta(minutes=1):
+                    video_duration_str: str = precisedelta(video_duration, minimum_unit="seconds", format="%0.0f")
+                else:
+                    video_duration_str: str = precisedelta(video_duration, minimum_unit="minutes", format="%0.0f")
             else:
-                minimum_unit: str = "minutes"
+                video_duration_str: str = "live"
+
             message: str = (
-                f'{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {precisedelta(video_duration, minimum_unit=minimum_unit, format="%0.0f")} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}'
+                f'{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}'
             )
 
             if plugin.read_config("enable_dislikes") and not youtube_dislike_error:
