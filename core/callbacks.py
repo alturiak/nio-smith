@@ -38,8 +38,8 @@ class Callbacks(object):
         # Extract the message text
         msg: str = event.body
 
-        # Ignore messages from ourselves
-        if event.sender == self.client.user:
+        # Ignore messages from ourselves, ignore edits
+        if event.sender == self.client.user or msg.startswith("* "):
             return
 
         logger.debug(f"Bot message received for room {room.display_name} | " f"{room.user_name(event.sender)}: {msg}")
