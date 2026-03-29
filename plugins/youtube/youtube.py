@@ -167,13 +167,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
 
             if youtube_dislike_response.status_code == 200:
                 response_json: Dict[str, any] = youtube_dislike_response.json()
-                youtube_dislike_likes: int = response_json.get("likes")
-                youtube_dislike_rawlikes: int = response_json.get("rawLikes")
                 youtube_dislike_dislikes: int = response_json.get("dislikes")
-                try:
-                    sample_size: float = youtube_dislike_rawlikes / youtube_dislike_likes * 100
-                except (ZeroDivisionError, TypeError):
-                    youtube_dislike_error = True
 
             else:
                 logger.warning(f"Error in youtube-dislike API response: {youtube_dislike_response.status_code}")
@@ -198,7 +192,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             )
 
             if plugin.read_config("enable_dislikes") and not youtube_dislike_error:
-                message += f' | 👎 ~{intword(youtube_dislike_dislikes)} (🧪 {"{:.0f}".format(sample_size)}%)'
+                message += f' | 👎 ~{intword(youtube_dislike_dislikes)}'
             await plugin.send_notice(client, room_id, message)
 
 
