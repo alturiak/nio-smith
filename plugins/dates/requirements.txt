@@ -1,2 +1,2 @@
-dateparser~=1.2.0
-humanize~=4.9.0
+dateparser
+humanize

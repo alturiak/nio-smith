@@ -1,2 +1,2 @@
-requests~=2.32.0
-humanize~=4.9.0
+requests
+humanize
