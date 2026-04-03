@@ -7,6 +7,7 @@ import sys
 import traceback
 from time import time
 from asyncio import sleep
+import signal
 from nio import (
     AsyncClient,
     AsyncClientConfig,
@@ -44,6 +45,13 @@ async def run_plugins(response):
 
     timestamp = await plugin_loader.run_timers(client, timestamp)
 
+def signal_handler(sig, frame):
+    global client
+
+    logger.info("Terminated by CTRL+C, stopping sync and exiting...")
+    client.stop_sync_forever()
+    sys.exit(0)
+
 
 async def main():
 
@@ -51,6 +59,8 @@ async def main():
     # probably using https://docs.python.org/3.8/library/functools.html#functools.partial
     global client
     global plugin_loader
+
+    signal.signal(signal.SIGINT, signal_handler)
 
     # Read user-configured options from a config file.
     # A different config file path can be specified as the first command line argument
