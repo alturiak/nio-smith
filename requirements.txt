@@ -8,3 +8,4 @@ blurhash-python
 requests
 uvloop>=0.21.0; platform_system != "Windows"
 commonmark
+howlongtobeatpy

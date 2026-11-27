@@ -1,12 +1,21 @@
+# Sample configuration of gamedetails-plugin. Rename to gamedetails.yaml to use.
 
-# Enable Is there Any Deal API?
+# mandatory username of a PCGamingWiki bot password, "<account>@<botname>".
+# PCGamingWiki only allows Cargo queries for signed-in users. Create the bot password with the "cargo" grant at
+# https://www.pcgamingwiki.com/wiki/Special:BotPasswords
+# pcgw_username: "account@botname"
+
+# mandatory password generated for that bot password
+# pcgw_password: ""
+
+# Enable Is there Any Deal API? (GOG price, best deal and all-time low)
 # enable_itad: False
 
-# Is there any deal API Key
+# Is there any deal API Key, needed if enable_itad is True
 # itad_api_key: ""
 
 # List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
 # room_list: []
 
 # Optional documentation url
-# doc_url: "https://github.com/alturiak/nio-smith/blob/master/plugins/songwhip/README.md"
+# doc_url: "https://github.com/alturiak/nio-smith/blob/master/plugins/gamedetails/README.md"
