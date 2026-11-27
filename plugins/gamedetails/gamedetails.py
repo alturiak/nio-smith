@@ -553,8 +553,8 @@ def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> st
     # one row = up to two (icon, label, value) cells; a row may hold a single cell
     rows = [
         [("🪟", "Windows", game.release_windows), ("🐧", "Linux", linux)],
+        [("⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a"), ("🐧", "ProtonDB", str(game.proton_rating))],
         [("💶", "Steam", format_price(game.steam_price, game.currency)), ("🛒", "GOG", format_price(game.gog_price, game.itad_currency))],
-        [("🐧", "ProtonDB", str(game.proton_rating)),("⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a")],
         [("🏷️", "Best deal", format_deal(game)), ("📉", "All-time low", format_price(game.itad_historical_low, game.itad_currency))],
         [("⏱️", "HLTB Story", format_hours(game.hltb_main)), ("⌛", "HLTB Extras", format_hours(game.hltb_extra))],
         [("🏆", "HLTB 100 %", format_hours(game.hltb_completionist))],
