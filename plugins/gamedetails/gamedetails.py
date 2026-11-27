@@ -3,6 +3,11 @@ import html
 import json
 import re
 import requests
+try:
+    from howlongtobeatpy import HowLongToBeat, SearchModifiers
+except ImportError:  # optional dependency (pip install howlongtobeatpy): without it the HowLongToBeat cells show n/a
+    HowLongToBeat = None
+    SearchModifiers = None
 from nio import AsyncClient, RoomMessageText
 from core.bot_commands import Command
 from core.plugin import Plugin
@@ -21,6 +26,7 @@ STEAM_REVIEWS_API = "https://api.steampowered.com/IUserReviewsService/GetAppRevi
 PRICE_COUNTRY = "DE"  # country code for Steam and ITAD prices
 ITAD_SHOP_STEAM = 61
 ITAD_SHOP_GOG = 35
+HLTB_MIN_SIMILARITY = 0.75  # name similarity (0-1); below this a HowLongToBeat hit is more likely another game than a spelling variant
 
 
 def setup():
@@ -84,10 +90,15 @@ class Game:
         self.steam_price: Union[float, None] = None
         self.steam_rating: Union[int, None] = None  # percent of positive Steam reviews
         self.gog_price: Union[float, None] = None
-        self.itad_historical_low: float=0.0
-        self.itad_deal_active: Union[bool, None] = None
+        self.itad_currency: str = "EUR"
+        self.itad_historical_low: Union[float, None] = None
+        self.itad_deal_active: Union[bool, None] = None  # True if the cheapest current deal is discounted
         self.itad_deal_store: str = ""
-        self.itad_deal_price: float = 0.0
+        self.itad_deal_price: Union[float, None] = None
+        self.itad_deal_cut: int = 0  # discount in percent
+        self.hltb_main: Union[float, None] = None  # HowLongToBeat, in hours
+        self.hltb_extra: Union[float, None] = None
+        self.hltb_completionist: Union[float, None] = None
 
 
 _pcgw_session: Union[requests.Session, None] = None
@@ -205,8 +216,8 @@ async def fetch_is_there_any_deal(steam_app_id: int):
         return None
 
     prices_url = "https://api.isthereanydeal.com/games/prices/v3"
-    # country decides the currency; shops limits the response to Steam and GOG
-    prices_params = {"key": api_key, "country": PRICE_COUNTRY, "shops": f"{ITAD_SHOP_STEAM},{ITAD_SHOP_GOG}"}
+    # country decides the currency; all shops are loaded so the cheapest deal can be found
+    prices_params = {"key": api_key, "country": PRICE_COUNTRY}
     prices_response = requests.post(prices_url, params=prices_params, json=[game_id], timeout=REQUEST_TIMEOUT)
     if prices_response.status_code != 200:
         return None
@@ -228,6 +239,55 @@ def itad_prices_by_shop(itad_data: Union[List[Dict[str, Any]], None]) -> Dict[in
             if shop_id not in prices or price["amount"] < prices[shop_id][0]:
                 prices[shop_id] = (float(price["amount"]), price.get("currency") or "EUR")
     return prices
+
+
+def itad_best_deal(itad_data: Union[List[Dict[str, Any]], None]) -> Union[Tuple[float, str, str, int], None]:
+    """
+    Cheapest current price over all shops of an ITAD games/prices/v3 response as
+    (price, currency, shop name, discount in percent), or None if there is no price.
+    """
+    best: Union[Tuple[float, str, str, int], None] = None
+    for entry in itad_data or []:
+        for deal in entry.get("deals") or []:
+            price = deal.get("price") or {}
+            if price.get("amount") is None:
+                continue
+            candidate = (float(price["amount"]), price.get("currency") or "EUR",
+                         (deal.get("shop") or {}).get("name") or "?", int(deal.get("cut") or 0))
+            if best is None or candidate[0] < best[0]:
+                best = candidate
+    return best
+
+
+def itad_history_low(itad_data: Union[List[Dict[str, Any]], None]) -> Union[Tuple[float, str], None]:
+    """
+    All-time lowest price of an ITAD games/prices/v3 response as (price, currency), or None if unknown.
+    """
+    for entry in itad_data or []:
+        low = (entry.get("historyLow") or {}).get("all") or {}
+        if low.get("amount") is not None:
+            return float(low["amount"]), low.get("currency") or "EUR"
+    return None
+
+
+async def fetch_howlongtobeat(title: str) -> Any:
+    """
+    Best matching HowLongToBeatEntry (times in hours: main_story, main_extra, completionist) or None.
+    HowLongToBeat has no official API; howlongtobeatpy follows its unofficial one, so any failure there is
+    logged and swallowed instead of breaking the whole reply.
+    """
+    if HowLongToBeat is None:
+        logger.warning("howlongtobeat: howlongtobeatpy is not installed (pip install howlongtobeatpy)")
+        return None
+    try:
+        results = await HowLongToBeat(HLTB_MIN_SIMILARITY).async_search(
+            title, search_modifiers=SearchModifiers.HIDE_DLC, similarity_case_sensitive=False)
+    except Exception as e:
+        logger.warning("howlongtobeat lookup failed for %r: %r", title, e)
+        return None
+    if not results:
+        return None
+    return max(results, key=lambda entry: entry.similarity)
 
 
 def fetch_steam_price(steam_app_id: int) -> Union[Tuple[float, str], None]:
@@ -302,6 +362,29 @@ def format_price(amount: Union[float, None], currency: str = "EUR") -> str:
     return f"{formatted} €" if currency == "EUR" else f"{formatted} {currency}"
 
 
+def format_hours(hours: Union[float, None]) -> str:
+    """
+    Playtime like "71 h" or "7,5 h" (one decimal below 10 hours); "n/a" if unknown or zero.
+    """
+    if not hours:
+        return "n/a"
+    if round(hours, 1) < 10:
+        return f"{hours:.1f}".replace(".", ",") + " h"
+    return f"{round(hours)} h"
+
+
+def format_deal(game: Game) -> str:
+    """
+    Cheapest current deal, e.g. "41,99 € · Fanatical (-30 %)"; "n/a" if unknown.
+    """
+    if game.itad_deal_price is None:
+        return "n/a"
+    text = f"{format_price(game.itad_deal_price, game.itad_currency)} · {game.itad_deal_store}"
+    if game.itad_deal_cut:
+        text += f" (-{game.itad_deal_cut} %)"
+    return text
+
+
 def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> str:
     """
     Build the HTML for the game card. The bot's Markdown converter (commonmark) has no table support,
@@ -321,15 +404,19 @@ def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> st
     if page_url:
         heading = f'<a href="{html.escape(page_url, quote=True)}">{heading}</a>'
 
+    # one row = up to two (icon, label, value) cells; a row may hold a single cell
     rows = [
-        ("🪟", "Windows", game.release_windows, "🐧", "Linux", linux),
-        ("💶", "Steam", format_price(game.steam_price, game.currency), "🛒", "GOG", format_price(game.gog_price, game.currency)),
-        ("🐧", "ProtonDB", tier.capitalize() if tier else "n/a", "⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a"),
+        [("🪟", "Windows", game.release_windows), ("🐧", "Linux", linux)],
+        [("💶", "Steam", format_price(game.steam_price, game.currency)), ("🛒", "GOG", format_price(game.gog_price, game.itad_currency))],
+        [("🐧", "ProtonDB", tier.capitalize() if tier else "n/a"), ("⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a")],
+        [("🏷️", "Best deal", format_deal(game)), ("📉", "All-time low", format_price(game.itad_historical_low, game.itad_currency))],
+        [("⏱️", "HLTB Story", format_hours(game.hltb_main)), ("⌛", "HLTB Extras", format_hours(game.hltb_extra))],
+        [("🏆", "HLTB 100 %", format_hours(game.hltb_completionist))],
     ]
     lines = [f"<p><strong>🎮 {heading}</strong></p>", "<table>"]
-    for icon_a, label_a, value_a, icon_b, label_b, value_b in rows:
-        lines.append(f"<tr><td>{icon_a} <b>{label_a}</b></td> <td>{html.escape(value_a)}</td> "
-                     f"<td>{icon_b} <b>{label_b}</b></td> <td>{html.escape(value_b)}</td></tr>")
+    for row in rows:
+        cells = " ".join(f"<td>{icon} <b>{label}</b></td> <td>{html.escape(value)}</td>" for icon, label, value in row)
+        lines.append(f"<tr>{cells}</tr>")
     lines.append("</table>")
     return "\n".join(lines)
 
@@ -372,8 +459,11 @@ async def gamedetails_command(command: Command):
                         if s.strip().isdigit()
                     ]
 
-                    # TODO: retrieve details from howlongtobeat
-                    # TODO: retrieve details from canyoupetthedog
+                    hltb = await fetch_howlongtobeat(searchstring)
+                    if hltb is not None:
+                        game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb.main_story, hltb.main_extra, hltb.completionist
+
+                    # TODO: retrieve details from canyoupetthedog (no machine-readable source found yet)
 
                     proton_games: Dict[str, Dict[str, Any]] = {}
                     for steam_id in steam_ids:
@@ -408,6 +498,13 @@ async def gamedetails_command(command: Command):
                         game.steam_price, game.currency = steam_price
                     if ITAD_SHOP_GOG in itad_prices:
                         game.gog_price = itad_prices[ITAD_SHOP_GOG][0]
+                    best_deal = itad_best_deal(itad_data)
+                    if best_deal is not None:
+                        game.itad_deal_price, game.itad_currency, game.itad_deal_store, game.itad_deal_cut = best_deal
+                        game.itad_deal_active = game.itad_deal_cut > 0
+                    history_low = itad_history_low(itad_data)
+                    if history_low is not None:
+                        game.itad_historical_low, game.itad_currency = history_low
 
                     if game.steamid:
                         game.steam_rating = fetch_steam_rating(game.steamid)

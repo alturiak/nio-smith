@@ -1,3 +1,4 @@
 urlextract
 yarl
 requests
+howlongtobeatpy

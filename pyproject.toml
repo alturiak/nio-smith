@@ -30,6 +30,7 @@ uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
 wikipedia = ">=1.4.0"
 xkcd = ">=2.4.2"
 yarl = ">=1.9.4"
+howlongtobeatpy = ">=1.0.24"
 
 [tool.poetry.group.dev.dependencies]
 black = { version = ">=23.3.0", allow-prereleases = true }
