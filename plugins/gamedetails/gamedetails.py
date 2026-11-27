@@ -61,7 +61,7 @@ proton_weight: Dict[str, int] = {
 }
 
 proton_emoji: Dict[str, str] = {
-    "platinum": "💎",
+    "platinum": "🏆",
     "gold": "🥇",
     "silver": "🥈",
     "bronze": "🥉",
@@ -511,18 +511,6 @@ def format_hours(hours: Union[float, None]) -> str:
     return f"{round(hours)} h"
 
 
-def format_deal(game: Game) -> str:
-    """
-    Cheapest current deal, e.g. "41,99 € · Fanatical (-30 %)"; "n/a" if unknown.
-    """
-    if game.itad_deal_price is None:
-        return "n/a"
-    text = f"{format_price(game.itad_deal_price, game.itad_currency)} · {game.itad_deal_store}"
-    if game.itad_deal_cut:
-        text += f" (-{game.itad_deal_cut} %)"
-    return text
-
-
 def shorten_text(text: str, limit: int) -> str:
     """Whitespace collapsed; text longer than limit is cut at a word boundary and ends with an ellipsis."""
     text = " ".join(text.split())
@@ -531,48 +519,124 @@ def shorten_text(text: str, limit: int) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:—–-") + "…"
 
 
+# Colors of the card. Matrix HTML has no CSS: all a client keeps is data-mx-color (#rrggbb) on <span> (Element and Sable both translate it,
+# <font> is not even allowed in Sable); a client that ignores it shows plain text. They have to work on light and dark themes, hence mid-tones.
+COLOR_TITLE = "#e8512f"
+COLOR_MUTED = "#77808f"
+COLOR_DEAL = "#d97706"
+COLOR_LOW = "#1fa35c"
+COLOR_RATING = "#2b95cc"
+COLOR_TRACK = "#80868f"
+COLOR_HLTB = "#6f8fb0"  # one muted steel blue for the three playtime bars
+# ProtonDB tiers as colored text; mid-tones with a contrast of at least 3:1 against both white and near-black
+COLOR_PROTON_TIER = {"platinum": "#4a90c8", "gold": "#b58900", "silver": "#868d99", "bronze": "#b87333", "borked": "#d93025"}
+COLOR_PROTON_OTHER = "#868d99"
+BAR_FULL, BAR_EMPTY = "▰", "▱"  # different glyphs, so a bar also reads right without colors
+BAR_WIDTH = 10
+NBSP = "\u00a0"  # keeps "22 h" or "87 %" in one piece when a line wraps on a narrow screen
+
+
+def esc(text: str) -> str:
+    return html.escape(text, quote=False)
+
+
+def span(content: str, color: Union[str, None] = None) -> str:
+    return f'<span data-mx-color="{color}">{content}</span>' if color else content
+
+
+def muted(text: str) -> str:
+    return span(esc(text), COLOR_MUTED)
+
+
+def text(value: str, color: Union[str, None] = None) -> str:
+    """A value of the card: spaces are non-breaking, a missing value ("n/a", empty) is shown muted."""
+    if not value or value == "n/a":
+        return muted("n/a")
+    return span(esc(value).replace(" ", NBSP), color)
+
+
+def render_bar(filled: int, color: str) -> str:
+    """A bar of BAR_WIDTH blocks: `filled` of them in color, the rest as gray track."""
+    return (span(BAR_FULL * filled, color) if filled else "") + (span(BAR_EMPTY * (BAR_WIDTH - filled), COLOR_TRACK) if filled < BAR_WIDTH else "")
+
+
+def line(icon: str, label: str, content: str) -> str:
+    """One line of the card: the caption "<icon><label>:" in bold, a space, then the value."""
+    return f"<b>{icon}{esc(label).replace(' ', NBSP)}:</b> {content}"
+
+
+def block(*lines: str) -> str:
+    """Lines under each other (<br> plus a newline, which keeps them apart in the plain-text body)."""
+    return "<p>" + "<br>\n".join(lines) + "</p>"
+
+
+def deal_cell(game: Game) -> str:
+    """Cheapest current deal: the price highlighted, shop and discount muted behind it."""
+    if game.itad_deal_price is None:
+        return text("n/a")
+    detail = f"· {game.itad_deal_store}" + (f" (-{game.itad_deal_cut}{NBSP}%)" if game.itad_deal_cut else "")
+    return f"{text(format_price(game.itad_deal_price, game.itad_currency), COLOR_DEAL)} {muted(detail)}"
+
+
 def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> str:
     """
-    Build the HTML for the game card. The bot's Markdown converter (commonmark) has no table support,
-    so the table is written as HTML, which is passed through as-is. Newlines/spaces between the elements
-    keep the plain-text fallback (body = tags stripped) readable in clients that don't render tables.
+    Build the HTML for the game card: blocks of "<icon><label>: <value>" lines with a bold caption, no table (Element X cannot show tables).
+    The bot's Markdown converter (commonmark) would not leave it alone either, so it is passed through as HTML.
+    Only <p>, <br>, <b>, <a> and colored <span>s are used. Newlines in the source keep the plain-text fallback
+    (body = tags stripped) in the same shape: lines under each other, a blank line between the blocks.
     """
     # Linux: native release date if PCGamingWiki lists one, otherwise "via Proton" unless ProtonDB rates it borked or not at all
     tier = game.proton_rating.rating
-    if game.release_linux != "n/a":
-        linux = game.release_linux
+    if game.release_linux not in ("", "n/a"):
+        linux = text(game.release_linux)
     elif tier in proton_weight and tier != "borked":
-        linux = "via Proton"
+        linux = text("via Proton")
     else:
-        linux = "n/a"
+        linux = text("n/a")
 
-    heading = html.escape(title)
+    if tier in COLOR_PROTON_TIER:
+        proton = text(f"{proton_emoji[tier]}{tier.capitalize()}", COLOR_PROTON_TIER[tier])
+    elif tier:
+        proton = text(tier.capitalize(), COLOR_PROTON_OTHER)
+    else:
+        proton = text("n/a")
+
+    if game.steam_rating is not None:
+        # rounded down: a full bar only for 100 %
+        steam_rating = f"{text(f'{game.steam_rating} %')}{NBSP}{render_bar(game.steam_rating * BAR_WIDTH // 100, COLOR_RATING)}"
+    else:
+        steam_rating = text("n/a")
+
+    heading = span(esc(title), COLOR_TITLE)
     if page_url:
         heading = f'<a href="{html.escape(page_url, quote=True)}">{heading}</a>'
 
-    # one row = up to two (icon, label, value) cells; a row may hold a single cell
-    rows = [
-        [("🪟", "Windows", game.release_windows), ("🐧", "Linux", linux)],
-        [("⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a"), ("🐧", "ProtonDB", str(game.proton_rating))],
-        [("💶", "Steam", format_price(game.steam_price, game.currency)), ("🛒", "GOG", format_price(game.gog_price, game.itad_currency))],
-        [("🏷️", "Best deal", format_deal(game)), ("📉", "All-time low", format_price(game.itad_historical_low, game.itad_currency))],
-        [("⏱️", "HLTB Story", format_hours(game.hltb_main)), ("⌛", "HLTB Extras", format_hours(game.hltb_extra))],
-        [("🏆", "HLTB 100 %", format_hours(game.hltb_completionist))],
-    ]
-    lines = [f"<p><strong>🎮 {heading}</strong></p>", "<table>"]
-    for row in rows:
-        cells = " ".join(f"<td>{icon} <b>{label}</b></td> <td>{html.escape(value)}</td>" for icon, label, value in row)
-        lines.append(f"<tr>{cells}</tr>")
-    lines.append("</table>")
-    # the blurbs are sentences, too long for a table cell, so they get a paragraph of their own below the table
+    playtimes = [("📖", "Story", game.hltb_main), ("🧭", "Extras", game.hltb_extra), ("💯", "100 %", game.hltb_completionist)]
+    longest = max((hours for _, _, hours in playtimes if hours), default=0)  # the longest playtime fills the bar, the others are scaled to it
+    hltb_lines = []
+    for icon, label, hours in playtimes:
+        content = f"{render_bar(max(1, round(hours / longest * BAR_WIDTH)), COLOR_HLTB)}{NBSP}{text(format_hours(hours))}" if hours else text("n/a")
+        hltb_lines.append(line(icon, label, content))
+
+    # the curator's blurb is a sentence, so it gets a plain line of its own
     if game.petdog_text is not None:
-        petdog = html.escape(shorten_text(game.petdog_text, PETDOG_MAX_TEXT)) or "listed, without a comment"
+        petdog = esc(shorten_text(game.petdog_text, PETDOG_MAX_TEXT)) or "listed, without a comment"
         if game.petdog_url:
             petdog += f' (<a href="{html.escape(game.petdog_url, quote=True)}">curator review</a>)'
     else:
         petdog = "not listed"
-    lines.append(f"<p>🐕 <b>Pet the dog</b>: {petdog}</p>")
-    return "\n".join(lines)
+
+    blocks = [
+        block(f"<b>🎮 {heading}</b>", line("🪟", "Windows", text(game.release_windows)), line("🐧", "Linux", linux)),
+        block(line("🎮", "Steam", text(format_price(game.steam_price, game.currency))),
+              line("🛍️", "GOG", text(format_price(game.gog_price, game.itad_currency))),
+              line("🏷️", "Best deal", deal_cell(game)),
+              line("📉", "All-time low", text(format_price(game.itad_historical_low, game.itad_currency), COLOR_LOW))),
+        block(line("🐧", "ProtonDB", proton), line("⭐", "Steam reviews", steam_rating)),
+        block("<b>⏱️HowLongToBeat</b>", *hltb_lines),
+        block(line("🐕", "Pet the dog", petdog)),
+    ]
+    return "\n\n".join(blocks)
 
 
 async def gamedetails_command(command: Command):
