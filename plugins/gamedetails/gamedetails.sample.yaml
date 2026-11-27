@@ -1,0 +1,12 @@
+
+# Enable Is there Any Deal API?
+# enable_itad: False
+
+# Is there any deal API Key
+# itad_api_key: ""
+
+# List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
+# room_list: []
+
+# Optional documentation url
+# doc_url: "https://github.com/alturiak/nio-smith/blob/master/plugins/songwhip/README.md"
