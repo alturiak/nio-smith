@@ -1,3 +1,4 @@
-requests
+requests>=2.33.0
 urlextract>=1.9.0
 yarl>=1.9.4
+filelock>=4.2.1
