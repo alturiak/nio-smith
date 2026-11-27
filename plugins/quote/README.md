@@ -61,6 +61,13 @@ Usage: `quote_restore 1`
 Toggle automatic nickname linking. Only usable on configured rooms, if `manage_quote_rooms` is set.  
 Usage: `quote_links`
 
+### quote_links_fuzzy (Power Level: 100)
+Toggle fuzzy matching for nickname linking. If enabled, nicknames are also linked to similar display names, otherwise
+only exact (case-insensitive) matches are linked. Only takes effect while nickname linking is enabled (see
+`quote_links`).  
+Only usable on configured rooms, if `manage_quote_rooms` is set.  
+Usage: `quote_links_fuzzy`
+
 ### quote_replace (Power Level: 50)
 Replace a specific quote with the supplied text - destructive, can not be reverted.  
 See `quote_add` for accepted quote formats.  

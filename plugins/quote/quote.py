@@ -757,11 +757,7 @@ async def quote_links_command(command):
     :return:
     """
 
-    nick_links: bool = await plugin.read_data("nick_links")
-    if nick_links:
-        await plugin.store_data("nick_links", not nick_links)
-    else:
-        await plugin.store_data("nick_links", False)
+    await plugin.store_data("nick_links", not await plugin.read_data("nick_links"))
 
     await plugin.respond_notice(command, f"Nick linking: {await plugin.read_data('nick_links')}")
 
@@ -773,11 +769,7 @@ async def quote_fuzzy_matching(command):
     :return:
     """
 
-    nick_links_fuzzy: bool = await plugin.read_data("nick_links_fuzzy")
-    if nick_links_fuzzy:
-        await plugin.store_data("nick_links_fuzzy", not nick_links_fuzzy)
-    else:
-        await plugin.store_data("nick_links_fuzzy", False)
+    await plugin.store_data("nick_links_fuzzy", not await plugin.read_data("nick_links_fuzzy"))
 
     await plugin.respond_notice(
         command,
