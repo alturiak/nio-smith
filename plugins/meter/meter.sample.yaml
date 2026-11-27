@@ -8,4 +8,4 @@ special_items:
   - [ "it", "wimdy" ]
 
 # Optional documentation url
-# doc_url: "https://github.com/alturiak/nio-smith/blob/master/plugins/meter/README.md"
+# doc_url: "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/meter/README.md"
