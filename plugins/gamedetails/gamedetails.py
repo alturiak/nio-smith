@@ -1,8 +1,11 @@
 from typing import List, Dict, Any, Tuple, Union
+import asyncio
 import html
 import json
 import re
+import time
 import requests
+from html.parser import HTMLParser
 try:
     from howlongtobeatpy import HowLongToBeat, SearchModifiers
 except ImportError:  # optional dependency (pip install howlongtobeatpy): without it the HowLongToBeat cells show n/a
@@ -27,6 +30,16 @@ PRICE_COUNTRY = "DE"  # country code for Steam and ITAD prices
 ITAD_SHOP_STEAM = 61
 ITAD_SHOP_GOG = 35
 HLTB_MIN_SIMILARITY = 0.75  # name similarity (0-1); below this a HowLongToBeat hit is more likely another game than a spelling variant
+# Can You Pet the Dog? also runs a Steam curator page; its review list is the only machine-readable source and is keyed by Steam app ID.
+# The list comes as JSON (results_html = the entries as HTML), at most 50 entries per request, newest first.
+CURATOR_ID = 36690498
+CURATOR_LIST_API = f"https://store.steampowered.com/curator/{CURATOR_ID}/ajaxgetcuratorrecommendations/"
+PETDOG_PAGE_SIZE = 50  # Steam caps the page size at 50
+PETDOG_MAX_PAGES = 100  # safety cap for one crawl (about 1000 entries = 21 pages at the time of writing)
+PETDOG_PAGE_DELAY = 0.2  # seconds between two requests of a crawl
+PETDOG_REFRESH_SECONDS = 24 * 3600  # the list is crawled again once the cache is this old
+PETDOG_RETRY_SECONDS = 15 * 60  # after a failed crawl Steam is left alone for this long
+PETDOG_MAX_TEXT = 200  # characters of the curator's blurb shown in the card
 
 
 def setup():
@@ -99,6 +112,8 @@ class Game:
         self.hltb_main: Union[float, None] = None  # HowLongToBeat, in hours
         self.hltb_extra: Union[float, None] = None
         self.hltb_completionist: Union[float, None] = None
+        self.petdog_text: Union[str, None] = None  # blurb of the Can You Pet the Dog? curator for this game, None if not listed
+        self.petdog_url: Union[str, None] = None
 
 
 _pcgw_session: Union[requests.Session, None] = None
@@ -290,6 +305,129 @@ async def fetch_howlongtobeat(title: str) -> Any:
     return max(results, key=lambda entry: entry.similarity)
 
 
+def _now() -> float:
+    return time.time()
+
+
+_petdog_lock: Union[asyncio.Lock, None] = None
+_petdog_last_failure: float = 0.0
+
+
+class _CuratorListParser(HTMLParser):
+    """
+    Collects {Steam app ID: blurb} from the entries of the curator list:
+    <div class="recommendation" data-ds-appid="..."> ... <div class="recommendation_desc">"You can pet the dog in ..."</div>
+    Only the first text of the blurb element counts, so a link or label behind the text cannot end up in it.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blurbs: Dict[int, str] = {}
+        self._app_id: Union[int, None] = None
+        self._in_blurb = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "div":
+            return
+        attributes = dict(attrs)
+        classes = (attributes.get("class") or "").split()
+        if "recommendation" in classes and (attributes.get("data-ds-appid") or "").isdigit():
+            self._app_id, self._in_blurb = int(attributes["data-ds-appid"]), False
+            self.blurbs.setdefault(self._app_id, "")  # listed even if the entry should come without text
+        elif "recommendation_desc" in classes and self._app_id is not None:
+            self._in_blurb = True
+
+    def handle_data(self, data):
+        if self._in_blurb and data.strip():
+            text = " ".join(data.split())
+            if len(text) >= 2 and text[0] == text[-1] == '"':  # Steam puts the blurb in quotation marks
+                text = text[1:-1].strip()
+            self.blurbs[self._app_id] = text
+            self._in_blurb = False
+
+
+def parse_curator_list(results_html: str) -> Dict[int, str]:
+    parser = _CuratorListParser()
+    parser.feed(results_html)
+    parser.close()  # flushes a text at the very end
+    return parser.blurbs
+
+
+def fetch_petdog_list() -> Union[Dict[int, str], None]:
+    """
+    Pages through the whole curator list and returns {Steam app ID: blurb}, or None if anything goes wrong: a request fails, Steam
+    reports no success, nothing could be read (markup changed?) or the page cap is hit. A half-read list must not replace a good cache.
+    Blocking; run it in a thread.
+    """
+    entries: Dict[int, str] = {}
+    start = 0
+    for page_no in range(PETDOG_MAX_PAGES):
+        if page_no:
+            time.sleep(PETDOG_PAGE_DELAY)
+        params = {"query": "", "start": start, "count": PETDOG_PAGE_SIZE, "dynamic_data": "", "tagids": "", "sort": "recent", "app_types": "", "curations": "", "reset": "false"}
+        try:
+            r = requests.get(CURATOR_LIST_API, params=params, timeout=REQUEST_TIMEOUT)
+            if r.status_code != 200:
+                logger.warning("canyoupetthedog: Steam answered HTTP %s for the curator list", r.status_code)
+                return None
+            data = r.json()
+        except (requests.RequestException, ValueError) as e:
+            logger.warning("canyoupetthedog: curator list request failed: %r", e)
+            return None
+        if data.get("success") != 1:
+            logger.warning("canyoupetthedog: Steam reports no success for the curator list: %r", data.get("success"))
+            return None
+        page = parse_curator_list(data.get("results_html") or "")
+        if not page:
+            break  # past the end of the list
+        entries.update(page)
+        step = data.get("pagesize") if isinstance(data.get("pagesize"), int) and data["pagesize"] > 0 else len(page)
+        start += step
+        total = data.get("total_count")
+        if isinstance(total, int) and start >= total:
+            break
+    else:
+        logger.warning("canyoupetthedog: still no end of the curator list after %d pages", PETDOG_MAX_PAGES)
+        return None
+    if not entries:
+        logger.warning("canyoupetthedog: no entries found in the curator list, has Steam changed its markup?")
+        return None
+    return entries
+
+
+async def fetch_canyoupetthedog(steam_app_ids: List[int]) -> Union[Dict[str, str], None]:
+    """
+    The curator's entry for the game as {"text", "url"}, or None if the curator has not listed it (or there is no Steam app ID).
+    The first call crawls the whole list (about 20 requests), the result is cached in the plugin data and crawled again once a day.
+    Failures are logged and swallowed; a stale cache is still used.
+    """
+    global _petdog_lock, _petdog_last_failure
+    if not steam_app_ids:
+        return None
+    if _petdog_lock is None:
+        _petdog_lock = asyncio.Lock()
+    try:
+        async with _petdog_lock:
+            cache = await plugin.read_data("petdog_curator_cache") or {}
+            entries: Dict[int, str] = cache.get("entries") or {}
+            now = _now()
+            if (not entries or now - cache.get("updated", 0) > PETDOG_REFRESH_SECONDS) and now - _petdog_last_failure > PETDOG_RETRY_SECONDS:
+                fresh = await asyncio.to_thread(fetch_petdog_list)
+                if fresh is None:
+                    _petdog_last_failure = now
+                else:
+                    entries = fresh
+                    await plugin.store_data("petdog_curator_cache", {"entries": entries, "updated": now})
+        for app_id in steam_app_ids:
+            if app_id in entries:
+                return {"text": entries[app_id], "url": f"https://store.steampowered.com/app/{app_id}/?curator_clanid={CURATOR_ID}"}
+        return None
+    except Exception as e:
+        logger.warning("canyoupetthedog lookup failed for %r: %r", steam_app_ids, e)
+        _petdog_last_failure = _now()
+        return None
+
+
 def fetch_steam_price(steam_app_id: int) -> Union[Tuple[float, str], None]:
     """
     Current Steam store price for PRICE_COUNTRY as (amount, currency), or None if there is none
@@ -385,6 +523,14 @@ def format_deal(game: Game) -> str:
     return text
 
 
+def shorten_text(text: str, limit: int) -> str:
+    """Whitespace collapsed; text longer than limit is cut at a word boundary and ends with an ellipsis."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:—–-") + "…"
+
+
 def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> str:
     """
     Build the HTML for the game card. The bot's Markdown converter (commonmark) has no table support,
@@ -408,7 +554,7 @@ def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> st
     rows = [
         [("🪟", "Windows", game.release_windows), ("🐧", "Linux", linux)],
         [("💶", "Steam", format_price(game.steam_price, game.currency)), ("🛒", "GOG", format_price(game.gog_price, game.itad_currency))],
-        [("🐧", "ProtonDB", tier.capitalize() if tier else "n/a"), ("⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a")],
+        [("🐧", "ProtonDB", str(game.proton_rating)),("⭐", "Steam", f"{game.steam_rating} %" if game.steam_rating is not None else "n/a")],
         [("🏷️", "Best deal", format_deal(game)), ("📉", "All-time low", format_price(game.itad_historical_low, game.itad_currency))],
         [("⏱️", "HLTB Story", format_hours(game.hltb_main)), ("⌛", "HLTB Extras", format_hours(game.hltb_extra))],
         [("🏆", "HLTB 100 %", format_hours(game.hltb_completionist))],
@@ -418,6 +564,14 @@ def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> st
         cells = " ".join(f"<td>{icon} <b>{label}</b></td> <td>{html.escape(value)}</td>" for icon, label, value in row)
         lines.append(f"<tr>{cells}</tr>")
     lines.append("</table>")
+    # the blurbs are sentences, too long for a table cell, so they get a paragraph of their own below the table
+    if game.petdog_text is not None:
+        petdog = html.escape(shorten_text(game.petdog_text, PETDOG_MAX_TEXT)) or "listed, without a comment"
+        if game.petdog_url:
+            petdog += f' (<a href="{html.escape(game.petdog_url, quote=True)}">curator review</a>)'
+    else:
+        petdog = "not listed"
+    lines.append(f"<p>🐕 <b>Pet the dog</b>: {petdog}</p>")
     return "\n".join(lines)
 
 
@@ -463,7 +617,9 @@ async def gamedetails_command(command: Command):
                     if hltb is not None:
                         game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb.main_story, hltb.main_extra, hltb.completionist
 
-                    # TODO: retrieve details from canyoupetthedog (no machine-readable source found yet)
+                    petdog = await fetch_canyoupetthedog([int(s) for s in steam_ids])
+                    if petdog is not None:
+                        game.petdog_text, game.petdog_url = petdog["text"], petdog["url"]
 
                     proton_games: Dict[str, Dict[str, Any]] = {}
                     for steam_id in steam_ids:
