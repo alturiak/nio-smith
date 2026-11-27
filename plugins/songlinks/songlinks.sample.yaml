@@ -27,6 +27,9 @@ patterns:
   soundcloud: '/\w+?/.+'
   anything: '.+'
 
+# Mandatory API-key
+# API-key:
+
 # List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
 # allowed_rooms: []
 

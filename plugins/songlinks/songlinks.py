@@ -1,9 +1,7 @@
-import asyncio
 import re
 from yarl import URL
 from urlextract import URLExtract
 import requests
-from urllib.parse import quote
 
 from nio import AsyncClient, RoomMessageText
 from core.bot_commands import Command
@@ -20,6 +18,7 @@ def setup():
     plugin.add_config("room_list", default_value=None, is_required=False)
     plugin.add_config("allowed_domains", default_value=None, is_required=True)
     plugin.add_config("patterns", default_value=None, is_required=True)
+    plugin.add_config("API-key", default_value=None, is_required=True)
     plugin.add_command("songlinks", songlinks_command, "Enable/disable automatic songlinks", room_id=plugin.read_config("room_list"), power_level=50)
 
 
@@ -57,16 +56,20 @@ async def songlinks_message(client: AsyncClient, room_id: str, event: RoomMessag
             compiled_pattern = re.compile(pattern)
             if compiled_pattern.match(parsed_url.path):
                 # fetch songlinks-link
-                r = requests.get(f"https://api.song.link/v1-alpha.1/links?url={quote(url)}")
+                r = requests.get(
+                    "https://api.musiclink.one/v2/resolve",
+                    params={"q": url},
+                    headers={"Authorization": f"Bearer {plugin.read_config("API-key")}"},
+                    timeout=30,
+                )
                 if r.status_code == 200:
                     # post songlinks-link
-                    json = r.json()
-                    entityId = json.get("entityUniqueId")
-                    song_artist = json.get("entitiesByUniqueId").get(entityId).get("artistName")
-                    song_name = json.get("entitiesByUniqueId").get(entityId).get("title")
-                    song_url = json.get("pageUrl")
+                    item = (r.json().get("data") or [{}])[0]
+                    song_artist = item.get("artist")
+                    song_name = item.get("title")
+                    song_url = item.get("url")
 
-                    await plugin.send_notice(client, room_id, f'Songlink: <a href="{song_url}">{song_artist} - {song_name}</a>')
+                    await plugin.send_notice(client, room_id, f'Listen on your favorite streaming service: <a href="{song_url}">{song_artist} - {song_name}</a>')
                 else:
                     logger.warning(f"song.link error {r.status_code} fetching {url}")
 
