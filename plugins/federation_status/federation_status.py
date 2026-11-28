@@ -100,8 +100,12 @@ class Server:
         :return:
         """
 
+        # server has never been checked successfully
+        if self.last_update is None or self.cert_expiry is None:
+            return True
+
         # server is currently offline and hasn't been offline for more than a week
-        if not self.currently_alive and self.last_alive and self.last_alive > datetime.datetime.now() - datetime.timedelta(days=7):
+        elif not self.currently_alive and self.last_alive and self.last_alive > datetime.datetime.now() - datetime.timedelta(days=7):
             return True
 
         # certificate will expire in less than 10 minutes
@@ -187,7 +191,7 @@ class Server:
             for host, port in hosts:
                 try:
                     expire_date: datetime.datetime or None = ssl_expiry_datetime(host, port)
-                except (ssl.SSLCertVerificationError, ConnectionRefusedError):
+                except OSError:
                     expire_date = None
                 if expire_date:
                     min_expire_date = min(expire_date, min_expire_date)
@@ -280,6 +284,8 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         new_alive_servers: List[str] = []
         need_warning_servers: List[Tuple[str, datetime.datetime]] = []
 
+        never_checked_servers: List[str] = [x.server_name for x in server_list_saved.values() if x.last_update is None]
+
         for server in server_list_saved.values():
             if server.currently_alive:
                 previously_alive_servers.append(server.server_name)
@@ -292,7 +298,8 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
             if forced_update or await server.needs_update():
                 server.federation_test()
                 data_changed = True
-                if server.currently_alive and server.server_name not in previously_alive_servers:
+                # don't report a server as recovered if its previous state has been unknown
+                if server.currently_alive and server.server_name not in previously_alive_servers + never_checked_servers:
                     new_alive_servers.append(server.server_name)
 
                 if not server.currently_alive and server.server_name not in previously_dead_servers:
