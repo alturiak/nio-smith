@@ -3,7 +3,8 @@ matrix-nio[e2e]>=0.26.0,<0.27.0
 fuzzywuzzy
 python-Levenshtein
 PyYAML>=6.0.1
-jsonpickle>=3.0.2
+# capped because all plugin data is stored with it and 5.0 changes defaults: test loading existing data before raising the cap
+jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
 blurhash-python
 requests>=2.33.0

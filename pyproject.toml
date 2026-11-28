@@ -17,7 +17,7 @@ dateparser = ">=1.2.0"
 freetranslate = ">=0.2.2"
 fuzzywuzzy = ">=0.18.0"
 humanize = ">=4.9.0"
-jsonpickle = ">=3.0.2"
+jsonpickle = ">=3.0.2,<5"
 matrix-nio = { version = ">=0.26.0,<0.27.0", extras = ["e2e"] }
 pycoingecko = ">=3.1.0"
 python = ">=3.11,<4.0.0"
