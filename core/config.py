@@ -66,6 +66,10 @@ class Config(object):
 
         self.command_prefix = self._get_cfg(["command_prefix"], default="!c ")
 
+        # room upgrades
+        self.follow_room_upgrades = self._get_cfg(["room_upgrades", "follow"], default=True, required=False)
+        self.leave_upgraded_rooms = self._get_cfg(["room_upgrades", "leave_old_room"], default=False, required=False)
+
         # plugins
         self.plugins_allowlist = self._get_cfg(["plugins", "allowlist"], required=False, default=[])
         self.plugins_denylist = self._get_cfg(["plugins", "denylist"], required=False, default=[])

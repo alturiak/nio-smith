@@ -87,6 +87,16 @@ class Callbacks(object):
         """Callback for when an invite is received. Join the room specified in the invite"""
         logger.info(f"Got invite to {room.room_id} from {event.sender}.")
 
+        upgrader = self.plugin_loader.room_upgrader
+        if upgrader:
+            if upgrader.is_replacement(room.room_id):
+                # joined and verified by the upgrader
+                upgrader.invited(room.room_id)
+                return
+            if upgrader.is_rejection_pending(room.room_id):
+                # this callback is called for every event of an invite, the invite has been found unauthorised already
+                return
+
         # Only join when inviter is botmaster, botmasters are empty or room is DM
         if self.config.botmasters == [] or event.sender in self.config.botmasters or room.is_group:
 
@@ -102,6 +112,10 @@ class Callbacks(object):
                 if not self.config.botmasters == [] and event.sender not in self.config.botmasters:
                     logger.warning(f"Leaving {room.display_name} ({room.room_id}) due to unauthorised invite.")
                     await self.client.room_leave(room.room_id)
+
+        elif upgrader and upgrader.follow:
+            # the room may be the replacement of an upgraded room, which we only know after processing the whole sync
+            upgrader.defer_rejection(room.room_id)
 
         else:
             logger.warning(f"Rejecting invite to {room.display_name} ({room.room_id}) due to unauthorised invite.")

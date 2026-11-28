@@ -6,13 +6,14 @@ from nio import UnknownEvent, RoomMessageText, AsyncClient
 from core.chat_functions import send_text_to_room
 from core.plugin import Plugin, PluginCommand, PluginHook
 from core.timer import Timer
+from core import roommap
 from core.config import Config
 from core.powerlevels import get_user_level
 from sys import modules
 from re import match
 from time import time
 import operator
-from typing import List, Dict, Set, Callable, Coroutine
+from typing import Any, List, Dict, Set, Callable, Coroutine, Tuple
 import glob
 from os.path import basename, isfile, isdir
 import importlib
@@ -33,6 +34,8 @@ class PluginLoader:
         """
 
         self.config: Config = config
+        # set by main.py, see core/roomupgrade.py
+        self.room_upgrader = None
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: Set[asyncio.Task] = set()
         # one lock per plugin module, see __run_locked()
@@ -163,6 +166,77 @@ class PluginLoader:
                     traceback.print_exc()
         finally:
             self.__running_timers.discard(timer.name)
+
+    def get_restricted_power_levels(self, room_id: str) -> Set[int]:
+        """
+        :param room_id: a room
+        :return: the power levels required by commands which are restricted to rooms including the given one, empty if there
+                 are no such commands
+        """
+
+        # the level may be None if it's missing in a plugin's configuration, which isn't a level the upgrade could grant
+        return {command.power_level or 0 for command in self.get_commands().values() if command.room_id and room_id in command.room_id}
+
+    def apply_room_map(self):
+        """
+        Apply all known room upgrades to commands and hooks, e.g. to those loaded from the plugins' state
+        :return:
+        """
+
+        for plugin in self.get_plugins().values():
+            room_ids: Set[str] = set(plugin.rooms)
+            for command in plugin.commands.values():
+                room_ids.update(command.room_id or [])
+            for hooks in plugin.hooks.values():
+                for hook in hooks:
+                    room_ids.update(hook.room_id_list or [])
+            for room_id in room_ids:
+                if roommap.resolve(room_id) != room_id:
+                    plugin._migrate_room(room_id, roommap.resolve(room_id))
+
+    async def migrate_room(self, old_room_id: str, new_room_id: str) -> List[str]:
+        """
+        Move everything the plugins have tied to a room to another one
+        :param old_room_id: the replaced room
+        :param new_room_id: its replacement
+        :return: messages about things which have to be checked manually
+        """
+
+        notes: List[str] = []
+        for plugin in self.get_plugins().values():
+            plugin._migrate_room(old_room_id, new_room_id)
+            for handler in plugin.room_upgrade_handlers:
+                async with self.__get_lock(handler):
+                    try:
+                        notes += await handler(plugin.client, old_room_id, new_room_id) or []
+                    except Exception:
+                        logger.critical(f"Plugin {plugin.name} failed to move its data from {old_room_id} to {new_room_id}:")
+                        traceback.print_exc()
+                        notes.append(f"Plugin `{plugin.name}` failed to move its data, see the bot's log.")
+        return notes
+
+    def find_config_references(self, room_id: str) -> List[Tuple[str, str]]:
+        """
+        Find the entries in plugin configuration files which refer to a replaced room
+        :param room_id: the current room
+        :return: list of tuples of the location of the entry and the outdated room id
+        """
+
+        def find(value: Any) -> Set[str]:
+            if isinstance(value, str):
+                return {value} if value != room_id and roommap.resolve(value) == room_id else set()
+            if isinstance(value, dict):
+                return find(list(value.keys()) + list(value.values()))
+            if isinstance(value, list):
+                return set().union(*(find(item) for item in value))
+            return set()
+
+        references: List[Tuple[str, str]] = []
+        for plugin in self.get_plugins().values():
+            if isinstance(plugin.configuration, dict):
+                for key, value in plugin.configuration.items():
+                    references += [(f"`{plugin.config_items_filename}`, `{key}`", old_room_id) for old_room_id in sorted(find(value))]
+        return references
 
     def is_allowed_plugin(self, plugin: str):
         """

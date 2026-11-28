@@ -24,6 +24,7 @@ See [plugins/README.md](plugins/README.md) for further details on plugin capabil
 - ✔ silently ignores unknown commands to avoid clashes with other bots using the same command prefix
 - ✔ dynamic population of `help`-command with plugins valid for the respective room
 - ✔ autojoin channels on invite (can be restricted to specified accounts)
+- ✔ follow room upgrades, moving room-specific settings to the new room
 - ✔ resilience against temporary homeserver-outages (e.g. during restarts)
 - ✔ resilience against exceptions caused by plugins
 - ✔ simple rate-limiting to avoid losing events to homeserver-side ratelimiting

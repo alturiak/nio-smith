@@ -22,6 +22,7 @@ from core.callbacks import Callbacks
 from core.config import Config
 from core.devicestore import DisplayNameStore
 from core.roomcache import RoomCache
+from core.roomupgrade import RoomUpgrader
 from core.storage import Storage
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
 
@@ -113,10 +114,16 @@ async def main():
     room_cache = RoomCache(client, config.store_filepath)
     room_cache.restore()
 
+    # has to be instantiated before the plugins, as their configuration may refer to rooms which have been upgraded
+    room_upgrader = RoomUpgrader(client, config.store_filepath, follow=config.follow_room_upgrades, leave_old_room=config.leave_upgraded_rooms)
+
     # instantiate the pluginLoader
     plugin_loader = PluginLoader(config, client, plugins_dir=plugin_dir)
     await plugin_loader.load_plugin_data()
     await plugin_loader.load_plugin_state()
+    plugin_loader.apply_room_map()
+    plugin_loader.room_upgrader = room_upgrader
+    room_upgrader.plugin_loader = plugin_loader
 
     # Set up event callbacks
     callbacks = Callbacks(client, store, config, plugin_loader)
@@ -125,6 +132,7 @@ async def main():
     client.add_event_callback(callbacks.reaction, (ReactionEvent,))
     client.add_response_callback(run_plugins)
     client.add_response_callback(room_cache.save, SyncResponse)
+    client.add_response_callback(room_upgrader.on_sync, SyncResponse)
 
     # Keep trying to reconnect on failure (with some time in-between)
     error_retries: int = 0

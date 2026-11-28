@@ -28,6 +28,26 @@ def setup():
         room_id=plugin.read_config("allowed_rooms"),
         power_level=plugin.read_config("min_power_level"),
     )
+    plugin.add_room_upgrade_handler(migrate_room)
+
+
+async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> List[str]:
+    """
+    Move the translation settings of an upgraded room to its replacement
+    :param client:
+    :param old_room_id: the replaced room
+    :param new_room_id: its replacement
+    :return: messages about settings which couldn't be moved
+    """
+
+    rooms_db: Dict[str, Dict[str, any]] = await plugin.read_data("rooms_db") or {}
+    if old_room_id not in rooms_db:
+        return []
+    if new_room_id in rooms_db:
+        return ["translate: both rooms have translation settings, the ones of the old room haven't been moved."]
+    rooms_db[new_room_id] = rooms_db.pop(old_room_id)
+    await plugin.store_data("rooms_db", rooms_db)
+    return []
 
 
 """

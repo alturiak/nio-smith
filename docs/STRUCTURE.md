@@ -95,6 +95,15 @@ Saves matrix-nio's in-memory room state (`client.rooms`) and the matching sync t
 Without it, the bot has to request the full state of all rooms from the homeserver on every start.
 If the file is missing, corrupt or from a different matrix-nio version, the bot falls back to a full state sync.
 
+#### `core/roommap.py`
+
+Knows which rooms have been replaced by which, to translate old room ids in plugin configurations.
+
+#### `core/roomupgrade.py`
+
+Follows room upgrades: joins the replacement, verifies that settings may be moved to it, moves them and posts a notice
+listing necessary manual changes. Known upgrades are saved in `<store_filepath>/room_upgrades.json`.
+
 #### `core/storage.py`
 
 Creates (if necessary) and connects to a SQLite3 database and provides commands

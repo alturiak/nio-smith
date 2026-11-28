@@ -45,6 +45,7 @@ def setup():
     plugin.add_command("date_next", date_next, "Display details of the next upcoming date")
     plugin.add_command("date_show", date_show, "Display details of a specific date")
     plugin.add_timer(day_start, frequency="daily")
+    plugin.add_room_upgrade_handler(migrate_room)
 
 
 class StoreDate:
@@ -166,6 +167,36 @@ async def read_dates() -> Dict[str, StoreDate]:
     for store_date in dates.values():
         store_date.date = to_local_time(store_date.date)
     return dates
+
+
+async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> List[str]:
+    """
+    Move the dates of an upgraded room to its replacement
+    :param client:
+    :param old_room_id: the replaced room
+    :param new_room_id: its replacement
+    :return: messages about dates which couldn't be moved
+    """
+
+    dates: Dict[str, StoreDate] = await read_dates()
+    notes: List[str] = []
+    for date_id, store_date in list(dates.items()):
+        if store_date.mx_room == old_room_id:
+            new_date_id: str = generate_date_id(new_room_id, store_date.name)
+            if new_date_id in dates:
+                notes.append(f"dates: `{store_date.name}` exists in both rooms, the one of the old room hasn't been moved.")
+            else:
+                del dates[date_id]
+                store_date.mx_room = new_room_id
+                store_date.id = new_date_id
+                dates[new_date_id] = store_date
+    await plugin.store_data("stored_dates", dates)
+
+    last_tada: Dict[str, datetime.datetime] = await plugin.read_data("last_tada") or {}
+    if old_room_id in last_tada:
+        last_tada.setdefault(new_room_id, last_tada.pop(old_room_id))
+        await plugin.store_data("last_tada", last_tada)
+    return notes
 
 
 async def reply_usage_message(command) -> str:

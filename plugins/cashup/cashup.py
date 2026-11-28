@@ -38,6 +38,7 @@ def setup():
     )
     plugin.add_command("cashup-ae", add_expense_for_user, "Short form for `cashup-add-expense`")
     plugin.add_command("cashup-p", print_room_state, "Short form for `cashup-print`")
+    plugin.add_room_upgrade_handler(migrate_room)
     # TODO shorter - smartphone friendly naming
     """Defining a configuration values to be expected in the plugin's configuration file and reading the value
 
@@ -248,6 +249,18 @@ class Cashup:
             if sortedValuesPaid[j] == 0:
                 j -= 1
         return output_texts
+
+
+async def migrate_room(client, old_room_id: str, new_room_id: str):
+    """Move the group of an upgraded room to its replacement"""
+    group: GroupPayments = await pg.load_group(old_room_id)
+    if group is None:
+        return []
+    if await pg.load_group(new_room_id) is not None:
+        return ["cashup: both rooms have a registered group, the one of the old room hasn't been moved."]
+    await pg.save_group(new_room_id, group)
+    await pg.delete_group(old_room_id)
+    return []
 
 
 async def register(command):

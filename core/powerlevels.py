@@ -24,7 +24,7 @@ REQUEST_TIMEOUT = 30  # seconds
 _creators: Dict[str, Set[str]] = {}
 
 
-def _has_privileged_creators(room_version: str) -> bool:
+def has_privileged_creators(room_version: str) -> bool:
     """
     :param room_version: version of a room
     :return: True, if the creators of rooms of this version have an infinite power level
@@ -61,7 +61,7 @@ async def get_room_creators(client: AsyncClient, room_id: str) -> Set[str]:
         if event.get("type") == "m.room.create" and event.get("state_key") == "":
             content: dict = event.get("content", {})
             creators: Set[str] = set()
-            if _has_privileged_creators(str(content.get("room_version", "1"))):
+            if has_privileged_creators(str(content.get("room_version", "1"))):
                 creators = {event["sender"], *content.get("additional_creators", [])}
             _creators[room_id] = creators
             return creators

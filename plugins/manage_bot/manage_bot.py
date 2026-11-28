@@ -28,6 +28,13 @@ def setup():
         plugin.read_config("manage_bot_rooms"),
         plugin.read_config("manage_bot_power_level"),
     )
+    plugin.add_command(
+        "room_migrate",
+        room_migrate,
+        "Move the bot's settings from a room to its replacement",
+        plugin.read_config("manage_bot_rooms"),
+        plugin.read_config("manage_bot_power_level"),
+    )
 
 
 async def bot_rooms_list(command):
@@ -92,6 +99,22 @@ async def bot_leave_room(command):
 
     else:
         await plugin.respond_notice(command, f"Usage: `bot_leave_room <room_id>`")
+
+
+async def room_migrate(command):
+    """
+    Manually move everything tied to a room to another one, e.g. if a room has been replaced without an upgrade
+    :param command:
+    :return:
+    """
+
+    if len(command.args) != 2 or not all(room_id.startswith("!") for room_id in command.args) or command.args[0] == command.args[1]:
+        await plugin.respond_notice(command, "Usage: `room_migrate <old_room_id> <new_room_id>`")
+        return
+
+    old_room_id, new_room_id = command.args
+    await plugin.respond_notice(command, f"Moving settings from {old_room_id} to {new_room_id}, the result will be posted there.")
+    await command.plugin_loader.room_upgrader.request(old_room_id, new_room_id)
 
 
 setup()

@@ -18,6 +18,12 @@ anyone.
 Usage: `bot_leave_room <room_id>`  
 Make the bot leave a specific room
 
+### room_migrate
+Usage: `room_migrate <old_room_id> <new_room_id>`  
+Move the bot's settings (room restrictions, enabled features and plugin data) from one room to another, e.g. if a room has
+been replaced without an upgrade or an upgrade has been refused. The bot joins the new room if necessary. It is **not**
+verified that the rooms belong together. The result is posted to the new room.
+
 ## Configuration
 This plugin requires configuration in `manage_bot.yaml`:  
 - `manage_bot_rooms`: Mandatory list of room-ids the plugin will accept commands on (Default: none)

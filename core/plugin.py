@@ -9,6 +9,7 @@ import datetime
 
 import requests
 import yaml
+from core import roommap
 from core.chat_functions import (
     send_text_to_room,
     send_reaction,
@@ -83,6 +84,7 @@ class Plugin:
         self.help_texts: Dict[str, str] = {}
         self.hooks: Dict[str, List[PluginHook]] = {}
         self.timers: List[Timer] = []
+        self.room_upgrade_handlers: List[Callable] = []
         self.rooms: List[str] = []
         self.client: AsyncClient or None = None
         if path.isdir(f"plugins/{self.name}"):
@@ -326,6 +328,49 @@ class Plugin:
                             return False
         else:
             return False
+
+    def add_room_upgrade_handler(self, method: Callable):
+        """
+        Register a method which moves a plugin's data to a new room after a room upgrade. Commands, hooks and configuration
+        values are handled by the bot already.
+        :param method: async method(client, old_room_id, new_room_id), may return a list of messages about things which have
+                        to be checked manually. It may be called again for the same rooms.
+        :return:
+        """
+
+        self.room_upgrade_handlers.append(method)
+
+    def _migrate_room(self, old_room_id: str, new_room_id: str):
+        """
+        Move the room restrictions of commands and hooks from one room to another
+        :param old_room_id: the replaced room
+        :param new_room_id: its replacement
+        :return:
+        """
+
+        def replaced(room_ids: List[str]) -> List[str]:
+            # the result contains at least the new room, it must never become empty as that would allow all rooms
+            return list(dict.fromkeys(new_room_id if room_id == old_room_id else room_id for room_id in room_ids))
+
+        changed: bool = False
+        command: PluginCommand
+        for command in self.commands.values():
+            if command.room_id and old_room_id in command.room_id:
+                command.room_id = replaced(command.room_id)
+                changed = True
+
+        hooks: List[PluginHook]
+        for hooks in self.hooks.values():
+            for hook in hooks:
+                if hook.room_id_list and old_room_id in hook.room_id_list:
+                    hook.room_id_list = replaced(hook.room_id_list)
+                    changed = True
+
+        if old_room_id in self.rooms:
+            self.rooms = replaced(self.rooms)
+
+        if changed:
+            self._save_state()
 
     def add_timer(
         self,
@@ -1086,7 +1131,8 @@ class Plugin:
         """
 
         try:
-            return copy.deepcopy(self.config_items[config_item])
+            # configuration files may still refer to rooms which have been upgraded
+            return roommap.translate(copy.deepcopy(self.config_items[config_item]))
         except KeyError:
             return None
 

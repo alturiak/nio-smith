@@ -143,6 +143,12 @@ Please be advised that the plugin interface is about to
 - `get_rooms_for_server`: Get a list of rooms the bot shares with users of the given server.
 - `get_users_on_servers`: Get a list of users on a specific homeserver in a list of rooms. Returns all known users if room_id_list is empty.
 
+### Room upgrades
+- `add_room_upgrade_handler`: register a method `(client, old_room_id, new_room_id)` which moves the plugin's data to the
+  replacement of an upgraded room. It may return a list of messages about things to be checked manually, and may be called
+  more than once for the same rooms. Only needed for data tied to rooms: room restrictions of commands and hooks are moved
+  by the bot, and `read_config` replaces the ids of upgraded rooms.
+
 ### Data persistence
 - `store_data`: persistently store data for later use
 - `read_data`: read data from store

@@ -71,7 +71,12 @@ async def room_send(
     max_retries: int = 3
     send_response: RoomSendResponse or RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
     while isinstance(send_response, RoomSendError) and send_retries <= max_retries:
-        if send_response.status_code == "M_LIMIT_EXCEEDED":
+        if send_response.status_code == "M_FORBIDDEN":
+            # e.g. the power level is too low, which doesn't change by trying again
+            logger.warning(f"Not allowed to send {message_type} to {room_id}: {send_response.message}")
+            return send_response
+
+        elif send_response.status_code == "M_LIMIT_EXCEEDED":
             # we're being rate-limited, try again after the given time
             send_retries += 1
             logger.warning(
