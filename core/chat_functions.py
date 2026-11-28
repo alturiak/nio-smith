@@ -99,7 +99,11 @@ async def room_send(
     return send_response
 
 
-async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True) -> RoomSendResponse or None:
+# an empty list of URLs to preview asks clients not to show any link previews (MSC4095, accepted, and its unstable prefix)
+NO_LINK_PREVIEWS: dict = {"m.url_previews": [], "com.beeper.linkpreviews": []}
+
+
+async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True, link_previews=True) -> RoomSendResponse or None:
     """
     Send text to a matrix room
     :param client: (nio.AsyncClient) The client to communicate to matrix with
@@ -108,6 +112,7 @@ async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=T
     :param notice: (bool) Whether the message should be sent with an "m.notice" message type (will not ping users)
     :param markdown_convert: (bool) Whether to convert the message content to markdown.
                                     Defaults to true.
+    :param link_previews: (bool) Whether clients may show previews of links in the message. Defaults to true.
     """
 
     # Determine whether to ping room members or not
@@ -127,6 +132,8 @@ async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=T
         # MSC1767
         "m.message": [{"mimetype": "text/plain", "body": strip_tags(message)}, {"mimetype": "text/html", "body": formatted_message}],
     }
+    if not link_previews:
+        content.update(NO_LINK_PREVIEWS)
 
     response: RoomSendResponse
 
@@ -196,7 +203,7 @@ async def get_latest_content(client: AsyncClient, room_id: str, original_event: 
     return original_event.source["content"]
 
 
-async def send_replace(client, room_id: str, event_id: str, message: str, message_type: str = "m.text") -> str or None:
+async def send_replace(client, room_id: str, event_id: str, message: str, message_type: str = "m.text", link_previews: bool = True) -> str or None:
     """
     Send a replacement message (edit a previous message).
     Gets the event and its latest edit from the server first and compares the current content against the new content. Only if the content differs, will the
@@ -206,6 +213,7 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
     :param room_id: (str) room_id to send the edit to
     :param event_id: (str) event_id to react to
     :param message: (str) the new message body
+    :param link_previews: (bool) Whether clients may show previews of links in the new message. Defaults to true.
     :return:    (str) the event-id of the new room-event, if the original event has been replaced or
                 None, if the event has not been edited
     """
@@ -234,6 +242,10 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
             "formatted_body": commonmark.commonmark(message),
             "m.message": [{"mimetype": "text/plain", "body": strip_tags(message)}, {"mimetype": "text/html", "body": commonmark.commonmark(message)}],
         }
+        if not link_previews:
+            # the new content replaces the original one, including whether links are previewed
+            new_content["m.new_content"].update(NO_LINK_PREVIEWS)
+            new_content.update(NO_LINK_PREVIEWS)
 
         # check if there are any differences in body or formatted_body before actually sending the m.replace-event
         current_content: dict = await get_latest_content(client, room_id, original_event)

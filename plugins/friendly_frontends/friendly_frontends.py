@@ -235,7 +235,8 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
             links.append(link)
 
     if links:
-        await plugin.send_notice(client, room_id, "<br>\n".join(links), markdown_convert=False)
+        # the links lead to the same content as the original message's, which clients may have previewed already
+        await plugin.send_notice(client, room_id, "<br>\n".join(links), markdown_convert=False, link_previews=False)
 
 
 setup()

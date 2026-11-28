@@ -126,6 +126,10 @@ Please be advised that the plugin interface is about to
 - `send_message`: send a message to a room
 - `send_notice`: send a notice (also called "bot message") to a room
 
+All of them accept `link_previews=False` to ask clients not to show previews of the links in the message
+([MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095)). Clients that don't support it yet still show
+them.
+
 #### Reactions
 - `send_reaction`: react to a specific event
 
