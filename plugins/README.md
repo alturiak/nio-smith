@@ -6,6 +6,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `dates`: stores dates and birthdays, posts reminders ([README.md](dates/README.md))
 - `echo`: echoes back text following the command. ([README.md](echo/README.md))
 - `federation_status`: Checks federation-status of all connected homeservers ([README.md](federation_status/README.md))
+- `friendly_frontends`: posts links to privacy-friendly frontends for links to X, YouTube, Instagram and others ([README.md](friendly_frontends/README.md))
 - `help`: lists all available plugins. If called with a plugin as parameter, lists all available commands ([README.md](help/README.md))
 - `manage_bot`: Various commands to manage the bot interactively. ([README.md](manage_bot/README.md))
 - `meter`: Plugin to provide a simple, randomized meter ([README.md](meter/README.md))
@@ -26,6 +27,9 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
   - [pycoingecko](https://pypi.org/project/pycoingecko/)
 - `dates`:
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
+- `friendly_frontends`:
+  - [yarl](https://pypi.org/project/yarl/)
+  - [urlextract](https://pypi.org/project/urlextract/)
 - `sonarr`:
   - [requests](https://pypi.org/project/requests/) to query sonarr's API
   - [humanize](https://pypi.org/project/humanize/)

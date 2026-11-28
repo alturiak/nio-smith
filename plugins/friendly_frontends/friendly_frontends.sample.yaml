@@ -1,0 +1,37 @@
+# Sample configuration of friendly_frontends-plugin. Rename to friendly_frontends.yaml to use.
+# All settings are optional, the plugin works without this file.
+
+# Optional list of rooms to enable friendly_frontends on. Active on all rooms by default.
+# room_list: []
+
+# The frontend used for each service. Only list what you want to change, everything else keeps its default.
+# Public instances come and go. To replace a broken one, enter another hostname, see
+# https://github.com/libredirect/instances for a list. An empty frontend ("") disables a service.
+# frontends:
+#   twitter:
+#     frontend: "nitter.mie.foundation"  # alternatives: nitter.tiekoetter.com, nitter.catsarch.com
+#   youtube:
+#     frontend: "invidious.tiekoetter.com"  # alternatives: inv.nadeko.net, invidious.nerdvpn.de
+#   instagram:
+#     frontend: "kg.meowing.de"  # Kittygram, alternative: kittygram.nadeko.net
+#   reddit:
+#     frontend: "redlib.zanity.net"  # alternative: redlib.nadeko.net
+#   medium:
+#     frontend: "scribe.rawbit.ninja"
+#   imgur:
+#     frontend: "imgur.nerdvpn.de"  # alternative: rimgo.catsarch.com
+#   # no known working public instance for the following services, enter your own to enable them
+#   facebook:
+#     frontend: ""
+#   linkedin:
+#     frontend: ""
+#   tiktok:
+#     frontend: ""
+
+# Additional domains and the service they belong to. The common domains of the services above are included already.
+# A new service also needs an entry with service_name and frontend in "frontends".
+# allowed_domains:
+#   fixupx.com: "twitter"
+
+# Optional documentation url
+# doc_url: "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md"
