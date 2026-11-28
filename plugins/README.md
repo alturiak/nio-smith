@@ -33,6 +33,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `sonarr`:
   - [requests](https://pypi.org/project/requests/) to query sonarr's API
   - [humanize](https://pypi.org/project/humanize/)
+  - [python-dateutil](https://pypi.org/project/python-dateutil/)
 - `translate`:
   - Python 3.9 
   - [freetranslate](https://pypi.org/project/freetranslate/) to provide language detection and translation

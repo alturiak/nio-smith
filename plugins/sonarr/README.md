@@ -28,5 +28,6 @@ This plugin requires configuration in `sonarr.yaml`:
 ## External Requirements
   - [requests](https://pypi.org/project/requests/) to query sonarr's API
   - [humanize](https://pypi.org/project/humanize/)
+  - [python-dateutil](https://pypi.org/project/python-dateutil/)
 
 
