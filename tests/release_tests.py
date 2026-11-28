@@ -1,0 +1,366 @@
+"""
+Scripted part of the release tests in docs/TESTING.md.
+
+Drives the test users alice, carol (both on hs1) and bob (on hs2) as encrypted clients against the local test homeservers
+and checks the bot's reactions to them. The bot has to be running with the test configuration, see docs/TESTING.md.
+Each run creates new rooms, so runs don't influence each other. The users' devices and keys are kept in --store-dir.
+
+Run from the test environment's directory, with the bot's virtualenv:
+    ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
+
+Exits with 1 if any check failed. Everything not covered here (e.g. emoji verification, restarts, outages) has to be
+tested manually.
+"""
+
+import argparse
+import asyncio
+import logging
+import os
+import re
+import sys
+import time
+from collections.abc import Awaitable, Callable
+
+from nio import (
+    AsyncClient,
+    AsyncClientConfig,
+    MatrixRoom,
+    MegolmEvent,
+    ReactionEvent,
+    RoomCreateResponse,
+    RoomEncryptedImage,
+    RoomMessageImage,
+    RoomMessageNotice,
+    RoomMessageText,
+)
+from aiohttp import ClientSession
+
+# replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
+CLOCK_MARGIN_MS = 500
+# time to let replies to earlier commands arrive before sending the next one, federation delays them
+SETTLE_SECONDS = 1.5
+# time to wait for further messages after the expected number of replies arrived
+QUIET_SECONDS = 1.5
+# time to wait for a reply from or over the other server
+FEDERATION_WAIT = 25
+
+
+class Check:
+    def __init__(self):
+        self.results: list[tuple[str, bool, str]] = []
+
+    def __call__(self, name: str, ok: bool, detail: str = ""):
+        self.results.append((name, ok, detail))
+        detail = detail.replace("\n", " ⏎ ")
+        print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail[:300]}]" if detail else ""), flush=True)
+
+    def summary(self) -> bool:
+        failed = [name for name, ok, _ in self.results if not ok]
+        print(f"\n{len(self.results) - len(failed)}/{len(self.results)} passed")
+        for name in failed:
+            print(f"  FAILED: {name}")
+        return not failed
+
+
+class User:
+    """A test user, logged in as an encrypted client, collecting everything the bot sends"""
+
+    def __init__(self, name: str, user_id: str, homeserver: str, bot: str, store_dir: str):
+        self.name = name
+        self.user_id = user_id
+        self.bot = bot
+        store_path = os.path.join(store_dir, name)
+        os.makedirs(store_path, exist_ok=True)
+        self.client = AsyncClient(homeserver, user_id, store_path=store_path, config=AsyncClientConfig(encryption_enabled=True, store_sync_tokens=True))
+        # (room_id, event) of everything the bot sent
+        self.received: list[tuple[str, object]] = []
+        self.client.add_event_callback(self.__on_event, (RoomMessageText, RoomMessageNotice, RoomMessageImage, RoomEncryptedImage, MegolmEvent, ReactionEvent))
+        self.__task: asyncio.Task | None = None
+
+    async def __on_event(self, room: MatrixRoom, event):
+        if event.sender == self.bot:
+            self.received.append((room.room_id, event))
+
+    async def start(self, password: str):
+        response = await self.client.login(password=password, device_name=f"release-tests-{self.name}")
+        if not hasattr(response, "access_token"):
+            raise RuntimeError(f"Login of {self.user_id} failed: {response}")
+        if self.client.should_upload_keys:
+            await self.client.keys_upload()
+        await self.client.sync(timeout=3000, full_state=True)
+        self.__task = asyncio.create_task(self.client.sync_forever(timeout=3000))
+
+    async def stop(self):
+        if self.__task:
+            self.__task.cancel()
+        await self.client.close()
+
+    async def send(self, room_id: str, text: str) -> str:
+        response = await self.client.room_send(room_id, "m.room.message", {"msgtype": "m.text", "body": text}, ignore_unverified_devices=True)
+        return getattr(response, "event_id", "")
+
+    async def ask(self, room_id: str, text: str, wait: float = 15, count: int = 1) -> list:
+        """
+        Send a message and collect what the bot sends to the room in response: messages sent after it and reactions to it
+        :param count: number of events to wait for, further ones arriving within QUIET_SECONDS are included
+        :param wait: maximum time to wait for count events
+        """
+
+        await asyncio.sleep(SETTLE_SECONDS)
+        start = len(self.received)
+        sent_ms = int(time.time() * 1000) - CLOCK_MARGIN_MS
+        event_id = await self.send(room_id, text)
+
+        def collect() -> list:
+            events = []
+            for r, e in self.received[start:]:
+                if r != room_id:
+                    continue
+                if isinstance(e, ReactionEvent):
+                    if e.reacts_to == event_id:
+                        events.append(e)
+                elif getattr(e, "server_timestamp", sent_ms) >= sent_ms:
+                    events.append(e)
+            return events
+
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if len(collect()) >= count:
+                await asyncio.sleep(QUIET_SECONDS)
+                break
+            await asyncio.sleep(0.2)
+        return collect()
+
+    async def membership(self, room_id: str, user_id: str) -> str | None:
+        response = await self.client.room_get_state_event(room_id, "m.room.member", user_id)
+        return getattr(response, "content", {}).get("membership")
+
+    async def is_member(self, room_id: str, user_id: str, membership: str) -> bool:
+        return await self.membership(room_id, user_id) == membership
+
+    async def join(self, room_id: str, wait: float = 30):
+        """Join a room as soon as the invite arrived (it may take a moment over federation)"""
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if hasattr(await self.client.join(room_id), "room_id"):
+                return
+            await asyncio.sleep(0.5)
+        raise RuntimeError(f"{self.user_id} could not join {room_id}")
+
+    async def upgrade_room(self, room_id: str, version: str) -> str:
+        """Upgrade a room using the server's upgrade API, like clients do, and return the id of the replacement room"""
+        url = f"{self.client.homeserver}/_matrix/client/v3/rooms/{room_id}/upgrade"
+        async with ClientSession() as session:
+            async with session.post(url, json={"new_version": version}, headers={"Authorization": f"Bearer {self.client.access_token}"}) as response:
+                content = await response.json()
+        if "replacement_room" not in content:
+            raise RuntimeError(f"{self.user_id} could not upgrade {room_id}: {content}")
+        return content["replacement_room"]
+
+    async def create_room(
+        self, name: str, invite: list[str], encrypted: bool = True, users_pl: dict | None = None, is_direct: bool = False, room_version: str | None = None
+    ) -> str:
+        initial_state = [{"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}}] if encrypted else []
+        response = await self.client.room_create(
+            name=name,
+            invite=invite,
+            initial_state=initial_state,
+            power_level_override={"users": users_pl} if users_pl else None,
+            is_direct=is_direct,
+            room_version=room_version,
+        )
+        if not isinstance(response, RoomCreateResponse):
+            raise RuntimeError(f"{self.user_id} could not create room {name}: {response}")
+        return response.room_id
+
+
+def text(events: list) -> str:
+    """Readable summary of events sent by the bot"""
+    texts = []
+    for e in events:
+        if isinstance(e, MegolmEvent):
+            texts.append("<undecryptable>")
+        elif isinstance(e, ReactionEvent):
+            texts.append(f"<reaction {e.key}>")
+        elif isinstance(e, (RoomMessageImage, RoomEncryptedImage)):
+            texts.append(f"<image {e.body}>")
+        else:
+            texts.append(e.body)
+    return " ‖ ".join(texts)
+
+
+async def wait_for(predicate: Callable[[], Awaitable[bool]], wait: float = 20) -> bool:
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if await predicate():
+            return True
+        await asyncio.sleep(0.5)
+    return False
+
+
+async def run(args) -> bool:
+    check = Check()
+    p = args.prefix
+    bot = args.bot
+    alice = User("alice", f"@alice:{args.hs1_name}", args.hs1, bot, args.store_dir)
+    carol = User("carol", f"@carol:{args.hs1_name}", args.hs1, bot, args.store_dir)
+    bob = User("bob", f"@bob:{args.hs2_name}", args.hs2, bot, args.store_dir)
+    users = (alice, bob, carol)
+    run_start_ms = int(time.time() * 1000)
+    for user in users:
+        await user.start(user.name)
+
+    async def expect(name: str, user: User, room: str, command: str, pattern: str, wait: float = 15, count: int = 1) -> list:
+        events = await user.ask(room, f"{p} {command}", wait=wait, count=count)
+        check(name, bool(re.search(pattern, text(events), re.S)), text(events))
+        return events
+
+    try:
+        # --- invites and rooms
+        stamp = time.strftime("%H:%M:%S")
+        # rooms are of version 12 by default: alice as the creator must not be listed in the power levels
+        main = await alice.create_room(f"main {stamp}", [bob.user_id, carol.user_id, bot], users_pl={bob.user_id: 50})
+        await bob.join(main)
+        await carol.join(main)
+        check("invite by botmaster: bot joins", await wait_for(lambda: alice.is_member(main, bot, "join")))
+
+        plain = await alice.create_room(f"plain {stamp}", [bot], encrypted=False)
+        await wait_for(lambda: alice.is_member(plain, bot, "join"))
+        reminders = await alice.create_room(f"reminders {stamp}", [bot])
+        upgrade = await alice.create_room(f"upgrade {stamp}", [bob.user_id, bot], room_version="11")
+        await bob.join(upgrade)
+
+        group = await carol.create_room(f"carol group {stamp}", [bot])
+        dm_carol = await carol.create_room("", [bot], is_direct=True)
+        dm_bob = await bob.create_room("", [bot], is_direct=True)
+        dm_multi = await carol.create_room("", [bot, alice.user_id], is_direct=True)
+
+        check("direct chat by non-botmaster: bot joins", await wait_for(lambda: carol.is_member(dm_carol, bot, "join")))
+        check("direct chat from other server: bot joins", await wait_for(lambda: bob.is_member(dm_bob, bot, "join"), wait=30))
+        # the bot leaves at once or after re-checking the members 10s later
+        ok = await wait_for(lambda: carol.is_member(dm_multi, bot, "leave"), wait=30)
+        check("direct chat with several invitees: bot doesn't stay", ok, await carol.membership(dm_multi, bot) or "")
+        await wait_for(lambda: alice.is_member(reminders, bot, "join"))
+        await wait_for(lambda: alice.is_member(upgrade, bot, "join"))
+
+        # --- commands
+        await expect("echo in encrypted room", alice, main, "echo hello alice", r"hello alice")
+        await expect("echo in encrypted room from other server", bob, main, "echo hello bob", r"hello bob", wait=FEDERATION_WAIT)
+        await expect("echo in unencrypted room", alice, plain, "echo plain", r"plain")
+        await expect("echo in direct chat", carol, dm_carol, "echo dm", r"dm")
+        await expect("echo in direct chat from other server", bob, dm_bob, "echo dm bob", r"dm bob", wait=FEDERATION_WAIT)
+        await expect("fuzzy matching", alice, main, "ehco fuzzy", r"fuzzy")
+        await expect("several commands in one message", alice, main, f"echo one\n\n{p} echo two", r"one.*two|two.*one", count=2)
+        events = await alice.ask(main, f"{p} doesnotexist", wait=6)
+        check("unknown command ignored", not events, text(events))
+        events = await alice.ask(main, f"* {p} echo edit", wait=6)
+        check("edits don't trigger commands", not events, text(events))
+        await expect("power level not met", carol, main, "date_del x", r"Required power level for command date_del x not met")
+        events = await bob.ask(main, f"{p} date_del x", wait=FEDERATION_WAIT)
+        check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
+
+        # --- plugins
+        await expect("help", alice, main, "help", r"echo.*quote")
+        await expect("help <plugin>", alice, main, "help echo", r"echo")
+        await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
+        await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
+        # five times, so that the empty item is picked with a probability of 97%
+        empty = [text(await alice.ask(main, f"{p} pick , not: python is %s useful")) for _ in range(5)]
+        ok = all(re.fullmatch(r"python is (\*\*not\*\* )?useful", e) for e in empty) and "python is useful" in empty
+        check("pick with empty item and placeholder", ok, " | ".join(empty))
+        await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
+        await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
+        await expect("meter", alice, main, "meter alice coolness", r"coolness-o-Meter")
+        await expect("oracle", alice, main, "oracle Wird es regnen?", r"Antwort")
+        await expect("spruch", alice, main, "spruch", r".+")
+        await expect("wissen", alice, main, "wissen", r"\(\d+/\d+\)")
+        await expect("wissen <index>", alice, main, "wissen 1", r"\(1/\d+\)")
+
+        await expect("cashup-register", alice, main, "cashup-register alice; bob;", r"registered a new group", count=2)
+        await expect("cashup-ae <user> <value>", alice, main, "cashup-ae alice 10€", r"added 10\.00€ expense for alice")
+        await expect("cashup-add-expense <user> <value>", alice, main, "cashup-add-expense bob 4", r"added 4\.00€ expense for bob")
+        await expect("cashup-ae <value> for sender", alice, main, "cashup-ae 2", r"added 2\.00€ expense for alice")
+        await expect("cashup-p", alice, main, "cashup-p", r"alice.*bob|bob.*alice")
+        await expect("cashup settles evenly", alice, main, "cashup", r"4\.00")
+
+        await expect("date_add", alice, main, 'date_add new_year "2030-01-01 00:00" "A new year"', r"Date new_year added.*<reaction ✅>", count=2)
+        await expect("date_list", alice, main, "date_list", r"new_year")
+        await expect("date_show", alice, main, "date_show new_year", r"new_year")
+        await expect("date_next", alice, main, "date_next", r"new_year")
+        events = await alice.ask(plain, f"{p} date_list", wait=8)
+        check("dates are room-specific", "new_year" not in text(events), text(events))
+        reminder_sent = time.monotonic()
+        await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
+
+        await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
+        await expect("quote <search>", alice, main, f"quote {stamp}", r"hello there")
+        await expect("quote_stats", alice, main, "quote_stats", r"Total Quotes")
+        await expect("quote_del with too low power level", carol, main, "quote_del 1", r"Required power level")
+
+        await expect("federation lists both servers", alice, main, "federation", rf"{re.escape(args.hs1_name)}.*{re.escape(args.hs2_name)}", wait=60)
+        await expect("wiki", alice, main, "wiki Matrix", r"en\.wikipedia\.org", wait=30)
+        await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
+        await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
+        await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image", wait=40)
+        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<image|xkcd 353", wait=40)
+
+        # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
+        await expect("date_add before upgrade", alice, upgrade, 'date_add upgrade_test "2031-01-01 00:00"', r"Date upgrade_test added", count=2)
+        try:
+            replacement = await alice.upgrade_room(upgrade, "12")
+        except RuntimeError as err:
+            check("room upgrade", False, str(err))
+        else:
+            # the room is invite-only, so is its replacement: invite the members, like Element offers when upgrading
+            for user_id in (bot, bob.user_id):
+                await alice.client.room_invite(replacement, user_id)
+            check("bot joins the replacement room", await wait_for(lambda: alice.is_member(replacement, bot, "join"), wait=90))
+
+            # the bot posts what it has moved, which must not be mistaken for answers to the following commands
+            async def moved_notice() -> bool:
+                return any(r == replacement and "This room replaces" in text([e]) for r, e in alice.received)
+
+            check("bot posts the moved settings", await wait_for(moved_notice, wait=30))
+            await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
+            await expect("creator of a version 12 room has full power", alice, replacement, "date_del upgrade_test", r"<reaction ✅>")
+
+        # --- late checks, time-dependent
+        remaining = 90 - (time.monotonic() - reminder_sent)
+
+        async def reminder_posted() -> bool:
+            return any(r == reminders and "Reminder" in text([e]) and "soon" in text([e]) for r, e in alice.received)
+
+        ok = await wait_for(reminder_posted, wait=max(remaining, 1))
+        check("date reminder posted at the time of the event", ok)
+        # direct chats aren't affected: the bot defers the rejection of unauthorised invites for 60s, it might be a room upgrade
+        ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
+        check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")
+
+        undecryptable = [e for u in users for r, e in u.received if isinstance(e, MegolmEvent) and e.server_timestamp >= run_start_ms]
+        check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
+
+    finally:
+        for user in users:
+            await user.stop()
+
+    return check.summary()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prefix", default="!c", help="the bot's command prefix (default: %(default)s)")
+    parser.add_argument("--bot", default="@bot:localhost:8481", help="the bot's user id (default: %(default)s)")
+    parser.add_argument("--hs1", default="http://localhost:8081", help="client API of hs1 (default: %(default)s)")
+    parser.add_argument("--hs1-name", default="localhost:8481", help="server name of hs1 (default: %(default)s)")
+    parser.add_argument("--hs2", default="http://localhost:8082", help="client API of hs2 (default: %(default)s)")
+    parser.add_argument("--hs2-name", default="localhost:8482", help="server name of hs2 (default: %(default)s)")
+    parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
+    args = parser.parse_args()
+
+    # nio warns about every unverified device, which buries the results
+    logging.basicConfig(level=logging.ERROR)
+    sys.exit(0 if asyncio.run(run(args)) else 1)
+
+
+if __name__ == "__main__":
+    main()

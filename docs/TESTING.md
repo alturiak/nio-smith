@@ -1,11 +1,12 @@
 Testing
 ===
 
-Manual tests of the bot's basic functionality and of the included plugins, run against two local Synapse instances.
-Run them before every release.
+Tests of the bot's basic functionality and of the included plugins, run against two local Synapse instances.
+Run them before every release. Part of them is scripted in [`tests/release_tests.py`](../tests/release_tests.py), see
+[Scripted tests](#scripted-tests); the rest is done manually with a client.
 
 **Keep this file up to date**: when functionality is added or changed, add or adjust the matching tests in the same
-commit.
+commit, in `tests/release_tests.py` too if it can be checked there.
 
 ## Test environment
 
@@ -155,6 +156,27 @@ For the room upgrade tests, create an additional room `upgrade` (alice, bob, bot
 
 Commands below use the default prefix `!c`.
 
+## Scripted tests
+
+`tests/release_tests.py` logs in alice, carol and bob as encrypted clients (their stores are kept in `clients/`),
+creates its own rooms on each run and checks the bot's answers. It covers invites and direct chats, commands in
+encrypted, unencrypted, direct and federated rooms, fuzzy matching, power levels, the plugins without external
+accounts (except `translate` and `friendly_frontends`), a room upgrade from version 11 to 12 and the decryption of
+everything the bot sends. With the servers and the bot running:
+
+```shell
+cd ~/nio-smith-test
+~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
+```
+
+It takes 10-15 minutes, as some checks have to wait for timers (deferred invite rejection, date reminders), and
+exits with 1 if a check failed. Options (`--help`) allow other server names, ports and command prefixes.
+
+The script matches replies by time, as the bot doesn't mark its answers as replies: a timer posting in the same room
+at the same moment can make a check fail. Run a failed check again manually before treating it as a bug.
+
+Tests below that are covered by the script are marked *(scripted)*, all others have to be done manually.
+
 ## Automated checks
 
 - [ ] `.venv/bin/python -m pip install -r requirements.txt` (and all `plugins/*/requirements.txt`) in a fresh
@@ -180,34 +202,34 @@ Commands below use the default prefix `!c`.
 - [ ] `Ctrl+C` and `kill -TERM` log `Received SIGINT/SIGTERM, stopping sync and exiting...` and exit cleanly
 
 ### Invites
-- [ ] alice (botmaster) invites the bot to a room: the bot joins
-- [ ] carol (not a botmaster) invites the bot to a group room: rejected without joining (log:
+- [ ] *(scripted)* alice (botmaster) invites the bot to a room: the bot joins
+- [ ] *(scripted)* carol (not a botmaster) invites the bot to a group room: rejected without joining (log:
       `Rejecting invite ... due to unauthorised invite`). With `room_upgrades.follow: true` the rejection is deferred
       by 60s (the room might turn out to be the replacement of an upgraded room) and done with the next sync, so it
       takes 60-90s
-- [ ] carol starts a direct chat with the bot: the bot joins
-- [ ] bob (other server, not a botmaster) starts a direct chat with the bot: the bot joins (the room summary may not
+- [ ] *(scripted)* carol starts a direct chat with the bot: the bot joins
+- [ ] *(scripted)* bob (other server, not a botmaster) starts a direct chat with the bot: the bot joins (the room summary may not
       be available, log: `joining to verify that it is a direct chat`)
-- [ ] carol starts a "direct chat" with the bot and bob at once: the bot doesn't stay (rejected, or leaves within ~10s)
+- [ ] *(scripted)* carol starts a "direct chat" with the bot and bob at once: the bot doesn't stay (rejected, or leaves within ~10s)
 - [ ] carol invites a third user into an existing direct chat with the bot: the bot leaves after the next check
 - [ ] With `botmasters: []` anyone's invite to a group room is accepted
 
 ### Commands
-- [ ] `!c echo hello` in main replies `hello`
-- [ ] Unknown command `!c doesnotexist` is silently ignored (no reply, no error in the log)
-- [ ] Fuzzy matching: `!c ehco hello` runs `echo`
-- [ ] Several commands in one message, separated by an empty line, are all run
-- [ ] Edits of commands (`* ...`) and the bot's own messages don't trigger commands
-- [ ] Power levels: carol (PL 0) runs `!c date_del x` → `Required power level for command date_del x not met`.
+- [ ] *(scripted)* `!c echo hello` in main replies `hello`
+- [ ] *(scripted)* Unknown command `!c doesnotexist` is silently ignored (no reply, no error in the log)
+- [ ] *(scripted)* Fuzzy matching: `!c ehco hello` runs `echo`
+- [ ] *(scripted)* Several commands in one message, separated by an empty line, are all run
+- [ ] *(scripted)* Edits of commands (`* ...`) and the bot's own messages don't trigger commands
+- [ ] *(scripted)* Power levels: carol (PL 0) runs `!c date_del x` → `Required power level for command date_del x not met`.
       bob (PL 50, on the other server) can run it: the bot reacts with ❌ (no such date) instead.
 - [ ] Room restrictions: `manage_bot` commands are ignored outside the admin room
-- [ ] Commands work in encrypted and unencrypted rooms, and in rooms on the other server (bob-room)
+- [ ] *(scripted)* Commands work in encrypted and unencrypted rooms, and in rooms on the other server (bob-room)
 - [ ] A plugin exception (e.g. temporarily add `raise Exception` to `echo`) is logged as
       `Plugin failed to catch exception caused by echo:`, the bot keeps running and answers other commands
 - [ ] A slow command (e.g. `!c gd <title>` with an expired curator cache) doesn't block other plugins' commands
 
 ### Encryption and verification
-- [ ] Messages from alice, bob (other server) and carol in encrypted rooms are decrypted and answered
+- [ ] *(scripted)* Messages from alice, bob (other server) and carol in encrypted rooms are decrypted and answered
 - [ ] A new device of a user joining an encrypted room later gets the room keys (log in as carol in a second client,
       `!c echo` from there)
 - [ ] In a direct chat, alice verifies the bot by emoji: emoji appear, match, the bot logs
@@ -230,13 +252,15 @@ Commands below use the default prefix `!c`.
       and retried
 
 ### Room upgrades
-- [ ] Upgrade the `upgrade` room (`/upgraderoom 12` in Element): the bot joins the replacement room, room-specific settings and
-      plugin data (`dates`, `cashup`, `translate`, enabled `songlinks`/`youtube`/`friendly_frontends`) are moved, and
-      commands work there
+- [ ] Upgrade the `upgrade` room (`/upgraderoom 12` in Element, with the option to invite its members, as the
+      replacement of an invite-only room is invite-only too; without the invite the bot logs
+      `Could not join ..., the replacement of ...` and retries every 5 minutes): the bot joins the replacement room,
+      room-specific settings and plugin data (`dates`, `cashup`, `translate`, enabled
+      `songlinks`/`youtube`/`friendly_frontends`) are moved, and commands work there (*scripted* for `dates`)
 - [ ] With `leave_old_room: true` the bot leaves the old room after the move
 - [ ] With `follow: false` the bot doesn't join the replacement (an invite by a non-botmaster is rejected)
 - [ ] Upgrade bob-room (created on hs2, upgraded by bob): the bot follows across servers
-- [ ] Room version 12: the creator (alice, who isn't listed in the power levels) can run commands with a power level
+- [ ] *(scripted)* Room version 12: the creator (alice, who isn't listed in the power levels) can run commands with a power level
       requirement (e.g. `!c date_del x`)
 - [ ] `!c room_migrate <old> <new>` in the admin room moves settings between unrelated rooms and posts the result to
       the new room
@@ -252,32 +276,34 @@ Commands below use the default prefix `!c`.
 Unless stated otherwise, run in main.
 
 ### cashup
-- [ ] `!c cashup-register alice; bob;` registers two users
-- [ ] `!c cashup-ae alice 10€` and `!c cashup-add-expense bob 4` record expenses; as alice, `!c cashup-ae 2`
+- [ ] *(scripted)* `!c cashup-register alice; bob;` registers two users
+- [ ] *(scripted)* `!c cashup-ae alice 10€` and `!c cashup-add-expense bob 4` record expenses; as alice, `!c cashup-ae 2`
       records for the sender's display name
-- [ ] `!c cashup-p` shows the state, `!c cashup` settles evenly (bob pays alice 4)
+- [ ] *(scripted)* `!c cashup-p` shows the state, `!c cashup` settles evenly (bob pays alice 4)
 - [ ] `!c cashup-register alice 0.2; bob 0.8;` with expenses settles by percentage
 - [ ] Data is room-specific and survives a restart and a room upgrade
 
 ### coingecko
-- [ ] `!c cgprice bitcoin`, `!c cgprice bitcoin usd`, `!c cgdetails ethereum` return data
+- [ ] *(scripted: `cgprice bitcoin`)* `!c cgprice bitcoin`, `!c cgprice bitcoin usd`, `!c cgdetails ethereum` return data
 - [ ] An unknown coin gives an error message, not an exception
 
 ### dates
-- [ ] `!c date_add test "in 2 minutes" Testdate` stores a date; a reminder is posted at the time of the event
-- [ ] `!c date_add new_year "2030-01-01 00:00" "A new year"`, `!c date_list`, `!c date_next`, `!c date_show new_year`,
-      `!c date new_year`
+- [ ] *(scripted)* `!c date_add test "in 2 minutes" Testdate` stores a date; a reminder is posted at the time of the event
+- [ ] *(scripted, except `date`)* `!c date_add new_year "2030-01-01 00:00" "A new year"`, `!c date_list`,
+      `!c date_next`, `!c date_show new_year`, `!c date new_year`
 - [ ] Birthday of a room member (`!c date_add alice "01.01.1990"`) links the user
 - [ ] `!c date_del test` needs PL 50, confirms with a ✅ reaction (❌ if there's no such date); `date_add` confirms
       with a message and ✅
-- [ ] Dates are room-specific (not shown in plain), survive a restart and move with a room upgrade
+- [ ] *(scripted, except the restart)* Dates are room-specific (not shown in plain), survive a restart and move with
+      a room upgrade
 - [ ] The daily timer posts reminders at the start of the day (set the system date or wait for midnight, optional)
 
 ### echo
-- [ ] `!c echo hello world` replies `hello world`
+- [ ] *(scripted)* `!c echo hello world` replies `hello world`
 
 ### federation_status
-- [ ] `!c federation` lists the servers in the room (`localhost:8481`, `localhost:8482`)
+- [ ] *(scripted)* `!c federation` lists the servers in the room with their ports (`localhost:8481`, `localhost:8482`); servers
+      not checked yet (joined since the last update) are listed as `not checked yet`
 - [ ] `!c federation global` lists all servers known to the bot
 - [ ] `!c federation_update` updates the data without errors
 - [ ] With `report_connectivity_changes: true`, stopping hs2 posts an alert, restarting it posts a recovery message
@@ -300,7 +326,7 @@ Unless stated otherwise, run in main.
 - [ ] With IsThereAnyDeal enabled, GOG price, best deal and all-time low are shown; without, `n/a` where expected
 
 ### help
-- [ ] `!c help` lists all plugins valid for the room; `manage_bot` only shows up in the admin room
+- [ ] *(scripted)* `!c help` lists all plugins valid for the room; `manage_bot` only shows up in the admin room
 - [ ] `!c help echo` lists echo's commands; `doc_url` from a plugin's yaml shows up
 
 ### manage_bot
@@ -312,27 +338,28 @@ In the admin room:
 - [ ] Commands are ignored in other rooms and refused below `manage_bot_power_level`
 
 ### meter
-- [ ] `!c meter alice coolness` gives a randomized meter
+- [ ] *(scripted)* `!c meter alice coolness` gives a randomized meter
 - [ ] `special_items` from `meter.yaml` are respected
 
 ### oracle
-- [ ] `!c oracle Wird es morgen regnen?` gives a prediction
+- [ ] *(scripted)* `!c oracle Wird es morgen regnen?` gives a prediction
 
 ### pick
-- [ ] `!c pick python, java` → `Result: ...`
-- [ ] `!c pick python, java: is the better language` and `!c pick , not: python is %s useful`
+- [ ] *(scripted)* `!c pick python, java` → `Result: ...`
+- [ ] *(scripted)* `!c pick python, java: is the better language` and `!c pick , not: python is %s useful` (an empty item gives
+      `python is useful`, not `python is **** useful`)
 
 ### quote
-- [ ] `!c quote_add <alice> hello | <bob> hi` (irc-style) and a multi-line matrix-style quote are stored
+- [ ] *(scripted: irc-style)* `!c quote_add <alice> hello | <bob> hi` (irc-style) and a multi-line matrix-style quote are stored
 - [ ] `!c quote`, `!c quote 1`, `!c quote hello`, `!c quote hello 2`, `!c quote_stats`
 - [ ] Reactions to a posted quote are counted and shown when the quote is posted again
-- [ ] `!c quote_del 1` / `!c quote_restore 1` (PL 50)
+- [ ] `!c quote_del 1` / `!c quote_restore 1` (PL 50, *scripted*: refused for carol)
 - [ ] `!c quote_replace`, `!c quote_replace_nick`, `!c quote_del_annotations`, `!c quote_links`,
       `!c quote_links_fuzzy` (PL 100 where required) only in `manage_quote_rooms`
 - [ ] Nicks of room members are linked as user pills
 
 ### roll
-- [ ] `!c roll 1d6`, `!c roll 3d8`; invalid input like `!c roll abc` gives a usage message
+- [ ] *(scripted)* `!c roll 1d6`, `!c roll 3d8`; invalid input like `!c roll abc` gives a usage message
 
 ### sonarr
 (needs a reachable Sonarr instance)
@@ -346,7 +373,7 @@ In the admin room:
 - [ ] Disabling works; the setting survives a restart and a room upgrade
 
 ### spruch
-- [ ] `!c spruch` posts a random quote
+- [ ] *(scripted)* `!c spruch` posts a random quote
 
 ### translate
 - [ ] `!c translate` (PL `min_power_level`) enables translation with defaults; a German message is translated to
@@ -356,14 +383,14 @@ In the admin room:
 - [ ] If Google Translate fails (freetranslate breaks occasionally), it's logged and the bot keeps running
 
 ### wiki
-- [ ] `!c wiki Matrix`, `!c wiki de Matrix`, `!c w Python`, `!c wd Python` return summaries with links
+- [ ] *(scripted: `wiki`, `wd`)* `!c wiki Matrix`, `!c wiki de Matrix`, `!c w Python`, `!c wd Python` return summaries with links
 - [ ] Ambiguous and non-existing keywords give a sensible reply
 
 ### wissen
-- [ ] `!c wissen` posts a random entry, `!c wissen 1` a specific one, an index out of range gives a message
+- [ ] *(scripted)* `!c wissen` posts a random entry, `!c wissen 1` a specific one, an index out of range gives a message
 
 ### xkcd_comic
-- [ ] `!c xkcd` posts the latest comic as image, `!c xkcd 353` a specific one
+- [ ] *(scripted)* `!c xkcd` posts the latest comic as image, `!c xkcd 353` a specific one
 - [ ] With `url_only: true` the url is posted instead
 - [ ] The hourly timer posts a notification about a new comic in `room_list` (lower `known_recent` in
       `plugins/xkcd_comic/xkcd_comic.json` while the bot is stopped to force it); reacting to the notification posts the comic
