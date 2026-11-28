@@ -61,12 +61,13 @@ async def bot_rooms_cleanup(command):
     client: AsyncClient = command.client
     room: MatrixRoom
     message: str = ""
-    for room in client.joined_rooms.values():
+    # iterate over a copy, as rooms are removed from client.rooms while we're leaving them
+    for room in list(client.rooms.values()):
         if room.member_count < 2:
             message += f"Leaving {room.display_name} ({room.room_id})  \n"
             await client.room_leave(room.room_id)
 
-    await plugin.respond_message(command, message)
+    await plugin.respond_message(command, message or "No rooms to leave.")
 
 
 async def bot_leave_room(command):
