@@ -1299,7 +1299,7 @@ class Plugin:
         for room in room_list.values():
             user_id: str
             for user_id in room.users:
-                if server_name == user_id.split(":")[1] and room not in shared_rooms:
+                if server_name == user_id.split(":", 1)[1] and room.room_id not in shared_rooms:
                     shared_rooms.append(room.room_id)
 
         return shared_rooms
@@ -1321,7 +1321,7 @@ class Plugin:
         for room_id in room_id_list:
             user_id: str
             for user_id in client.rooms[room_id].users:
-                server_name: str = user_id.split(":")[1]
+                server_name: str = user_id.split(":", 1)[1]
                 if server_name not in connected_servers:
                     connected_servers.append(server_name)
 
@@ -1345,7 +1345,7 @@ class Plugin:
         for room_id in room_id_list:
             user_id: str
             for user_id in client.rooms[room_id].users:
-                user_server_name: str = user_id.split(":")[1]
+                user_server_name: str = user_id.split(":", 1)[1]
                 if user_server_name in home_servers:
                     if user_server_name in home_server_users.keys():
                         if user_id not in home_server_users[user_server_name]:

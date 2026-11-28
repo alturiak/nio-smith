@@ -383,7 +383,11 @@ async def command_federation_status(command: Command):
     server_name: str
 
     for server_name in await plugin.get_connected_servers(command.client, room_list):
-        server = server_list_saved[server_name]
+        # servers joined since the last update haven't been checked yet
+        server = (server_list_saved or {}).get(server_name)
+        if server is None:
+            message += f"{server_name}: not checked yet.  \n"
+            continue
         if not server.currently_alive:
             message += f"<font color=red>{server.server_name} offline (last alive: {server.last_alive})</font>. "
         elif (datetime.datetime.now() + datetime.timedelta(days=plugin.read_config("warn_cert_expiry"))) > server.cert_expiry:
