@@ -188,7 +188,7 @@ def convert_url(link: str) -> Optional[str]:
 
     service_name: str = html.escape(settings.get("service_name", service))
     link_html: str = html.escape(str(frontend_url))
-    return f'Privacy-friendly {service_name} alternative: <a href="{link_html}">{link_html}</a>'
+    return f'Privacy-friendly {service_name} frontend: <a href="{link_html}">{link_html}</a>'
 
 
 async def frontends_command(command: Command):
