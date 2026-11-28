@@ -1,5 +1,8 @@
 # nio-smith
 
+## Git
+- Commit directly to `master`, without creating a branch first. Push only when asked.
+
 ## Testing
 - `tests/release_tests.py` tests the bot and its plugins against two local Synapse instances, `docs/TESTING.md`
   describes what it checks and how the test environment is set up.
