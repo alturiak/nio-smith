@@ -74,12 +74,14 @@ async def post_xkcd(client: AsyncClient, room_id: str, comic: xkcd.Comic):
         image: Image.Image = await plugin.fetch_image_from_url(comic.imageLink)
         if image is not None:
             await plugin.send_image(client, room_id, image)
-            await plugin.send_message(client, room_id, await format_message(comic))
+            # the comic is shown already, a preview of the explanation would only take up space
+            await plugin.send_message(client, room_id, await format_message(comic), link_previews=False)
         else:
             # error retrieving the actual image, fall back to posting the url
             await plugin.send_message(client, room_id, await format_message(comic, link_comic=True))
 
     else:
+        # relies on clients' link previews to show the comic
         await plugin.send_message(client, room_id, await format_message(comic, link_comic=True))
 
 
@@ -151,7 +153,11 @@ async def xkcd_check(client):
                 message_ids: List[str] = []
                 for room_id in room_list:
                     message_id: str or None = await plugin.send_notice(
-                        client, room_id, f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `!xkcd` or 👀 to display."
+                        client,
+                        room_id,
+                        f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `!xkcd` or 👀 to display.",
+                        # the comic is only shown when asked for
+                        link_previews=False,
                     )
                     await plugin.send_reaction(client, room_id, message_id, "👀")
                     message_ids.append(message_id)
