@@ -59,7 +59,7 @@ async def songlinks_message(client: AsyncClient, room_id: str, event: RoomMessag
                 r = requests.get(
                     "https://api.musiclink.one/v2/resolve",
                     params={"q": url},
-                    headers={"Authorization": f"Bearer {plugin.read_config("API-key")}"},
+                    headers={"Authorization": f"Bearer {plugin.read_config('API-key')}"},
                     timeout=30,
                 )
                 if r.status_code == 200:
