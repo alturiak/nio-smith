@@ -2,6 +2,7 @@ import io
 import os.path
 from os import remove, path
 import pickle
+import shutil
 from typing import List, Any, Dict, Callable, Union, Hashable, Tuple
 import datetime
 
@@ -31,6 +32,40 @@ import commonmark
 from PIL import Image
 
 logger = logging.getLogger(__name__)
+
+
+def write_file_atomically(filename: str, content: str):
+    """
+    Replace the content of a file in one step, so that an interrupted write can't leave a partial file behind
+    :param filename: the file to write
+    :param content: the new content of the file
+    :return:
+    """
+
+    target: str = os.path.realpath(filename)
+    temp_filename: str = f"{target}.tmp"
+    with open(temp_filename, "w") as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
+    if os.path.isfile(target):
+        shutil.copymode(target, temp_filename)
+    os.replace(temp_filename, target)
+
+
+def preserve_damaged_file(filename: str):
+    """
+    Keep a copy of a file that could not be read, as it will be overwritten by the next write
+    :param filename: the unreadable file
+    :return:
+    """
+
+    copy_filename: str = f"{filename}.damaged.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
+    try:
+        shutil.copy2(filename, copy_filename)
+        logger.critical(f"A copy of the unreadable file {filename} has been saved as {copy_filename}")
+    except OSError as err:
+        logger.critical(f"Could not save a copy of the unreadable file {filename}: {err}")
 
 
 class Plugin:
@@ -485,6 +520,10 @@ class Plugin:
 
         except Exception as err:
             logger.critical(f"Could not load plugin_data for {self.name}: {err}")
+            candidates: List[str] = [self.plugin_dataj_filename, self.plugin_data_filename, f"plugins/{self.name}.json"]
+            for filename in dict.fromkeys(candidates):
+                if os.path.isfile(filename):
+                    preserve_damaged_file(filename)
             return {}
 
         if abandoned_data:
@@ -529,10 +568,7 @@ class Plugin:
         """
 
         try:
-            json_data = jsonpickle.encode(data)
-            file = open(filename, "w")
-            file.write(json_data)
-            file.close()
+            write_file_atomically(filename, jsonpickle.encode(data))
             return True
         except Exception as err:
             logger.critical(f"Could not write plugin_data to {self.plugin_data_filename}: {err}")
