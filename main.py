@@ -4,7 +4,6 @@ import logging
 import asyncio
 import os
 import sys
-import traceback
 from time import time
 from asyncio import sleep
 import signal
@@ -209,8 +208,8 @@ async def main():
             await client.sync_forever(timeout=30000)
 
         except (TimeoutError, ClientConnectionError, ServerDisconnectedError, AttributeError, ClientConnectorError) as err:
-            logger.debug(err)
-            logger.debug(traceback.print_exc())
+            # the traceback is only of interest when debugging, print_exc() would write it to stderr at any log level
+            logger.debug(f"Connection error: {err!r}", exc_info=True)
             logger.warning(f"Unable to connect to homeserver, retrying in 15s...")
 
             # Sleep so we don't bombard the server with login requests
