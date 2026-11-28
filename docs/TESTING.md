@@ -35,13 +35,14 @@ for i in 1 2; do
 done
 ```
 
-Edit each `hs<i>/homeserver.yaml` (here for hs1, use `8482`/`8082` and `hs2` for hs2):
+In each `hs<i>/homeserver.yaml`, replace the generated `listeners` and `trusted_key_servers` and add the rest (here
+for hs1, use `8482`/`8082` and `hs2` for hs2):
 
 ```yaml
 listeners:
   # client API for the bot and test clients, plain HTTP
   - port: 8081
-    bind_addresses: ['127.0.0.1']
+    bind_addresses: ['127.0.0.1', '::1']
     type: http
     tls: false
     x_forwarded: false
@@ -50,7 +51,7 @@ listeners:
         compress: false
   # federation, the server name's port, TLS with a self-signed certificate
   - port: 8481
-    bind_addresses: ['127.0.0.1']
+    bind_addresses: ['127.0.0.1', '::1']
     type: http
     tls: true
     resources:
@@ -61,14 +62,19 @@ tls_certificate_path: "hs1/tls.crt"
 tls_private_key_path: "hs1/tls.key"
 # the servers federate with each other over localhost using self-signed certificates
 federation_verify_certificates: false
-ip_range_whitelist: ['127.0.0.1']
+# localhost resolves to both addresses, Synapse drops any not allowed here and then fails with "DNS lookup failed"
+ip_range_whitelist: ['127.0.0.1', '::1']
 # only federate with each other
 federation_domain_whitelist: ['localhost:8481', 'localhost:8482']
 trusted_key_servers: []
 suppress_key_server_warning: true
 ```
 
-Start both, in `~/nio-smith-test`, each in its own terminal:
+Both generated log configs (`hs<i>/localhost:848<i>.log.config`) write to `~/nio-smith-test/homeserver.log`. Change
+`filename` to `hs<i>/homeserver.log` (absolute path) to keep the logs apart.
+
+Start both, in `~/nio-smith-test`, each in its own terminal (stop them with `Ctrl+C`, the pid file is only written
+when daemonized):
 
 ```shell
 synapse-venv/bin/python -m synapse.app.homeserver --config-path hs1/homeserver.yaml
@@ -100,7 +106,7 @@ tree:
 
 ```shell
 cd ~/nio-smith-test
-rsync -a --delete --exclude '*.json' --exclude '*.json.bak.*' --exclude '*.yaml' \
+rsync -a --delete --include '*.sample.yaml' --exclude '*.json' --exclude '*.json.bak.*' --exclude '*.yaml' \
   ~/PycharmProjects/nio-smith/plugins/ plugins/
 for f in plugins/*/*.sample.yaml; do cp -n "$f" "${f%.sample.yaml}.yaml"; done
 cp ~/PycharmProjects/nio-smith/sample.config.yaml config.yaml
@@ -140,7 +146,12 @@ The bot's working directory must be `~/nio-smith-test`, as `bot.db` and `store/`
 | admin     | alice      | alice, bot                 | yes       | `manage_bot` and quote management                    |
 | bob-room  | bob (hs2)  | bob, alice, bot            | yes       | room on the other server, room upgrades across servers |
 
-In main, give carol power level 0 and bob power level 50. alice is admin (100) as the creator.
+In main, give carol power level 0 and bob power level 50. Synapse creates rooms of version 12 by default: alice, as
+the creator, has an infinite power level and must not be listed in the power levels (creating the room with her in
+`users` fails with `Creator user ... must not appear in content.users`).
+
+For the room upgrade tests, create an additional room `upgrade` (alice, bob, bot) with room version 11 (via the API:
+`"room_version": "11"` in `createRoom`, or Element's devtools), so it can be upgraded to 12.
 
 Commands below use the default prefix `!c`.
 
@@ -171,7 +182,9 @@ Commands below use the default prefix `!c`.
 ### Invites
 - [ ] alice (botmaster) invites the bot to a room: the bot joins
 - [ ] carol (not a botmaster) invites the bot to a group room: rejected without joining (log:
-      `Rejecting invite ... due to unauthorised invite`)
+      `Rejecting invite ... due to unauthorised invite`). With `room_upgrades.follow: true` the rejection is deferred
+      by 60s (the room might turn out to be the replacement of an upgraded room) and done with the next sync, so it
+      takes 60-90s
 - [ ] carol starts a direct chat with the bot: the bot joins
 - [ ] bob (other server, not a botmaster) starts a direct chat with the bot: the bot joins (the room summary may not
       be available, log: `joining to verify that it is a direct chat`)
@@ -185,8 +198,8 @@ Commands below use the default prefix `!c`.
 - [ ] Fuzzy matching: `!c ehco hello` runs `echo`
 - [ ] Several commands in one message, separated by an empty line, are all run
 - [ ] Edits of commands (`* ...`) and the bot's own messages don't trigger commands
-- [ ] Power levels: carol (PL 0) runs `!c date_del x` → `Required power level for command date_del not met`.
-      bob (PL 50) can run it.
+- [ ] Power levels: carol (PL 0) runs `!c date_del x` → `Required power level for command date_del x not met`.
+      bob (PL 50, on the other server) can run it: the bot reacts with ❌ (no such date) instead.
 - [ ] Room restrictions: `manage_bot` commands are ignored outside the admin room
 - [ ] Commands work in encrypted and unencrypted rooms, and in rooms on the other server (bob-room)
 - [ ] A plugin exception (e.g. temporarily add `raise Exception` to `echo`) is logged as
@@ -217,7 +230,7 @@ Commands below use the default prefix `!c`.
       and retried
 
 ### Room upgrades
-- [ ] Upgrade main (`/upgraderoom 12` in Element): the bot joins the replacement room, room-specific settings and
+- [ ] Upgrade the `upgrade` room (`/upgraderoom 12` in Element): the bot joins the replacement room, room-specific settings and
       plugin data (`dates`, `cashup`, `translate`, enabled `songlinks`/`youtube`/`friendly_frontends`) are moved, and
       commands work there
 - [ ] With `leave_old_room: true` the bot leaves the old room after the move
@@ -255,7 +268,8 @@ Unless stated otherwise, run in main.
 - [ ] `!c date_add new_year "2030-01-01 00:00" "A new year"`, `!c date_list`, `!c date_next`, `!c date_show new_year`,
       `!c date new_year`
 - [ ] Birthday of a room member (`!c date_add alice "01.01.1990"`) links the user
-- [ ] `!c date_del test` needs PL 50
+- [ ] `!c date_del test` needs PL 50, confirms with a ✅ reaction (❌ if there's no such date); `date_add` confirms
+      with a message and ✅
 - [ ] Dates are room-specific (not shown in plain), survive a restart and move with a room upgrade
 - [ ] The daily timer posts reminders at the start of the day (set the system date or wait for midnight, optional)
 
