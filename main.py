@@ -16,7 +16,7 @@ from nio import (
     LocalProtocolError,
     LoginError,
     SyncResponse,
-    UnknownEvent,
+    ReactionEvent,
 )
 from core.callbacks import Callbacks
 from core.config import Config
@@ -122,7 +122,7 @@ async def main():
     callbacks = Callbacks(client, store, config, plugin_loader)
     client.add_event_callback(callbacks.message, (RoomMessageText,))
     client.add_event_callback(callbacks.invite, (InviteEvent,))
-    client.add_event_callback(callbacks.event_unknown, (UnknownEvent,))
+    client.add_event_callback(callbacks.reaction, (ReactionEvent,))
     client.add_response_callback(run_plugins)
     client.add_response_callback(room_cache.save, SyncResponse)
 

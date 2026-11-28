@@ -1,7 +1,7 @@
 from typing import List
 
 from core.bot_commands import Command
-from nio import JoinError, MatrixRoom, UnknownEvent, InviteEvent, RoomMessageText
+from nio import JoinError, MatrixRoom, ReactionEvent, InviteEvent, RoomMessageText
 
 import logging
 
@@ -69,20 +69,19 @@ class Callbacks(object):
             # no commands found, pass the message to the hooks
             await self.plugin_loader.run_hooks(self.client, "m.room.message", room, event)
 
-    async def event_unknown(self, room: MatrixRoom, event: UnknownEvent):
+    async def reaction(self, room: MatrixRoom, event: ReactionEvent):
         """
-        Handles events that are not yet known to matrix-nio (might change or break on updates)
+        Callback for when a reaction is received
         :param room: nio.rooms.MatrixRoom: the room the event came from
-        :param event: nio.events.room_events.RoomMessage: The event defining the message
+        :param event: nio.events.room_events.ReactionEvent: the event defining the reaction
         :return:
         """
 
-        # Ignore messages from ourselves
+        # Ignore reactions from ourselves
         if event.sender == self.client.user:
             return
 
-        if event.type == "m.reaction":
-            await self.plugin_loader.run_hooks(self.client, event.type, room, event)
+        await self.plugin_loader.run_hooks(self.client, "m.reaction", room, event)
 
     async def invite(self, room: MatrixRoom, event: InviteEvent):
         """Callback for when an invite is received. Join the room specified in the invite"""
