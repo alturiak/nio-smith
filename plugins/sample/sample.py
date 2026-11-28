@@ -254,7 +254,7 @@ async def sample_replace(command):
     await sleep(3)
 
     # this should actually edit the message ...
-    edited_message_id: str = await plugin.replace_message(
+    await plugin.replace_message(
         command.client,
         command.room.room_id,
         message_id,
@@ -262,11 +262,11 @@ async def sample_replace(command):
     )
     await sleep(3)
 
-    # ... this should not
+    # ... this should not, as the content doesn't differ from the previous edit. Edits always refer to the original message
     await plugin.replace_message(
         command.client,
         command.room.room_id,
-        edited_message_id,
+        message_id,
         f'<font color="green">This is an edited test message</font>',
     )
 

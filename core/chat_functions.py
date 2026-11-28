@@ -12,7 +12,19 @@ from PIL import Image
 import uuid
 import blurhash
 
-from nio import SendRetryError, RoomSendResponse, Event, RoomGetEventResponse, RoomGetEventError, UploadResponse, AsyncClient, RoomSendError
+from nio import (
+    SendRetryError,
+    RoomSendResponse,
+    Event,
+    RoomGetEventResponse,
+    RoomGetEventError,
+    UploadResponse,
+    AsyncClient,
+    RoomSendError,
+    MegolmEvent,
+    EncryptionError,
+)
+from nio.api import RelationshipType
 import commonmark
 
 logger = logging.getLogger(__name__)
@@ -142,10 +154,48 @@ async def send_reaction(client, room_id, event_id: str, reaction: str):
     await room_send(client, room_id, "m.reaction", content, ignore_unverified_devices=True)
 
 
+async def get_latest_content(client: AsyncClient, room_id: str, original_event: Event) -> dict:
+    """
+    Get the current content of a message, taking previous edits into account. The server returns the original event even
+    if it has been edited, so the edits have to be requested separately.
+    :param client: (nio.AsyncClient) The client to communicate to matrix with
+    :param room_id: (str) room_id of the event
+    :param original_event: the original, unedited event
+    :return:    (dict) the content of the most recent edit,
+                the content of the original event if there is no edit or the edits couldn't be retrieved
+    """
+
+    try:
+        # edits are returned newest first
+        async for event in client.room_get_event_relations(room_id, original_event.event_id, rel_type=RelationshipType.replacement):
+            # only edits by the sender of the original event are valid
+            if event.sender != original_event.sender:
+                continue
+
+            if isinstance(event, MegolmEvent):
+                event.room_id = room_id
+                try:
+                    event = client.decrypt_event(event)
+                except EncryptionError as err:
+                    logger.warning(f"Could not decrypt edit {event.event_id} of {original_event.event_id}: {err}")
+                    # we don't know the current content
+                    return {}
+
+            # redacted edits don't have any new content
+            if new_content := event.source.get("content", {}).get("m.new_content"):
+                return new_content
+
+    except Exception as err:
+        logger.warning(f"Could not retrieve edits of {original_event.event_id}: {err}")
+
+    return original_event.source["content"]
+
+
 async def send_replace(client, room_id: str, event_id: str, message: str, message_type: str = "m.text") -> str or None:
     """
     Send a replacement message (edit a previous message).
-    Gets the event from the server first and compares old content against new content. Only if the content differs, will the m.replace event be sent
+    Gets the event and its latest edit from the server first and compares the current content against the new content. Only if the content differs, will the
+    m.replace event be sent
     :param message_type:
     :param client: (nio.AsyncClient) The client to communicate to matrix with
     :param room_id: (str) room_id to send the edit to
@@ -181,7 +231,8 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
         }
 
         # check if there are any differences in body or formatted_body before actually sending the m.replace-event
-        if new_content["body"] != original_content["body"] or new_content["formatted_body"] != original_content["formatted_body"]:
+        current_content: dict = await get_latest_content(client, room_id, original_event)
+        if new_content["body"] != current_content.get("body") or new_content["formatted_body"] != current_content.get("formatted_body"):
             return await room_send(client, room_id, "m.room.message", new_content, ignore_unverified_devices=True)
         else:
             return None
