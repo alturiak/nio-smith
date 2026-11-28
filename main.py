@@ -8,6 +8,7 @@ import traceback
 from time import time
 from asyncio import sleep
 import signal
+from typing import Optional
 from nio import (
     AsyncClient,
     AsyncClientConfig,
@@ -17,9 +18,15 @@ from nio import (
     LoginError,
     SyncResponse,
     ReactionEvent,
+    RoomMessageUnknown,
+    UnknownEvent,
+    UnknownToDeviceEvent,
+    KeyVerificationStart,
 )
 from core.callbacks import Callbacks
 from core.config import Config
+from core.crosssigning import CrossSigning
+from core.verification import Verifier
 from core.devicestore import DisplayNameStore
 from core.roomcache import RoomCache
 from core.roomupgrade import RoomUpgrader
@@ -134,6 +141,14 @@ async def main():
     client.add_response_callback(room_cache.save, SyncResponse)
     client.add_response_callback(room_upgrader.on_sync, SyncResponse)
 
+    cross_signing: Optional[CrossSigning] = None
+    if config.enable_encryption:
+        # lets users verify the bot in direct chats
+        cross_signing = CrossSigning(client, config.store_filepath, config.user_password, replace_keys=config.replace_cross_signing_keys)
+        verifier = Verifier(client, cross_signing)
+        client.add_event_callback(verifier.room_event, (RoomMessageUnknown, UnknownEvent))
+        client.add_to_device_callback(verifier.to_device_event, (UnknownToDeviceEvent, KeyVerificationStart))
+
     # Keep trying to reconnect on failure (with some time in-between)
     error_retries: int = 0
     while True:
@@ -180,6 +195,9 @@ async def main():
             # Required for participating in encrypted rooms
             if client.should_upload_keys:
                 await client.keys_upload()
+            if cross_signing:
+                # needs the device keys on the server
+                await cross_signing.setup()
 
             # restored encrypted rooms need their members' device keys refreshed (nio only does this for rooms in a sync response)
             room_cache.track_users()

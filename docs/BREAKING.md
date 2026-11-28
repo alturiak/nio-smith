@@ -1,4 +1,19 @@
 ## Recent
+### Next release
+#### Cross-signing keys
+The bot now creates cross-signing keys for its account on start, so that users can verify it by comparing emoji in a
+direct chat with it. Accounts without cross-signing keys need no action.
+
+If the account already has cross-signing keys, e.g. because it has been logged in with Element, the bot can't use them,
+as it doesn't have their private keys. It then logs an error on every start and refuses verification requests, but
+works otherwise as before. To let users verify it, set `replace_cross_signing_keys: true` in the `matrix` section of
+`config.yaml`. The bot replaces the keys on its next start, confirming this with its password.
+- Everyone who has verified the bot's account before has to verify it again.
+- Other sessions of the account lose their trust in the account's identity, as they don't know the new keys. Log them
+  out if they aren't needed anymore.
+- The setting can stay enabled: the keys are only replaced if the server has keys the bot doesn't have, e.g. after
+  losing `<store_filepath>/cross_signing.json`.
+
 ### v0.0.6
 #### Expandable messages
 The optional arguments for

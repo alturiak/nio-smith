@@ -19,6 +19,7 @@ See [plugins/README.md](plugins/README.md) for further details on plugin capabil
 ## Features
 - ✔ dynamic plugin-loading (on startup), just place your plugin in the `plugins`-directory
 - ✔ transparent end-to-end encryption (E2EE)
+- ✔ cross-signing: users can verify the bot by comparing emoji in a direct chat with it
 - ✔ configurable command-prefix
 - ✔ fuzzy command matching (for the autocorrect-victims among us)
 - ✔ silently ignores unknown commands to avoid clashes with other bots using the same command prefix
@@ -28,7 +29,6 @@ See [plugins/README.md](plugins/README.md) for further details on plugin capabil
 - ✔ resilience against temporary homeserver-outages (e.g. during restarts)
 - ✔ resilience against exceptions caused by plugins
 - ✔ simple rate-limiting to avoid losing events to homeserver-side ratelimiting
-- ❌ cross-signing support
 - ❌ dynamic plugin-loading (at runtime)
 - ❌ user-management
 
@@ -45,6 +45,7 @@ See [plugins/README.md](plugins/README.md) for further details on plugin capabil
 - [blurhash-python](https://pypi.org/project/blurhash-python/) to generate blurhashes of image files
 - [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
+- [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys
 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.
 

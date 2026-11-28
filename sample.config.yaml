@@ -23,6 +23,11 @@ matrix:
   # Enabling this requires installing the matrix-nio encryption dependencies
   # as described here: https://github.com/poljar/matrix-nio#installation
   enable_encryption: true
+  # With encryption enabled, users can verify the bot by comparing emoji in a direct chat with it. This needs
+  # cross-signing keys, which the bot creates. If the account already has some, e.g. because it has been logged in
+  # with another client, the bot can't use them: set this to true to replace them. Everyone who has verified the
+  # bot before has to verify it again then.
+  replace_cross_signing_keys: false
   # Define matrix-accounts eligible for certain actions (currently invites), an empty list will allow everybody.
   # Invites to direct chats are accepted from anyone. The bot leaves again if the room turns out to have other members.
   # botmasters: ["@botmaster:matrix.server","@anotherbotmaster:matrix.server"]

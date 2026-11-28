@@ -62,6 +62,12 @@ option is left out of the config file. Obviously there are some config values
 that are required though, like the homeserver URL, username, access token etc.
 Otherwise the bot can't function.
 
+#### `core/crosssigning.py`
+
+Creates the bot's cross-signing keys, uploads them and signs the bot's device with them, which matrix-nio doesn't
+support. The private keys are kept in `<store_filepath>/cross_signing.json`. If the account already has cross-signing
+keys the bot doesn't have, they're only replaced if `matrix.replace_cross_signing_keys` is set.
+
 #### `core/devicestore.py`
 
 A subclass of matrix-nio's default encryption store that also saves changed device display names. matrix-nio does not
@@ -119,6 +125,14 @@ to put or retrieve data from it. Table definitions should be specified in
 `_initial_setup`, and any necessary migrations should be put in
 `_run_migrations`. There's currently no defined method for how migrations
 should work though.
+
+#### `core/verification.py`
+
+Lets users verify the bot by comparing emoji, as clients offer it in direct chats (verification by room events, which
+matrix-nio doesn't support). Requests in rooms with other members and those sent as to-device messages, e.g. from a
+client's device list, are refused. The bot posts the emoji it calculated and confirms the match from its side, the user
+compares them with their client. Clients may still start the verification in the old room of an upgraded direct chat,
+so the emoji are also posted in its replacement.
 
 #### `core/timer.py`
 Timers are used to by plugins to call recurring methods. 
