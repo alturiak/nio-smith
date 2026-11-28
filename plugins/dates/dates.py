@@ -69,7 +69,7 @@ class StoreDate:
         """
 
         self.name: str = name
-        self.date: datetime.datetime = date
+        self.date: datetime.datetime = to_local_time(date)
         self.date_type: str = date_type
         self.description: str = description
         self.added_by: str or None = added_by
@@ -144,6 +144,30 @@ def generate_date_id(mx_room: str, name: str) -> str:
     return f"{mx_room}::{name}"
 
 
+def to_local_time(date: datetime.datetime) -> datetime.datetime:
+    """
+    Convert a date with a time zone to local time without time zone, as used for all comparisons
+    :param date: a date with or without time zone
+    :return: the date in local time, without time zone
+    """
+
+    if date.tzinfo is not None:
+        return date.astimezone().replace(tzinfo=None)
+    return date
+
+
+async def read_dates() -> Dict[str, StoreDate]:
+    """
+    Read all stored dates, converting dates which have been stored with a time zone
+    :return: Dict of date-id and date, empty if no dates are stored
+    """
+
+    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates") or {}
+    for store_date in dates.values():
+        store_date.date = to_local_time(store_date.date)
+    return dates
+
+
 async def reply_usage_message(command) -> str:
     """
     Reply with a detailed usage message
@@ -214,7 +238,7 @@ async def date_add(command):
         await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
         return
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     if dates is None:
         dates: Dict[str, StoreDate] = {}
 
@@ -285,7 +309,7 @@ async def date_del(command):
 
     date_id: str = generate_date_id(command.room.room_id, name)
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     if dates is None:
         dates: Dict[str, StoreDate] = {}
 
@@ -314,7 +338,7 @@ async def date_show(command):
         name: str = await plugin.get_mx_user_id(command.client, command.room.room_id, name)
 
     date_id: str = generate_date_id(command.room.room_id, name)
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
 
     if dates is None:
         dates: Dict[str, StoreDate] = {}
@@ -337,7 +361,7 @@ async def date_next(command):
         await plugin.respond_notice(command, "Usage: `date_next`")
         return
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     if dates:
         sorted_dates: List[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
 
@@ -365,7 +389,7 @@ async def date_list(command):
         await plugin.respond_notice(command, "Usage: `date_list`")
         return
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     sorted_dates: List[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
 
     date: StoreDate
@@ -388,7 +412,7 @@ async def day_start(client):
     :return:
     """
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     if dates is None:
         dates: Dict[str, StoreDate] = {}
 
@@ -429,7 +453,7 @@ async def post_reminders(client):
     :return:
     """
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     if dates is None:
         dates: Dict[str, StoreDate] = {}
 
@@ -492,7 +516,7 @@ async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageTex
         last_tada_dict: Dict[str, datetime.datetime] = {}
 
     # check if there are actual dates stored
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates")
+    dates: Dict[str, StoreDate] = await read_dates()
     if dates is None:
         return
 
