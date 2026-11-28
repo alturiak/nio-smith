@@ -14,6 +14,7 @@ tested manually.
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import re
@@ -32,17 +33,22 @@ from nio import (
     RoomMessageImage,
     RoomMessageNotice,
     RoomMessageText,
+    WhoamiResponse,
 )
 from aiohttp import ClientSession
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
 CLOCK_MARGIN_MS = 500
-# time to let replies to earlier commands arrive before sending the next one, federation delays them
+# time to let replies to earlier commands arrive before sending the next one. Only needed if federation is involved,
+# as it delays them, otherwise replies arrive well within the time a check waits for further messages
 SETTLE_SECONDS = 1.5
 # time to wait for further messages after the expected number of replies arrived
 QUIET_SECONDS = 1.5
 # time to wait for a reply from or over the other server
 FEDERATION_WAIT = 25
+# time to wait for the bot to join or leave: several invites at once hit the homeserver's rate limit for joins (Synapse:
+# 10 in a row, then one every 10 seconds), and the bot queues them
+MEMBERSHIP_WAIT = 120
 
 
 class Check:
@@ -65,30 +71,73 @@ class Check:
 class User:
     """A test user, logged in as an encrypted client, collecting everything the bot sends"""
 
+    # rooms in which the last command came from a user on another server than the bot's
+    remote_asked: set[str] = set()
+
     def __init__(self, name: str, user_id: str, homeserver: str, bot: str, store_dir: str):
         self.name = name
         self.user_id = user_id
         self.bot = bot
+        self.remote: bool = user_id.split(":", 1)[1] != bot.split(":", 1)[1]
         store_path = os.path.join(store_dir, name)
         os.makedirs(store_path, exist_ok=True)
-        self.client = AsyncClient(homeserver, user_id, store_path=store_path, config=AsyncClientConfig(encryption_enabled=True, store_sync_tokens=True))
+        # the session is kept, a new login each run would hit the homeserver's rate limit for logins (3 in a row, then
+        # one every ~5 minutes by default) and leave another device behind
+        self.session_file = os.path.join(store_path, "session.json")
+        self.__homeserver = homeserver
+        self.__store_path = store_path
         # (room_id, event) of everything the bot sent
         self.received: list[tuple[str, object]] = []
-        self.client.add_event_callback(self.__on_event, (RoomMessageText, RoomMessageNotice, RoomMessageImage, RoomEncryptedImage, MegolmEvent, ReactionEvent))
         self.__task: asyncio.Task | None = None
+        self.client: AsyncClient = self.__new_client()
+
+    def __new_client(self) -> AsyncClient:
+        client = AsyncClient(
+            self.__homeserver, self.user_id, store_path=self.__store_path, config=AsyncClientConfig(encryption_enabled=True, store_sync_tokens=True)
+        )
+        client.add_event_callback(self.__on_event, (RoomMessageText, RoomMessageNotice, RoomMessageImage, RoomEncryptedImage, MegolmEvent, ReactionEvent))
+        return client
 
     async def __on_event(self, room: MatrixRoom, event):
         if event.sender == self.bot:
             self.received.append((room.room_id, event))
 
     async def start(self, password: str):
-        response = await self.client.login(password=password, device_name=f"release-tests-{self.name}")
-        if not hasattr(response, "access_token"):
-            raise RuntimeError(f"Login of {self.user_id} failed: {response}")
+        if not await self.__restore_session():
+            response = await self.client.login(password=password, device_name=f"release-tests-{self.name}")
+            if not hasattr(response, "access_token"):
+                raise RuntimeError(f"Login of {self.user_id} failed: {response}")
+            with open(self.session_file, "w") as f:
+                json.dump({"user_id": self.user_id, "device_id": response.device_id, "access_token": response.access_token}, f)
         if self.client.should_upload_keys:
             await self.client.keys_upload()
         await self.client.sync(timeout=3000, full_state=True)
         self.__task = asyncio.create_task(self.client.sync_forever(timeout=3000))
+
+    async def __restore_session(self) -> bool:
+        """
+        Continue the session of an earlier run
+        :return: True if it could be restored and is still valid
+        """
+
+        try:
+            with open(self.session_file) as f:
+                session: dict = json.load(f)
+        except (OSError, ValueError):
+            return False
+        if session.get("user_id") != self.user_id:
+            return False
+
+        self.client.restore_login(self.user_id, session["device_id"], session["access_token"])
+        if isinstance(await self.client.whoami(), WhoamiResponse):
+            return True
+
+        # e.g. the homeserver has been reset: start over with a new device. A new client is needed, as the store of the old
+        # device has been loaded and wouldn't be replaced by the login
+        print(f"Session of {self.user_id} is no longer valid, logging in again", flush=True)
+        await self.client.close()
+        self.client = self.__new_client()
+        return False
 
     async def stop(self):
         if self.__task:
@@ -106,7 +155,12 @@ class User:
         :param wait: maximum time to wait for count events
         """
 
-        await asyncio.sleep(SETTLE_SECONDS)
+        if self.remote or room_id in User.remote_asked:
+            await asyncio.sleep(SETTLE_SECONDS)
+        if self.remote:
+            User.remote_asked.add(room_id)
+        else:
+            User.remote_asked.discard(room_id)
         start = len(self.received)
         sent_ms = int(time.time() * 1000) - CLOCK_MARGIN_MS
         event_id = await self.send(room_id, text)
@@ -222,10 +276,10 @@ async def run(args) -> bool:
         main = await alice.create_room(f"main {stamp}", [bob.user_id, carol.user_id, bot], users_pl={bob.user_id: 50})
         await bob.join(main)
         await carol.join(main)
-        check("invite by botmaster: bot joins", await wait_for(lambda: alice.is_member(main, bot, "join")))
+        check("invite by botmaster: bot joins", await wait_for(lambda: alice.is_member(main, bot, "join"), wait=MEMBERSHIP_WAIT))
 
         plain = await alice.create_room(f"plain {stamp}", [bot], encrypted=False)
-        await wait_for(lambda: alice.is_member(plain, bot, "join"))
+        await wait_for(lambda: alice.is_member(plain, bot, "join"), wait=MEMBERSHIP_WAIT)
         reminders = await alice.create_room(f"reminders {stamp}", [bot])
         upgrade = await alice.create_room(f"upgrade {stamp}", [bob.user_id, bot], room_version="11")
         await bob.join(upgrade)
@@ -235,13 +289,13 @@ async def run(args) -> bool:
         dm_bob = await bob.create_room("", [bot], is_direct=True)
         dm_multi = await carol.create_room("", [bot, alice.user_id], is_direct=True)
 
-        check("direct chat by non-botmaster: bot joins", await wait_for(lambda: carol.is_member(dm_carol, bot, "join")))
-        check("direct chat from other server: bot joins", await wait_for(lambda: bob.is_member(dm_bob, bot, "join"), wait=30))
+        check("direct chat by non-botmaster: bot joins", await wait_for(lambda: carol.is_member(dm_carol, bot, "join"), wait=MEMBERSHIP_WAIT))
+        check("direct chat from other server: bot joins", await wait_for(lambda: bob.is_member(dm_bob, bot, "join"), wait=MEMBERSHIP_WAIT))
         # the bot leaves at once or after re-checking the members 10s later
-        ok = await wait_for(lambda: carol.is_member(dm_multi, bot, "leave"), wait=30)
+        ok = await wait_for(lambda: carol.is_member(dm_multi, bot, "leave"), wait=MEMBERSHIP_WAIT)
         check("direct chat with several invitees: bot doesn't stay", ok, await carol.membership(dm_multi, bot) or "")
-        await wait_for(lambda: alice.is_member(reminders, bot, "join"))
-        await wait_for(lambda: alice.is_member(upgrade, bot, "join"))
+        await wait_for(lambda: alice.is_member(reminders, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await wait_for(lambda: alice.is_member(upgrade, bot, "join"), wait=MEMBERSHIP_WAIT)
 
         # --- commands
         await expect("echo in encrypted room", alice, main, "echo hello alice", r"hello alice")
@@ -264,10 +318,12 @@ async def run(args) -> bool:
         await expect("help <plugin>", alice, main, "help echo", r"echo")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
-        # five times, so that the empty item is picked with a probability of 97%
-        empty = [text(await alice.ask(main, f"{p} pick , not: python is %s useful")) for _ in range(5)]
-        ok = all(re.fullmatch(r"python is (\*\*not\*\* )?useful", e) for e in empty) and "python is useful" in empty
-        check("pick with empty item and placeholder", ok, " | ".join(empty))
+        # the empty item is picked at random: try until it has been, at most 15 times (missing it every time: 1 in 32768)
+        replies: list[str] = []
+        while len(replies) < 15 and "python is useful" not in replies:
+            replies.append(text(await alice.ask(main, f"{p} pick , not: python is %s useful")))
+        ok = all(re.fullmatch(r"python is (\*\*not\*\* )?useful", reply) for reply in replies) and "python is useful" in replies
+        check("pick with empty item and placeholder", ok, " | ".join(replies))
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
         await expect("meter", alice, main, "meter alice coolness", r"coolness-o-Meter")
@@ -314,7 +370,7 @@ async def run(args) -> bool:
             # the room is invite-only, so is its replacement: invite the members, like Element offers when upgrading
             for user_id in (bot, bob.user_id):
                 await alice.client.room_invite(replacement, user_id)
-            check("bot joins the replacement room", await wait_for(lambda: alice.is_member(replacement, bot, "join"), wait=90))
+            check("bot joins the replacement room", await wait_for(lambda: alice.is_member(replacement, bot, "join"), wait=MEMBERSHIP_WAIT))
 
             # the bot posts what it has moved, which must not be mistaken for answers to the following commands
             async def moved_notice() -> bool:

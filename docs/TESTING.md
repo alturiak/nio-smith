@@ -69,6 +69,13 @@ ip_range_whitelist: ['127.0.0.1', '::1']
 federation_domain_whitelist: ['localhost:8481', 'localhost:8482']
 trusted_key_servers: []
 suppress_key_server_warning: true
+# each run of the scripted tests invites the test users again, by default a user may receive 5 invites in a row, then
+# one every ~5 minutes. Don't raise the limits for joins (rc_joins) and messages (rc_message): the bot has to cope with
+# them, and the tests should show it does.
+rc_invites:
+  per_room: {per_second: 10, burst_count: 1000}
+  per_user: {per_second: 10, burst_count: 1000}
+  per_issuer: {per_second: 10, burst_count: 1000}
 ```
 
 Both generated log configs (`hs<i>/localhost:848<i>.log.config`) write to `~/nio-smith-test/homeserver.log`. Change
