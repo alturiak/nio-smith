@@ -213,6 +213,10 @@ Tests below that are covered by the script are marked *(scripted)*, all others h
 - [ ] *(scripted)* carol starts a "direct chat" with the bot and bob at once: the bot doesn't stay (rejected, or leaves within ~10s)
 - [ ] carol invites a third user into an existing direct chat with the bot: the bot leaves after the next check
 - [ ] With `botmasters: []` anyone's invite to a group room is accepted
+- [ ] *(scripted, from the second run in a row on)* Several invites at once hit the homeserver's join rate limit
+      (Synapse: 10 in a row): the bot logs `Ratelimit hit trying to join ...` and joins after waiting, no invite is lost
+- [ ] A leave hitting the rate limit (e.g. many unauthorised direct chats at once) is retried the same way; if it
+      still fails, `Could not leave ...` is logged as an error
 
 ### Commands
 - [ ] *(scripted)* `!c echo hello` in main replies `hello`
@@ -330,7 +334,7 @@ Unless stated otherwise, run in main.
 - [ ] `!c help echo` lists echo's commands; `doc_url` from a plugin's yaml shows up
 
 ### manage_bot
-In the admin room:
+In the admin room (`bot_rooms_cleanup` and `bot_leave_room` report rooms they couldn't leave):
 - [ ] `!c bot_rooms_list` lists all rooms with name, id and member count
 - [ ] `!c bot_leave_room <id>` makes the bot leave that room
 - [ ] `!c bot_rooms_cleanup` leaves rooms where the bot is the only member (create one and have alice leave first)

@@ -19,6 +19,7 @@ from nio.api import Api
 
 from core import roommap
 from core.chat_functions import send_text_to_room
+from core.membership import leave, with_retries
 from core.plugin import preserve_damaged_file, write_file_atomically
 from core.powerlevels import CREATOR_POWER_LEVEL, has_privileged_creators
 
@@ -222,7 +223,7 @@ class RoomUpgrader:
                 del self.__deferred_invites[room_id]
                 if room_id not in self.client.rooms:
                     logger.warning(f"Rejecting invite to {room_id} due to unauthorised invite.")
-                    self.__run_in_background(self.client.room_leave(room_id))
+                    self.__run_in_background(leave(self.client, room_id))
 
     def __run_in_background(self, coroutine):
         task: asyncio.Task = asyncio.create_task(coroutine)
@@ -316,7 +317,7 @@ class RoomUpgrader:
         )
         if leave:
             self.__save()
-            await self.client.room_leave(new_room_id)
+            await leave(self.client, new_room_id)
             await self.__post(old_room_id, message)
         else:
             upgrade["notice"] = message
@@ -324,7 +325,7 @@ class RoomUpgrader:
 
     async def __join(self, old_room_id: str, new_room_id: str) -> bool:
         try:
-            response = await asyncio.wait_for(self.client.join(new_room_id), REQUEST_TIMEOUT)
+            response = await with_retries(lambda: asyncio.wait_for(self.client.join(new_room_id), REQUEST_TIMEOUT), f"join {new_room_id}", "join")
             if isinstance(response, JoinResponse):
                 return True
 
@@ -335,7 +336,11 @@ class RoomUpgrader:
             if ":" in sender:
                 server: str = sender.split(":", 1)[1]
                 path: str = Api._build_path(["join", new_room_id], {"access_token": self.client.access_token, "via": server, "server_name": server})
-                response = await asyncio.wait_for(self.client._send(JoinResponse, "POST", path, "{}"), REQUEST_TIMEOUT)
+                response = await with_retries(
+                    lambda: asyncio.wait_for(self.client._send(JoinResponse, "POST", path, "{}"), REQUEST_TIMEOUT),
+                    f"join {new_room_id} via {server}",
+                    "join",
+                )
                 if isinstance(response, JoinResponse):
                     return True
             logger.warning(f"Could not join {new_room_id}, the replacement of {old_room_id}: {response}")
@@ -431,7 +436,7 @@ class RoomUpgrader:
             self.__save()
             # only leave once the room has been told about the upgrade
             if upgrade["status"] == DONE and self.leave_old_room and old_room_id in self.client.rooms:
-                await self.client.room_leave(old_room_id)
+                await leave(self.client, old_room_id)
         else:
             self.__next_attempt[old_room_id] = time() + RETRY_SECONDS
 

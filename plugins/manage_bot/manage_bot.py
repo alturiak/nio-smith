@@ -1,4 +1,5 @@
 from nio import AsyncClient, MatrixRoom
+from core.membership import leave
 from core.plugin import Plugin
 
 plugin = Plugin("manage_bot", "General", "Provide functions to manage the bot from an admin-room")
@@ -71,8 +72,10 @@ async def bot_rooms_cleanup(command):
     # iterate over a copy, as rooms are removed from client.rooms while we're leaving them
     for room in list(client.rooms.values()):
         if room.member_count < 2:
-            message += f"Leaving {room.display_name} ({room.room_id})  \n"
-            await client.room_leave(room.room_id)
+            if await leave(client, room.room_id):
+                message += f"Left {room.display_name} ({room.room_id})  \n"
+            else:
+                message += f"Could not leave {room.display_name} ({room.room_id}), see the log  \n"
 
     await plugin.respond_message(command, message or "No rooms to leave.")
 
@@ -90,9 +93,13 @@ async def bot_leave_room(command):
         room: MatrixRoom
         for room in client.rooms.values():
             if room.room_id == leave_room:
-                await plugin.respond_notice(command, f"Left room {room.display_name} ({room.room_id})")
-                await client.room_leave(room.room_id)
-                await client.room_forget(room.room_id)
+                # the name isn't known anymore once the room has been left
+                name: str = room.display_name
+                if await leave(client, room.room_id):
+                    await client.room_forget(room.room_id)
+                    await plugin.respond_notice(command, f"Left room {name} ({leave_room})")
+                else:
+                    await plugin.respond_notice(command, f"Error: could not leave {name} ({leave_room}), see the log")
                 break
         else:
             await plugin.respond_notice(command, f"Error: I'm not in room {leave_room}")

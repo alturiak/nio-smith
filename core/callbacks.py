@@ -5,6 +5,7 @@ from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, Invi
 
 import logging
 
+from core.membership import join, leave
 from core.pluginloader import PluginLoader
 from core.roomsummary import get_joined_member_count
 
@@ -109,17 +110,22 @@ class Callbacks:
             # joined and verified by the upgrader
             upgrader.invited(room.room_id)
 
+        # joining and leaving may have to wait for the homeserver's rate limits, which must not delay the processing of the
+        # sync response
         elif not self.config.botmasters or event.sender in self.config.botmasters:
-            await self.join_room(room.room_id)
+            self.__run_in_background(self.join_room(room.room_id))
 
         elif event.content.get("is_direct") is True:
-            # needs requests to the server, which must not delay the processing of the sync response
-            task: asyncio.Task = asyncio.create_task(self.handle_direct_invite(room.room_id, event.sender))
-            self.__tasks.add(task)
-            task.add_done_callback(self.__tasks.discard)
+            # also needs requests to check the room
+            self.__run_in_background(self.handle_direct_invite(room.room_id, event.sender))
 
         else:
-            await self.reject_invite(room.room_id, event.sender)
+            self.__run_in_background(self.reject_invite(room.room_id, event.sender))
+
+    def __run_in_background(self, coroutine):
+        task: asyncio.Task = asyncio.create_task(coroutine)
+        self.__tasks.add(task)
+        task.add_done_callback(self.__tasks.discard)
 
     async def handle_direct_invite(self, room_id: str, inviter: str):
         """
@@ -152,14 +158,14 @@ class Callbacks:
         Leave a room which has been joined as a direct chat, unless the bot and the inviter are its only members, counting
         both joined and invited members
         :param room_id: the joined room
-        :return: True, if the room has been left
+        :return: True, if the room has been left. False if it is a direct chat or couldn't be left, so that it's checked
+        again later
         """
 
         response = await self.client.room_get_state(room_id)
         if not isinstance(response, RoomGetStateResponse):
             logger.warning(f"Leaving {room_id}, as its members couldn't be checked: {response}")
-            await self.client.room_leave(room_id)
-            return True
+            return await leave(self.client, room_id)
 
         members: set[str] = {
             event.get("state_key")
@@ -168,8 +174,7 @@ class Callbacks:
         }
         if len(members) > 2:
             logger.warning(f"Leaving {room_id} due to unauthorised invite, it is not a direct chat ({len(members)} joined or invited members).")
-            await self.client.room_leave(room_id)
-            return True
+            return await leave(self.client, room_id)
         return False
 
     async def join_room(self, room_id: str) -> bool:
@@ -182,7 +187,7 @@ class Callbacks:
             # an earlier invite to the room may have been unauthorised
             self.plugin_loader.room_upgrader.cancel_rejection(room_id)
 
-        result = await self.client.join(room_id)
+        result = await join(self.client, room_id)
         if isinstance(result, JoinError):
             logger.error(f"Error joining room {room_id}: {result.message}")
             return False
@@ -196,4 +201,4 @@ class Callbacks:
             upgrader.defer_rejection(room_id)
         else:
             logger.warning(f"Rejecting invite to {room_id} from {inviter} due to unauthorised invite.")
-            await self.client.room_leave(room_id)
+            await leave(self.client, room_id)
