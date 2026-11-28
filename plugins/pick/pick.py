@@ -113,10 +113,13 @@ async def pick(command):
         msg = text
         # msg = msg.replace("%u", event.user)
         # msg = msg.replace("%c", str(event.channel))
-        msg = msg.replace("%S", "**" + chosen.upper() + "**")
-        msg = msg.replace("%s", "**" + chosen + "**")
+        # an empty item (e.g. in `, not: python is %s useful`) inserts nothing, markdown would show "****" otherwise
+        msg = msg.replace("%S", f"**{chosen.upper()}**" if chosen else "")
+        msg = msg.replace("%s", f"**{chosen}**" if chosen else "")
         msg = msg.replace("%N", chosen.upper())
         msg = msg.replace("%n", chosen)
+        if not chosen:
+            msg = re.sub(r" {2,}", " ", msg).strip()
     else:
         return None
 
