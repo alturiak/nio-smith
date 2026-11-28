@@ -1,4 +1,5 @@
-matrix-nio[e2e]>=0.26.0
+# capped because core/devicestore.py relies on matrix-nio internals: check that file before raising the cap
+matrix-nio[e2e]>=0.26.0,<0.27.0
 fuzzywuzzy
 python-Levenshtein
 PyYAML>=6.0.1

@@ -58,6 +58,12 @@ option is left out of the config file. Obviously there are some config values
 that are required though, like the homeserver URL, username, access token etc.
 Otherwise the bot can't function.
 
+#### `core/devicestore.py`
+
+A subclass of matrix-nio's default encryption store that also saves changed device display names. matrix-nio does not
+persist them, so the same changes would be applied and logged again after every start. It relies on matrix-nio
+internals: check it before upgrading matrix-nio, and remove it once the bug has been fixed there.
+
 #### `core/errors.py`
 
 Custom error types for the bot. Currently there's only one special type that's
@@ -73,6 +79,13 @@ The class used by all plugins, providing plugins with interface methods as descr
 Handles dynamic (at startup) loading of any plugins in the `plugins`-directory.
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.
+
+#### `core/roomcache.py`
+
+Saves matrix-nio's in-memory room state (`client.rooms`) and the matching sync token to
+`<store_filepath>/room_state.json` after each sync that changed something, and restores it on startup.
+Without it, the bot has to request the full state of all rooms from the homeserver on every start.
+If the file is missing, corrupt or from a different matrix-nio version, the bot falls back to a full state sync.
 
 #### `core/storage.py`
 

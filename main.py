@@ -15,10 +15,13 @@ from nio import (
     InviteEvent,
     LocalProtocolError,
     LoginError,
+    SyncResponse,
     UnknownEvent,
 )
 from core.callbacks import Callbacks
 from core.config import Config
+from core.devicestore import DisplayNameStore
+from core.roomcache import RoomCache
 from core.storage import Storage
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
 
@@ -91,6 +94,7 @@ async def main():
     client_config = AsyncClientConfig(
         max_limit_exceeded=0,
         max_timeouts=0,
+        store=DisplayNameStore,
         store_sync_tokens=True,
         encryption_enabled=config.enable_encryption,
     )
@@ -104,6 +108,11 @@ async def main():
         config=client_config,
     )
 
+    # nio keeps room state in memory only. Restore the state saved by the previous run, so that we don't have to
+    # request the complete state of every room (full_state sync) on each startup
+    room_cache = RoomCache(client, config.store_filepath)
+    room_cache.restore()
+
     # instantiate the pluginLoader
     plugin_loader = PluginLoader(config, client, plugins_dir=plugin_dir)
     await plugin_loader.load_plugin_data()
@@ -115,6 +124,7 @@ async def main():
     client.add_event_callback(callbacks.invite, (InviteEvent,))
     client.add_event_callback(callbacks.event_unknown, (UnknownEvent,))
     client.add_response_callback(run_plugins)
+    client.add_response_callback(room_cache.save, SyncResponse)
 
     # Keep trying to reconnect on failure (with some time in-between)
     error_retries: int = 0
@@ -163,8 +173,13 @@ async def main():
             if client.should_upload_keys:
                 await client.keys_upload()
 
+            # restored encrypted rooms need their members' device keys refreshed (nio only does this for rooms in a sync response)
+            room_cache.track_users()
+
             logger.info(f"Logged in as {config.user_id}")
-            await client.sync_forever(timeout=30000, full_state=True)
+            # only does something if there was no usable room state snapshot
+            await room_cache.sync_full_state()
+            await client.sync_forever(timeout=30000)
 
         except (ClientConnectionError, ServerDisconnectedError, AttributeError, asyncio.TimeoutError, ClientConnectorError) as err:
             logger.debug(err)
