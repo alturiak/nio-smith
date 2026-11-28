@@ -1127,10 +1127,7 @@ class Plugin:
         if plugin_state != ({}, {}, []):
             # we have an actual state to save
             try:
-                json_data = jsonpickle.encode(plugin_state)
-                file = open(self.plugin_state_filename, "w")
-                file.write(json_data)
-                file.close()
+                write_file_atomically(self.plugin_state_filename, jsonpickle.encode(plugin_state))
                 return True
             except Exception as err:
                 logger.critical(f"Could not write plugin_state to {self.plugin_state_filename}: {err}")
@@ -1162,7 +1159,12 @@ class Plugin:
         dynamic_commands: Dict[str, PluginCommand]
         dynamic_hooks: Dict[str, PluginHook]
         timers: List[Timer]
-        (dynamic_commands, dynamic_hooks, timers) = jsonpickle.decode(json_data)
+        try:
+            (dynamic_commands, dynamic_hooks, timers) = jsonpickle.decode(json_data)
+        except Exception as err:
+            logger.critical(f"Could not load plugin_state for {self.name}, starting without it: {err}")
+            preserve_damaged_file(self.plugin_state_filename)
+            return
 
         # add dynamic commands
         self.commands.update(dynamic_commands)
