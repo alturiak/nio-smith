@@ -32,6 +32,11 @@ plugins. Run it with the bot's virtualenv, from the repository:
 .venv/bin/python tests/testenv.py stop
 ```
 
+It runs on Linux and macOS. `setup` and `start` first check what's needed (Python 3.13 or later, matrix-nio with
+encryption, `openssl`, `localhost` resolving to `127.0.0.1`, the IPv6 loopback `::1`, free ports) and list everything missing before
+changing anything. If no prebuilt Synapse package is available for the system, pip builds it from source, which needs
+a Rust toolchain.
+
 `setup` keeps existing accounts, rooms, plugin data and sessions, and can be run on an environment set up manually.
 `--dir` and the port options (`--help`) allow several environments side by side, e.g. to try a setup from scratch
 without touching the usual one. The Synapse version is pinned (`SYNAPSE_VERSION` in the script, or

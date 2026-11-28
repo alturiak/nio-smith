@@ -12,22 +12,32 @@ setup may be run again at any time: it only creates what's missing and re-applie
 rooms, plugin data and the test users' sessions. Its options (directory, ports, Synapse version) are saved in the
 environment, start and stop use them from there. Delete the directory to start over.
 
-Needs Python 3.13 or later, openssl and internet access (installing Synapse, some plugins query online services).
+Needs Linux or macOS, Python 3.13 or later, openssl and internet access (installing Synapse, some plugins query online
+services). setup and start check these first and list everything missing.
 docs/TESTING.md describes the same setup step by step: keep both in line when changing one of them.
 """
 
 import argparse
+import errno
 import fnmatch
 import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 import urllib.request
 
-import yaml
+MIN_PYTHON = (3, 13)
+if sys.version_info < MIN_PYTHON:
+    sys.exit(f"Python {'.'.join(map(str, MIN_PYTHON))} or later is needed, this is {sys.version.split()[0]}. Run the script with the bot's virtualenv.")
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("PyYAML is missing: run the script with the bot's virtualenv, in which requirements.txt is installed.")
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # the version the setup and the tests have been verified with: newer ones may change defaults they rely on (e.g. the room
@@ -90,6 +100,7 @@ class Environment:
     # --- setup
 
     def setup(self):
+        self.check_prerequisites(setup=True)
         os.makedirs(self.dir, exist_ok=True)
         self.save()
         self.__install_synapse()
@@ -118,7 +129,18 @@ class Environment:
         installed = subprocess.run([self.synapse_python, "-c", "import synapse; print(synapse.__version__)"], capture_output=True, text=True).stdout.strip()
         if installed != version:
             log(f"Installing Synapse {version}" + (f" (replacing {installed})" if installed else ""))
-            run([self.synapse_python, "-m", "pip", "install", "--quiet", f"matrix-synapse=={version}"])
+            try:
+                run([self.synapse_python, "-m", "pip", "install", "--quiet", f"matrix-synapse=={version}"])
+            except subprocess.CalledProcessError:
+                sys.exit(
+                    f"Installing Synapse {version} failed, see pip's output above. Without internet access it can't be installed. "
+                    "If pip had to build it from source, as there is no prebuilt package for this system, a Rust toolchain is needed "
+                    "(https://rustup.rs, or e.g. `brew install rust` on macOS)."
+                )
+        # Synapse doesn't start without its compiled part
+        check = subprocess.run([self.synapse_python, "-c", "import synapse.synapse_rust"], capture_output=True, text=True)
+        if check.returncode != 0:
+            sys.exit(f"Synapse is installed, but its compiled part can't be loaded:\n{check.stderr.strip()}")
 
     def __configure_homeserver(self, i: int):
         hs_dir = self.hs_dir(i)
@@ -289,6 +311,88 @@ class Environment:
         else:
             raise RuntimeError(f"Could not register {user_id}: {result.stdout}{result.stderr}")
 
+    # --- prerequisites
+
+    def check_prerequisites(self, setup: bool):
+        """
+        Check what the environment needs before changing anything, and exit listing all problems found
+        :param setup: also check what's only needed by the setup
+        """
+
+        problems: list[str] = []
+
+        if sys.platform == "win32":
+            problems.append("Windows isn't supported: Synapse's synctl can't run it in the background there. Use Linux or macOS, e.g. in WSL.")
+
+        # the bot is run with this interpreter
+        try:
+            from nio.crypto import ENCRYPTION_ENABLED
+
+            if not ENCRYPTION_ENABLED:
+                problems.append("matrix-nio has been installed without encryption support: install requirements.txt (matrix-nio[e2e]).")
+        except ImportError:
+            problems.append("matrix-nio is missing: run the script with the bot's virtualenv, in which requirements.txt is installed.")
+
+        if setup and not shutil.which("openssl"):
+            problems.append("openssl is missing, it's needed to create the homeservers' certificates.")
+
+        # the homeservers' configuration relies on localhost resolving to 127.0.0.1, and listens on ::1 too
+        try:
+            addresses = {info[4][0] for info in socket.getaddrinfo("localhost", None)}
+        except OSError as err:
+            addresses = set()
+            problems.append(f"localhost can't be resolved: {err}")
+        if addresses and "127.0.0.1" not in addresses:
+            problems.append(f"localhost doesn't resolve to 127.0.0.1 (but to {', '.join(sorted(addresses))}), check /etc/hosts.")
+        if not self.__can_bind("::1", 0):
+            problems.append("The IPv6 loopback address ::1 isn't available, the homeservers listen on it too.")
+
+        # ports of homeservers which aren't running already have to be free
+        for i in (1, 2):
+            if self.__homeserver_running(i):
+                continue
+            for kind in ("client", "federation"):
+                port: int = self.settings[f"hs{i}_{kind}_port"]
+                if self.__port_in_use(port):
+                    problems.append(f"Port {port} ({kind} API of hs{i}) is in use by another program: stop it, or choose other ports with `setup`.")
+
+        if problems:
+            sys.exit("The test environment can't be set up or started:\n- " + "\n- ".join(problems))
+
+    @staticmethod
+    def __can_bind(address: str, port: int) -> bool:
+        """
+        :return: False if the address isn't available or the port is in use on it
+        """
+
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.bind((address, port))
+            return True
+        except OSError as err:
+            if err.errno not in (errno.EADDRINUSE, errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, errno.EACCES):
+                raise
+            return False
+
+    @staticmethod
+    def __port_in_use(port: int) -> bool:
+        """
+        Whether a program accepts connections on the port of a loopback address. Trying to bind the port instead would
+        give different results on Linux and macOS, e.g. for programs listening on all addresses.
+        """
+
+        for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            try:
+                with socket.socket(family, socket.SOCK_STREAM) as s:
+                    s.settimeout(1)
+                    if s.connect_ex((address, port)) == 0:
+                        return True
+            except OSError:
+                # e.g. no IPv6, reported separately
+                pass
+        return False
+
     # --- running
 
     def __homeserver_running(self, i: int) -> bool:
@@ -369,6 +473,7 @@ class Environment:
         os.remove(os.path.join(self.dir, "bot.pid"))
 
     def start(self):
+        self.check_prerequisites(setup=False)
         # the bot is run with the current code of the plugins
         self.sync_plugins()
         self.start_homeservers()
