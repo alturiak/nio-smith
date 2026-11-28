@@ -155,8 +155,9 @@ class Server:
             response: requests.Response = requests.get(
                 plugin.read_config("federation_tester_url") + "/api/report",
                 params=api_parameters,
+                timeout=30,
             )
-        except requests.exceptions.ConnectionError as err:
+        except requests.exceptions.RequestException as err:
             logger.warning(f"Connection to federation-tester failed: {err}")
             return
 

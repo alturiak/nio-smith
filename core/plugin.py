@@ -1202,7 +1202,7 @@ class Plugin:
         """
 
         try:
-            response = requests.get(url)
+            response = requests.get(url, timeout=30)
             image_bytes = io.BytesIO(response.content)
             return Image.open(image_bytes)
         except:

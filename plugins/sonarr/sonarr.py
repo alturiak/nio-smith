@@ -470,9 +470,9 @@ async def fetch_sonarr_api(api_path: str) -> List[str] or None:
 
     try:
         response: requests.Response = requests.get(
-            plugin.read_config("api_base") + f"/{api_path}", params=api_parameters, verify=plugin.read_config("tls_verify")
+            plugin.read_config("api_base") + f"/{api_path}", params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
         )
-    except requests.exceptions.ConnectionError as err:
+    except requests.exceptions.RequestException as err:
         logger.warning(f"Connection to sonarr failed: {err}")
         return None
 
@@ -603,8 +603,10 @@ async def get_calendar_episodes(start_date: str, end_date: str) -> list or None:
         "end": end_date,
     }
     try:
-        response: requests.Response = requests.get(plugin.read_config("api_base") + api_path, params=api_parameters, verify=plugin.read_config("tls_verify"))
-    except requests.exceptions.ConnectionError as err:
+        response: requests.Response = requests.get(
+            plugin.read_config("api_base") + api_path, params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
+        )
+    except requests.exceptions.RequestException as err:
         logger.warning(f"Connection to sonarr failed: {err}")
         return None
 

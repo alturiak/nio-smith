@@ -124,10 +124,11 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
 
         try:
             youtube_response: requests.Response = requests.get(
-                f'https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={plugin.read_config("api_key")}&fields={fields}&part={parts}'
+                f'https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={plugin.read_config("api_key")}&fields={fields}&part={parts}',
+                timeout=10,
             )
 
-        except requests.exceptions.ConnectionError as err:
+        except requests.exceptions.RequestException as err:
             logger.warning(f"Connection to youtube-API failed: {err}")
 
         if youtube_response.status_code == 200:
@@ -161,8 +162,8 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             youtube_dislike_response: requests.Response = requests.Response()
 
             try:
-                youtube_dislike_response: requests.Response = requests.get(f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}")
-            except requests.exceptions.ConnectionError as err:
+                youtube_dislike_response: requests.Response = requests.get(f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10)
+            except requests.exceptions.RequestException as err:
                 logger.warning(f"Connection to youtube-dislike-API failed: {err}")
 
             if youtube_dislike_response.status_code == 200:
