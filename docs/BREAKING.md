@@ -14,6 +14,16 @@ works otherwise as before. To let users verify it, set `replace_cross_signing_ke
 - The setting can stay enabled: the keys are only replaced if the server has keys the bot doesn't have, e.g. after
   losing `<store_filepath>/cross_signing.json`.
 
+## Upcoming
+### Simplify plugins-interface
+Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 
+methods should not be visible to plugins.  
+This change is currently targeted for [v0.1.0](https://github.com/alturiak/nio-smith/milestone/3).  
+Ideas:  
+- argument checking and parsing of commands by plugin-interface, not plugins itself
+- methods could accept either client or command as argument
+
+## Past
 ### v0.0.6
 #### Expandable messages
 The optional arguments for
@@ -33,16 +43,6 @@ handling within the plugin. (https://github.com/alturiak/nio-smith/commit/5a2af2
 #### Renamed parameter of hooks
 Optional parameter `room_id` of `Plugin.add_hook()`, `Plugin.del_hook()` and `Plugin.has_hook()` has been renamed to `room_id_list` to better reflect its usage.
 
-## Upcoming
-### Simplify plugins-interface
-Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 
-methods should not be visible to plugins.  
-This change is currently targeted for [v0.1.0](https://github.com/alturiak/nio-smith/milestone/3).  
-Ideas:  
-- argument checking and parsing of commands by plugin-interface, not plugins itself
-- methods could accept either client or command as argument
-
-## Past
 ### v0.0.3
 With release [v0.0.3](https://github.com/alturiak/nio-smith/releases/tag/v0.0.3), all included plugins are being 
 moved to directories. Stored data will automatically be moved over if the bot has been run with
