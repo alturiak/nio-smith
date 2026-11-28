@@ -414,13 +414,9 @@ async def quote_command(command):
     """
 
     """Load all active (quote.deleted == False) quotes"""
-    try:
-        quotes: Dict[str, Quote] = await plugin.read_data("quotes")
-        quotes = dict(filter(lambda item: not item[1].deleted, quotes.items()))
-        if not quotes:
-            await plugin.respond_notice(command, "Error: no quotes stored")
-            return False
-    except IndexError:
+    quotes: Dict[str, Quote] = await plugin.read_data("quotes") or {}
+    quotes = dict(filter(lambda item: not item[1].deleted, quotes.items()))
+    if not quotes:
         await plugin.respond_notice(command, "Error: no quotes stored")
         return False
 
@@ -591,7 +587,7 @@ async def quote_replace_command(command):
     :return:
     """
 
-    if len(command.args) > 2 and re.match(r"\d+", command.args[0]) and command.args[0] in (await plugin.read_data("quotes")).keys():
+    if len(command.args) > 2 and re.match(r"\d+", command.args[0]) and command.args[0] in (await plugin.read_data("quotes") or {}):
 
         if not await plugin.backup_data():
             await plugin.respond_notice(command, f"Error creating backup file, quote not replaced.")
@@ -786,7 +782,8 @@ async def quote_stats_command(command):
 
     quotes: Dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
-        quotes = {}
+        await plugin.respond_notice(command, "Error: no quotes stored")
+        return
 
     quote_count: int = len(quotes)
     quote_max: int = max(list(map(int, quotes.keys())))
