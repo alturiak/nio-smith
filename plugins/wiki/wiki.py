@@ -1,4 +1,5 @@
 # -*- coding: utf8 -*-
+import asyncio
 import logging
 
 import wikipedia
@@ -44,14 +45,14 @@ async def lookup_wikipedia(command: Command, lang: str or None = None):
         lang: str = plugin.read_config("default_lang")
         query: str = " ".join(command.args)
 
-    if lang in wiki.languages():
-        wiki.set_lang(lang)
+    if lang in await asyncio.to_thread(wiki.languages):
+        await asyncio.to_thread(wiki.set_lang, lang)
     else:
-        wiki.set_lang(plugin.read_config("default_lang"))
+        await asyncio.to_thread(wiki.set_lang, plugin.read_config("default_lang"))
         await plugin.respond_notice(command, f"Warning: invalid language specified, defaulting to {plugin.read_config('default_lang')}.")
 
     try:
-        page: wikipedia.WikipediaPage = wiki.page(query)
+        page: wikipedia.WikipediaPage = await asyncio.to_thread(wiki.page, query)
     except wikipedia.exceptions.DisambiguationError as e:
         await plugin.respond_notice(command, f"Error: Disambiguation. You may want to try {' | '.join(e.options[:10])}. ")
         return
@@ -62,7 +63,8 @@ async def lookup_wikipedia(command: Command, lang: str or None = None):
         await plugin.respond_notice(command, "Error: Error connecting to wikipedia.")
         return
 
-    await plugin.respond_notice(command, f"[{page.title}]({page.url}): {wiki.summary(query, sentences=3)}")
+    summary: str = await asyncio.to_thread(wiki.summary, query, sentences=3)
+    await plugin.respond_notice(command, f"[{page.title}]({page.url}): {summary}")
 
 
 async def lookup_wikipedia_en(command: Command):

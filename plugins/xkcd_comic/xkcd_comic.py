@@ -1,4 +1,5 @@
 # -*- coding: utf8 -*-
+import asyncio
 import datetime
 from typing import List
 
@@ -53,9 +54,9 @@ async def get_comic(comic_id: int or None = None) -> xkcd.Comic or None:
     comic: xkcd.Comic
     try:
         if comic_id is None:
-            return xkcd.getLatestComic()
+            return await asyncio.to_thread(xkcd.getLatestComic)
         else:
-            return xkcd.getComic(comic_id)
+            return await asyncio.to_thread(xkcd.getComic, comic_id)
     except:
         return None
 
@@ -139,7 +140,7 @@ async def xkcd_check(client):
             known_recent = 0
 
         try:
-            comic: xkcd.Comic = xkcd.getLatestComic()
+            comic: xkcd.Comic = await asyncio.to_thread(xkcd.getLatestComic)
         except:
             logger.warning(f"Unable to get latest xkcd-Comic.")
             return

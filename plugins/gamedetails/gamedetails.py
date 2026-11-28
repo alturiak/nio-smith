@@ -217,7 +217,7 @@ async def fetch_is_there_any_deal(steam_app_id: int):
     api_key = plugin.read_config("itad_api_key")
     lookup_url = "https://api.isthereanydeal.com/games/lookup/v1"
     steam_app_id = int(steam_app_id)
-    lookup_response = requests.get(lookup_url, params={"key": api_key, "appid": steam_app_id}, timeout=REQUEST_TIMEOUT)
+    lookup_response = await asyncio.to_thread(requests.get, lookup_url, params={"key": api_key, "appid": steam_app_id}, timeout=REQUEST_TIMEOUT)
     if lookup_response.status_code == 200:
          lookup_data = lookup_response.json()
     else:
@@ -232,7 +232,7 @@ async def fetch_is_there_any_deal(steam_app_id: int):
     prices_url = "https://api.isthereanydeal.com/games/prices/v3"
     # country decides the currency; all shops are loaded so the cheapest deal can be found
     prices_params = {"key": api_key, "country": PRICE_COUNTRY}
-    prices_response = requests.post(prices_url, params=prices_params, json=[game_id], timeout=REQUEST_TIMEOUT)
+    prices_response = await asyncio.to_thread(requests.post, prices_url, params=prices_params, json=[game_id], timeout=REQUEST_TIMEOUT)
     if prices_response.status_code != 200:
         return None
 
@@ -678,7 +678,7 @@ async def gamedetails_command(command: Command):
         game: Game = Game()
         searchstring = " ".join(command.args)
         # search for game title on pcgamingwiki.com
-        r = requests.get(PCGW_API, params={
+        r = await asyncio.to_thread(requests.get, PCGW_API, params={
             "action": "opensearch",
             "search": searchstring,
             "redirects": "resolve",
@@ -693,7 +693,7 @@ async def gamedetails_command(command: Command):
             del data, r
             if searchstring in results.keys():
                 # retrieve details from pcgamingwiki
-                infobox = fetch_pcgw_infobox(searchstring)
+                infobox = await asyncio.to_thread(fetch_pcgw_infobox, searchstring)
                 if infobox is not None:
                     game.release_windows = format_release_date(infobox.get("Released Windows"))
                     game.release_linux = format_release_date(infobox.get("Released Linux"))
@@ -712,7 +712,7 @@ async def gamedetails_command(command: Command):
 
                     proton_games: Dict[str, Dict[str, Any]] = {}
                     for steam_id in steam_ids:
-                        r = requests.get(f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json", timeout=REQUEST_TIMEOUT)
+                        r = await asyncio.to_thread(requests.get, f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json", timeout=REQUEST_TIMEOUT)
                         if r.status_code == 200:
                             proton_games[steam_id] = r.json()
 
@@ -736,7 +736,7 @@ async def gamedetails_command(command: Command):
 
                     # prices: Steam from its own store API (ITAD's Steam price as fallback), GOG from ITAD
                     itad_prices = itad_prices_by_shop(itad_data)
-                    steam_price = fetch_steam_price(game.steamid) if game.steamid else None
+                    steam_price = await asyncio.to_thread(fetch_steam_price, game.steamid) if game.steamid else None
                     if steam_price is None:
                         steam_price = itad_prices.get(ITAD_SHOP_STEAM)
                     if steam_price is not None:
@@ -752,7 +752,7 @@ async def gamedetails_command(command: Command):
                         game.itad_historical_low, game.itad_currency = history_low
 
                     if game.steamid:
-                        game.steam_rating = fetch_steam_rating(game.steamid)
+                        game.steam_rating = await asyncio.to_thread(fetch_steam_rating, game.steamid)
 
                     page_url = results[searchstring].get("url")
                     # HTML, not Markdown: commonmark can't render tables (see build_game_message)

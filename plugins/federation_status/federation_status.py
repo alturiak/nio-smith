@@ -1,4 +1,5 @@
 # -*- coding: utf8 -*-
+import asyncio
 import datetime
 import random
 import ssl
@@ -259,7 +260,8 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         server_list_new: Dict[str, Server] = {}
         # get initial server status and save it
         for server_name in shared_servers:
-            server_list_new[server_name] = Server(server_name)
+            # creating a Server queries it, which blocks
+            server_list_new[server_name] = await asyncio.to_thread(Server, server_name)
         await plugin.store_data("server_list", server_list_new)
 
     else:
@@ -274,7 +276,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         # add new servers
         for server_name in shared_servers:
             if server_name not in server_names_saved:
-                server_list_saved[server_name] = Server(server_name)
+                server_list_saved[server_name] = await asyncio.to_thread(Server, server_name)
         del server_names_saved
 
         # check for changes
@@ -296,7 +298,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         server_list_new: Dict[str, Server] = server_list_saved
         for server in server_list_new.values():
             if forced_update or await server.needs_update():
-                server.federation_test()
+                await asyncio.to_thread(server.federation_test)
                 data_changed = True
                 # don't report a server as recovered if its previous state has been unknown
                 if server.currently_alive and server.server_name not in previously_alive_servers + never_checked_servers:

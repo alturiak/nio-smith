@@ -1,3 +1,4 @@
+import asyncio
 from core.plugin import Plugin
 import logging
 from core.bot_commands import Command
@@ -42,7 +43,7 @@ class Coingecko:
         """
         available_coins_list = await plugin.read_data("available_coins_list")
         if not available_coins_list:
-            available_coins_list = self.api.get_coins_list()
+            available_coins_list = await asyncio.to_thread(self.api.get_coins_list)
             await plugin.store_data("available_coins_list", available_coins_list)
             retry = False
         # available_coins_list = list(filter(lambda coin: not "binance-peg" in coin["id"], available_coins_list))
@@ -51,7 +52,7 @@ class Coingecko:
             if coin not in [coin["name"].lower() for coin in available_coins_list]:
                 if coin not in [coin["symbol"].lower() for coin in available_coins_list]:
                     if retry:
-                        await plugin.store_data("available_coins_list", self.api.get_coins_list())
+                        await plugin.store_data("available_coins_list", await asyncio.to_thread(self.api.get_coins_list))
                         return await self.validate_coin(coin, False)
                     else:
                         raise CoinNotFound(f"Coin '{coin}' not found.")
@@ -69,12 +70,12 @@ class Coingecko:
         """
         available_versus_currencies = await plugin.read_data("available_versus_currencies")
         if not available_versus_currencies:
-            available_versus_currencies = self.api.get_supported_vs_currencies()
+            available_versus_currencies = await asyncio.to_thread(self.api.get_supported_vs_currencies)
             await plugin.store_data("available_versus_currencies", available_versus_currencies)
             retry = False
         if versus_currency not in available_versus_currencies:
             if retry:
-                await plugin.store_data("available_versus_currencies", self.api.get_supported_vs_currencies())
+                await plugin.store_data("available_versus_currencies", await asyncio.to_thread(self.api.get_supported_vs_currencies))
                 return await self.validate_versus_currency(versus_currency, False)
             else:
                 raise VersusCurrencyNotFound(f"versus currency '{versus_currency}' not found")
@@ -83,11 +84,12 @@ class Coingecko:
     async def get_price_for_coin(self, coin: str, versus_currency: str) -> float:
         coin = await self.validate_coin(coin)
         versus_currency = await self.validate_versus_currency(versus_currency)
-        return self.api.get_price(coin, versus_currency)[coin][versus_currency]
+        prices: dict = await asyncio.to_thread(self.api.get_price, coin, versus_currency)
+        return prices[coin][versus_currency]
 
     async def get_chart_for_coin(self, coin: str) -> str:
         coin = await self.validate_coin(coin)
-        coin_infos: dict = self.api.get_coin_by_id(coin)
+        coin_infos: dict = await asyncio.to_thread(self.api.get_coin_by_id, coin)
         coin_name = coin_infos["name"]
         coin_symbol = coin_infos["symbol"]
         coin_rank = coin_infos["market_cap_rank"]

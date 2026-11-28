@@ -1,5 +1,6 @@
 # -*- coding: utf8 -*-
 from __future__ import annotations
+import asyncio
 import datetime
 from dateutil.parser import isoparse
 import logging
@@ -469,7 +470,8 @@ async def fetch_sonarr_api(api_path: str) -> List[str] or None:
     api_parameters = {"apikey": plugin.read_config("api_key")}
 
     try:
-        response: requests.Response = requests.get(
+        response: requests.Response = await asyncio.to_thread(
+            requests.get,
             plugin.read_config("api_base") + f"/{api_path}", params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
         )
     except requests.exceptions.RequestException as err:
@@ -603,7 +605,8 @@ async def get_calendar_episodes(start_date: str, end_date: str) -> list or None:
         "end": end_date,
     }
     try:
-        response: requests.Response = requests.get(
+        response: requests.Response = await asyncio.to_thread(
+            requests.get,
             plugin.read_config("api_base") + api_path, params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
         )
     except requests.exceptions.RequestException as err:

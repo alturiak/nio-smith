@@ -1,3 +1,4 @@
+import asyncio
 import re
 from yarl import URL
 from urlextract import URLExtract
@@ -56,7 +57,8 @@ async def songlinks_message(client: AsyncClient, room_id: str, event: RoomMessag
             compiled_pattern = re.compile(pattern)
             if compiled_pattern.match(parsed_url.path):
                 # fetch songlinks-link
-                r = requests.get(
+                r = await asyncio.to_thread(
+                    requests.get,
                     "https://api.musiclink.one/v2/resolve",
                     params={"q": url},
                     headers={"Authorization": f"Bearer {plugin.read_config('API-key')}"},

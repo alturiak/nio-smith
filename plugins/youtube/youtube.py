@@ -1,5 +1,6 @@
 from typing import Dict
 
+import asyncio
 import requests
 from nio import AsyncClient, RoomMessageText
 from urlextract import URLExtract
@@ -123,7 +124,8 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
         youtube_response: requests.Response = requests.Response()
 
         try:
-            youtube_response: requests.Response = requests.get(
+            youtube_response: requests.Response = await asyncio.to_thread(
+                requests.get,
                 f'https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={plugin.read_config("api_key")}&fields={fields}&part={parts}',
                 timeout=10,
             )
@@ -162,7 +164,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             youtube_dislike_response: requests.Response = requests.Response()
 
             try:
-                youtube_dislike_response: requests.Response = requests.get(f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10)
+                youtube_dislike_response: requests.Response = await asyncio.to_thread(requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10)
             except requests.exceptions.RequestException as err:
                 logger.warning(f"Connection to youtube-dislike-API failed: {err}")
 

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os.path
 from os import remove, path
@@ -1202,7 +1203,7 @@ class Plugin:
         """
 
         try:
-            response = requests.get(url, timeout=30)
+            response = await asyncio.to_thread(requests.get, url, timeout=30)
             image_bytes = io.BytesIO(response.content)
             return Image.open(image_bytes)
         except:

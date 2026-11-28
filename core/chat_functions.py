@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import math
 import os
@@ -210,7 +211,7 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> s
 
     # first do an upload of image, then send URI of upload to room
     file_stat = await aiofiles.os.stat(temp_filename)
-    image_hash = blurhash.encode(temp_filename, x_components=4, y_components=3)
+    image_hash = await asyncio.to_thread(blurhash.encode, temp_filename, x_components=4, y_components=3)
 
     try:
         async with aiofiles.open(temp_filename, "r+b") as f:
