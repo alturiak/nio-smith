@@ -1,6 +1,5 @@
 import asyncio
 from random import randrange
-from typing import List, Dict
 
 from nio import AsyncClient, UnknownEvent
 
@@ -331,9 +330,9 @@ async def add_command(command):
 
 
 async def remove_command(
-    command_client: AsyncClient or Command,
+    command_client: AsyncClient | Command,
     room_id: str = "",
-    event: UnknownEvent or None = None,
+    event: UnknownEvent | None = None,
 ):
     """
     Dynamically remove the command and hook added by add_command()
@@ -492,11 +491,11 @@ async def sample_link_users_per_server(command: Command):
 
     client: AsyncClient = command.client
     room_id: str = command.room.room_id
-    connected_servers: List[str] = await plugin.get_connected_servers(client, [room_id])
-    connected_user_ids: Dict[str, List[str]] = await plugin.get_users_on_servers(client, connected_servers, [room_id])
+    connected_servers: list[str] = await plugin.get_connected_servers(client, [room_id])
+    connected_user_ids: dict[str, list[str]] = await plugin.get_users_on_servers(client, connected_servers, [room_id])
 
     message: str = ""
-    user_ids: List[str]
+    user_ids: list[str]
     for server, user_ids in connected_user_ids.items():
         user_id: str
         message += f"Server: {server}  \n  "

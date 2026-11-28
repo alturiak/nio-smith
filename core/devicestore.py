@@ -8,8 +8,6 @@ file) and otherwise whether the subclass still works, before raising the version
 pyproject.toml.
 """
 
-from typing import Dict
-
 from nio.crypto import OlmDevice
 from nio.store import DefaultStore, DeviceKeys
 from nio.store.database import use_database_atomic
@@ -18,12 +16,12 @@ from nio.store.database import use_database_atomic
 class DisplayNameStore(DefaultStore):
     """matrix-nio's default store, additionally persisting changed device display names"""
 
-    def save_device_keys(self, device_keys: Dict[str, Dict[str, OlmDevice]]):
+    def save_device_keys(self, device_keys: dict[str, dict[str, OlmDevice]]):
         super().save_device_keys(device_keys)
         self._save_display_names(device_keys)
 
     @use_database_atomic
-    def _save_display_names(self, device_keys: Dict[str, Dict[str, OlmDevice]]):
+    def _save_display_names(self, device_keys: dict[str, dict[str, OlmDevice]]):
         account = self._get_account()
 
         for user_id, devices in device_keys.items():

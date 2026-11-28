@@ -1,10 +1,11 @@
+from typing import Any
+
 # -*- coding: utf8 -*-
 import asyncio
 import datetime
 import random
 import ssl
 import socket
-from typing import Dict, List, Tuple
 import pytz
 import requests
 from nio import AsyncClient
@@ -51,12 +52,12 @@ def setup():
 class Server:
     def __init__(self, server_name: str):
         self.server_name: str = server_name
-        self.last_update: datetime.datetime or None = None
-        self.last_alive: datetime.datetime or None = None
-        self.cert_expiry: datetime.datetime or None = None
+        self.last_update: datetime.datetime | None = None
+        self.last_alive: datetime.datetime | None = None
+        self.cert_expiry: datetime.datetime | None = None
         self.last_posted_warning: datetime.datetime = datetime.datetime(1970, 1, 1)
-        self.software: str or None = None
-        self.version: str or None = None
+        self.software: str | None = None
+        self.version: str | None = None
 
         self.federation_test()
         self.currently_alive: bool = self.is_alive()
@@ -128,7 +129,7 @@ class Server:
 
         # TODO: only report servers that have been offline for more than 5 minutes, but report expired certs immediately?
 
-        warn_steps: List[datetime.timedelta] = [
+        warn_steps: list[datetime.timedelta] = [
             datetime.timedelta(minutes=10),
             datetime.timedelta(days=1),
             datetime.timedelta(days=plugin.read_config("warn_cert_expiry")),
@@ -167,14 +168,14 @@ class Server:
             return
 
         if response.status_code == 200:
-            federation_data: Dict[str, any] = response.json()
+            federation_data: dict[str, Any] = response.json()
             self.last_update = datetime.datetime.now()
             self.software = federation_data.get("Version").get("name")
             self.version = federation_data.get("Version").get("version")
             # check certificates of all hosts and store the smallest expiry date
             host: str
             port: int
-            hosts: List[Tuple[str, int]] = []
+            hosts: list[tuple[str, int]] = []
             if federation_data.get("WellKnownResult").get("m.server"):
                 # read host and port from well-known, strip trailing '.' from host
                 host = federation_data.get("WellKnownResult").get("m.server").split(":")[0].rstrip(".")
@@ -191,7 +192,7 @@ class Server:
             min_expire_date: datetime.datetime = datetime.datetime(year=2500, month=1, day=1)
             for host, port in hosts:
                 try:
-                    expire_date: datetime.datetime or None = ssl_expiry_datetime(host, port)
+                    expire_date: datetime.datetime | None = ssl_expiry_datetime(host, port)
                 except OSError:
                     expire_date = None
                 if expire_date:
@@ -205,7 +206,7 @@ class Server:
                 self.currently_alive = False
 
 
-def ssl_expiry_datetime(host: str, port=8448) -> datetime.datetime or None:
+def ssl_expiry_datetime(host: str, port=8448) -> datetime.datetime | None:
     """
     Connects to a host on the given port and retrieves it's TLS-certificate.
     :param host: a hostname or IP-Address
@@ -220,7 +221,7 @@ def ssl_expiry_datetime(host: str, port=8448) -> datetime.datetime or None:
     conn.settimeout(3.0)
     try:
         conn.connect((host, port))
-        ssl_info: Dict or Tuple or None = conn.getpeercert()
+        ssl_info: dict | tuple | None = conn.getpeercert()
         if ssl_info:
             expiry_date: datetime.datetime = datetime.datetime.strptime(ssl_info["notAfter"], ssl_date_fmt)
             # add timezone offset
@@ -230,11 +231,11 @@ def ssl_expiry_datetime(host: str, port=8448) -> datetime.datetime or None:
             return expiry_date
         else:
             return None
-    except socket.timeout:
+    except TimeoutError:
         return None
 
 
-async def update_federation_status(client_or_command: AsyncClient or Command):
+async def update_federation_status(client_or_command: AsyncClient | Command):
     """
     Regularly check last_update timestamps of each server and get an updated status if older than server_max_age
     :param client:
@@ -252,12 +253,12 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         forced_update = True
 
     # get a list of shared servers on rooms the plugin is active for
-    shared_servers: List[str] = await plugin.get_connected_servers(client, plugin.read_config("room_list"))
-    server_list_saved: Dict[str, Server] or None = await plugin.read_data("server_list")
+    shared_servers: list[str] = await plugin.get_connected_servers(client, plugin.read_config("room_list"))
+    server_list_saved: dict[str, Server] | None = await plugin.read_data("server_list")
     data_changed: bool = False
 
     if not server_list_saved:
-        server_list_new: Dict[str, Server] = {}
+        server_list_new: dict[str, Server] = {}
         # get initial server status and save it
         for server_name in shared_servers:
             # creating a Server queries it, which blocks
@@ -265,7 +266,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         await plugin.store_data("server_list", server_list_new)
 
     else:
-        server_names_saved: List[str] = list(server_list_saved.keys())
+        server_names_saved: list[str] = list(server_list_saved.keys())
 
         # delete data for servers we're not federating with anymore
         for server_name in server_names_saved:
@@ -280,13 +281,13 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
         del server_names_saved
 
         # check for changes
-        previously_dead_servers: List[str] = []
-        previously_alive_servers: List[str] = []
-        new_dead_servers: List[str] = []
-        new_alive_servers: List[str] = []
-        need_warning_servers: List[Tuple[str, datetime.datetime]] = []
+        previously_dead_servers: list[str] = []
+        previously_alive_servers: list[str] = []
+        new_dead_servers: list[str] = []
+        new_alive_servers: list[str] = []
+        need_warning_servers: list[tuple[str, datetime.datetime]] = []
 
-        never_checked_servers: List[str] = [x.server_name for x in server_list_saved.values() if x.last_update is None]
+        never_checked_servers: list[str] = [x.server_name for x in server_list_saved.values() if x.last_update is None]
 
         for server in server_list_saved.values():
             if server.currently_alive:
@@ -295,7 +296,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
                 previously_dead_servers.append(server.server_name)
 
         # update servers' status if required
-        server_list_new: Dict[str, Server] = server_list_saved
+        server_list_new: dict[str, Server] = server_list_saved
         for server in server_list_new.values():
             if forced_update or await server.needs_update():
                 await asyncio.to_thread(server.federation_test)
@@ -312,7 +313,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
                     server.last_posted_warning = datetime.datetime.now()
 
         # announce any changes
-        room_list: List[str] = plugin.read_config("room_list")
+        room_list: list[str] = plugin.read_config("room_list")
         if not room_list:
             room_list = [x for x in client.rooms]
 
@@ -321,7 +322,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
                 for server in new_dead_servers:
                     if server not in plugin.read_config("server_ignore_list"):
                         try:
-                            user_ids: List[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
+                            user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
                             message: str = f"Federation error: {server} offline.  \n"
                             message += f"Isolated users: {', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])}."
                             await plugin.send_notice(client, room_id, message)
@@ -331,7 +332,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
                 for server in new_alive_servers:
                     if server not in plugin.read_config("server_ignore_list"):
                         try:
-                            user_ids: List[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
+                            user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
                             message: str = f"Federation recovery: {server} back online.  \n"
                             message += f"Welcome back, {', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])}."
                             await plugin.send_notice(client, room_id, message)
@@ -342,7 +343,7 @@ async def update_federation_status(client_or_command: AsyncClient or Command):
             for server, expire_date in need_warning_servers:
                 if server not in plugin.read_config("server_ignore_list"):
                     try:
-                        user_ids: List[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
+                        user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
                         message: str = (
                             f"Federation warning: {server}'s certificate will expire on {expire_date} (in {expire_date - datetime.datetime.now()})  \n"
                         )
@@ -366,7 +367,7 @@ async def command_federation_status(command: Command):
     """
 
     message: str = ""
-    room_list: List[str] = []
+    room_list: list[str] = []
 
     if len(command.args) == 1 and command.args[0] == "global":
         message += f"Federation status (all known rooms):  \n"
@@ -377,7 +378,7 @@ async def command_federation_status(command: Command):
         await plugin.respond_notice(command, "Usage: `federation [global]`")
         return
 
-    server_list_saved: Dict[str, Server] or None = await plugin.read_data("server_list")
+    server_list_saved: dict[str, Server] | None = await plugin.read_data("server_list")
     server: Server
     server_name: str
 

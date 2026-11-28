@@ -1,5 +1,4 @@
 import asyncio
-from typing import List, Optional, Set
 
 from core.bot_commands import Command
 from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, InviteEvent, InviteMemberEvent, RoomMessageText
@@ -15,7 +14,7 @@ logger = logging.getLogger(__name__)
 DIRECT_CHAT_RECHECK_SECONDS = 10
 
 
-class Callbacks(object):
+class Callbacks:
     def __init__(self, client, store, config, plugin_loader):
         """
         Args:
@@ -31,7 +30,7 @@ class Callbacks(object):
         self.command_prefix = config.command_prefix
         self.plugin_loader: PluginLoader = plugin_loader
         # references to running tasks, without them they might be garbage-collected before they're done
-        self.__tasks: Set[asyncio.Task] = set()
+        self.__tasks: set[asyncio.Task] = set()
 
     async def message(self, room: MatrixRoom, event: RoomMessageText):
         """Callback for when a message event is received
@@ -55,8 +54,8 @@ class Callbacks(object):
         # if so, run all lines with commands
         # otherwise, pass the message as a whole to the hooks
 
-        lines: List[str] = msg.split("\n\n")
-        command_lines: List[str] = []
+        lines: list[str] = msg.split("\n\n")
+        command_lines: list[str] = []
         line: str
         for line in lines:
             has_command_prefix = line.startswith(self.command_prefix)
@@ -135,7 +134,7 @@ class Callbacks(object):
         :return:
         """
 
-        member_count: Optional[int] = await get_joined_member_count(self.client, room_id, inviter)
+        member_count: int | None = await get_joined_member_count(self.client, room_id, inviter)
         if member_count is not None and member_count != 1:
             logger.warning(f"{room_id} is not a direct chat, it has {member_count} members.")
             await self.reject_invite(room_id, inviter)
@@ -162,7 +161,7 @@ class Callbacks(object):
             await self.client.room_leave(room_id)
             return True
 
-        members: Set[str] = {
+        members: set[str] = {
             event.get("state_key")
             for event in response.events
             if event.get("type") == "m.room.member" and event.get("content", {}).get("membership") in ["join", "invite"]
@@ -184,7 +183,7 @@ class Callbacks(object):
             self.plugin_loader.room_upgrader.cancel_rejection(room_id)
 
         result = await self.client.join(room_id)
-        if type(result) == JoinError:
+        if isinstance(result, JoinError):
             logger.error(f"Error joining room {room_id}: {result.message}")
             return False
         logger.info(f"Joined {room_id}")

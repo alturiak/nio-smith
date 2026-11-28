@@ -10,7 +10,6 @@ in which case matrix-nio's own result is used. Remove this file once such a vers
 
 import asyncio
 import logging
-from typing import Dict, Set
 
 from nio import AsyncClient, MatrixRoom, RoomGetStateResponse
 
@@ -21,7 +20,7 @@ CREATOR_POWER_LEVEL: int = 2**53 + 1
 REQUEST_TIMEOUT = 30  # seconds
 
 # creators by room_id. They can't change during the lifetime of a room, so they're only requested once
-_creators: Dict[str, Set[str]] = {}
+_creators: dict[str, set[str]] = {}
 
 
 def has_privileged_creators(room_version: str) -> bool:
@@ -35,7 +34,7 @@ def has_privileged_creators(room_version: str) -> bool:
     return room_version == "org.matrix.hydra.11"
 
 
-async def get_room_creators(client: AsyncClient, room_id: str) -> Set[str]:
+async def get_room_creators(client: AsyncClient, room_id: str) -> set[str]:
     """
     Get the privileged creators of a room from its m.room.create event. The complete state has to be requested, as this is
     the only way to get the sender of the event.
@@ -60,7 +59,7 @@ async def get_room_creators(client: AsyncClient, room_id: str) -> Set[str]:
     for event in response.events:
         if event.get("type") == "m.room.create" and event.get("state_key") == "":
             content: dict = event.get("content", {})
-            creators: Set[str] = set()
+            creators: set[str] = set()
             if has_privileged_creators(str(content.get("room_version", "1"))):
                 creators = {event["sender"], *content.get("additional_creators", [])}
             _creators[room_id] = creators

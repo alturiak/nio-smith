@@ -4,7 +4,6 @@ rooms without having to join them. matrix-nio doesn't support them yet.
 """
 
 import logging
-from typing import List, Optional
 
 from nio import AsyncClient
 from nio.api import Api
@@ -13,13 +12,13 @@ logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = 30  # seconds
 # the endpoint of the specification (v1.15) and the one servers have offered before
-ENDPOINTS: List[tuple] = [
+ENDPOINTS: list[tuple] = [
     ("/_matrix/client/v1", ["room_summary"]),
     ("/_matrix/client/unstable/im.nheko.summary", ["summary"]),
 ]
 
 
-async def get_joined_member_count(client: AsyncClient, room_id: str, via_user_id: str) -> Optional[int]:
+async def get_joined_member_count(client: AsyncClient, room_id: str, via_user_id: str) -> int | None:
     """
     Get the number of members who have joined a room
     :param client: the bot's client

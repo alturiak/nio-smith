@@ -1,5 +1,5 @@
 import datetime
-from typing import List, Callable
+from collections.abc import Callable
 
 
 class Timer:
@@ -7,8 +7,8 @@ class Timer:
         self,
         name: str,
         method: Callable,
-        frequency: str or datetime.timedelta or None = None,
-        last_execution: datetime.datetime or None = None,
+        frequency: str | datetime.timedelta | None = None,
+        last_execution: datetime.datetime | None = None,
         timer_type: str = "static",
     ):
         """
@@ -22,13 +22,13 @@ class Timer:
 
         self.name: str = name
         self.method: Callable = method
-        self.last_execution: datetime.datetime or None = last_execution
+        self.last_execution: datetime.datetime | None = last_execution
         self.timer_type: str = timer_type
-        self.valid_frequencies: List[str] = ["weekly", "daily", "hourly"]
+        self.valid_frequencies: list[str] = ["weekly", "daily", "hourly"]
         """List of valid hardcoded frequencies needed for special cases"""
 
         if frequency is None or isinstance(frequency, datetime.timedelta) or (isinstance(frequency, str) and frequency in self.valid_frequencies):
-            self.frequency: str or datetime.timedelta or None = frequency
+            self.frequency: str | datetime.timedelta | None = frequency
         else:
             raise Exception
 

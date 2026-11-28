@@ -1,8 +1,9 @@
+from typing import Any
+
 # -*- coding: utf8 -*-
 from core.plugin import Plugin
 from nio import AsyncClient, RoomMessageText
 from re import sub
-from typing import List, Dict
 import logging
 from freetranslate.googletranslate import GoogleTranslate
 
@@ -31,7 +32,7 @@ def setup():
     plugin.add_room_upgrade_handler(migrate_room)
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> List[str]:
+async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
     """
     Move the translation settings of an upgraded room to its replacement
     :param client:
@@ -40,7 +41,7 @@ async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) 
     :return: messages about settings which couldn't be moved
     """
 
-    rooms_db: Dict[str, Dict[str, any]] = await plugin.read_data("rooms_db") or {}
+    rooms_db: dict[str, dict[str, Any]] = await plugin.read_data("rooms_db") or {}
     if old_room_id not in rooms_db:
         return []
     if new_room_id in rooms_db:
@@ -178,13 +179,13 @@ async def switch(command):
     :return:
     """
 
-    rooms_db: Dict[str, Dict[str, any]] = {}
+    rooms_db: dict[str, dict[str, Any]] = {}
 
     if await plugin.read_data("rooms_db"):
         rooms_db = await plugin.read_data("rooms_db")
 
     if len(command.args) == 0:
-        source_langs: List[str] = plugin.read_config("default_source")
+        source_langs: list[str] = plugin.read_config("default_source")
         dest_lang: str = plugin.read_config("default_dest")
         bidirectional: bool = plugin.read_config("default_bidirectional")
 
@@ -244,7 +245,7 @@ async def translate_message(client: AsyncClient, room_id: str, event: RoomMessag
     :return:
     """
 
-    rooms_db: Dict[str, Dict[str, any]] = {}
+    rooms_db: dict[str, dict[str, Any]] = {}
 
     if await plugin.read_data("rooms_db"):
         rooms_db = await plugin.read_data("rooms_db")
@@ -273,7 +274,7 @@ async def translate_message(client: AsyncClient, room_id: str, event: RoomMessag
             return
 
         if rooms_db[room_id]["bidirectional"]:
-            languages: List[str] = [
+            languages: list[str] = [
                 rooms_db[room_id]["source_langs"][0],
                 rooms_db[room_id]["dest_lang"],
             ]

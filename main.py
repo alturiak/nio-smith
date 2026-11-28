@@ -8,7 +8,6 @@ import traceback
 from time import time
 from asyncio import sleep
 import signal
-from typing import Optional
 from nio import (
     AsyncClient,
     AsyncClientConfig,
@@ -38,9 +37,8 @@ from core.pluginloader import PluginLoader
 logger = logging.getLogger(__name__)
 try:
     import uvloop
-
-    asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
 except ModuleNotFoundError:
+    uvloop = None
     logger.info("not using uvloop, falling back to asyncio event loop")
 
 client: AsyncClient
@@ -55,6 +53,7 @@ async def run_plugins(response):
     global timestamp
 
     timestamp = await plugin_loader.run_timers(client, timestamp)
+
 
 def signal_handler(sig, frame):
     global client
@@ -143,7 +142,7 @@ async def main():
     client.add_response_callback(room_cache.save, SyncResponse)
     client.add_response_callback(room_upgrader.on_sync, SyncResponse)
 
-    cross_signing: Optional[CrossSigning] = None
+    cross_signing: CrossSigning | None = None
     if config.enable_encryption:
         # lets users verify the bot in direct chats
         cross_signing = CrossSigning(client, config.store_filepath, config.user_password, replace_keys=config.replace_cross_signing_keys)
@@ -165,7 +164,7 @@ async def main():
                 # Check if login failed
                 sleep_timer: int = 60
                 retries: int = 5
-                if type(login_response) == LoginError:
+                if isinstance(login_response, LoginError):
                     logger.error(f"Failed to login: {login_response.message}, retrying in {sleep_timer}s... ({error_retries})")
                     # try logging in a few times to work around temporary login errors during homeserver restarts
                     if error_retries < retries:
@@ -209,7 +208,7 @@ async def main():
             await room_cache.sync_full_state()
             await client.sync_forever(timeout=30000)
 
-        except (ClientConnectionError, ServerDisconnectedError, AttributeError, asyncio.TimeoutError, ClientConnectorError) as err:
+        except (TimeoutError, ClientConnectionError, ServerDisconnectedError, AttributeError, ClientConnectorError) as err:
             logger.debug(err)
             logger.debug(traceback.print_exc())
             logger.warning(f"Unable to connect to homeserver, retrying in 15s...")
@@ -221,4 +220,5 @@ async def main():
             await client.close()
 
 
-asyncio.new_event_loop().run_until_complete(main())
+# event loop policies, which were used to choose uvloop before, are deprecated since Python 3.14
+asyncio.run(main(), loop_factory=uvloop.new_event_loop if uvloop else None)

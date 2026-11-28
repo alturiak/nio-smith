@@ -1,7 +1,5 @@
-# -*- coding: utf8 -*-
 import asyncio
 import datetime
-from typing import List
 
 from PIL import Image
 from nio import AsyncClient, UnknownEvent
@@ -44,7 +42,7 @@ async def format_message(comic: xkcd.Comic, link_comic: bool = False) -> str:
     return message
 
 
-async def get_comic(comic_id: int or None = None) -> xkcd.Comic or None:
+async def get_comic(comic_id: int | None = None) -> xkcd.Comic | None:
     """
     Retrieve the most recent or a specified xkcd-Comic
     :return:    xkcd.Comic if successfully retrieved,
@@ -57,7 +55,7 @@ async def get_comic(comic_id: int or None = None) -> xkcd.Comic or None:
             return await asyncio.to_thread(xkcd.getLatestComic)
         else:
             return await asyncio.to_thread(xkcd.getComic, comic_id)
-    except:
+    except Exception:
         return None
 
 
@@ -135,7 +133,7 @@ async def xkcd_check(client):
     :return:
     """
 
-    room_list: List[str] = plugin.read_config("room_list")
+    room_list: list[str] = plugin.read_config("room_list")
     if room_list:
         known_recent: int = await plugin.read_data("known_recent")
         if known_recent is None:
@@ -143,16 +141,16 @@ async def xkcd_check(client):
 
         try:
             comic: xkcd.Comic = await asyncio.to_thread(xkcd.getLatestComic)
-        except:
+        except Exception:
             logger.warning(f"Unable to get latest xkcd-Comic.")
             return
         if comic.number > known_recent:
             if plugin.read_config("notification_only") == True:
                 # notification_only is set, only post a notification about a new comic
                 plugin.del_hook("m.reaction", xkcd_react)
-                message_ids: List[str] = []
+                message_ids: list[str] = []
                 for room_id in room_list:
-                    message_id: str or None = await plugin.send_notice(
+                    message_id: str | None = await plugin.send_notice(
                         client,
                         room_id,
                         f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `!xkcd` or 👀 to display.",

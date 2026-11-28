@@ -1,4 +1,3 @@
-# -*- coding: utf8 -*-
 import asyncio
 import logging
 
@@ -27,7 +26,7 @@ def setup():
     )
 
 
-async def lookup_wikipedia(command: Command, lang: str or None = None):
+async def lookup_wikipedia(command: Command, lang: str | None = None):
     """
     Check if an optional language has been provided, lookup the keyword(s) and post the results to the room.
     :param command:

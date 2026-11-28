@@ -5,7 +5,6 @@ available either need to be compiled or install themselves under the same module
 """
 
 import math
-from typing import List, Tuple
 
 from PIL import Image
 
@@ -14,7 +13,7 @@ BASE83: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%
 MAX_SIZE: int = 64
 
 # linear intensity of each sRGB channel value
-_SRGB_TO_LINEAR: List[float] = [v / 255 / 12.92 if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in range(256)]
+_SRGB_TO_LINEAR: list[float] = [v / 255 / 12.92 if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in range(256)]
 
 
 def _base83(value: int, length: int) -> str:
@@ -49,11 +48,11 @@ def encode(image: Image.Image, x_components: int = 4, y_components: int = 3) -> 
     # red, green and blue of each pixel, row by row
     pixels: bytes = image.tobytes()
 
-    factors: List[Tuple[float, float, float]] = []
+    factors: list[tuple[float, float, float]] = []
     for j in range(y_components):
-        cos_y: List[float] = [math.cos(math.pi * j * y / height) for y in range(height)]
+        cos_y: list[float] = [math.cos(math.pi * j * y / height) for y in range(height)]
         for i in range(x_components):
-            cos_x: List[float] = [math.cos(math.pi * i * x / width) for x in range(width)]
+            cos_x: list[float] = [math.cos(math.pi * i * x / width) for x in range(width)]
             r = g = b = 0.0
             for y in range(height):
                 row: int = y * width * 3
@@ -80,6 +79,6 @@ def encode(image: Image.Image, x_components: int = 4, y_components: int = 3) -> 
 
     result += _base83((_linear_to_srgb(dc[0]) << 16) + (_linear_to_srgb(dc[1]) << 8) + _linear_to_srgb(dc[2]), 4)
     for factor in ac:
-        quantised: List[int] = [int(max(0, min(18, math.floor(_sign_pow(value / maximum, 0.5) * 9 + 9.5)))) for value in factor]
+        quantised: list[int] = [int(max(0, min(18, math.floor(_sign_pow(value / maximum, 0.5) * 9 + 9.5)))) for value in factor]
         result += _base83(quantised[0] * 19 * 19 + quantised[1] * 19 + quantised[2], 2)
     return result

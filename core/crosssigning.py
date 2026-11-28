@@ -9,7 +9,6 @@ import json
 import logging
 import os
 from hashlib import sha256
-from typing import Dict, Optional, Tuple
 
 from Crypto.PublicKey import ECC
 from Crypto.Signature import eddsa
@@ -38,7 +37,7 @@ def sha256_base64(data: str) -> str:
 class SigningKey:
     """An ed25519 key pair, saved as its seed"""
 
-    def __init__(self, seed: Optional[bytes] = None):
+    def __init__(self, seed: bytes | None = None):
         self.__key = ECC.construct(curve="Ed25519", seed=seed) if seed else ECC.generate(curve="Ed25519")
         self.public_key: str = encode_base64(self.__key.public_key().export_key(format="raw"))
 
@@ -68,9 +67,9 @@ class CrossSigning:
         self.password = password
         self.replace_keys = replace_keys
         self.__keys_path = os.path.join(store_path, "cross_signing.json")
-        self.__keys: Dict[str, SigningKey] = {}
+        self.__keys: dict[str, SigningKey] = {}
         # public master key, once it's on the server and signs the bot's device
-        self.master_key: Optional[str] = None
+        self.master_key: str | None = None
 
     async def setup(self) -> bool:
         """
@@ -84,10 +83,12 @@ class CrossSigning:
             logger.error(f"Could not query the bot's cross-signing keys: {status} {response}")
             return False
 
-        server_master: Optional[str] = self.__public_key(response.get("master_keys", {}).get(user_id))
-        server_self_signing: Optional[str] = self.__public_key(response.get("self_signing_keys", {}).get(user_id))
+        server_master: str | None = self.__public_key(response.get("master_keys", {}).get(user_id))
+        server_self_signing: str | None = self.__public_key(response.get("self_signing_keys", {}).get(user_id))
         self.__load()
-        local_matches: bool = bool(self.__keys) and self.__keys["master"].public_key == server_master and self.__keys["self_signing"].public_key == server_self_signing
+        local_matches: bool = (
+            bool(self.__keys) and self.__keys["master"].public_key == server_master and self.__keys["self_signing"].public_key == server_self_signing
+        )
 
         if not local_matches:
             if server_master and not self.replace_keys:
@@ -106,7 +107,7 @@ class CrossSigning:
                 return False
             logger.info(f"Uploaded new cross-signing keys, the master key is {self.__keys['master'].public_key}")
 
-        device: Optional[dict] = response.get("device_keys", {}).get(user_id, {}).get(self.client.device_id)
+        device: dict | None = response.get("device_keys", {}).get(user_id, {}).get(self.client.device_id)
         if device is None:
             logger.error(f"The keys of the bot's device {self.client.device_id} aren't on the server yet.")
             return False
@@ -119,7 +120,7 @@ class CrossSigning:
         self.master_key = self.__keys["master"].public_key
         return True
 
-    async def request(self, method: str, path: str, body: Optional[dict] = None) -> Tuple[int, dict]:
+    async def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         """
         Send a request to the homeserver, as matrix-nio doesn't offer the endpoints needed
         :return: http status and the decoded response
@@ -140,7 +141,7 @@ class CrossSigning:
                 return response.status, {}
 
     @staticmethod
-    def __public_key(cross_signing_key: Optional[dict]) -> Optional[str]:
+    def __public_key(cross_signing_key: dict | None) -> str | None:
         if not cross_signing_key:
             return None
         return next(iter(cross_signing_key.get("keys", {}).values()), None)
@@ -148,7 +149,7 @@ class CrossSigning:
     def __load(self):
         try:
             with open(self.__keys_path) as file:
-                seeds: Dict[str, str] = json.load(file)
+                seeds: dict[str, str] = json.load(file)
             self.__keys = {usage: SigningKey(decode_base64(seeds[usage])) for usage in KEY_USAGES}
         except FileNotFoundError:
             self.__keys = {}

@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Any
 
 import asyncio
 import requests
@@ -13,7 +13,6 @@ from urllib import parse
 from yarl import URL
 from datetime import datetime, timedelta
 from humanize import naturaldate, intword, precisedelta
-
 
 logger = logging.getLogger(__name__)
 plugin = Plugin(
@@ -106,7 +105,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
                 url_data = parse.urlparse(url)
                 query = parse.parse_qs(url_data.query)
                 if "/shorts/" in parsed_url.path:
-                    video_id = parsed_url.path[len("/shorts/"):len("/shorts/")+id_length]
+                    video_id = parsed_url.path[len("/shorts/") : len("/shorts/") + id_length]
                 elif query:
                     video_id = query["v"][0]
 
@@ -134,7 +133,7 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             logger.warning(f"Connection to youtube-API failed: {err}")
 
         if youtube_response.status_code == 200:
-            response_json: Dict[str, any] = youtube_response.json()
+            response_json: dict[str, Any] = youtube_response.json()
             video = response_json.get("items")[0]
             video_title: str = video.get("snippet").get("title")
             try:
@@ -164,12 +163,14 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
             youtube_dislike_response: requests.Response = requests.Response()
 
             try:
-                youtube_dislike_response: requests.Response = await asyncio.to_thread(requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10)
+                youtube_dislike_response: requests.Response = await asyncio.to_thread(
+                    requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10
+                )
             except requests.exceptions.RequestException as err:
                 logger.warning(f"Connection to youtube-dislike-API failed: {err}")
 
             if youtube_dislike_response.status_code == 200:
-                response_json: Dict[str, any] = youtube_dislike_response.json()
+                response_json: dict[str, Any] = youtube_dislike_response.json()
                 youtube_dislike_dislikes: int = response_json.get("dislikes")
 
             else:
@@ -191,11 +192,11 @@ async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageT
                 video_duration_str: str = "live"
 
             message: str = (
-                f'{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}'
+                f"{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}"
             )
 
             if plugin.read_config("enable_dislikes") and not youtube_dislike_error:
-                message += f' | 👎 ~{intword(youtube_dislike_dislikes)}'
+                message += f" | 👎 ~{intword(youtube_dislike_dislikes)}"
             await plugin.send_notice(client, room_id, message)
 
 

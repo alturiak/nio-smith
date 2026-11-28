@@ -1,4 +1,3 @@
-# -*- coding: utf8 -*-
 __description__ = "Roll one or more dice. The trigger is 'roll'."
 __version__ = "1.1"
 __author__ = "Dingo"

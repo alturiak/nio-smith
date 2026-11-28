@@ -1,7 +1,7 @@
 from nio import RoomMessageText, AsyncClient, MatrixRoom
 
 
-class Command(object):
+class Command:
     def __init__(self, client, store, config, command, room, event, plugin_loader):
         """A command made by a user
 

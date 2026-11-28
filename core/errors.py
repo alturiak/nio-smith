@@ -6,4 +6,4 @@ class ConfigError(RuntimeError):
     """
 
     def __init__(self, msg):
-        super(ConfigError, self).__init__("%s" % (msg,))
+        super().__init__(f"{msg}")

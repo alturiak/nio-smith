@@ -1,4 +1,3 @@
-# -*- coding: utf8 -*-
 __description__ = "Pick a random item from a given list of items. The trigger is 'pick'."
 __version__ = "1.0"
 __author__ = "Dingo"
@@ -13,7 +12,7 @@ async def pick(command):
     message = " ".join(command.args)
     message = message.replace(" and say:", ":")
     try:
-        pickstring, saystring = re.split(r": ", message, 1)
+        pickstring, saystring = re.split(r": ", message, maxsplit=1)
     except ValueError:
         pickstring = message
         saystring = None

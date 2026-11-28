@@ -5,7 +5,6 @@ import os
 from asyncio import sleep
 from io import StringIO
 from html.parser import HTMLParser
-from typing import Union, Optional
 
 import aiofiles.os
 from PIL import Image
@@ -53,7 +52,7 @@ def strip_tags(html):
 
 
 async def room_send(
-    client: AsyncClient, room_id: str, message_type: str, content: dict, tx_id: Optional[str] = None, ignore_unverified_devices: bool = False
+    client: AsyncClient, room_id: str, message_type: str, content: dict, tx_id: str | None = None, ignore_unverified_devices: bool = False
 ) -> RoomSendResponse:
     """
     Small wrapper function for client.room_send that implements a simple rate-limit. If more than 8 events are being sent in less than two seconds,
@@ -70,7 +69,7 @@ async def room_send(
 
     send_retries: int = 0
     max_retries: int = 3
-    send_response: RoomSendResponse or RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
+    send_response: RoomSendResponse | RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
     while isinstance(send_response, RoomSendError) and send_retries <= max_retries:
         if send_response.status_code == "M_FORBIDDEN":
             # e.g. the power level is too low, which doesn't change by trying again
@@ -85,14 +84,14 @@ async def room_send(
                 f"Sending again in {math.ceil(send_response.retry_after_ms/1000)}s (Retry: {send_retries}/{max_retries})."
             )
             await sleep(math.ceil(send_response.retry_after_ms / 1000))
-            send_response: RoomSendResponse or RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
+            send_response: RoomSendResponse | RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
 
         else:
             # unknown error, just try again after three seconds
             send_retries += 1
             logger.warning(f"Unknown error sending {message_type} to {room_id}. Retrying in 3 sec ({send_retries}/{max_retries}).")
             await sleep(3)
-            send_response: RoomSendResponse or RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
+            send_response: RoomSendResponse | RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
 
     if send_retries > max_retries:
         # log message if it could not be sent
@@ -104,7 +103,7 @@ async def room_send(
 NO_LINK_PREVIEWS: dict = {"m.url_previews": [], "com.beeper.linkpreviews": []}
 
 
-async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True, link_previews=True) -> RoomSendResponse or None:
+async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True, link_previews=True) -> RoomSendResponse | None:
     """
     Send text to a matrix room
     :param client: (nio.AsyncClient) The client to communicate to matrix with
@@ -204,7 +203,7 @@ async def get_latest_content(client: AsyncClient, room_id: str, original_event: 
     return original_event.source["content"]
 
 
-async def send_replace(client, room_id: str, event_id: str, message: str, message_type: str = "m.text", link_previews: bool = True) -> str or None:
+async def send_replace(client, room_id: str, event_id: str, message: str, message_type: str = "m.text", link_previews: bool = True) -> str | None:
     """
     Send a replacement message (edit a previous message).
     Gets the event and its latest edit from the server first and compares the current content against the new content. Only if the content differs, will the
@@ -220,7 +219,7 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
     """
 
     try:
-        original_response: Union[RoomGetEventResponse, RoomGetEventError] = await client.room_get_event(room_id, event_id)
+        original_response: RoomGetEventResponse | RoomGetEventError = await client.room_get_event(room_id, event_id)
         original_event: Event = original_response.event
         original_content = original_event.source["content"]
     except Exception:
@@ -258,7 +257,7 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
         return None
 
 
-async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> str or None:
+async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> str | None:
     """
     Uploads the given Image-Object to the matrix-server and sends a new message including the image.
     :param client:
@@ -275,7 +274,7 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> s
     except OSError:
         return None
 
-    (width, height) = image.size  # image.size returns (width,height) tuple
+    width, height = image.size  # image.size returns (width,height) tuple
     mime_type: str = "image/png"
 
     # first do an upload of image, then send URI of upload to room

@@ -3,9 +3,9 @@ Mapping of upgraded rooms to their replacements. Configuration files keep referr
 translated when they're read. The mapping is maintained by core/roomupgrade.py.
 """
 
-from typing import Any, Dict, Set
+from typing import Any
 
-_replacements: Dict[str, str] = {}
+_replacements: dict[str, str] = {}
 
 
 def clear():
@@ -30,7 +30,7 @@ def resolve(room_id: str) -> str:
     :return: the id of the room which currently replaces the given one, the given id if it hasn't been replaced
     """
 
-    seen: Set[str] = set()
+    seen: set[str] = set()
     while room_id in _replacements and room_id not in seen:
         seen.add(room_id)
         room_id = _replacements[room_id]

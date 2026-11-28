@@ -1,6 +1,5 @@
 from nio import AsyncClient, UnknownEvent
 from core.plugin import Plugin
-from typing import Dict, List, Tuple
 import time
 import random
 import re
@@ -11,7 +10,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-quote_attributes: List[str] = ["user", "members"]
+quote_attributes: list[str] = ["user", "members"]
 """valid attributes to select quotes by"""
 
 current_version: int = 2
@@ -105,7 +104,7 @@ def setup():
 
 
 class QuoteLine:
-    def __init__(self, message: str, nick: str or None = None, message_type: str = "message"):
+    def __init__(self, message: str, nick: str | None = None, message_type: str = "message"):
         """
         A specific line of a quote
         :param message: the actual message
@@ -139,7 +138,7 @@ class Quote:
         user: str = "",
         mxuser: str = "",
         date: float = time.time(),
-        lines: List[QuoteLine] = [],
+        lines: list[QuoteLine] = [],
         quote_id: str = "",
     ):
         """
@@ -165,7 +164,7 @@ class Quote:
         self.user: str = user
         self.mxuser: str = mxuser
         self.version: int = current_version
-        self.lines: List[QuoteLine] = lines
+        self.lines: list[QuoteLine] = lines
 
         self.deleted: bool = False
         """Flag to mark a quote as deleted"""
@@ -173,10 +172,10 @@ class Quote:
         self.rank: int = 0
         """rank of the quote, used to be the number of times the quote has been displayed"""
 
-        self.reactions: Dict[str, int] = {}
+        self.reactions: dict[str, int] = {}
         """Dict of reactions (emoji) and their respective counts a quote has received"""
 
-        self.members: List[str] = []
+        self.members: list[str] = []
         """List of people participating in the quote"""
 
     async def set_id(self) -> str:
@@ -206,7 +205,7 @@ class Quote:
 
             """try to find nicknames"""
             p = re.compile(r"<(\S+)>")
-            nick_list: List[str] = p.findall(quote_text)
+            nick_list: list[str] = p.findall(quote_text)
 
             """replace problematic characters with their html-representation"""
             quote_text = quote_text.replace("<", "&lt;")
@@ -278,7 +277,7 @@ class Quote:
         )
         return full_text
 
-    async def match(self, search_terms: List[str]) -> bool:
+    async def match(self, search_terms: list[str]) -> bool:
         """
         Check if the quote matches a list of search terms
         :param search_terms: list of search terms
@@ -352,11 +351,11 @@ class Quote:
         """
 
         # split text into lines
-        full_lines: List[str] = re.split("\r\n?|\n| [|] ", self.text)
-        quote_lines: List[QuoteLine] = []
+        full_lines: list[str] = re.split("\r\n?|\n| [|] ", self.text)
+        quote_lines: list[QuoteLine] = []
 
         for line in full_lines:
-            nick: str or None
+            nick: str | None
             message: str
             message_type: str
 
@@ -414,7 +413,7 @@ async def quote_command(command):
     """
 
     """Load all active (quote.deleted == False) quotes"""
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes") or {}
+    quotes: dict[str, Quote] = await plugin.read_data("quotes") or {}
     quotes = dict(filter(lambda item: not item[1].deleted, quotes.items()))
     if not quotes:
         await plugin.respond_notice(command, "Error: no quotes stored")
@@ -438,7 +437,7 @@ async def quote_command(command):
     else:
         """Find quote by search term"""
 
-        terms: List[str]
+        terms: list[str]
         match_id: int
         match_index: int
         total_matches: int
@@ -485,7 +484,7 @@ async def post_quote(command, quote_object: Quote, match_index: int = -1, total_
         await plugin.send_reaction(command.client, command.room.room_id, event_id, reaction)
 
     """store the event id of the message to allow for tracking reactions to the last 100 posted quotes"""
-    tracked_quotes: List[TrackedQuote]
+    tracked_quotes: list[TrackedQuote]
     try:
         tracked_quotes = await plugin.read_data("tracked_quotes")
         if not tracked_quotes:
@@ -499,7 +498,7 @@ async def post_quote(command, quote_object: Quote, match_index: int = -1, total_
         await plugin.store_data("tracked_quotes", [TrackedQuote(event_id, quote_object.id)])
 
 
-async def find_quote_by_search_term(quotes: Dict[str, Quote], terms: List[str], match_id: int = 0) -> Tuple[Quote, int, int] or None:
+async def find_quote_by_search_term(quotes: dict[str, Quote], terms: list[str], match_id: int = 0) -> tuple[Quote, int, int] | None:
     """
     Search for a matching quote by search terms
     :param quotes: Dict of quotes
@@ -512,7 +511,7 @@ async def find_quote_by_search_term(quotes: Dict[str, Quote], terms: List[str], 
                     the total search results
     """
 
-    matching_quotes: List[Quote] = []
+    matching_quotes: list[Quote] = []
 
     for quote_id, quote_object in quotes.items():
         if await quote_object.match(terms):
@@ -528,7 +527,7 @@ async def find_quote_by_search_term(quotes: Dict[str, Quote], terms: List[str], 
         return None
 
 
-async def find_quote_by_id(quotes: Dict[str, Quote], quote_id: str) -> Quote or None:
+async def find_quote_by_id(quotes: dict[str, Quote], quote_id: str) -> Quote | None:
     """
     Find a quote by its id
     :param quotes: The dict containing all current quotes
@@ -542,7 +541,7 @@ async def find_quote_by_id(quotes: Dict[str, Quote], quote_id: str) -> Quote or 
         return None
 
 
-async def find_quote_by_attributes(quotes: Dict[str, Quote], attribute: str, values: List[str]) -> Quote or None:
+async def find_quote_by_attributes(quotes: dict[str, Quote], attribute: str, values: list[str]) -> Quote | None:
     """
     Find a quote by its attributes
     :param quotes: The dict containing all current quotes
@@ -604,7 +603,7 @@ async def quote_replace_command(command):
         await plugin.respond_notice(command, "Usage: `quote_replace <quote_id> <quote_text>`")
 
 
-async def quote_add_or_replace(command, quote_id: str = "0") -> Quote or None:
+async def quote_add_or_replace(command, quote_id: str = "0") -> Quote | None:
     """
 
     :param command:
@@ -612,7 +611,7 @@ async def quote_add_or_replace(command, quote_id: str = "0") -> Quote or None:
     :return: added quote_object or None
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         quotes = {}
 
@@ -634,16 +633,16 @@ async def quote_add_or_replace(command, quote_id: str = "0") -> Quote or None:
     else:
         # assume matrix c&p where nickname and actual message are on two separate lines
         # strip command name
-        lines: List[str] = command.command.split(" ", 1)[1].split("\n")
+        lines: list[str] = command.command.split(" ", 1)[1].split("\n")
         if quote_id != "0":
             # strip quote from nickname
             lines[0] = lines[0].strip(f"{str(quote_id)} ")
         index: int = 0
-        quote_lines: List[QuoteLine] = []
+        quote_lines: list[QuoteLine] = []
         while index < len(lines) - 1:
             if re.match(r"^\[.*]$", lines[index]):
                 # this is an annotation
-                quote_lines.append((QuoteLine(lines[index][1:-1], message_type="annotation")))
+                quote_lines.append(QuoteLine(lines[index][1:-1], message_type="annotation"))
                 index += 1
             else:
                 quote_lines.append(QuoteLine(lines[index + 1], nick=lines[index]))
@@ -671,7 +670,7 @@ async def quote_delete_command(command):
     :return:
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         quotes = {}
 
@@ -698,7 +697,7 @@ async def quote_restore_command(command):
     :return:
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         quotes = {}
 
@@ -725,7 +724,7 @@ async def quote_del_annotations_command(command):
     :return:
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         quotes = {}
 
@@ -780,18 +779,18 @@ async def quote_stats_command(command):
     :return:
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         await plugin.respond_notice(command, "Error: no quotes stored")
         return
 
     quote_count: int = len(quotes)
     quote_max: int = max(list(map(int, quotes.keys())))
-    quote_nicks: Dict[str, List[str]] = {}
-    quote_shortest: Tuple[str, int] = ("0", maxsize)
-    quote_longest: Tuple[str, int] = ("0", 0)
-    quote_max_reactions: Tuple[str, int] = ("0", 0)
-    quote_highest_rank: Tuple[str, int] = ("0", 0)
+    quote_nicks: dict[str, list[str]] = {}
+    quote_shortest: tuple[str, int] = ("0", maxsize)
+    quote_longest: tuple[str, int] = ("0", 0)
+    quote_max_reactions: tuple[str, int] = ("0", 0)
+    quote_highest_rank: tuple[str, int] = ("0", 0)
 
     if len(command.args) == 1 and command.args[0] == "full":
         full_output: bool = True
@@ -866,11 +865,11 @@ async def quote_add_reaction(client: AsyncClient, room_id: str, event: UnknownEv
     :return:
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         quotes = {}
 
-    tracked_quotes: List[TrackedQuote]
+    tracked_quotes: list[TrackedQuote]
     tracked_quotes = await plugin.read_data("tracked_quotes")
     if not tracked_quotes:
         tracked_quotes = []
@@ -899,7 +898,7 @@ async def upgrade_quotes(command):
     :return:
     """
 
-    quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+    quotes: dict[str, Quote] = await plugin.read_data("quotes")
     if not quotes:
         quotes = {}
 
@@ -936,7 +935,7 @@ async def quote_replace_nick_command(command):
     """
 
     if len(command.args) == 2 or (len(command.args) == 3 and command.args[0] == "-s"):
-        quotes: Dict[str, Quote] = await plugin.read_data("quotes")
+        quotes: dict[str, Quote] = await plugin.read_data("quotes")
         if not quotes:
             await plugin.respond_notice(command, f"Error: no quotes stored")
         else:
@@ -947,7 +946,7 @@ async def quote_replace_nick_command(command):
 
             num_quotes: int = 0
             num_nicks: int = 0
-            quote_ids: List[str] = []
+            quote_ids: list[str] = []
 
             if command.args[0] == "-s":
                 no_comment: bool = True
@@ -962,7 +961,7 @@ async def quote_replace_nick_command(command):
             quote_line: QuoteLine
             for quote in quotes.values():
                 old_num_nicks: int = num_nicks
-                replaced_nicks: List[str] = []
+                replaced_nicks: list[str] = []
                 for quote_line in quote.lines:
                     if quote_line.nick == orig_nick:
                         num_nicks += 1

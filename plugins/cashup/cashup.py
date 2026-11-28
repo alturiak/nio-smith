@@ -1,6 +1,4 @@
 # importing nio-stuff
-from types import AsyncGeneratorType
-from typing import Match
 from core.plugin import Plugin
 import logging
 
@@ -10,7 +8,6 @@ import functools
 
 # importing regular expressions for parsing numbers
 import re
-
 
 logger = logging.getLogger(__name__)
 plugin = Plugin("cashup", "General", "A very simple cashup plugin to share expenses in a group")
@@ -48,7 +45,7 @@ def setup():
 
 
 def clean_print_currency(value):
-    clean_currency: str = "{:.2f}".format(value)
+    clean_currency: str = f"{value:.2f}"
     config_currency_sign: str = plugin.read_config("currency_sign")
     clean_currency += config_currency_sign
     return clean_currency

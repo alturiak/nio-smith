@@ -1,16 +1,15 @@
-from typing import Dict, List, Tuple
 from core.plugin import Plugin
 import random
 
 plugin = Plugin("meter", "General", "Plugin to provide a simple, randomized !meter")
-special_items: List[Tuple[str, ...]] = []
+special_items: list[tuple[str, ...]] = []
 
 
 def setup():
     plugin.add_command("meter", meter, "accurately measure someones somethingness")
     plugin.add_config("room_list", default_value=None, is_required=False)
     plugin.add_config("special_items", default_value=[], is_required=False)
-    special_items_temp: List[List[str]] = plugin.read_config("special_items")
+    special_items_temp: list[list[str]] = plugin.read_config("special_items")
     for items in special_items_temp:
         special_items.append(tuple(items))
 
@@ -18,7 +17,7 @@ def setup():
 def get_level_color(level: int, inactive: bool = False) -> str:
 
     # active and inactive color values for each value
-    colors: Dict[int, List[str]] = {
+    colors: dict[int, list[str]] = {
         0: ["", ""],
         1: ["#7FFF00", "#006400"],
         2: ["#7FFF00", "#006400"],
@@ -71,7 +70,7 @@ def build_gauge(level: int) -> str:
 
 def get_comment(level: int, nick: str, condition: str) -> str:
 
-    comments: Dict[int, str] = {
+    comments: dict[int, str] = {
         0: f'is <font color="red">never</font> {condition}',
         1: f'is just <font color ="red">barely</font> {condition}',
         2: f'is <font color ="red">kinda</font> {condition}',

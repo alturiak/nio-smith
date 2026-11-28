@@ -14,7 +14,7 @@ NIO_VERSION = version("matrix-nio")
 SYNC_RETRY_SECONDS = 15
 
 
-class RoomCache(object):
+class RoomCache:
     """
     matrix-nio keeps room state (names, members, power levels, ...) in memory only. After a restart the client
     therefore has to ask the homeserver for the complete state of every room again (sync with full_state=True),
@@ -45,8 +45,8 @@ class RoomCache(object):
             False if there is no usable snapshot (sync_full_state() will then request the complete state).
         """
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                snapshot = jsonpickle.decode(f.read())
+            with open(self.path, encoding="utf-8") as f:
+                snapshot = jsonpickle.decode(f.read(), keys=False)
 
             # a snapshot from a different nio version, account or homeserver is not trusted
             if (
@@ -146,7 +146,7 @@ class RoomCache(object):
         tmp_path: str = f"{self.path}.tmp"
         try:
             with open(tmp_path, "w", encoding="utf-8") as f:
-                f.write(jsonpickle.encode(snapshot))
+                f.write(jsonpickle.encode(snapshot, keys=False))
             os.replace(tmp_path, self.path)
         except Exception as e:
             logger.warning(f"Unable to save room state snapshot: {e!r}")

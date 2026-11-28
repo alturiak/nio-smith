@@ -9,7 +9,6 @@ from core.bot_commands import Command
 from core.plugin import Plugin
 import logging
 
-
 logger = logging.getLogger(__name__)
 
 plugin = Plugin("songlinks", "General", "Automatically fetches songlinks for music links")
@@ -71,7 +70,9 @@ async def songlinks_message(client: AsyncClient, room_id: str, event: RoomMessag
                     song_name = item.get("title")
                     song_url = item.get("url")
 
-                    await plugin.send_notice(client, room_id, f'Listen on your favorite streaming service: <a href="{song_url}">{song_artist} - {song_name}</a>')
+                    await plugin.send_notice(
+                        client, room_id, f'Listen on your favorite streaming service: <a href="{song_url}">{song_artist} - {song_name}</a>'
+                    )
                 else:
                     logger.warning(f"song.link error {r.status_code} fetching {url}")
 

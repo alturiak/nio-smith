@@ -1,10 +1,8 @@
-# -*- coding: utf8 -*-
 import random
 
 from nio import AsyncClient, RoomMessageText
 
 from core.plugin import Plugin
-from typing import Dict, List
 import datetime
 from shlex import split
 import logging
@@ -14,7 +12,7 @@ from asyncio import sleep
 logger = logging.getLogger(__name__)
 plugin = Plugin("dates", "General", "Stores dates and birthdays, posts reminders")
 
-celebratory_emoji: List[str] = [
+celebratory_emoji: list[str] = [
     "🎉",
     "🎈",
     "🍺",
@@ -56,8 +54,8 @@ class StoreDate:
         mx_room: str,
         date_type: str = "date",
         description: str = "",
-        added_by: str or None = None,
-        last_reminded: datetime.datetime or None = None,
+        added_by: str | None = None,
+        last_reminded: datetime.datetime | None = None,
     ):
         """
         A date, consisting of a name, a date and the type of date
@@ -73,9 +71,9 @@ class StoreDate:
         self.date: datetime.datetime = to_local_time(date)
         self.date_type: str = date_type
         self.description: str = description
-        self.added_by: str or None = added_by
+        self.added_by: str | None = added_by
         self.mx_room: str = mx_room
-        self.last_reminded: datetime.datetime or None = last_reminded
+        self.last_reminded: datetime.datetime | None = last_reminded
         self.id: str = generate_date_id(mx_room, name)
 
     async def is_today(self) -> bool:
@@ -93,7 +91,7 @@ class StoreDate:
         elif self.date_type == "birthday":
             return self.date.day == datetime.datetime.today().day and self.date.month == datetime.datetime.today().month
 
-    async def is_birthday_person(self, room_id: str, plaintext: str or None = "", formatted: str or None = "") -> bool:
+    async def is_birthday_person(self, room_id: str, plaintext: str | None = "", formatted: str | None = "") -> bool:
         """
         Checks if a given plaintext or formatted text contain a birthday person
         :param room_id:
@@ -157,19 +155,19 @@ def to_local_time(date: datetime.datetime) -> datetime.datetime:
     return date
 
 
-async def read_dates() -> Dict[str, StoreDate]:
+async def read_dates() -> dict[str, StoreDate]:
     """
     Read all stored dates, converting dates which have been stored with a time zone
     :return: Dict of date-id and date, empty if no dates are stored
     """
 
-    dates: Dict[str, StoreDate] = await plugin.read_data("stored_dates") or {}
+    dates: dict[str, StoreDate] = await plugin.read_data("stored_dates") or {}
     for store_date in dates.values():
         store_date.date = to_local_time(store_date.date)
     return dates
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> List[str]:
+async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
     """
     Move the dates of an upgraded room to its replacement
     :param client:
@@ -178,8 +176,8 @@ async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) 
     :return: messages about dates which couldn't be moved
     """
 
-    dates: Dict[str, StoreDate] = await read_dates()
-    notes: List[str] = []
+    dates: dict[str, StoreDate] = await read_dates()
+    notes: list[str] = []
     for date_id, store_date in list(dates.items()):
         if store_date.mx_room == old_room_id:
             new_date_id: str = generate_date_id(new_room_id, store_date.name)
@@ -192,7 +190,7 @@ async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) 
                 dates[new_date_id] = store_date
     await plugin.store_data("stored_dates", dates)
 
-    last_tada: Dict[str, datetime.datetime] = await plugin.read_data("last_tada") or {}
+    last_tada: dict[str, datetime.datetime] = await plugin.read_data("last_tada") or {}
     if old_room_id in last_tada:
         last_tada.setdefault(new_room_id, last_tada.pop(old_room_id))
         await plugin.store_data("last_tada", last_tada)
@@ -249,12 +247,12 @@ async def date_add(command):
     # split remaining args by quoted substrings
 
     try:
-        args: List[str] = split(" ".join(command.args[1:]))
+        args: list[str] = split(" ".join(command.args[1:]))
     except Exception:
         await reply_usage_message(command)
         return
 
-    date: datetime.datetime or None = parse(args[0])
+    date: datetime.datetime | None = parse(args[0])
 
     if len(args) > 1:
         description: str = " ".join(args[1:])
@@ -269,9 +267,9 @@ async def date_add(command):
         await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
         return
 
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
     if dates is None:
-        dates: Dict[str, StoreDate] = {}
+        dates: dict[str, StoreDate] = {}
 
     if await plugin.is_user_in_room(command.client, command.room.room_id, name, strictness="strict"):
         # add a birthday
@@ -340,9 +338,9 @@ async def date_del(command):
 
     date_id: str = generate_date_id(command.room.room_id, name)
 
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
     if dates is None:
-        dates: Dict[str, StoreDate] = {}
+        dates: dict[str, StoreDate] = {}
 
     if date_id in dates.keys():
         del dates[date_id]
@@ -369,10 +367,10 @@ async def date_show(command):
         name: str = await plugin.get_mx_user_id(command.client, command.room.room_id, name)
 
     date_id: str = generate_date_id(command.room.room_id, name)
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
 
     if dates is None:
-        dates: Dict[str, StoreDate] = {}
+        dates: dict[str, StoreDate] = {}
 
     if date_id in dates.keys():
         store_date: StoreDate = dates[date_id]
@@ -392,9 +390,9 @@ async def date_next(command):
         await plugin.respond_notice(command, "Usage: `date_next`")
         return
 
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
     if dates:
-        sorted_dates: List[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
+        sorted_dates: list[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
 
         date: StoreDate
         for date in sorted_dates:
@@ -420,8 +418,8 @@ async def date_list(command):
         await plugin.respond_notice(command, "Usage: `date_list`")
         return
 
-    dates: Dict[str, StoreDate] = await read_dates()
-    sorted_dates: List[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
+    dates: dict[str, StoreDate] = await read_dates()
+    sorted_dates: list[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
 
     date: StoreDate
     date_list: str = ""
@@ -443,9 +441,9 @@ async def day_start(client):
     :return:
     """
 
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
     if dates is None:
-        dates: Dict[str, StoreDate] = {}
+        dates: dict[str, StoreDate] = {}
 
     await plugin.clear_data("last_tada")
     # remove in_day_reminder if there are no events today
@@ -454,7 +452,7 @@ async def day_start(client):
 
     dates_today: bool = False
     birthdays_today: bool = False
-    birthday_rooms_today: List[str] = []
+    birthday_rooms_today: list[str] = []
 
     for store_date in dates.values():
         if await store_date.is_today():
@@ -484,9 +482,9 @@ async def post_reminders(client):
     :return:
     """
 
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
     if dates is None:
-        dates: Dict[str, StoreDate] = {}
+        dates: dict[str, StoreDate] = {}
 
     store_date: StoreDate
     for store_date in dates.values():
@@ -500,7 +498,7 @@ async def post_reminders(client):
                 )
 
                 # post 3 to 6 random emoji
-                emoji_list: List[str] = random.sample(celebratory_emoji, random.randint(3, 6))
+                emoji_list: list[str] = random.sample(celebratory_emoji, random.randint(3, 6))
                 emoji: str
                 for emoji in emoji_list:
                     await plugin.send_reaction(client, store_date.mx_room, message_id, emoji)
@@ -538,16 +536,16 @@ async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageTex
     """
 
     # check if at least one hour has passed since last tada in the current room
-    last_tada_dict: Dict[str, datetime.datetime] or None = await plugin.read_data("last_tada")
+    last_tada_dict: dict[str, datetime.datetime] | None = await plugin.read_data("last_tada")
     if last_tada_dict is not None:
-        last_tada: datetime.datetime or None = last_tada_dict.get(room_id)
+        last_tada: datetime.datetime | None = last_tada_dict.get(room_id)
         if last_tada is not None and last_tada > datetime.datetime.now() - datetime.timedelta(hours=1):
             return
     else:
-        last_tada_dict: Dict[str, datetime.datetime] = {}
+        last_tada_dict: dict[str, datetime.datetime] = {}
 
     # check if there are actual dates stored
-    dates: Dict[str, StoreDate] = await read_dates()
+    dates: dict[str, StoreDate] = await read_dates()
     if dates is None:
         return
 
@@ -558,7 +556,7 @@ async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageTex
             room_id, plaintext=event.body, formatted=event.formatted_body
         ):
             # sender is birthday person or birthday person is mentioned
-            reactions: List[str] = ["🎉", "❄", "🎆"]
+            reactions: list[str] = ["🎉", "❄", "🎆"]
             await plugin.send_message(client, room_id, random.choice(reactions), markdown_convert=False)
             last_tada_dict[room_id] = datetime.datetime.now()
             await plugin.store_data("last_tada", last_tada_dict)

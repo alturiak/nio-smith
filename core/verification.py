@@ -10,7 +10,6 @@ client shows. Accordingly, the bot always confirms the match from its side.
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
 
 import vodozemac
 from nio import AsyncClient, Event, MatrixRoom, RoomMessageUnknown, RoomSendResponse, ToDeviceMessage, UnknownEvent, UnknownToDeviceEvent, KeyVerificationStart
@@ -34,7 +33,7 @@ REQUEST_MAX_FUTURE_MS = 5 * 60 * 1000
 # a verification is given up when nothing happens for this long
 FLOW_TIMEOUT = 10 * 60  # seconds
 # matrix-nio's list of emoji, with the names of the specification that clients show
-EMOJI: List[tuple] = [(symbol, {"Wrench": "Spanner", "Thumbs up": "Thumbs Up", "Airplane": "Aeroplane"}.get(name, name)) for symbol, name in Sas.emoji]
+EMOJI: list[tuple] = [(symbol, {"Wrench": "Spanner", "Thumbs up": "Thumbs Up", "Airplane": "Aeroplane"}.get(name, name)) for symbol, name in Sas.emoji]
 
 
 @dataclass
@@ -48,7 +47,7 @@ class Flow:
     sas: vodozemac.Sas = field(default_factory=vodozemac.Sas)
     state: str = "ready"
     mac_method: str = ""
-    established: Optional[vodozemac.EstablishedSas] = None
+    established: vodozemac.EstablishedSas | None = None
     last_activity: float = field(default_factory=time.monotonic)
 
     @property
@@ -60,7 +59,7 @@ class Verifier:
     def __init__(self, client: AsyncClient, cross_signing: CrossSigning):
         self.client = client
         self.cross_signing = cross_signing
-        self.__flows: Dict[str, Flow] = {}
+        self.__flows: dict[str, Flow] = {}
 
     async def room_event(self, room: MatrixRoom, event: Event):
         """
@@ -96,8 +95,8 @@ class Verifier:
 
         if not isinstance(event, UnknownEvent) or not event.type.startswith(PREFIX):
             return
-        flow_id: Optional[str] = content.get("m.relates_to", {}).get("event_id")
-        flow: Optional[Flow] = self.__flows.get(flow_id)
+        flow_id: str | None = content.get("m.relates_to", {}).get("event_id")
+        flow: Flow | None = self.__flows.get(flow_id)
         if flow is None or flow.room_id != room.room_id or flow.user_id != event.sender:
             # e.g. verifications of other users with each other, or ones that have been given up
             return
@@ -127,7 +126,7 @@ class Verifier:
             content = event.source.get("content", {})
         else:
             return
-        device_id: Optional[str] = content.get("from_device")
+        device_id: str | None = content.get("from_device")
         if not device_id or "transaction_id" not in content:
             return
 
@@ -166,7 +165,7 @@ class Verifier:
             await send_text_to_room(self.client, room.room_id, "I can't be verified yet, my cross-signing keys aren't set up.")
             return
 
-        device: Optional[OlmDevice] = await self.__device(event.sender, content.get("from_device"))
+        device: OlmDevice | None = await self.__device(event.sender, content.get("from_device"))
         if device is None:
             logger.warning(f"Refusing verification by {event.sender}, the keys of their device {content.get('from_device')} are unknown.")
             await self.__send(room.room_id, "cancel", event.event_id, {"code": "m.key_mismatch", "reason": "Unknown device"})
@@ -194,7 +193,7 @@ class Verifier:
             await self.__cancel(flow, "m.user", "The verification was started by another device")
             return
 
-        mac_method: Optional[str] = next((method for method in MAC_METHODS if method in content.get("message_authentication_codes", [])), None)
+        mac_method: str | None = next((method for method in MAC_METHODS if method in content.get("message_authentication_codes", [])), None)
         if (
             content.get("method") != SAS_METHOD
             or KEY_AGREEMENT not in content.get("key_agreement_protocols", [])
@@ -235,7 +234,7 @@ class Verifier:
             f"MATRIX_KEY_VERIFICATION_SAS|{flow.user_id}|{flow.device.device_id}|{their_key}|"
             f"{self.client.user_id}|{self.client.device_id}|{flow.public_key}|{flow.flow_id}"
         )
-        emoji: List[tuple] = [EMOJI[index] for index in flow.established.bytes(info).emoji_indices]
+        emoji: list[tuple] = [EMOJI[index] for index in flow.established.bytes(info).emoji_indices]
         message: str = "Please compare these emoji with the ones your client shows, and confirm there if they match:  \n" + "  \n".join(
             f"{symbol} {name}" for symbol, name in emoji
         )
@@ -253,10 +252,10 @@ class Verifier:
         is none
         """
 
-        seen: Set[str] = {room_id}
+        seen: set[str] = {room_id}
         while True:
-            replacement_id: Optional[str] = self.client.rooms[room_id].replacement_room if room_id in self.client.rooms else None
-            replacement: Optional[MatrixRoom] = self.client.rooms.get(replacement_id) if replacement_id else None
+            replacement_id: str | None = self.client.rooms[room_id].replacement_room if room_id in self.client.rooms else None
+            replacement: MatrixRoom | None = self.client.rooms.get(replacement_id) if replacement_id else None
             if replacement is None or replacement_id in seen or set(replacement.users) | set(replacement.invited_users) != {self.client.user_id, user_id}:
                 return room_id
             seen.add(replacement_id)
@@ -268,14 +267,14 @@ class Verifier:
             return
 
         info: str = f"MATRIX_KEY_VERIFICATION_MAC{flow.user_id}{flow.device.device_id}{self.client.user_id}{self.client.device_id}{flow.flow_id}"
-        macs: Dict[str, str] = content["mac"]
+        macs: dict[str, str] = content["mac"]
         if not self.__mac_matches(flow, ",".join(sorted(macs)), info + "KEY_IDS", content["keys"]):
             await self.__cancel(flow, "m.key_mismatch", "Key mismatch")
             return
 
         # the user's device and possibly their master key, other keys can't be checked
         device_key_id: str = f"ed25519:{flow.device.device_id}"
-        known_keys: Dict[str, str] = {device_key_id: flow.device.ed25519}
+        known_keys: dict[str, str] = {device_key_id: flow.device.ed25519}
         known_keys.update(await self.__master_key(flow.user_id))
         for key_id, mac in macs.items():
             if key_id in known_keys and not self.__mac_matches(flow, known_keys[key_id], info + key_id, mac):
@@ -293,7 +292,7 @@ class Verifier:
     def __own_mac(self, flow: Flow) -> dict:
         info: str = f"MATRIX_KEY_VERIFICATION_MAC{self.client.user_id}{self.client.device_id}{flow.user_id}{flow.device.device_id}{flow.flow_id}"
         # the master key lets the user's client trust the bot's identity, not just this device
-        keys: Dict[str, str] = {
+        keys: dict[str, str] = {
             f"ed25519:{self.client.device_id}": self.client.olm.account.identity_keys["ed25519"],
             f"ed25519:{self.cross_signing.master_key}": self.cross_signing.master_key,
         }
@@ -311,10 +310,10 @@ class Verifier:
     def __mac_matches(self, flow: Flow, message: str, info: str, mac: str) -> bool:
         return isinstance(mac, str) and self.__calculate_mac(flow, message, info) == mac
 
-    async def __device(self, user_id: str, device_id: Optional[str]) -> Optional[OlmDevice]:
+    async def __device(self, user_id: str, device_id: str | None) -> OlmDevice | None:
         if not device_id:
             return None
-        device: Optional[OlmDevice] = self.client.device_store[user_id].get(device_id)
+        device: OlmDevice | None = self.client.device_store[user_id].get(device_id)
         if device is None:
             # e.g. a device that has just been logged in
             self.client.olm.users_for_key_query.add(user_id)
@@ -322,7 +321,7 @@ class Verifier:
             device = self.client.device_store[user_id].get(device_id)
         return device
 
-    async def __master_key(self, user_id: str) -> Dict[str, str]:
+    async def __master_key(self, user_id: str) -> dict[str, str]:
         """The user's master key as {key id: key}, matrix-nio doesn't keep cross-signing keys"""
 
         status, response = await self.cross_signing.request("POST", "/_matrix/client/v3/keys/query", {"device_keys": {user_id: []}})

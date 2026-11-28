@@ -7,7 +7,7 @@ latest_db_version = 0
 logger = logging.getLogger(__name__)
 
 
-class Storage(object):
+class Storage:
     def __init__(self, db_path):
         """Setup the database
 

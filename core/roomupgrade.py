@@ -13,7 +13,6 @@ import json
 import logging
 import os
 from time import time
-from typing import Dict, List, Optional, Set, Tuple
 
 from nio import AsyncClient, JoinResponse, RoomGetStateResponse, RoomSendResponse, SyncResponse
 from nio.api import Api
@@ -40,14 +39,14 @@ REFUSED = "refused"  # settings are not moved without a manual room_migrate
 class RoomState:
     """The parts of a room's state needed to verify an upgrade, taken from the raw state events"""
 
-    def __init__(self, events: List[dict]):
-        self.events: Dict[str, dict] = {event.get("type"): event for event in events if event.get("state_key") == ""}
+    def __init__(self, events: list[dict]):
+        self.events: dict[str, dict] = {event.get("type"): event for event in events if event.get("state_key") == ""}
         self.create: dict = self.events.get("m.room.create", {})
-        self.creators: Set[str] = set()
+        self.creators: set[str] = set()
         content: dict = self.create.get("content", {})
         if has_privileged_creators(str(content.get("room_version", "1"))):
             self.creators = {self.create.get("sender"), *content.get("additional_creators", [])}
-        self.power_levels: Optional[dict] = self.events.get("m.room.power_levels", {}).get("content")
+        self.power_levels: dict | None = self.events.get("m.room.power_levels", {}).get("content")
 
     def content(self, event_type: str) -> dict:
         return self.events.get(event_type, {}).get("content", {})
@@ -57,10 +56,10 @@ class RoomState:
         return int((self.power_levels or {}).get("users_default", 0))
 
     @property
-    def listed_users(self) -> Set[str]:
+    def listed_users(self) -> set[str]:
         """all users who may have a level differing from the default"""
 
-        users: Set[str] = set((self.power_levels or {}).get("users", {})) | self.creators
+        users: set[str] = set((self.power_levels or {}).get("users", {})) | self.creators
         if self.power_levels is None:
             users.add(self.create.get("sender"))
         return users
@@ -94,13 +93,13 @@ class RoomUpgrader:
         self.plugin_loader = None
 
         # upgrades by old room id
-        self.upgrades: Dict[str, dict] = {}
-        self.__next_attempt: Dict[str, float] = {}
-        self.__deferred_invites: Dict[str, float] = {}
-        self.__running: Set[str] = set()
+        self.upgrades: dict[str, dict] = {}
+        self.__next_attempt: dict[str, float] = {}
+        self.__deferred_invites: dict[str, float] = {}
+        self.__running: set[str] = set()
         # upgrades to process again right after the running attempt, see invited()
-        self.__restart: Set[str] = set()
-        self.__tasks: Set[asyncio.Task] = set()
+        self.__restart: set[str] = set()
+        self.__tasks: set[asyncio.Task] = set()
         self.__lock: asyncio.Lock = asyncio.Lock()
         self.__load()
 
@@ -110,7 +109,7 @@ class RoomUpgrader:
             return
 
         try:
-            with open(self.path, "r", encoding="utf-8") as file:
+            with open(self.path, encoding="utf-8") as file:
                 self.upgrades = json.load(file)
             # the order of the entries is the order the upgrades have been applied in
             for old_room_id, upgrade in self.upgrades.items():
@@ -196,10 +195,10 @@ class RoomUpgrader:
 
         if self.follow:
             for room in list(self.client.rooms.values()):
-                new_room_id: Optional[str] = room.replacement_room
+                new_room_id: str | None = room.replacement_room
                 if not new_room_id or new_room_id == room.room_id:
                     continue
-                upgrade: Optional[dict] = self.upgrades.get(room.room_id)
+                upgrade: dict | None = self.upgrades.get(room.room_id)
                 # a refused upgrade is only considered again if the room points to another replacement
                 if upgrade is None or (upgrade["status"] == REFUSED and upgrade["new"] != new_room_id):
                     self.upgrades.pop(room.room_id, None)
@@ -277,7 +276,7 @@ class RoomUpgrader:
                 return
 
             if not manual:
-                verified: Optional[Tuple[bool, str]] = await self.__verify(old_room_id, new_room_id)
+                verified: tuple[bool, str] | None = await self.__verify(old_room_id, new_room_id)
                 if verified is None:
                     self.__next_attempt[old_room_id] = time() + RETRY_SECONDS
                     return
@@ -293,7 +292,7 @@ class RoomUpgrader:
             self.__save()
 
         target: str = roommap.resolve(new_room_id)
-        notes: List[str] = await self.plugin_loader.migrate_room(old_room_id, target)
+        notes: list[str] = await self.plugin_loader.migrate_room(old_room_id, target)
         upgrade["notice"] = self.__compose_notice(old_room_id, target, notes)
         upgrade["status"] = DONE
         self.__save()
@@ -331,7 +330,7 @@ class RoomUpgrader:
 
             # ids of newer rooms don't contain a server name, so our homeserver may need to be told whom to ask. matrix-nio's
             # join() doesn't support this, so the request is built here.
-            state: Optional[RoomState] = await self.__get_state(old_room_id)
+            state: RoomState | None = await self.__get_state(old_room_id)
             sender: str = state.events.get("m.room.tombstone", {}).get("sender", "") if state else ""
             if ":" in sender:
                 server: str = sender.split(":", 1)[1]
@@ -344,7 +343,7 @@ class RoomUpgrader:
             logger.warning(f"Could not join {new_room_id}, the replacement of {old_room_id}: {err!r}")
         return False
 
-    async def __get_state(self, room_id: str) -> Optional[RoomState]:
+    async def __get_state(self, room_id: str) -> RoomState | None:
         try:
             response = await asyncio.wait_for(self.client.room_get_state(room_id), REQUEST_TIMEOUT)
         except Exception as err:
@@ -355,7 +354,7 @@ class RoomUpgrader:
             return None
         return RoomState(response.events)
 
-    async def __verify(self, old_room_id: str, new_room_id: str) -> Optional[Tuple[bool, str]]:
+    async def __verify(self, old_room_id: str, new_room_id: str) -> tuple[bool, str] | None:
         """
         Check whether settings may be moved from a room to its replacement
         :param old_room_id: the upgraded room
@@ -365,8 +364,8 @@ class RoomUpgrader:
                     settings (empty if they may be moved)
         """
 
-        old: Optional[RoomState] = await self.__get_state(old_room_id)
-        new: Optional[RoomState] = await self.__get_state(new_room_id)
+        old: RoomState | None = await self.__get_state(old_room_id)
+        new: RoomState | None = await self.__get_state(new_room_id)
         if old is None or new is None or not old.create or not new.create:
             return None
 
@@ -380,11 +379,11 @@ class RoomUpgrader:
             return False, "the new room hasn't been created by the user who closed the old one"
 
         # levels required by commands restricted to the old room, 0 for those available to all its members
-        levels: Set[int] = self.plugin_loader.get_restricted_power_levels(old_room_id)
+        levels: set[int] = self.plugin_loader.get_restricted_power_levels(old_room_id)
         if levels and new.content("m.room.join_rules").get("join_rule") == "public" != old.content("m.room.join_rules").get("join_rule"):
             return True, "this room is public, unlike the old one, and there are commands restricted to the old room"
 
-        required_levels: Set[int] = {level for level in levels if level > 0}
+        required_levels: set[int] = {level for level in levels if level > 0}
         if not required_levels:
             return True, ""
         if old.level(upgrader) < max(required_levels):
@@ -398,10 +397,10 @@ class RoomUpgrader:
                     return True, f"{user_id} would gain power level {required}, which is required for commands restricted to this room"
         return True, ""
 
-    def __compose_notice(self, old_room_id: str, new_room_id: str, notes: List[str]) -> str:
+    def __compose_notice(self, old_room_id: str, new_room_id: str, notes: list[str]) -> str:
         message: str = f"This room replaces `{old_room_id}`. I've moved my settings for it here.\n\n"
 
-        references: List[Tuple[str, str]] = self.plugin_loader.find_config_references(new_room_id)
+        references: list[tuple[str, str]] = self.plugin_loader.find_config_references(new_room_id)
         if references:
             message += f"**Manual changes needed:** replace the old room id with `{new_room_id}` in\n\n"
             message += "".join(f"- {location}: `{room_id}`\n" for location, room_id in references)

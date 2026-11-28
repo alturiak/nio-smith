@@ -1,10 +1,9 @@
-# -*- coding: utf8 -*-
 from __future__ import annotations
+from typing import Any
 import asyncio
 import datetime
 from dateutil.parser import isoparse
 import logging
-from typing import Dict, List, Tuple
 import requests
 from humanize import naturalsize
 from nio import AsyncClient
@@ -15,7 +14,7 @@ from core.plugin import Plugin
 logger = logging.getLogger(__name__)
 plugin = Plugin("sonarr", "TV-Shows", "Provides commands to query sonarr's API")
 
-suppressed_series_attributes: List[str] = [
+suppressed_series_attributes: list[str] = [
     "lastAired",
     "lastInfoSync",
     "previousAiring",
@@ -33,7 +32,7 @@ suppressed_series_attributes: List[str] = [
     "certification",
     "ratings",
 ]
-suppressed_season_attributes: List[str] = ["percentOfEpisodes", "episodeFileCount", "totalEpisodeCount", "nextAiring", "releaseGroups"]
+suppressed_season_attributes: list[str] = ["percentOfEpisodes", "episodeFileCount", "totalEpisodeCount", "nextAiring", "releaseGroups"]
 debug: bool = False
 
 
@@ -95,22 +94,22 @@ class Tag:
 
 
 class Season:
-    def __init__(self, season_dict: Dict):
+    def __init__(self, season_dict: dict):
         self.seasonNumber: int = season_dict.get("seasonNumber")
         self.monitored: bool = season_dict.get("monitored")
-        self.previousAiring: datetime.datetime or None = None
+        self.previousAiring: datetime.datetime | None = None
         if season_dict.get("statistics").get("nextAiring"):
             self.nextAiring = isoparse(season_dict.get("statistics").get("nextAiring"))
-        self.previousAiring: datetime.datetime or None = None
+        self.previousAiring: datetime.datetime | None = None
         if season_dict.get("statistics").get("previousAiring"):
             self.nextAiring = isoparse(season_dict.get("statistics").get("previousAiring"))
         self.episodeFileCount: int = season_dict.get("statistics").get("episodeFileCount")
         self.episodeCount: int = season_dict.get("statistics").get("episodeCount")
         self.totalEpisodeCount: int = season_dict.get("statistics").get("totalEpisodeCount")
         self.sizeOnDisk: int = season_dict.get("statistics").get("sizeOnDisk")
-        self.releaseGroups: List[str] = season_dict.get("statistics").get("releaseGroups")
+        self.releaseGroups: list[str] = season_dict.get("statistics").get("releaseGroups")
         self.percentOfEpisodes: float = season_dict.get("statistics").get("percentOfEpisodes")
-        self.images: List[str] = season_dict.get("images")
+        self.images: list[str] = season_dict.get("images")
 
     def __str__(self):
         return f"{self.seasonNumber}"
@@ -121,7 +120,7 @@ class Season:
         else:
             return False
 
-    async def get(self, attribute: str) -> any:
+    async def get(self, attribute: str) -> Any:
         """
         Get the current value of an attribute
         :param attribute:
@@ -133,14 +132,14 @@ class Season:
         else:
             return None
 
-    def list_diffs(self, new_season: Season) -> List[str]:
+    def list_diffs(self, new_season: Season) -> list[str]:
         """
         Compare two seasons for differences in relevant attributes. Returns a list of attributes in which the compared seasons differ
         :param new_season:
         :return:
         """
 
-        changed_attributes: List[str] = []
+        changed_attributes: list[str] = []
 
         for key in self.__dict__.keys():
             if key not in suppressed_season_attributes:
@@ -157,7 +156,7 @@ class Season:
         """
 
         change_message: str = ""
-        changed_season_attributes: List[str] = self.list_diffs(new_season)
+        changed_season_attributes: list[str] = self.list_diffs(new_season)
         for changed_season_attribute in changed_season_attributes:
             change_message += await print_diff(
                 changed_season_attribute,
@@ -169,27 +168,27 @@ class Season:
 
 
 class Series:
-    def __init__(self, series_dict: Dict, tags: Dict[int, Tag], qualityprofiles: Dict[int, QualityProfile]):
+    def __init__(self, series_dict: dict, tags: dict[int, Tag], qualityprofiles: dict[int, QualityProfile]):
         self.id: int = series_dict.get("id")
         self.title: str = series_dict.get("title")
-        self.alternateTitles: List[Dict] or None = series_dict.get("alternateTitles")
-        self.sortTitle: str or None = series_dict.get("sortTitle")
+        self.alternateTitles: list[dict] | None = series_dict.get("alternateTitles")
+        self.sortTitle: str | None = series_dict.get("sortTitle")
         self.status: str = series_dict.get("status")
         self.ended: bool = series_dict.get("ended")
         self.profileName: str = series_dict.get("profileName")
         self.overview: str = series_dict.get("overview")
-        self.nextAiring: datetime.datetime or None
+        self.nextAiring: datetime.datetime | None
         if series_dict.get("nextAiring"):
             self.nextAiring = isoparse(series_dict.get("nextAiring"))
-        self.previousAiring: datetime.datetime or None = None
+        self.previousAiring: datetime.datetime | None = None
         if series_dict.get("previousAiring"):
             self.previousAiring = isoparse(series_dict.get("previousAiring"))
         self.network: str = series_dict.get("network")
-        self.airTime: str or None = series_dict.get("airTime")
-        self.images: List[Dict] = series_dict.get("images")
+        self.airTime: str | None = series_dict.get("airTime")
+        self.images: list[dict] = series_dict.get("images")
         self.originalLanguage = series_dict.get("originalLanguage")
         self.remotePoster = series_dict.get("remotePoster")
-        self.seasons: List[Season] = [Season(x) for x in series_dict["seasons"]]
+        self.seasons: list[Season] = [Season(x) for x in series_dict["seasons"]]
         self.year: datetime.date.year = series_dict.get("year")
         self.path: str = series_dict.get("path")
         self.qualityprofile_id = series_dict.get("qualityProfileId")
@@ -202,10 +201,10 @@ class Series:
         self.tvdbId: int = series_dict.get("tvdbId")
         self.tvRageId: int = series_dict.get("tvRageId")
         self.tvMazeId: int = series_dict.get("tvMazeId")
-        self.firstAired: datetime.datetime or None = None
+        self.firstAired: datetime.datetime | None = None
         if series_dict.get("firstAired"):
             self.firstAired = isoparse(series_dict.get("firstAired"))
-        self.lastAired: datetime.datetime or None = None
+        self.lastAired: datetime.datetime | None = None
         if series_dict.get("lastAired"):
             self.lastAired = isoparse(series_dict.get("lastAired"))
         self.seriesType: str = series_dict.get("seriesType")
@@ -214,29 +213,29 @@ class Series:
         self.titleSlug: str = series_dict.get("titleSlug")
         self.rootFolderPath: str = series_dict.get("rootFolderPath")
         self.folder: str = series_dict.get("folder")
-        self.certification: str or None = series_dict.get("certification")
-        self.genres: List[str] = series_dict.get("genres")
-        self.tag_ids: List[int] = series_dict["tags"]
-        self.tags: List[Tag] = []
+        self.certification: str | None = series_dict.get("certification")
+        self.genres: list[str] = series_dict.get("genres")
+        self.tag_ids: list[int] = series_dict["tags"]
+        self.tags: list[Tag] = []
         for tag_id in self.tag_ids:
             self.tags.append(tags[tag_id])
         self.added: datetime.datetime = isoparse(series_dict.get("added"))
-        self.addOptions: List[any] or None = series_dict.get("addOptions")
-        self.ratings: Dict[str, any] = series_dict.get("ratings")
+        self.addOptions: list[Any] | None = series_dict.get("addOptions")
+        self.ratings: dict[str, Any] = series_dict.get("ratings")
         try:
             self.seasonCount: int = series_dict.get("statistics").get("seasonCount")
             self.episodeFileCount: int = series_dict.get("statistics").get("episodeFileCount")
             self.episodeCount: int = series_dict.get("statistics").get("episodeCount")
             self.totalEpisodeCount: int = series_dict.get("statistics").get("totalEpisodeCount")
             self.sizeOnDisk: int = series_dict.get("statistics").get("sizeOnDisk")
-            self.releaseGroups: List[str] = series_dict.get("statistics").get("releaseGroups")
+            self.releaseGroups: list[str] = series_dict.get("statistics").get("releaseGroups")
         except AttributeError:
             pass
 
     def __str__(self):
         return self.title
 
-    async def get(self, attribute: str) -> any:
+    async def get(self, attribute: str) -> Any:
         """
         Get the current value of an attribute
         :param attribute:
@@ -248,14 +247,14 @@ class Series:
         else:
             return None
 
-    async def list_diffs(self, new_series: Series) -> List[str]:
+    async def list_diffs(self, new_series: Series) -> list[str]:
         """
         Compare two series for differences in relevant attributes. Returns a list of attributes in which the compared seasons differ
         :param new_series:
         :return:
         """
 
-        changed_attributes: List[str] = []
+        changed_attributes: list[str] = []
 
         for key in self.__dict__.keys():
             if key not in suppressed_series_attributes and key not in changed_attributes:
@@ -286,7 +285,7 @@ class Series:
         """
 
         change_message: str = ""
-        changed_attributes: List[str] or None = await self.list_diffs(new_series)
+        changed_attributes: list[str] | None = await self.list_diffs(new_series)
         if changed_attributes:
             # change to existing series detected
             changed_attribute: str
@@ -300,8 +299,8 @@ class Series:
                         i += 1
 
                 elif changed_attribute == "tags":
-                    old_tags: List[str] = [x.label for x in self.tags]
-                    new_tags: List[str] = [x.label for x in new_series.tags]
+                    old_tags: list[str] = [x.label for x in self.tags]
+                    new_tags: list[str] = [x.label for x in new_series.tags]
                     change_message += await print_diff("Tags", old_tags, new_tags)
 
                 # list changed series attributes
@@ -317,23 +316,23 @@ class Series:
 class SeriesList:
     def __init__(
         self,
-        series_json: List[Dict[str, any]],
-        tags_json: List[Dict[str, any]],
-        qualityprofiles_json: List[Dict[str, any]],
+        series_json: list[dict[str, Any]],
+        tags_json: list[dict[str, Any]],
+        qualityprofiles_json: list[dict[str, Any]],
     ):
         """
 
         :param series_json:
         """
 
-        self.series: Dict[int, Series] = {}
-        tags: Dict[int, Tag] = {}
-        tag_json: Dict[str, any]
+        self.series: dict[int, Series] = {}
+        tags: dict[int, Tag] = {}
+        tag_json: dict[str, Any]
         for tag_json in tags_json:
             tags[tag_json.get("id")] = Tag(tag_json.get("id"), tag_json.get("label"))
 
-        qualityprofiles: Dict[int, QualityProfile] = {}
-        qualityprofile_json: Dict[str, any]
+        qualityprofiles: dict[int, QualityProfile] = {}
+        qualityprofile_json: dict[str, Any]
         for qualityprofile_json in qualityprofiles_json:
             qualityprofiles[qualityprofile_json.get("id")] = QualityProfile(qualityprofile_json.get("id"), qualityprofile_json.get("name"))
 
@@ -342,7 +341,7 @@ class SeriesList:
             series = Series(show_json, tags, qualityprofiles)
             self.series[series.id] = series
 
-    def find_series_by_titleslug(self, titleSlug: str) -> Series or None:
+    def find_series_by_titleslug(self, titleSlug: str) -> Series | None:
         """
 
         :param titleSlug:
@@ -356,7 +355,7 @@ class SeriesList:
         else:
             return None
 
-    def find_series_by_seriesId(self, seriesId: int) -> Series or None:
+    def find_series_by_seriesId(self, seriesId: int) -> Series | None:
         """
 
         :param seriesId:
@@ -368,16 +367,16 @@ class SeriesList:
         except KeyError:
             return None
 
-    async def list_diffs(self, new_series_list: SeriesList) -> Tuple[List[Series], List[Series], List[Series]] or None:
+    async def list_diffs(self, new_series_list: SeriesList) -> tuple[list[Series], list[Series], list[Series]] | None:
         """
 
         :param new_series_list:
         :return:
         """
 
-        added_series: List[Series] = []
-        removed_series: List[Series] = []
-        changed_series: List[Series] = []
+        added_series: list[Series] = []
+        removed_series: list[Series] = []
+        changed_series: list[Series] = []
 
         series: Series
         for series in new_series_list.series.values():
@@ -405,10 +404,10 @@ class SeriesList:
         change_message: str = ""
 
         if await self.list_diffs(new_series_list):
-            added_series: List[Series]
-            removed_series: List[Series]
-            changed_series: List[Series]
-            (added_series, removed_series, changed_series) = await self.list_diffs(new_series_list)
+            added_series: list[Series]
+            removed_series: list[Series]
+            changed_series: list[Series]
+            added_series, removed_series, changed_series = await self.list_diffs(new_series_list)
 
             series: Series
             for series in added_series:
@@ -437,7 +436,7 @@ class SeriesList:
         pass
 
 
-async def print_diff(name: str, old_value: int or str, new_value: int or str) -> str:
+async def print_diff(name: str, old_value: int | str, new_value: int | str) -> str:
     """
 
     :param name:
@@ -461,7 +460,7 @@ async def print_diff(name: str, old_value: int or str, new_value: int or str) ->
     return f"<li>{name}: {old_value} {sign} {new_value}</li>"
 
 
-async def fetch_sonarr_api(api_path: str) -> List[str] or None:
+async def fetch_sonarr_api(api_path: str) -> list[str] | None:
     """
 
     :param api_path:
@@ -471,8 +470,7 @@ async def fetch_sonarr_api(api_path: str) -> List[str] or None:
 
     try:
         response: requests.Response = await asyncio.to_thread(
-            requests.get,
-            plugin.read_config("api_base") + f"/{api_path}", params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
+            requests.get, plugin.read_config("api_base") + f"/{api_path}", params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
         )
     except requests.exceptions.RequestException as err:
         logger.warning(f"Connection to sonarr failed: {err}")
@@ -484,15 +482,15 @@ async def fetch_sonarr_api(api_path: str) -> List[str] or None:
         return None
 
 
-async def fetch_sonarr_data() -> Dict[str, List[Dict[str, any]]] or None:
+async def fetch_sonarr_data() -> dict[str, list[dict[str, Any]]] | None:
     """
     Retrieve currently tracked series and other required data from sonarr
     :return: (str) sorted JSON of currently tracked series
     """
 
-    series_json: List[Dict[str, any]] = sorted(await fetch_sonarr_api("series"), key=lambda i: i["sortTitle"])
-    tags_json: List[Dict[str, any]] = await fetch_sonarr_api("tag")
-    qualityprofiles_json: List[Dict[str, any]] = await fetch_sonarr_api("qualityprofile")
+    series_json: list[dict[str, Any]] = sorted(await fetch_sonarr_api("series"), key=lambda i: i["sortTitle"])
+    tags_json: list[dict[str, Any]] = await fetch_sonarr_api("tag")
+    qualityprofiles_json: list[dict[str, Any]] = await fetch_sonarr_api("qualityprofile")
 
     if series_json and tags_json and qualityprofiles_json:
         return {
@@ -511,10 +509,10 @@ async def check_series_changes(client):
     :return:
     """
 
-    stored_series_json: List[Dict[str, any]] = await plugin.read_data("stored_shows")
-    stored_tags_json: List[Dict[str, any]] = await plugin.read_data("stored_tags")
-    stored_qualityprofiles_json: List[Dict[str, any]] = await plugin.read_data("stored_qualityprofiles")
-    tracked_data: Dict[str, List[Dict[str, any]]] = await fetch_sonarr_data()
+    stored_series_json: list[dict[str, Any]] = await plugin.read_data("stored_shows")
+    stored_tags_json: list[dict[str, Any]] = await plugin.read_data("stored_tags")
+    stored_qualityprofiles_json: list[dict[str, Any]] = await plugin.read_data("stored_qualityprofiles")
+    tracked_data: dict[str, list[dict[str, Any]]] = await fetch_sonarr_data()
 
     if not stored_series_json or not stored_qualityprofiles_json:
         await plugin.store_data("stored_shows", tracked_data.get("series_json"))
@@ -549,7 +547,7 @@ async def print_series(command):
     :return:
     """
 
-    shows: List[str] or None = (await fetch_sonarr_data())["series_json"]
+    shows: list[str] | None = (await fetch_sonarr_data())["series_json"]
 
     if shows:
         message = "<table><tr>"
@@ -590,7 +588,7 @@ async def current_week_dates() -> (str, str):
     return week_start, week_end
 
 
-async def get_calendar_episodes(start_date: str, end_date: str) -> list or None:
+async def get_calendar_episodes(start_date: str, end_date: str) -> list | None:
     """
     Get a list of episodes from the calendar between start_date and end_date
     :param start_date: start_date to get episodes for in datetime.date.isoformat
@@ -606,8 +604,7 @@ async def get_calendar_episodes(start_date: str, end_date: str) -> list or None:
     }
     try:
         response: requests.Response = await asyncio.to_thread(
-            requests.get,
-            plugin.read_config("api_base") + api_path, params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
+            requests.get, plugin.read_config("api_base") + api_path, params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
         )
     except requests.exceptions.RequestException as err:
         logger.warning(f"Connection to sonarr failed: {err}")
@@ -629,11 +626,11 @@ async def compose_upcoming(start_date: str, end_date: str) -> str:
 
     message: str = "#### Episodes expected this week  \n"
 
-    tracked_data: Dict[str, List[Dict[str, any]]] = await fetch_sonarr_data()
+    tracked_data: dict[str, list[dict[str, Any]]] = await fetch_sonarr_data()
     if (episodes := await get_calendar_episodes(start_date, end_date)) and (tracked_data := await fetch_sonarr_data()):
         tracked_series: SeriesList = SeriesList(tracked_data.get("series_json"), tracked_data.get("tags_json"), tracked_data.get("qualityprofiles_json"))
 
-        episodes_by_day: Dict[str, List[any]] = {}
+        episodes_by_day: dict[str, list[Any]] = {}
 
         for episode in episodes:
 
@@ -674,7 +671,7 @@ async def compose_upcoming(start_date: str, end_date: str) -> str:
     return message
 
 
-async def current_episodes(command_client: Command or AsyncClient):
+async def current_episodes(command_client: Command | AsyncClient):
     """
     Get the list of episodes for the current week and post them to the configured room
     :param command_client: Command or AsyncClient, depending on whether the method has been called by a command or a timer
@@ -686,7 +683,7 @@ async def current_episodes(command_client: Command or AsyncClient):
     else:
         client = command_client.client
 
-    (week_start, week_end) = await current_week_dates()
+    week_start, week_end = await current_week_dates()
     message: str = await compose_upcoming(week_start, week_end)
 
     if message != "":
@@ -703,11 +700,11 @@ async def update_current_episodes(client):
     :return:
     """
 
-    (week_start, week_end) = await current_week_dates()
+    week_start, week_end = await current_week_dates()
     message: str = await compose_upcoming(week_start, week_end)
 
     if message != "" and message != await plugin.read_data("today_message_text"):
-        message_id: str or None = await plugin.replace_notice(
+        message_id: str | None = await plugin.replace_notice(
             client,
             plugin.read_config("room_id"),
             await plugin.read_data("today_message"),

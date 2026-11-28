@@ -4,7 +4,8 @@ import os.path
 from os import remove, path
 import pickle
 import shutil
-from typing import List, Any, Dict, Callable, Union, Hashable, Tuple
+from typing import Any
+from collections.abc import Callable, Hashable
 import datetime
 
 import requests
@@ -80,13 +81,13 @@ class Plugin:
         self.category: str = category
         self.name: str = name
         self.description: str = description
-        self.commands: Dict[str, PluginCommand] = {}
-        self.help_texts: Dict[str, str] = {}
-        self.hooks: Dict[str, List[PluginHook]] = {}
-        self.timers: List[Timer] = []
-        self.room_upgrade_handlers: List[Callable] = []
-        self.rooms: List[str] = []
-        self.client: AsyncClient or None = None
+        self.commands: dict[str, PluginCommand] = {}
+        self.help_texts: dict[str, str] = {}
+        self.hooks: dict[str, list[PluginHook]] = {}
+        self.timers: list[Timer] = []
+        self.room_upgrade_handlers: list[Callable] = []
+        self.rooms: list[str] = []
+        self.client: AsyncClient | None = None
         if path.isdir(f"plugins/{self.name}"):
             self.is_directory_based: bool = True
             self.basepath: str = f"plugins/{self.name}/{self.name}"
@@ -99,9 +100,9 @@ class Plugin:
         self.plugin_state_filename: str = f"{self.basepath}_state.json"
         self.config_items_filename: str = f"{self.basepath}.yaml"
 
-        self.plugin_data: Dict[str, Any] = {}
-        self.config_items: Dict[str, Any] = {}
-        self.configuration: Union[Dict[Hashable, Any], list, None] = self.__load_config()
+        self.plugin_data: dict[str, Any] = {}
+        self.config_items: dict[str, Any] = {}
+        self.configuration: dict[Hashable, Any] | list | None = self.__load_config()
         logger.debug(f"{self.name}: Configuration loaded from file: {self.configuration}")
 
         self.add_config("doc_url", is_required=False)
@@ -132,13 +133,13 @@ class Plugin:
         List[dict]: {command: helptext}
         """
 
-        command_help: List[Dict] = []
+        command_help: list[dict] = []
         for command in self.commands:
             command_help.append({command[0]: command[2]})
 
         return command_help
 
-    def add_command(self, command: str, method: Callable, help_text: str, room_id: List[str] = None, power_level: int = 0, command_type: str = "static"):
+    def add_command(self, command: str, method: Callable, help_text: str, room_id: list[str] = None, power_level: int = 0, command_type: str = "static"):
         """
         Adds a new command
         :param command: the actual name of the command, e.g. !help
@@ -200,8 +201,8 @@ class Plugin:
         self,
         event_type: str,
         method: Callable,
-        room_id_list: List[str] or None = None,
-        event_ids: List[str] or None = None,
+        room_id_list: list[str] | None = None,
+        event_ids: list[str] | None = None,
         hook_type: str = "static",
     ):
         """
@@ -252,7 +253,7 @@ class Plugin:
 
         return self.hooks
 
-    def del_hook(self, event_type: str, method: Callable, room_id_list: List[str] or None = None) -> bool:
+    def del_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None) -> bool:
         """
         Remove an active hook for the given event_type and method and an optional list of rooms
         :param event_type: event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
@@ -299,7 +300,7 @@ class Plugin:
         else:
             return False
 
-    def has_hook(self, event_type: str, method: Callable, room_id_list: List[str] or None = None) -> bool:
+    def has_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None) -> bool:
         """
         Check a hook exists for a given event_type, method and ALL given room_ids
         :param event_type: event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
@@ -348,7 +349,7 @@ class Plugin:
         :return:
         """
 
-        def replaced(room_ids: List[str]) -> List[str]:
+        def replaced(room_ids: list[str]) -> list[str]:
             # the result contains at least the new room, it must never become empty as that would allow all rooms
             return list(dict.fromkeys(new_room_id if room_id == old_room_id else room_id for room_id in room_ids))
 
@@ -359,7 +360,7 @@ class Plugin:
                 command.room_id = replaced(command.room_id)
                 changed = True
 
-        hooks: List[PluginHook]
+        hooks: list[PluginHook]
         for hooks in self.hooks.values():
             for hook in hooks:
                 if hook.room_id_list and old_room_id in hook.room_id_list:
@@ -375,7 +376,7 @@ class Plugin:
     def add_timer(
         self,
         method: Callable,
-        frequency: str or datetime.timedelta or None = None,
+        frequency: str | datetime.timedelta | None = None,
         timer_type: str = "static",
     ):
         """
@@ -404,7 +405,7 @@ class Plugin:
         if timer_type == "dynamic":
             self._save_state()
 
-    def _get_timers(self) -> List[Timer]:
+    def _get_timers(self) -> list[Timer]:
 
         return self.timers
 
@@ -500,19 +501,17 @@ class Plugin:
         else:
             return False
 
-    async def __load_pickle_data_from_file(self, filename: str) -> Dict[str, Any]:
+    async def __load_pickle_data_from_file(self, filename: str) -> dict[str, Any]:
         """
         Load data from a pickle-file
         :param filename: filename to load data from
         :return: loaded data
         """
 
-        file = open(filename, "rb")
-        data = pickle.load(file)
-        file.close()
-        return data
+        with open(filename, "rb") as file:
+            return pickle.load(file)
 
-    async def __load_json_data_from_file(self, filename: str, convert: bool = False) -> Dict[str, Any]:
+    async def __load_json_data_from_file(self, filename: str, convert: bool = False) -> dict[str, Any]:
         """
         Load data from a json-file
         :param filename: filename to load data from
@@ -520,25 +519,25 @@ class Plugin:
         :return: loaded data
         """
 
-        file = open(filename, "r")
-        json_data: str = file.read()
+        with open(filename) as file:
+            json_data: str = file.read()
         if convert and f'"py/object": "plugins.{self.name}.{self.name}.' not in json_data:
             json_data = json_data.replace(
                 f'"py/object": "plugins.{self.name}.',
                 f'"py/object": "plugins.{self.name}.{self.name}.',
             )
-        data = jsonpickle.decode(json_data)
+        data = jsonpickle.decode(json_data, keys=False)
 
         return data
 
-    async def _load_data_from_file(self) -> Dict[str, Any]:
+    async def _load_data_from_file(self) -> dict[str, Any]:
         """
         Load plugin_data from file
         :return: Data read from file to be loaded into self.plugin_data
         """
 
-        plugin_data_from_json: Dict[str, Any] = {}
-        plugin_data_from_pickle: Dict[str, Any] = {}
+        plugin_data_from_json: dict[str, Any] = {}
+        plugin_data_from_pickle: dict[str, Any] = {}
         abandoned_data: bool = False
 
         try:
@@ -567,7 +566,7 @@ class Plugin:
 
         except Exception as err:
             logger.critical(f"Could not load plugin_data for {self.name}: {err}")
-            candidates: List[str] = [self.plugin_dataj_filename, self.plugin_data_filename, f"plugins/{self.name}.json"]
+            candidates: list[str] = [self.plugin_dataj_filename, self.plugin_data_filename, f"plugins/{self.name}.json"]
             for filename in dict.fromkeys(candidates):
                 if os.path.isfile(filename):
                     preserve_damaged_file(filename)
@@ -590,7 +589,7 @@ class Plugin:
         else:
             return {}
 
-    async def __save_data_to_pickle_file(self, data: Dict[str, Any], filename: str):
+    async def __save_data_to_pickle_file(self, data: dict[str, Any], filename: str):
         """
         Save data to a pickle-file
         :param data: data to save
@@ -605,7 +604,7 @@ class Plugin:
             logger.critical(f"Could not write plugin_data to {self.plugin_data_filename}: {err}")
             return False
 
-    async def __save_data_to_json_file(self, data: Dict[str, Any], filename: str):
+    async def __save_data_to_json_file(self, data: dict[str, Any], filename: str):
         """
         Save data to a json file
         :param data: data to save
@@ -615,7 +614,7 @@ class Plugin:
         """
 
         try:
-            write_file_atomically(filename, jsonpickle.encode(data))
+            write_file_atomically(filename, jsonpickle.encode(data, keys=False))
             return True
         except Exception as err:
             logger.critical(f"Could not write plugin_data to {self.plugin_data_filename}: {err}")
@@ -676,7 +675,7 @@ class Plugin:
         delay: int = 0,
         markdown_convert: bool = True,
         link_previews: bool = True,
-    ) -> str or None:
+    ) -> str | None:
         """
         Send a message to a room, usually utilized by plugins to respond to commands
         :param client: AsyncClient used to send the message
@@ -699,7 +698,9 @@ class Plugin:
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        event_response: RoomSendResponse or RoomSendError = await send_text_to_room(client, room_id, message, notice=False, markdown_convert=markdown_convert, link_previews=link_previews)
+        event_response: RoomSendResponse | RoomSendError = await send_text_to_room(
+            client, room_id, message, notice=False, markdown_convert=markdown_convert, link_previews=link_previews
+        )
 
         if isinstance(event_response, RoomSendResponse):
             return event_response.event_id
@@ -715,7 +716,7 @@ class Plugin:
         delay: int = 0,
         markdown_convert: bool = True,
         link_previews: bool = True,
-    ) -> str or None:
+    ) -> str | None:
         """
         Simplified version of self.send_message() to reply to commands
         :param command: the command object passed by the message we're responding to
@@ -737,14 +738,14 @@ class Plugin:
             link_previews=link_previews,
         )
 
-    async def message(self, client, room_id, message: str, delay: int = 0) -> str or None:
+    async def message(self, client, room_id, message: str, delay: int = 0) -> str | None:
         """
         ** DEPRECATED ** Alias for send_message
         """
         logger.warning(f"Deprecated function 'message' used - use 'send_message' instead")
         return await self.send_message(client, room_id, message, delay=delay)
 
-    async def reply(self, command, message: str, delay: int = 0) -> str or None:
+    async def reply(self, command, message: str, delay: int = 0) -> str | None:
         """
         ** DEPRECATED ** Alias for respond
         """
@@ -759,7 +760,7 @@ class Plugin:
         expanded_message: str = "",
         markdown_convert: bool = True,
         link_previews: bool = True,
-    ) -> str or None:
+    ) -> str | None:
         """
         Send a notice to a room, usually utilized by plugins to post errors, help texts or other messages not warranting pinging users
         :param client: AsyncClient used to send the message
@@ -773,7 +774,9 @@ class Plugin:
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        event_response: RoomSendResponse or RoomSendError = await send_text_to_room(client, room_id, message, notice=True, markdown_convert=markdown_convert, link_previews=link_previews)
+        event_response: RoomSendResponse | RoomSendError = await send_text_to_room(
+            client, room_id, message, notice=True, markdown_convert=markdown_convert, link_previews=link_previews
+        )
 
         if isinstance(event_response, RoomSendResponse):
             return event_response.event_id
@@ -788,7 +791,7 @@ class Plugin:
         expanded_message: str = "",
         markdown_convert: bool = True,
         link_previews: bool = True,
-    ) -> str or None:
+    ) -> str | None:
         """
         Simplified version of self.notice() to reply to commands
         :param command: the command object passed by the message we're responding to
@@ -808,14 +811,14 @@ class Plugin:
             link_previews=link_previews,
         )
 
-    async def notice(self, client, room_id: str, message: str) -> str or None:
+    async def notice(self, client, room_id: str, message: str) -> str | None:
         """
         ** DEPRECATED ** Alias for send_notice
         """
         logger.warning(f"Deprecated function 'notice' used - use 'send_notice' instead")
         return await self.send_notice(client, room_id, message)
 
-    async def reply_notice(self, command, message: str) -> str or None:
+    async def reply_notice(self, command, message: str) -> str | None:
         """
         ** DEPRECATED ** Alias for respond_notice
         """
@@ -830,7 +833,7 @@ class Plugin:
         message: str,
         expanded_message: str = "",
         link_previews: bool = True,
-    ) -> str or None:
+    ) -> str | None:
         """
         Edits an event. send_replace() will check if the new content actually differs before really sending the replacement
         :param client: (nio.AsyncClient) The client to communicate to matrix with
@@ -874,7 +877,7 @@ class Plugin:
         message: str,
         expanded_message: str = "",
         link_previews: bool = True,
-    ) -> str or None:
+    ) -> str | None:
         """
         Edits an event. send_replace() will check if the new content actualy differs before really sending the replacement
         :param client: (nio.AsyncClient) The client to communicate to matrix with
@@ -891,7 +894,7 @@ class Plugin:
             message = await self.__expandable_message_body(message, expanded_message)
         return await send_replace(client, room_id, event_id, message, message_type="m.text", link_previews=link_previews)
 
-    async def replace(self, client: AsyncClient, room_id: str, event_id: str, message: str) -> str or None:
+    async def replace(self, client: AsyncClient, room_id: str, event_id: str, message: str) -> str | None:
         """
         ** DEPRECATED ** Alias for replace_message
         """
@@ -924,7 +927,7 @@ class Plugin:
         logger.warning(f"Deprecated function 'message_delete' used - use 'redact_message' instead")
         await self.redact_message(client, room_id, event_id, reason)
 
-    async def send_image(self, client: AsyncClient, room_id: str, image: Image):
+    async def send_image(self, client: AsyncClient, room_id: str, image: Image.Image):
         """
         Posts an image to the given room
         :param client:
@@ -934,7 +937,7 @@ class Plugin:
         """
 
         if image is not None:
-            event_response: RoomSendResponse or RoomSendError = await send_image(client, room_id, image)
+            event_response: RoomSendResponse | RoomSendError = await send_image(client, room_id, image)
 
             if isinstance(event_response, RoomSendResponse):
                 return event_response.event_id
@@ -951,7 +954,7 @@ class Plugin:
         display_name: str,
         strictness: str = "loose",
         fuzziness: int = 75,
-    ) -> RoomMember or None:
+    ) -> RoomMember | None:
         """
         Try to determine if a diven displayname is currently a member of the room
         :param client: AsyncClient
@@ -985,7 +988,7 @@ class Plugin:
 
         else:
             """attempt fuzzy matching"""
-            ratios: Dict[int, RoomMember] = {}
+            ratios: dict[int, RoomMember] = {}
             for room_member in room_members.members:
                 score: int = 0
                 if room_member.display_name and (score := fuzz.ratio(display_name.lower(), room_member.display_name.lower())) >= fuzziness:
@@ -996,7 +999,7 @@ class Plugin:
             else:
                 return None
 
-    async def is_user_id_in_room(self, client: AsyncClient, room_id: str, user_id: str) -> RoomMember or None:
+    async def is_user_id_in_room(self, client: AsyncClient, room_id: str, user_id: str) -> RoomMember | None:
         """
         Try to determine if a diven displayname is currently a member of the room
         :param client: AsyncClient
@@ -1077,7 +1080,7 @@ class Plugin:
         display_name: str,
         strictness="loose",
         fuzziness: int = 75,
-    ) -> str or None:
+    ) -> str | None:
         """
         Given a displayname and a command, returns a mx user id
         :param client:
@@ -1150,7 +1153,7 @@ class Plugin:
         except KeyError:
             return None
 
-    def __load_config(self) -> Union[Dict[Hashable, Any], list, None] or None:
+    def __load_config(self) -> dict[Hashable, Any] | list | None | None:
         """
         Load the plugins configuration from a .yaml-file. The filename needs to match the plugins name
         e.g. the configuration for sample has to be provided in sample.yaml
@@ -1174,15 +1177,15 @@ class Plugin:
         :return:
         """
 
-        dynamic_commands: Dict[str, PluginCommand] = {}
-        dynamic_hooks: Dict[str, List[PluginHook]] = {}
+        dynamic_commands: dict[str, PluginCommand] = {}
+        dynamic_hooks: dict[str, list[PluginHook]] = {}
 
         command: PluginCommand
         for name, command in self._get_commands().items():
             if command.command_type == "dynamic":
                 dynamic_commands[name] = command
 
-        hooks_list: List[PluginHook]
+        hooks_list: list[PluginHook]
         for event_type, hooks_list in self._get_hooks().items():
             hook: PluginHook
             for hook in hooks_list:
@@ -1192,7 +1195,7 @@ class Plugin:
                     else:
                         dynamic_hooks[event_type] = [hook]
 
-        plugin_state: Tuple[Dict, Dict, List] = (
+        plugin_state: tuple[dict, dict, list] = (
             dynamic_commands,
             dynamic_hooks,
             self._get_timers(),
@@ -1201,7 +1204,7 @@ class Plugin:
         if plugin_state != ({}, {}, []):
             # we have an actual state to save
             try:
-                write_file_atomically(self.plugin_state_filename, jsonpickle.encode(plugin_state))
+                write_file_atomically(self.plugin_state_filename, jsonpickle.encode(plugin_state, keys=False))
                 return True
             except Exception as err:
                 logger.critical(f"Could not write plugin_state to {self.plugin_state_filename}: {err}")
@@ -1223,18 +1226,17 @@ class Plugin:
         """
 
         try:
-            file = open(self.plugin_state_filename, "r")
-            json_data: str = file.read()
-            file.close()
+            with open(self.plugin_state_filename) as file:
+                json_data: str = file.read()
         except Exception as err:
             logger.debug(f"Could not load plugin_state from {self.plugin_state_filename}: {err}")
             return
 
-        dynamic_commands: Dict[str, PluginCommand]
-        dynamic_hooks: Dict[str, PluginHook]
-        timers: List[Timer]
+        dynamic_commands: dict[str, PluginCommand]
+        dynamic_hooks: dict[str, PluginHook]
+        timers: list[Timer]
         try:
-            (dynamic_commands, dynamic_hooks, timers) = jsonpickle.decode(json_data)
+            dynamic_commands, dynamic_hooks, timers = jsonpickle.decode(json_data, keys=False)
         except Exception as err:
             logger.critical(f"Could not load plugin_state for {self.name}, starting without it: {err}")
             preserve_damaged_file(self.plugin_state_filename)
@@ -1245,7 +1247,7 @@ class Plugin:
 
         # add dynamic hooks
         event: str
-        hooks_list: List[PluginHook]
+        hooks_list: list[PluginHook]
         for event, hooks_list in dynamic_hooks.items():
             if self.hooks.get(event):
                 self._get_hooks()[event] += hooks_list
@@ -1267,7 +1269,7 @@ class Plugin:
                 if state_timer.timer_type == "dynamic":
                     self.timers.append(state_timer)
 
-    async def fetch_image_from_url(self, url: str) -> Image or None:
+    async def fetch_image_from_url(self, url: str) -> Image.Image | None:
         """
         Try to get an image from the given url
         :param url: a url to an image
@@ -1279,10 +1281,10 @@ class Plugin:
             response = await asyncio.to_thread(requests.get, url, timeout=30)
             image_bytes = io.BytesIO(response.content)
             return Image.open(image_bytes)
-        except:
+        except Exception:
             return None
 
-    async def get_rooms_for_server(self, client: AsyncClient, server_name: str) -> List[str]:
+    async def get_rooms_for_server(self, client: AsyncClient, server_name: str) -> list[str]:
         """
         Get a list of rooms the bot shares with users of the given server
         :param client:
@@ -1290,8 +1292,8 @@ class Plugin:
         :return:
         """
 
-        room_list: Dict[str, MatrixRoom] = client.rooms
-        shared_rooms: List[str] = []
+        room_list: dict[str, MatrixRoom] = client.rooms
+        shared_rooms: list[str] = []
 
         room: MatrixRoom
         for room in room_list.values():
@@ -1302,7 +1304,7 @@ class Plugin:
 
         return shared_rooms
 
-    async def get_connected_servers(self, client: AsyncClient, room_id_list: List[str]) -> List[str]:
+    async def get_connected_servers(self, client: AsyncClient, room_id_list: list[str]) -> list[str]:
         """
         Get a list of connected servers for a list of rooms. Returns all connected servers if room_id_list is empty.
         :param room_id_list:
@@ -1310,7 +1312,7 @@ class Plugin:
         :return:
         """
 
-        connected_servers: List[str] = []
+        connected_servers: list[str] = []
 
         if not room_id_list:
             room_id_list = list(client.rooms.keys())
@@ -1326,7 +1328,7 @@ class Plugin:
         connected_servers.sort()
         return connected_servers
 
-    async def get_users_on_servers(self, client: AsyncClient, home_servers: List[str], room_id_list: List[str]) -> Dict[str, List[str]]:
+    async def get_users_on_servers(self, client: AsyncClient, home_servers: list[str], room_id_list: list[str]) -> dict[str, list[str]]:
         """
         Get a list of users on a specific homeserver in a list of rooms. Returns all known users if room_id_list is empty.
         :param home_servers: the homeservers to test for
@@ -1335,7 +1337,7 @@ class Plugin:
         :return:
         """
 
-        home_server_users: Dict[str, List[str]] = {}
+        home_server_users: dict[str, list[str]] = {}
         if not room_id_list:
             room_id_list = list(client.rooms.keys())
 
@@ -1377,7 +1379,7 @@ class PluginCommand:
         method: Callable,
         help_text: str,
         power_level,
-        room_id: List[str],
+        room_id: list[str],
         command_type: str = "static",
     ):
         """
@@ -1394,7 +1396,7 @@ class PluginCommand:
         self.method: Callable = method
         self.help_text: str = help_text
         self.power_level: int = power_level
-        self.room_id: List[str] = room_id
+        self.room_id: list[str] = room_id
         self.command_type: str = command_type
 
     def _is_valid_from_room(self, room_id: str) -> bool:
@@ -1413,8 +1415,8 @@ class PluginHook:
         self,
         event_type: str,
         method: Callable,
-        room_id_list: List[str] = [],
-        event_ids: List[str] = [],
+        room_id_list: list[str] = [],
+        event_ids: list[str] = [],
         hook_type: str = "static",
     ):
         """
@@ -1427,6 +1429,6 @@ class PluginHook:
         """
         self.event_type: str = event_type
         self.method: Callable = method
-        self.room_id_list: List[str] = room_id_list
-        self.event_ids: List[str] = event_ids
+        self.room_id_list: list[str] = room_id_list
+        self.event_ids: list[str] = event_ids
         self.hook_type: str = hook_type

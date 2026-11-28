@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Tuple, Union
+from typing import Any
 import asyncio
 import html
 import json
@@ -6,16 +6,15 @@ import re
 import time
 import requests
 from html.parser import HTMLParser
+
 try:
     from howlongtobeatpy import HowLongToBeat, SearchModifiers
 except ImportError:  # optional dependency (pip install howlongtobeatpy): without it the HowLongToBeat cells show n/a
     HowLongToBeat = None
     SearchModifiers = None
-from nio import AsyncClient, RoomMessageText
 from core.bot_commands import Command
 from core.plugin import Plugin
 import logging
-
 
 logger = logging.getLogger(__name__)
 
@@ -52,21 +51,11 @@ def setup():
     plugin.add_config("pcgw_password", default_value=None, is_required=True)
     plugin.add_command("gd", gamedetails_command, "`gd <game title> - Displays details from various sources for a given game title")
 
-proton_weight: Dict[str, int] = {
-    "platinum": 5,
-    "gold": 4,
-    "silver": 3,
-    "bronze": 2,
-    "borked": 1
-}
 
-proton_emoji: Dict[str, str] = {
-    "platinum": "🏆",
-    "gold": "🥇",
-    "silver": "🥈",
-    "bronze": "🥉",
-    "borked": "💩"
-}
+proton_weight: dict[str, int] = {"platinum": 5, "gold": 4, "silver": 3, "bronze": 2, "borked": 1}
+
+proton_emoji: dict[str, str] = {"platinum": "🏆", "gold": "🥇", "silver": "🥈", "bronze": "🥉", "borked": "💩"}
+
 
 class ProtonRating:
     def __init__(self, rating: str):
@@ -86,7 +75,6 @@ class ProtonRating:
         return proton_weight.get(self.rating, 0) > proton_weight.get(other.rating, 0)
 
 
-
 class Game:
     def __init__(self):
         self.name: str = ""
@@ -98,27 +86,27 @@ class Game:
         self.release_macos: str = ""
         self.proton_rating: ProtonRating = ProtonRating("")
         self.proton_trend: ProtonRating = ProtonRating("")
-        self.proton_native: Union[bool, None] = None
+        self.proton_native: bool | None = None
         self.currency: str = "EUR"
-        self.steam_price: Union[float, None] = None
-        self.steam_rating: Union[int, None] = None  # percent of positive Steam reviews
-        self.gog_price: Union[float, None] = None
+        self.steam_price: float | None = None
+        self.steam_rating: int | None = None  # percent of positive Steam reviews
+        self.gog_price: float | None = None
         self.itad_currency: str = "EUR"
-        self.itad_historical_low: Union[float, None] = None
-        self.itad_deal_active: Union[bool, None] = None  # True if the cheapest current deal is discounted
+        self.itad_historical_low: float | None = None
+        self.itad_deal_active: bool | None = None  # True if the cheapest current deal is discounted
         self.itad_deal_store: str = ""
-        self.itad_deal_price: Union[float, None] = None
+        self.itad_deal_price: float | None = None
         self.itad_deal_cut: int = 0  # discount in percent
-        self.hltb_main: Union[float, None] = None  # HowLongToBeat, in hours
-        self.hltb_extra: Union[float, None] = None
-        self.hltb_completionist: Union[float, None] = None
-        self.petdog_text: Union[str, None] = None  # blurb of the Can You Pet the Dog? curator for this game, None if not listed
+        self.hltb_main: float | None = None  # HowLongToBeat, in hours
+        self.hltb_extra: float | None = None
+        self.hltb_completionist: float | None = None
+        self.petdog_text: str | None = None  # blurb of the Can You Pet the Dog? curator for this game, None if not listed
 
 
-_pcgw_session: Union[requests.Session, None] = None
+_pcgw_session: requests.Session | None = None
 
 
-def pcgw_login() -> Union[requests.Session, None]:
+def pcgw_login() -> requests.Session | None:
     """
     Log in to PCGamingWiki with a bot password (MediaWiki action=login) and return the authenticated session,
     or None on failure. Cargo queries are limited to signed-in users there.
@@ -135,16 +123,19 @@ def pcgw_login() -> Union[requests.Session, None]:
     session = requests.Session()
     session.headers["User-Agent"] = "nio-smith gamedetails plugin (Matrix bot)"
     try:
-        r = session.get(PCGW_API, params={"action": "query", "meta": "tokens", "type": "login", "format": "json"},
-                        timeout=REQUEST_TIMEOUT)
+        r = session.get(PCGW_API, params={"action": "query", "meta": "tokens", "type": "login", "format": "json"}, timeout=REQUEST_TIMEOUT)
         token = r.json()["query"]["tokens"]["logintoken"]
-        r = session.post(PCGW_API, data={
-            "action": "login",
-            "lgname": username,
-            "lgpassword": password,
-            "lgtoken": token,
-            "format": "json",
-        }, timeout=REQUEST_TIMEOUT)
+        r = session.post(
+            PCGW_API,
+            data={
+                "action": "login",
+                "lgname": username,
+                "lgpassword": password,
+                "lgtoken": token,
+                "format": "json",
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
         result = r.json().get("login", {})
     except (requests.RequestException, KeyError, ValueError) as e:
         logger.error("pcgamingwiki login failed: %r", e)
@@ -157,14 +148,14 @@ def pcgw_login() -> Union[requests.Session, None]:
     return session
 
 
-def get_pcgw_session(force_new: bool = False) -> Union[requests.Session, None]:
+def get_pcgw_session(force_new: bool = False) -> requests.Session | None:
     global _pcgw_session
     if force_new or _pcgw_session is None:
         _pcgw_session = pcgw_login()
     return _pcgw_session
 
 
-def fetch_pcgw_infobox(page_name: str) -> Union[Dict[str, Any], None]:
+def fetch_pcgw_infobox(page_name: str) -> dict[str, Any] | None:
     """
     Fetch release dates and Steam AppIDs from the PCGamingWiki "Game" Cargo table (formerly Infobox_game; see Special:CargoTables).
     Returns the row as a dict (keys use spaces, e.g. "Released Windows"), or None if the
@@ -183,7 +174,7 @@ def fetch_pcgw_infobox(page_name: str) -> Union[Dict[str, Any], None]:
         "format": "json",
     }
 
-    data: Dict[str, Any] = {}
+    data: dict[str, Any] = {}
     for attempt in (1, 2):
         # on the second attempt log in again: the cached session may have expired
         session = get_pcgw_session(force_new=(attempt == 2))
@@ -219,12 +210,12 @@ async def fetch_is_there_any_deal(steam_app_id: int):
     steam_app_id = int(steam_app_id)
     lookup_response = await asyncio.to_thread(requests.get, lookup_url, params={"key": api_key, "appid": steam_app_id}, timeout=REQUEST_TIMEOUT)
     if lookup_response.status_code == 200:
-         lookup_data = lookup_response.json()
+        lookup_data = lookup_response.json()
     else:
         return None
 
     # "game" is null when ITAD has no match for the app id
-    game_id = (lookup_data.get('game') or {}).get('id')
+    game_id = (lookup_data.get("game") or {}).get("id")
     if not game_id:
         # no match for steam-id
         return None
@@ -239,11 +230,11 @@ async def fetch_is_there_any_deal(steam_app_id: int):
     return prices_response.json()
 
 
-def itad_prices_by_shop(itad_data: Union[List[Dict[str, Any]], None]) -> Dict[int, Tuple[float, str]]:
+def itad_prices_by_shop(itad_data: list[dict[str, Any]] | None) -> dict[int, tuple[float, str]]:
     """
     Reduce an ITAD games/prices/v3 response to {shop id: (lowest current price, currency)}.
     """
-    prices: Dict[int, Tuple[float, str]] = {}
+    prices: dict[int, tuple[float, str]] = {}
     for entry in itad_data or []:
         for deal in entry.get("deals") or []:
             shop_id = (deal.get("shop") or {}).get("id")
@@ -255,25 +246,24 @@ def itad_prices_by_shop(itad_data: Union[List[Dict[str, Any]], None]) -> Dict[in
     return prices
 
 
-def itad_best_deal(itad_data: Union[List[Dict[str, Any]], None]) -> Union[Tuple[float, str, str, int], None]:
+def itad_best_deal(itad_data: list[dict[str, Any]] | None) -> tuple[float, str, str, int] | None:
     """
     Cheapest current price over all shops of an ITAD games/prices/v3 response as
     (price, currency, shop name, discount in percent), or None if there is no price.
     """
-    best: Union[Tuple[float, str, str, int], None] = None
+    best: tuple[float, str, str, int] | None = None
     for entry in itad_data or []:
         for deal in entry.get("deals") or []:
             price = deal.get("price") or {}
             if price.get("amount") is None:
                 continue
-            candidate = (float(price["amount"]), price.get("currency") or "EUR",
-                         (deal.get("shop") or {}).get("name") or "?", int(deal.get("cut") or 0))
+            candidate = (float(price["amount"]), price.get("currency") or "EUR", (deal.get("shop") or {}).get("name") or "?", int(deal.get("cut") or 0))
             if best is None or candidate[0] < best[0]:
                 best = candidate
     return best
 
 
-def itad_history_low(itad_data: Union[List[Dict[str, Any]], None]) -> Union[Tuple[float, str], None]:
+def itad_history_low(itad_data: list[dict[str, Any]] | None) -> tuple[float, str] | None:
     """
     All-time lowest price of an ITAD games/prices/v3 response as (price, currency), or None if unknown.
     """
@@ -294,8 +284,7 @@ async def fetch_howlongtobeat(title: str) -> Any:
         logger.warning("howlongtobeat: howlongtobeatpy is not installed (pip install howlongtobeatpy)")
         return None
     try:
-        results = await HowLongToBeat(HLTB_MIN_SIMILARITY).async_search(
-            title, search_modifiers=SearchModifiers.HIDE_DLC, similarity_case_sensitive=False)
+        results = await HowLongToBeat(HLTB_MIN_SIMILARITY).async_search(title, search_modifiers=SearchModifiers.HIDE_DLC, similarity_case_sensitive=False)
     except Exception as e:
         logger.warning("howlongtobeat lookup failed for %r: %r", title, e)
         return None
@@ -308,7 +297,7 @@ def _now() -> float:
     return time.time()
 
 
-_petdog_lock: Union[asyncio.Lock, None] = None
+_petdog_lock: asyncio.Lock | None = None
 _petdog_last_failure: float = 0.0
 
 
@@ -321,8 +310,8 @@ class _CuratorListParser(HTMLParser):
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.blurbs: Dict[int, str] = {}
-        self._app_id: Union[int, None] = None
+        self.blurbs: dict[int, str] = {}
+        self._app_id: int | None = None
         self._in_blurb = False
 
     def handle_starttag(self, tag, attrs):
@@ -345,20 +334,20 @@ class _CuratorListParser(HTMLParser):
             self._in_blurb = False
 
 
-def parse_curator_list(results_html: str) -> Dict[int, str]:
+def parse_curator_list(results_html: str) -> dict[int, str]:
     parser = _CuratorListParser()
     parser.feed(results_html)
     parser.close()  # flushes a text at the very end
     return parser.blurbs
 
 
-def fetch_petdog_list() -> Union[Dict[int, str], None]:
+def fetch_petdog_list() -> dict[int, str] | None:
     """
     Pages through the whole curator list and returns {Steam app ID: blurb}, or None if anything goes wrong: a request fails, Steam
     reports no success, nothing could be read (markup changed?) or the page cap is hit. A half-read list must not replace a good cache.
     Blocking; run it in a thread.
     """
-    entries: Dict[int, str] = {}
+    entries: dict[int, str] = {}
     start = 0
     pages = 0
     began = time.monotonic()
@@ -366,7 +355,17 @@ def fetch_petdog_list() -> Union[Dict[int, str], None]:
     for page_no in range(PETDOG_MAX_PAGES):
         if page_no:
             time.sleep(PETDOG_PAGE_DELAY)
-        params = {"query": "", "start": start, "count": PETDOG_PAGE_SIZE, "dynamic_data": "", "tagids": "", "sort": "recent", "app_types": "", "curations": "", "reset": "false"}
+        params = {
+            "query": "",
+            "start": start,
+            "count": PETDOG_PAGE_SIZE,
+            "dynamic_data": "",
+            "tagids": "",
+            "sort": "recent",
+            "app_types": "",
+            "curations": "",
+            "reset": "false",
+        }
         try:
             r = requests.get(CURATOR_LIST_API, params=params, timeout=REQUEST_TIMEOUT)
             if r.status_code != 200:
@@ -388,7 +387,9 @@ def fetch_petdog_list() -> Union[Dict[int, str], None]:
         start += step
         total = data.get("total_count")
         if isinstance(total, int):
-            logger.info("canyoupetthedog: page %d read, %d of %d entries (%d%%)", pages, min(start, total), total, min(start, total) * 100 // total if total else 100)
+            logger.info(
+                "canyoupetthedog: page %d read, %d of %d entries (%d%%)", pages, min(start, total), total, min(start, total) * 100 // total if total else 100
+            )
         else:
             logger.info("canyoupetthedog: page %d read, %d entries so far", pages, len(entries))
         if isinstance(total, int) and start >= total:
@@ -403,7 +404,7 @@ def fetch_petdog_list() -> Union[Dict[int, str], None]:
     return entries
 
 
-async def fetch_canyoupetthedog(steam_app_ids: List[int]) -> Union[str, None]:
+async def fetch_canyoupetthedog(steam_app_ids: list[int]) -> str | None:
     """
     The curator's blurb for the game (an empty string if the entry has no text), or None if the curator has not listed it (or there is no Steam app ID).
     The first call crawls the whole list (about 20 requests), the result is cached in the plugin data and crawled again once a day.
@@ -419,7 +420,7 @@ async def fetch_canyoupetthedog(steam_app_ids: List[int]) -> Union[str, None]:
         async with _petdog_lock:
             cache = await plugin.read_data("petdog_curator_cache") or {}
             # the plugin data is saved as JSON, which turns the integer keys into text: after a restart the cache holds "264710", not 264710
-            entries: Dict[int, str] = {int(k): v for k, v in (cache.get("entries") or {}).items() if str(k).isdigit()}
+            entries: dict[int, str] = {int(k): v for k, v in (cache.get("entries") or {}).items() if str(k).isdigit()}
             now = _now()
             if not entries or now - cache.get("updated", 0) > PETDOG_REFRESH_SECONDS:
                 if now - _petdog_last_failure <= PETDOG_RETRY_SECONDS:
@@ -430,16 +431,23 @@ async def fetch_canyoupetthedog(steam_app_ids: List[int]) -> Union[str, None]:
                     fresh = await asyncio.to_thread(fetch_petdog_list)
                     if fresh is None:
                         _petdog_last_failure = now
-                        logger.info("canyoupetthedog: crawl failed, %s, next try in %d min",
-                                    f"keeping the cached list of {len(entries)} games" if entries else "no list available", PETDOG_RETRY_SECONDS // 60)
+                        logger.info(
+                            "canyoupetthedog: crawl failed, %s, next try in %d min",
+                            f"keeping the cached list of {len(entries)} games" if entries else "no list available",
+                            PETDOG_RETRY_SECONDS // 60,
+                        )
                     else:
                         entries = fresh
                         await plugin.store_data("petdog_curator_cache", {"entries": entries, "updated": now})
                         logger.info("canyoupetthedog: list cached, next refresh in %d h", PETDOG_REFRESH_SECONDS // 3600)
             else:
                 age = now - cache.get("updated", 0)
-                logger.info("canyoupetthedog: using the cached curator list, %d games, %.0f h old, next refresh in %.0f h",
-                            len(entries), age / 3600, (PETDOG_REFRESH_SECONDS - age) / 3600)
+                logger.info(
+                    "canyoupetthedog: using the cached curator list, %d games, %.0f h old, next refresh in %.0f h",
+                    len(entries),
+                    age / 3600,
+                    (PETDOG_REFRESH_SECONDS - age) / 3600,
+                )
         for app_id in steam_app_ids:
             if app_id in entries:
                 logger.info("canyoupetthedog: Steam app %s is listed", app_id)
@@ -456,14 +464,13 @@ async def fetch_canyoupetthedog(steam_app_ids: List[int]) -> Union[str, None]:
         return None
 
 
-def fetch_steam_price(steam_app_id: int) -> Union[Tuple[float, str], None]:
+def fetch_steam_price(steam_app_id: int) -> tuple[float, str] | None:
     """
     Current Steam store price for PRICE_COUNTRY as (amount, currency), or None if there is none
     (free, unreleased, not sold in that region, or the request failed).
     """
     try:
-        r = requests.get(STEAM_APPDETAILS_API, params={"appids": steam_app_id, "cc": PRICE_COUNTRY, "filters": "price_overview"},
-                         timeout=REQUEST_TIMEOUT)
+        r = requests.get(STEAM_APPDETAILS_API, params={"appids": steam_app_id, "cc": PRICE_COUNTRY, "filters": "price_overview"}, timeout=REQUEST_TIMEOUT)
         if r.status_code != 200:
             logger.warning("steam appdetails HTTP %s for %s", r.status_code, steam_app_id)
             return None
@@ -480,7 +487,7 @@ def fetch_steam_price(steam_app_id: int) -> Union[Tuple[float, str], None]:
     return overview["final"] / 100, overview.get("currency") or "EUR"
 
 
-def fetch_steam_rating(steam_app_id: int) -> Union[int, None]:
+def fetch_steam_rating(steam_app_id: int) -> int | None:
     """
     Percentage of positive Steam user reviews (all languages, all purchase types), or None if unknown.
     """
@@ -504,7 +511,7 @@ def fetch_steam_rating(steam_app_id: int) -> Union[int, None]:
     return round(100 * (summary.get("total_positive") or 0) / total)
 
 
-def format_release_date(raw: Union[str, None]) -> str:
+def format_release_date(raw: str | None) -> str:
     """
     PCGamingWiki release date as DD.MM.YYYY. The field may hold several comma-separated entries, the first ISO date wins.
     Anything that is not an ISO date is passed through unchanged; empty becomes "n/a".
@@ -518,7 +525,7 @@ def format_release_date(raw: Union[str, None]) -> str:
     return raw.strip() or "n/a"
 
 
-def format_price(amount: Union[float, None], currency: str = "EUR") -> str:
+def format_price(amount: float | None, currency: str = "EUR") -> str:
     """
     German-style price, e.g. "59,99 €"; "n/a" if unknown.
     """
@@ -528,7 +535,7 @@ def format_price(amount: Union[float, None], currency: str = "EUR") -> str:
     return f"{formatted} €" if currency == "EUR" else f"{formatted} {currency}"
 
 
-def format_hours(hours: Union[float, None]) -> str:
+def format_hours(hours: float | None) -> str:
     """
     Playtime like "71 h" or "7,5 h" (one decimal below 10 hours); "n/a" if unknown or zero.
     """
@@ -568,7 +575,7 @@ def esc(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-def span(content: str, color: Union[str, None] = None) -> str:
+def span(content: str, color: str | None = None) -> str:
     return f'<span data-mx-color="{color}">{content}</span>' if color else content
 
 
@@ -576,7 +583,7 @@ def muted(text: str) -> str:
     return span(esc(text), COLOR_MUTED)
 
 
-def text(value: str, color: Union[str, None] = None) -> str:
+def text(value: str, color: str | None = None) -> str:
     """A value of the card: spaces are non-breaking, a missing value ("n/a", empty) is shown muted."""
     if not value or value == "n/a":
         return muted("n/a")
@@ -606,7 +613,7 @@ def deal_cell(game: Game) -> str:
     return f"{text(format_price(game.itad_deal_price, game.itad_currency), COLOR_DEAL)} {muted(detail)}"
 
 
-def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> str:
+def build_game_message(game: Game, title: str, page_url: str | None) -> str:
     """
     Build the HTML for the game card: blocks of "<icon> <label>: <value>" lines with a bold caption, no table (Element X cannot show tables).
     The bot's Markdown converter (commonmark) would not leave it alone either, so it is passed through as HTML.
@@ -655,10 +662,12 @@ def build_game_message(game: Game, title: str, page_url: Union[str, None]) -> st
     blocks = [
         block(f"<b>🎮 {heading}</b>"),
         block(line("🪟", "Windows", text(game.release_windows)), line("🐧", "Linux", linux)),
-        block(line("🎮", "Steam", text(format_price(game.steam_price, game.currency))),
-              line("🛍️", "GOG", text(format_price(game.gog_price, game.itad_currency))),
-              line("🏷️", "Best deal", deal_cell(game)),
-              line("📉", "All-time low", text(format_price(game.itad_historical_low, game.itad_currency), COLOR_LOW))),
+        block(
+            line("🎮", "Steam", text(format_price(game.steam_price, game.currency))),
+            line("🛍️", "GOG", text(format_price(game.gog_price, game.itad_currency))),
+            line("🏷️", "Best deal", deal_cell(game)),
+            line("📉", "All-time low", text(format_price(game.itad_historical_low, game.itad_currency), COLOR_LOW)),
+        ),
         block(line("🐧", "ProtonDB", proton), line("⭐", "Steam reviews", steam_rating)),
         block(f"<b>⏱️{NBSP}HowLongToBeat</b>", *hltb_lines),
         block(line("🐕", "Pet the dog", petdog)),
@@ -678,18 +687,20 @@ async def gamedetails_command(command: Command):
         game: Game = Game()
         searchstring = " ".join(command.args)
         # search for game title on pcgamingwiki.com
-        r = await asyncio.to_thread(requests.get, PCGW_API, params={
-            "action": "opensearch",
-            "search": searchstring,
-            "redirects": "resolve",
-            "format": "json",
-        }, timeout=REQUEST_TIMEOUT)
+        r = await asyncio.to_thread(
+            requests.get,
+            PCGW_API,
+            params={
+                "action": "opensearch",
+                "search": searchstring,
+                "redirects": "resolve",
+                "format": "json",
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
         if r.status_code == 200:
             data = r.json()
-            results = {
-                name: {"description": desc, "url": url}
-                for name, desc, url in zip(data[1], data[2], data[3])
-            }
+            results = {name: {"description": desc, "url": url} for name, desc, url in zip(data[1], data[2], data[3])}
             del data, r
             if searchstring in results.keys():
                 # retrieve details from pcgamingwiki
@@ -699,10 +710,7 @@ async def gamedetails_command(command: Command):
                     game.release_linux = format_release_date(infobox.get("Released Linux"))
                     game.release_macos = format_release_date(infobox.get("Released Mac OS"))
                     # "Steam AppID" is a comma-separated list and may be missing/empty
-                    steam_ids: List[str] = [
-                        s.strip() for s in (infobox.get("Steam AppID") or "").split(",")
-                        if s.strip().isdigit()
-                    ]
+                    steam_ids: list[str] = [s.strip() for s in (infobox.get("Steam AppID") or "").split(",") if s.strip().isdigit()]
 
                     hltb = await fetch_howlongtobeat(searchstring)
                     if hltb is not None:
@@ -710,14 +718,14 @@ async def gamedetails_command(command: Command):
 
                     game.petdog_text = await fetch_canyoupetthedog([int(s) for s in steam_ids])
 
-                    proton_games: Dict[str, Dict[str, Any]] = {}
+                    proton_games: dict[str, dict[str, Any]] = {}
                     for steam_id in steam_ids:
                         r = await asyncio.to_thread(requests.get, f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json", timeout=REQUEST_TIMEOUT)
                         if r.status_code == 200:
                             proton_games[steam_id] = r.json()
 
                     # find steamid with most reviews; fall back to the first listed id if ProtonDB knows none of them
-                    best_entry: Union[str, None] = None
+                    best_entry: str | None = None
                     if proton_games:
                         best_entry = max(proton_games, key=lambda sid: proton_games[sid].get("total", 0))
                         game.steamid = int(best_entry)

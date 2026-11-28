@@ -13,7 +13,8 @@ from sys import modules
 from re import match
 from time import time
 import operator
-from typing import Any, List, Dict, Set, Callable, Coroutine, Tuple
+from typing import Any
+from collections.abc import Callable, Coroutine
 import glob
 from os.path import basename, isfile, isdir
 import importlib
@@ -37,16 +38,16 @@ class PluginLoader:
         # set by main.py, see core/roomupgrade.py
         self.room_upgrader = None
         # references to running tasks, without them they might be garbage-collected before they're done
-        self.__tasks: Set[asyncio.Task] = set()
+        self.__tasks: set[asyncio.Task] = set()
         # one lock per plugin module, see __run_locked()
-        self.__plugin_locks: Dict[str, asyncio.Lock] = {}
+        self.__plugin_locks: dict[str, asyncio.Lock] = {}
         # names of timers which have been started and are not done yet
-        self.__running_timers: Set[str] = set()
+        self.__running_timers: set[str] = set()
         # import all plugins
         module_all = glob.glob(f"{plugins_dir}/*")
         module_all.sort()
-        module_dirs: List[str] = [basename(d) for d in module_all if isdir(d) and not d.endswith("__pycache__")]
-        module_files: List[str] = [basename(f)[:-3] for f in module_all if isfile(f) and f.endswith(".py") and not f.endswith("__init__.py")]
+        module_dirs: list[str] = [basename(d) for d in module_all if isdir(d) and not d.endswith("__pycache__")]
+        module_files: list[str] = [basename(f)[:-3] for f in module_all if isfile(f) and f.endswith(".py") and not f.endswith("__init__.py")]
 
         if self.config.plugins_allowlist:
             logger.info(f"Plugin allowlist: {self.config.plugins_allowlist}")
@@ -81,7 +82,7 @@ class PluginLoader:
                 logger.info(f"Skipping plugin {module} as it hasn't been allowed by configuration.")
 
         # get all loaded plugins from sys.modules and make them available as plugin_list
-        self.__plugin_list: Dict[str, Plugin] = {}
+        self.__plugin_list: dict[str, Plugin] = {}
 
         for key in modules.keys():
             if match(r"^plugins\.\w*(\.\w*)?", key):
@@ -99,7 +100,7 @@ class PluginLoader:
             if plugin._get_hooks() != {}:
                 logger.info(f"  Hooks:    {', '.join([*plugin._get_hooks().keys()])}")
             if plugin._get_timers():
-                timers: List[str] = []
+                timers: list[str] = []
                 for timer in plugin._get_timers():
                     timers.append(f"{timer.name} ({timer.frequency})")
                 logger.info(f"  Timers:   {', '.join(timers)}")
@@ -168,7 +169,7 @@ class PluginLoader:
         finally:
             self.__running_timers.discard(timer.name)
 
-    def get_restricted_power_levels(self, room_id: str) -> Set[int]:
+    def get_restricted_power_levels(self, room_id: str) -> set[int]:
         """
         :param room_id: a room
         :return: the power levels required by commands which are restricted to rooms including the given one, empty if there
@@ -185,7 +186,7 @@ class PluginLoader:
         """
 
         for plugin in self.get_plugins().values():
-            room_ids: Set[str] = set(plugin.rooms)
+            room_ids: set[str] = set(plugin.rooms)
             for command in plugin.commands.values():
                 room_ids.update(command.room_id or [])
             for hooks in plugin.hooks.values():
@@ -195,7 +196,7 @@ class PluginLoader:
                 if roommap.resolve(room_id) != room_id:
                     plugin._migrate_room(room_id, roommap.resolve(room_id))
 
-    async def migrate_room(self, old_room_id: str, new_room_id: str) -> List[str]:
+    async def migrate_room(self, old_room_id: str, new_room_id: str) -> list[str]:
         """
         Move everything the plugins have tied to a room to another one
         :param old_room_id: the replaced room
@@ -203,7 +204,7 @@ class PluginLoader:
         :return: messages about things which have to be checked manually
         """
 
-        notes: List[str] = []
+        notes: list[str] = []
         for plugin in self.get_plugins().values():
             plugin._migrate_room(old_room_id, new_room_id)
             for handler in plugin.room_upgrade_handlers:
@@ -216,14 +217,14 @@ class PluginLoader:
                         notes.append(f"Plugin `{plugin.name}` failed to move its data, see the bot's log.")
         return notes
 
-    def find_config_references(self, room_id: str) -> List[Tuple[str, str]]:
+    def find_config_references(self, room_id: str) -> list[tuple[str, str]]:
         """
         Find the entries in plugin configuration files which refer to a replaced room
         :param room_id: the current room
         :return: list of tuples of the location of the entry and the outdated room id
         """
 
-        def find(value: Any) -> Set[str]:
+        def find(value: Any) -> set[str]:
             if isinstance(value, str):
                 return {value} if value != room_id and roommap.resolve(value) == room_id else set()
             if isinstance(value, dict):
@@ -232,7 +233,7 @@ class PluginLoader:
                 return set().union(*(find(item) for item in value))
             return set()
 
-        references: List[Tuple[str, str]] = []
+        references: list[tuple[str, str]] = []
         for plugin in self.get_plugins().values():
             if isinstance(plugin.configuration, dict):
                 for key, value in plugin.configuration.items():
@@ -264,11 +265,11 @@ class PluginLoader:
         for plugin in self.get_plugins().values():
             plugin._load_state()
 
-    def get_plugins(self) -> Dict[str, Plugin]:
+    def get_plugins(self) -> dict[str, Plugin]:
 
         return self.__plugin_list
 
-    def get_plugin_by_name(self, name: str) -> Plugin or None:
+    def get_plugin_by_name(self, name: str) -> Plugin | None:
         """Try to find a plugin by the name provided and return it"""
 
         try:
@@ -276,13 +277,13 @@ class PluginLoader:
         except KeyError:
             return None
 
-    def get_hooks(self) -> Dict[str, List[PluginHook]]:
+    def get_hooks(self) -> dict[str, list[PluginHook]]:
         """
         Get all hooks currently registered by all plugins
         :return: Dict of event_type and list of PluginHooks for the event_type
         """
 
-        all_plugin_hooks: Dict[str, List[PluginHook]] = {}
+        all_plugin_hooks: dict[str, list[PluginHook]] = {}
         plugin: Plugin
 
         for plugin in self.get_plugins().values():
@@ -295,13 +296,13 @@ class PluginLoader:
 
         return all_plugin_hooks
 
-    def get_commands(self) -> Dict[str, PluginCommand]:
+    def get_commands(self) -> dict[str, PluginCommand]:
         """
         Get all commands curently registered by all plugins
         :return: Dict of command-string and the corresponding PluginCommand
         """
 
-        plugin_commands: Dict[str, PluginCommand] = {}
+        plugin_commands: dict[str, PluginCommand] = {}
         plugin: Plugin
 
         for plugin in self.get_plugins().values():
@@ -309,13 +310,13 @@ class PluginLoader:
 
         return plugin_commands
 
-    def get_timers(self) -> List[Timer]:
+    def get_timers(self) -> list[Timer]:
         """
         Return a list of all active timers of all plugins
         :return:
         """
 
-        all_plugin_timers: List[Timer] = []
+        all_plugin_timers: list[Timer] = []
         plugin: Plugin
 
         for plugin in self.get_plugins().values():
@@ -342,7 +343,7 @@ class PluginLoader:
 
         # Command not found, try fuzzy matching
         else:
-            ratios: Dict[str, int] = {}
+            ratios: dict[str, int] = {}
             for key in self.get_commands().keys():
                 if fuzz.ratio(command_start, key) > 60:
                     ratios[key] = fuzz.ratio(command_start, key)
@@ -377,7 +378,7 @@ class PluginLoader:
             else:
                 return 1
 
-    async def run_hooks(self, client, event_type: str, room, event: UnknownEvent or RoomMessageText):
+    async def run_hooks(self, client, event_type: str, room, event: UnknownEvent | RoomMessageText):
         """
         Run all applicable hooks for the event_type
         :param client:
@@ -389,7 +390,7 @@ class PluginLoader:
 
         if event_type in self.get_hooks().keys():
 
-            plugin_hooks: List[PluginHook] = self.get_hooks()[event_type]
+            plugin_hooks: list[PluginHook] = self.get_hooks()[event_type]
             plugin_hook: PluginHook
 
             for plugin_hook in plugin_hooks:

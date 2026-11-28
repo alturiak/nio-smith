@@ -3,13 +3,13 @@ import re
 import os
 import yaml
 import sys
-from typing import List, Any, Optional
+from typing import Any
 from core.errors import ConfigError
 
 logger = logging.getLogger()
 
 
-class Config(object):
+class Config:
     def __init__(self, filepath):
         """
         Args:
@@ -81,9 +81,9 @@ class Config(object):
 
     def _get_cfg(
         self,
-        path: List[str],
-        default: Optional[Any] = None,
-        required: Optional[bool] = True,
+        path: list[str],
+        default: Any | None = None,
+        required: bool | None = True,
     ) -> Any:
         """Get a config option from a path and option name, specifying whether it is
         required.

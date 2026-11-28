@@ -1,7 +1,5 @@
-# -*- coding: utf8 -*-
 import html
 import logging
-from typing import Dict, List, Optional
 
 from nio import AsyncClient, RoomMessageText
 from urlextract import URLExtract
@@ -18,7 +16,7 @@ plugin = Plugin(
 )
 
 # Domains and the service they belong to. Subdomains listed in IGNORED_SUBDOMAINS don't have to be listed separately.
-DEFAULT_DOMAINS: Dict[str, str] = {
+DEFAULT_DOMAINS: dict[str, str] = {
     "x.com": "twitter",
     "twitter.com": "twitter",
     "youtube.com": "youtube",
@@ -38,7 +36,7 @@ DEFAULT_DOMAINS: Dict[str, str] = {
 
 # The frontend used for each service. Public instances come and go, override them in friendly_frontends.yaml if they stop working.
 # An empty frontend disables the service: there is no known working public instance for it.
-DEFAULT_FRONTENDS: Dict[str, Dict[str, str]] = {
+DEFAULT_FRONTENDS: dict[str, dict[str, str]] = {
     "twitter": {"service_name": "X (Twitter)", "frontend": "nitter.mie.foundation"},
     "youtube": {"service_name": "YouTube", "frontend": "invidious.tiekoetter.com"},
     "instagram": {"service_name": "Instagram", "frontend": "kg.meowing.de"},
@@ -50,14 +48,14 @@ DEFAULT_FRONTENDS: Dict[str, Dict[str, str]] = {
     "tiktok": {"service_name": "TikTok", "frontend": ""},
 }
 
-IGNORED_SUBDOMAINS: List[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
+IGNORED_SUBDOMAINS: list[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
 
 # query parameters only used to track who shared a link, removed from the posted links
-TRACKING_PARAMETERS: List[str] = ["fbclid", "gclid", "igsh", "igshid", "si", "feature", "share_id", "ref_src", "ref_url"]
+TRACKING_PARAMETERS: list[str] = ["fbclid", "gclid", "igsh", "igshid", "si", "feature", "share_id", "ref_src", "ref_url"]
 # parameters that are only tracking parameters on a specific service ("t" is the start time on YouTube, for example)
-SERVICE_TRACKING_PARAMETERS: Dict[str, List[str]] = {"twitter": ["s", "t"]}
+SERVICE_TRACKING_PARAMETERS: dict[str, list[str]] = {"twitter": ["s", "t"]}
 
-extractor: Optional[URLExtract] = None
+extractor: URLExtract | None = None
 
 
 def setup():
@@ -78,7 +76,7 @@ def setup():
     )
 
 
-def get_domains() -> Dict[str, str]:
+def get_domains() -> dict[str, str]:
     """
     :return: the default domains, extended or overridden by the configured allowed_domains
     """
@@ -86,18 +84,18 @@ def get_domains() -> Dict[str, str]:
     return {**DEFAULT_DOMAINS, **(plugin.read_config("allowed_domains") or {})}
 
 
-def get_frontends() -> Dict[str, Dict[str, str]]:
+def get_frontends() -> dict[str, dict[str, str]]:
     """
     :return: the default frontends. Configured entries only have to contain the settings that differ from the default.
     """
 
-    frontends: Dict[str, Dict[str, str]] = {service: dict(settings) for service, settings in DEFAULT_FRONTENDS.items()}
+    frontends: dict[str, dict[str, str]] = {service: dict(settings) for service, settings in DEFAULT_FRONTENDS.items()}
     for service, settings in (plugin.read_config("frontends") or {}).items():
         frontends.setdefault(service, {}).update(settings or {})
     return frontends
 
 
-def find_service(host: str, domains: Dict[str, str]) -> Optional[str]:
+def find_service(host: str, domains: dict[str, str]) -> str | None:
     """
     Find the service a hostname belongs to
     :param host: hostname of a link
@@ -115,7 +113,7 @@ def find_service(host: str, domains: Dict[str, str]) -> Optional[str]:
     return None
 
 
-def build_frontend_url(url: URL, service: str, frontend: str) -> Optional[URL]:
+def build_frontend_url(url: URL, service: str, frontend: str) -> URL | None:
     """
     Build the link to the same content on the frontend
     :param url: the original link
@@ -126,8 +124,8 @@ def build_frontend_url(url: URL, service: str, frontend: str) -> Optional[URL]:
 
     base: URL = URL(frontend if "://" in frontend else f"https://{frontend}")
     path: str = url.path
-    query: Dict[str, str] = dict(url.query)
-    segments: List[str] = [segment for segment in path.split("/") if segment]
+    query: dict[str, str] = dict(url.query)
+    segments: list[str] = [segment for segment in path.split("/") if segment]
 
     if service == "youtube":
         if url.host == "youtu.be" and segments:
@@ -152,13 +150,13 @@ def build_frontend_url(url: URL, service: str, frontend: str) -> Optional[URL]:
     if path in ["", "/"] and not query:
         return None
 
-    ignored: List[str] = TRACKING_PARAMETERS + SERVICE_TRACKING_PARAMETERS.get(service, [])
+    ignored: list[str] = TRACKING_PARAMETERS + SERVICE_TRACKING_PARAMETERS.get(service, [])
     query = {key: value for key, value in query.items() if key not in ignored and not key.startswith("utm_")}
 
     return base.with_path(base.path.rstrip("/") + path).with_query(query).with_fragment(url.fragment)
 
 
-def convert_url(link: str) -> Optional[str]:
+def convert_url(link: str) -> str | None:
     """
     Convert a link to a supported service into a link to the configured frontend
     :param link: the original link
@@ -170,15 +168,15 @@ def convert_url(link: str) -> Optional[str]:
         if url.scheme not in ["http", "https"] or not url.host:
             return None
 
-        service: Optional[str] = find_service(url.host.lower().rstrip("."), get_domains())
+        service: str | None = find_service(url.host.lower().rstrip("."), get_domains())
         if not service:
             return None
 
-        settings: Dict[str, str] = get_frontends().get(service, {})
+        settings: dict[str, str] = get_frontends().get(service, {})
         if not settings.get("frontend"):
             return None
 
-        frontend_url: Optional[URL] = build_frontend_url(url, service, settings["frontend"])
+        frontend_url: URL | None = build_frontend_url(url, service, settings["frontend"])
     except ValueError as err:
         logger.warning(f"Could not convert link {link}: {err}")
         return None
@@ -228,9 +226,9 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
     # strip body of replied-to text from the message
     message: str = "\n".join([line for line in event.body.split("\n") if not line.startswith("> ")])
 
-    links: List[str] = []
+    links: list[str] = []
     for url in extractor.find_urls(message):
-        link: Optional[str] = convert_url(url)
+        link: str | None = convert_url(url)
         if link and link not in links:
             links.append(link)
 

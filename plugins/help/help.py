@@ -1,10 +1,8 @@
 from core.plugin import Plugin, PluginCommand
 from re import match
 
-from typing import List, Tuple
 
-
-def build_sorted_text_output(headline: str, content: List[Tuple[str, str, int]]) -> str:
+def build_sorted_text_output(headline: str, content: list[tuple[str, str, int]]) -> str:
     """
     Takes a headline and a list of items and their respective descriptions,
     sorts it and returns a nicely readable output
@@ -31,7 +29,7 @@ async def print_help(command):
         """print loaded plugins"""
 
         loaded_plugin: Plugin
-        plugin_texts: List[Tuple[str, str, int]] = []
+        plugin_texts: list[tuple[str, str, int]] = []
 
         # Load names and descriptions of all loaded plugins
         for loaded_plugin in command.plugin_loader.get_plugins().values():
@@ -50,7 +48,7 @@ async def print_help(command):
                 if requested_plugin._is_valid_for_room(command.room.room_id):
                     plugin_command_name: str
                     plugin_command: PluginCommand
-                    command_texts: List[Tuple[str, str, int]] = []
+                    command_texts: list[tuple[str, str, int]] = []
                     additional_commands: bool = False
 
                     # Iterate through all commands of requested plugin and add descriptions

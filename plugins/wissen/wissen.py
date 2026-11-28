@@ -1,4 +1,3 @@
-# -*- coding: utf8 -*-
 import logging
 import random
 import os.path
@@ -48,7 +47,7 @@ async def wissen(command: Command):
     except (ValueError, IndexError):
         chosen = random.choice(wissen)
         wissenindex = wissen.index(chosen) + 1
-    ausgabe = "%s (%s/%s)" % (chosen.strip(), wissenindex, wissenanzahl)
+    ausgabe = f"{chosen.strip()} ({wissenindex}/{wissenanzahl})"
 
     await plugin.respond_notice(command, ausgabe)
 
