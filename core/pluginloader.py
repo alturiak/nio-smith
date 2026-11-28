@@ -57,8 +57,9 @@ class PluginLoader:
             if self.is_allowed_plugin(module):
                 try:
                     globals()[module] = importlib.import_module(f"plugins.{module}.{module}")
-                except ModuleNotFoundError:
-                    logger.error(f"Error importing {module}. Please check requirements: {traceback.format_exc(limit=1)}")
+                except ModuleNotFoundError as err:
+                    # usually an optional requirement of the plugin that isn't installed
+                    logger.warning(f"Skipping plugin {module}, module {err.name} is missing. Its requirements are listed in plugins/{module}/requirements.txt.")
                 except KeyError:
                     logger.error(f"Error importing {module} due to missing configuration items. Skipping.")
                 except Exception:
@@ -70,8 +71,8 @@ class PluginLoader:
                 try:
                     logger.warning(f"DEPRECATION WARNING: Single-file plugin {module} detected. This will not be loaded from 0.2.0 onwards.")
                     globals()[module] = importlib.import_module(f"plugins.{module}")
-                except ModuleNotFoundError:
-                    logger.error(f"Error importing {module}. Please check requirements: {traceback.format_exc(limit=1)}")
+                except ModuleNotFoundError as err:
+                    logger.warning(f"Skipping plugin {module}, module {err.name} is missing.")
                 except KeyError:
                     logger.error(f"Error importing {module} due to missing configuration items. Skipping.")
                 except Exception:

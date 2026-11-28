@@ -292,7 +292,7 @@ async def register(command):
             # remove all ; from arg element;
             arg = arg.replace(";", "")
             # find any numbers in string (eg: 12; 12,1; 12.1)
-            match_arg_nr = re.search("\d*[.,]?\d+", arg)
+            match_arg_nr = re.search(r"\d*[.,]?\d+", arg)
             # returns a match object
             if match_arg_nr:
                 # number (as string) found
@@ -367,13 +367,13 @@ async def add_expense_for_user(command):
     user_name: str = ""
     expense_str: str = ""
 
-    possible_expense_idxs = [i for i, item in enumerate(command.args) if re.search("\d*[.,]?\d+", item)]
+    possible_expense_idxs = [i for i, item in enumerate(command.args) if re.search(r"\d*[.,]?\d+", item)]
     if len(possible_expense_idxs) > 0:
         # at least one number was found
         # ignoring numbers part of optional expense comment
         # first element treated as expense value
         expense_idx = possible_expense_idxs[0]
-        expense_str = re.search("\d*[.,]?\d+", command.args[expense_idx]).group()
+        expense_str = re.search(r"\d*[.,]?\d+", command.args[expense_idx]).group()
         if expense_idx == 0:
             # first command arg is <expense-value>[€/$/etc.]
             # user seems has not provided a <user-name>

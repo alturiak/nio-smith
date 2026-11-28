@@ -14,7 +14,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `pick`: Pick a random item from a given list of items. ([README.md](pick/README.md))
 - `quote`: Store conversations as quotes to be displayed later. ([README.md](quote/README.md))
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
-- `sample`: Collection of several sample commands to illustrate usage and maybe serve as a plugin template. ([README.md](sample/README.md))
+- `sample`: Collection of several sample commands to illustrate usage and maybe serve as a plugin template. ([README.md](sample/README.md)) Not loaded with the sample configuration, remove it from `plugins.denylist` to try it.
 - `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md))
 - `spruch`: Posts a random quote by more or less famous persons. (german, sorry) ([README.md](spruch/README.md))
 - `translate`: Provide translations of all room-messages via Google Translate ([README.md](translate/README.md))

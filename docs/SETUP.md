@@ -18,16 +18,17 @@ git clone https://codeberg.org/alturiak/nio-smith.git nio-smith
 
 ### Install Python dependencies
 
-Create and activate a virtual environment with Python 3.13 or later:
-
-```
-virtualenv -p python3 env
-source env/bin/activate
-```
-
 Change to the folder created earlier:
 ```
 cd nio-smith
+```
+
+Create and activate a virtual environment with Python 3.13 or later, e.g. with `apt install python3-venv` on
+Debian/Ubuntu:
+
+```
+python3 -m venv env
+source env/bin/activate
 ```
 
 Install python dependencies:
@@ -38,7 +39,7 @@ pip install -r requirements.txt
 
 To install all plugin requirements (specified in each plugin's `requirements.txt`), you may optionally run:
 ```
-find . -iname requirements.txt -exec pip install -r {} \;
+find plugins -name requirements.txt -exec pip install -r {} \;
 ```
 
 ## Configuration
@@ -53,15 +54,15 @@ Edit the config file. The `matrix` section must be modified at least.
 
 ## Running
 
-Make sure to source your python environment if you haven't already:
-
-```
-source ~/env/bin/activate
-```
-
 Change to the bots directory if you haven't already:
 ```
 cd nio-smith
+```
+
+Make sure to source your python environment if you haven't already:
+
+```
+source env/bin/activate
 ```
 
 Then simply run the bot with:

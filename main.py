@@ -59,7 +59,7 @@ async def run_plugins(response):
 def signal_handler(sig, frame):
     global client
 
-    logger.info("Terminated by CTRL+C, stopping sync and exiting...")
+    logger.info(f"Received {signal.Signals(sig).name}, stopping sync and exiting...")
     client.stop_sync_forever()
     sys.exit(0)
 
@@ -71,7 +71,9 @@ async def main():
     global client
     global plugin_loader
 
+    # SIGINT is sent by CTRL+C, SIGTERM by service managers like systemd or docker when stopping the bot
     signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
 
     # Read user-configured options from a config file.
     # A different config file path can be specified as the first command line argument

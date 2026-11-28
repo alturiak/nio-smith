@@ -48,9 +48,13 @@ class Config(object):
         # Create the store folder if it doesn't exist
         if not os.path.isdir(self.store_filepath):
             if not os.path.exists(self.store_filepath):
-                os.mkdir(self.store_filepath)
+                os.mkdir(self.store_filepath, 0o700)
             else:
                 raise ConfigError(f"storage.store_filepath '{self.store_filepath}' is not a directory")
+        # it contains the bot's encryption keys, which only the bot's user may read
+        if os.stat(self.store_filepath).st_mode & 0o077:
+            os.chmod(self.store_filepath, 0o700)
+            logger.info(f"Restricted access to {self.store_filepath} to the bot's user, as it contains its encryption keys")
 
         # Matrix bot account setup
         self.user_id = self._get_cfg(["matrix", "user_id"], required=True)
