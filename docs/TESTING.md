@@ -20,12 +20,33 @@ where the room summary isn't available, and room upgrades of rooms created on an
 
 Everything lives outside the repository, in `~/nio-smith-test/` (adjust as needed).
 
+### Setup with `tests/testenv.py`
+
+`tests/testenv.py` does everything described in the following sections up to [Clients](#clients): it installs a
+pinned Synapse version, configures both homeservers, registers the accounts, configures the bot and copies the
+plugins. Run it with the bot's virtualenv, from the repository:
+
+```shell
+.venv/bin/python tests/testenv.py setup     # once, or again to complete or update the environment
+.venv/bin/python tests/testenv.py start     # copies the current plugins, starts both homeservers and the bot
+.venv/bin/python tests/testenv.py command   # prints the command running the scripted tests against it
+.venv/bin/python tests/testenv.py stop
+```
+
+`setup` keeps existing accounts, rooms, plugin data and sessions, and can be run on an environment set up manually.
+`--dir` and the port options (`--help`) allow several environments side by side, e.g. to try a setup from scratch
+without touching the usual one. The Synapse version is pinned (`SYNAPSE_VERSION` in the script, or
+`--synapse-version`), as newer ones may change defaults the tests rely on: raise it after checking.
+
+Configure the plugins needing room ids or credentials (see [Bot setup](#bot-setup)) by hand. When changing the
+setup, change both the script and the description below.
+
 ### Synapse setup
 
 ```shell
 mkdir -p ~/nio-smith-test && cd ~/nio-smith-test
 python3 -m venv synapse-venv
-synapse-venv/bin/pip install matrix-synapse
+synapse-venv/bin/pip install matrix-synapse==1.166.0  # the version in tests/testenv.py
 
 for i in 1 2; do
   mkdir -p hs$i
@@ -169,15 +190,17 @@ Commands below use the default prefix `!c`.
 creates its own rooms on each run and checks the bot's answers. It covers invites and direct chats, commands in
 encrypted, unencrypted, direct and federated rooms, fuzzy matching, power levels, the plugins without external
 accounts (except `translate` and `friendly_frontends`), a room upgrade from version 11 to 12 and the decryption of
-everything the bot sends. With the servers and the bot running:
+everything the bot sends. With the servers and the bot running (`tests/testenv.py command` prints this command with
+the environment's ports):
 
 ```shell
 cd ~/nio-smith-test
 ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
 ```
 
-It takes 10-15 minutes, as some checks have to wait for timers (deferred invite rejection, date reminders), and
-exits with 1 if a check failed. Options (`--help`) allow other server names, ports and command prefixes.
+It takes about 5 minutes, as some checks have to wait for timers (deferred invite rejection, date reminders), and
+exits with 1 if a check failed. Options (`--help`) allow other server names, ports and command prefixes. The test
+users' sessions are kept in `clients/`, so that repeated runs don't hit the homeserver's rate limit for logins.
 
 The script matches replies by time, as the bot doesn't mark its answers as replies: a timer posting in the same room
 at the same moment can make a check fail. Run a failed check again manually before treating it as a bug.

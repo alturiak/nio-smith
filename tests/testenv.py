@@ -1,0 +1,437 @@
+"""
+Sets up, starts and stops the test environment of the release tests (docs/TESTING.md): two Synapse homeservers
+federating over localhost, the test accounts and a bot instance using a copy of the plugins.
+
+Run with the bot's virtualenv, which provides PyYAML:
+    .venv/bin/python tests/testenv.py setup     # create the environment, or complete and update an existing one
+    .venv/bin/python tests/testenv.py start     # start both homeservers and the bot (copies the current plugins first)
+    .venv/bin/python tests/testenv.py stop      # stop them again
+    .venv/bin/python tests/testenv.py command   # print the command running tests/release_tests.py against it
+
+setup may be run again at any time: it only creates what's missing and re-applies the configuration, keeping accounts,
+rooms, plugin data and the test users' sessions. Its options (directory, ports, Synapse version) are saved in the
+environment, start and stop use them from there. Delete the directory to start over.
+
+Needs Python 3.13 or later, openssl and internet access (installing Synapse, some plugins query online services).
+docs/TESTING.md describes the same setup step by step: keep both in line when changing one of them.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+import yaml
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# the version the setup and the tests have been verified with: newer ones may change defaults they rely on (e.g. the room
+# version or the rate limits), raise it after checking
+SYNAPSE_VERSION = "1.166.0"
+SETTINGS_FILE = "testenv.json"
+USERS = {1: ["bot", "alice", "carol"], 2: ["bob"]}
+START_TIMEOUT = 90  # seconds
+
+# plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
+# copied along with the code)
+KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
+
+
+def log(message: str):
+    print(f"[testenv] {message}", flush=True)
+
+
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(command, check=True, **kwargs)
+
+
+class Environment:
+    def __init__(self, directory: str, settings: dict):
+        self.dir = os.path.abspath(os.path.expanduser(directory))
+        self.settings = settings
+        self.synapse_python = os.path.join(self.dir, "synapse-venv", "bin", "python")
+
+    # --- settings
+
+    @classmethod
+    def load(cls, directory: str) -> "Environment":
+        path = os.path.join(os.path.abspath(os.path.expanduser(directory)), SETTINGS_FILE)
+        try:
+            with open(path) as f:
+                return cls(directory, json.load(f))
+        except FileNotFoundError:
+            sys.exit(f"No test environment in {directory}, run `setup` first.")
+
+    def save(self):
+        with open(os.path.join(self.dir, SETTINGS_FILE), "w") as f:
+            json.dump(self.settings, f, indent=2)
+
+    def server_name(self, i: int) -> str:
+        return f"localhost:{self.settings[f'hs{i}_federation_port']}"
+
+    def client_url(self, i: int) -> str:
+        return f"http://localhost:{self.settings[f'hs{i}_client_port']}"
+
+    def hs_dir(self, i: int) -> str:
+        return os.path.join(self.dir, f"hs{i}")
+
+    def hs_config(self, i: int) -> str:
+        return os.path.join(self.hs_dir(i), "homeserver.yaml")
+
+    @property
+    def bot_id(self) -> str:
+        return f"@bot:{self.server_name(1)}"
+
+    # --- setup
+
+    def setup(self):
+        os.makedirs(self.dir, exist_ok=True)
+        self.save()
+        self.__install_synapse()
+        for i in (1, 2):
+            self.__configure_homeserver(i)
+        self.__configure_bot()
+        self.sync_plugins()
+
+        started: bool = not all(self.__homeserver_running(i) for i in (1, 2))
+        self.start_homeservers()
+        try:
+            for i, names in USERS.items():
+                for name in names:
+                    self.__register(i, name)
+        finally:
+            if started:
+                self.stop_homeservers()
+        log(f"Test environment ready in {self.dir}. Start it with `{sys.argv[0]} start --dir {self.dir}`.")
+
+    def __install_synapse(self):
+        venv = os.path.join(self.dir, "synapse-venv")
+        if not os.path.exists(self.synapse_python):
+            log("Creating the virtualenv for Synapse")
+            run([sys.executable, "-m", "venv", venv])
+        version: str = self.settings["synapse_version"]
+        installed = subprocess.run([self.synapse_python, "-c", "import synapse; print(synapse.__version__)"], capture_output=True, text=True).stdout.strip()
+        if installed != version:
+            log(f"Installing Synapse {version}" + (f" (replacing {installed})" if installed else ""))
+            run([self.synapse_python, "-m", "pip", "install", "--quiet", f"matrix-synapse=={version}"])
+
+    def __configure_homeserver(self, i: int):
+        hs_dir = self.hs_dir(i)
+        config_path = self.hs_config(i)
+        os.makedirs(hs_dir, exist_ok=True)
+        if not os.path.exists(config_path):
+            log(f"Generating the configuration of hs{i} ({self.server_name(i)})")
+            run(
+                [
+                    self.synapse_python,
+                    "-m",
+                    "synapse.app.homeserver",
+                    "--server-name",
+                    self.server_name(i),
+                    "--config-path",
+                    config_path,
+                    "--data-directory",
+                    hs_dir,
+                    "--generate-config",
+                    "--report-stats=no",
+                ],
+                cwd=self.dir,
+                stdout=subprocess.DEVNULL,
+            )
+
+        certificate = os.path.join(hs_dir, "tls.crt")
+        key = os.path.join(hs_dir, "tls.key")
+        if not (os.path.exists(certificate) and os.path.exists(key)):
+            log(f"Creating a self-signed certificate for hs{i}")
+            run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650", "-subj", "/CN=localhost", "-keyout", key, "-out", certificate],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+        with open(config_path) as f:
+            config: dict = yaml.safe_load(f)
+        addresses = ["127.0.0.1", "::1"]
+        config["listeners"] = [
+            # client API for the bot and the test users, plain HTTP
+            {
+                "port": self.settings[f"hs{i}_client_port"],
+                "bind_addresses": addresses,
+                "type": "http",
+                "tls": False,
+                "x_forwarded": False,
+                "resources": [{"names": ["client"], "compress": False}],
+            },
+            # federation on the port of the server name, TLS with the self-signed certificate
+            {
+                "port": self.settings[f"hs{i}_federation_port"],
+                "bind_addresses": addresses,
+                "type": "http",
+                "tls": True,
+                "resources": [{"names": ["federation"], "compress": False}],
+            },
+        ]
+        config.update(
+            {
+                "tls_certificate_path": certificate,
+                "tls_private_key_path": key,
+                # the servers federate over localhost using self-signed certificates
+                "federation_verify_certificates": False,
+                # localhost resolves to both addresses, Synapse drops any not allowed here ("DNS lookup failed")
+                "ip_range_whitelist": addresses,
+                "federation_domain_whitelist": [self.server_name(1), self.server_name(2)],
+                "trusted_key_servers": [],
+                "suppress_key_server_warning": True,
+                # each run of the release tests invites the test users again. Joins (rc_joins) and messages (rc_message) keep
+                # their defaults: the bot has to cope with them, and the tests should show it does
+                "rc_invites": {kind: {"per_second": 10, "burst_count": 1000} for kind in ("per_room", "per_user", "per_issuer")},
+            }
+        )
+        with open(config_path, "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+
+        # the generated log configurations of both servers write to the same file
+        log_config_path: str = config["log_config"]
+        with open(log_config_path) as f:
+            log_config: dict = yaml.safe_load(f)
+        log_config["handlers"]["file"]["filename"] = os.path.join(hs_dir, "homeserver.log")
+        with open(log_config_path, "w") as f:
+            yaml.safe_dump(log_config, f, sort_keys=False)
+
+    def __configure_bot(self):
+        config_path = os.path.join(self.dir, "config.yaml")
+        if os.path.exists(config_path):
+            with open(config_path) as f:
+                config: dict = yaml.safe_load(f)
+        else:
+            log("Creating the bot's configuration")
+            with open(os.path.join(REPO, "sample.config.yaml")) as f:
+                config = yaml.safe_load(f)
+        config["matrix"].update(
+            {
+                "user_id": self.bot_id,
+                "user_password": "bot",
+                "homeserver_url": self.client_url(1),
+                "botmasters": [f"@alice:{self.server_name(1)}"],
+            }
+        )
+        # relative to the environment's directory, in which the bot is started
+        config["storage"].update({"database_filepath": "bot.db", "store_filepath": "./store"})
+        with open(config_path, "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+
+    def sync_plugins(self):
+        """
+        Copy the plugins' code to the environment, keeping its plugin data and configuration. Configuration files are
+        created from the samples if missing.
+        """
+
+        source_root = os.path.join(REPO, "plugins")
+        target_root = os.path.join(self.dir, "plugins")
+
+        def kept(name: str) -> bool:
+            return not name.endswith(".sample.yaml") and any(fnmatch.fnmatch(name, pattern) for pattern in KEEP_PATTERNS)
+
+        for source_dir, dirs, files in os.walk(source_root):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            relative = os.path.relpath(source_dir, source_root)
+            target_dir = os.path.join(target_root, relative)
+            os.makedirs(target_dir, exist_ok=True)
+            for name in files:
+                if not kept(name):
+                    shutil.copy2(os.path.join(source_dir, name), os.path.join(target_dir, name))
+
+        # remove code that has been removed from the repository
+        for target_dir, dirs, files in os.walk(target_root, topdown=False):
+            relative = os.path.relpath(target_dir, target_root)
+            if "__pycache__" in relative.split(os.sep):
+                continue
+            source_dir = os.path.join(source_root, relative)
+            for name in files:
+                if not kept(name) and not os.path.exists(os.path.join(source_dir, name)):
+                    os.remove(os.path.join(target_dir, name))
+            if not os.path.exists(source_dir) and not os.listdir(target_dir):
+                os.rmdir(target_dir)
+
+        for target_dir, _, files in os.walk(target_root):
+            for name in files:
+                if name.endswith(".sample.yaml"):
+                    config = os.path.join(target_dir, name.removesuffix(".sample.yaml") + ".yaml")
+                    if not os.path.exists(config):
+                        shutil.copy2(os.path.join(target_dir, name), config)
+
+    def __register(self, i: int, name: str):
+        user_id = f"@{name}:{self.server_name(i)}"
+        result = subprocess.run(
+            [
+                os.path.join(self.dir, "synapse-venv", "bin", "register_new_matrix_user"),
+                "-c",
+                self.hs_config(i),
+                "-u",
+                name,
+                "-p",
+                name,
+                "--no-admin",
+                self.client_url(i),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            log(f"Registered {user_id}")
+        elif "User ID already taken" in result.stdout + result.stderr:
+            log(f"{user_id} exists already")
+        else:
+            raise RuntimeError(f"Could not register {user_id}: {result.stdout}{result.stderr}")
+
+    # --- running
+
+    def __homeserver_running(self, i: int) -> bool:
+        try:
+            with urllib.request.urlopen(f"{self.client_url(i)}/_matrix/client/versions", timeout=2):
+                return True
+        except OSError:
+            return False
+
+    def start_homeservers(self):
+        synctl = os.path.join(self.dir, "synapse-venv", "bin", "synctl")
+        for i in (1, 2):
+            if self.__homeserver_running(i):
+                log(f"hs{i} is running already")
+                continue
+            log(f"Starting hs{i} ({self.server_name(i)}, client API {self.client_url(i)})")
+            run([synctl, "start", self.hs_config(i)], cwd=self.dir, stdout=subprocess.DEVNULL)
+        for i in (1, 2):
+            deadline = time.monotonic() + START_TIMEOUT
+            while not self.__homeserver_running(i):
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"hs{i} didn't start, see {os.path.join(self.hs_dir(i), 'homeserver.log')}")
+                time.sleep(1)
+
+    def stop_homeservers(self):
+        synctl = os.path.join(self.dir, "synapse-venv", "bin", "synctl")
+        for i in (1, 2):
+            log(f"Stopping hs{i}")
+            subprocess.run([synctl, "stop", self.hs_config(i)], cwd=self.dir, stdout=subprocess.DEVNULL)
+
+    def __bot_pid(self) -> int | None:
+        try:
+            with open(os.path.join(self.dir, "bot.pid")) as f:
+                pid = int(f.read())
+            os.kill(pid, 0)
+            return pid
+        except (OSError, ValueError):
+            return None
+
+    def start_bot(self):
+        if self.__bot_pid():
+            log("The bot is running already")
+            return
+        output = os.path.join(self.dir, "bot.out")
+        log(f"Starting the bot, its output goes to {output}")
+        with open(output, "w") as out:
+            process = subprocess.Popen(
+                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml", "plugins"],
+                cwd=self.dir,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        with open(os.path.join(self.dir, "bot.pid"), "w") as f:
+            f.write(str(process.pid))
+
+        deadline = time.monotonic() + START_TIMEOUT
+        while time.monotonic() < deadline:
+            with open(output) as f:
+                content = f.read()
+            if "Logged in as" in content:
+                log("The bot has logged in")
+                return
+            if process.poll() is not None:
+                raise RuntimeError(f"The bot exited with {process.returncode}, see {output}")
+            time.sleep(1)
+        raise RuntimeError(f"The bot didn't log in, see {output}")
+
+    def stop_bot(self):
+        pid = self.__bot_pid()
+        if not pid:
+            return
+        log("Stopping the bot")
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 30
+        while self.__bot_pid() and time.monotonic() < deadline:
+            time.sleep(0.5)
+        os.remove(os.path.join(self.dir, "bot.pid"))
+
+    def start(self):
+        # the bot is run with the current code of the plugins
+        self.sync_plugins()
+        self.start_homeservers()
+        self.start_bot()
+        log(f"Running. Run the tests with: {self.test_command()}")
+
+    def stop(self):
+        self.stop_bot()
+        self.stop_homeservers()
+
+    def test_command(self) -> str:
+        return " ".join(
+            [
+                f"cd {self.dir} &&",
+                sys.executable,
+                os.path.join(REPO, "tests", "release_tests.py"),
+                f"--bot {self.bot_id}",
+                f"--hs1 {self.client_url(1)} --hs1-name {self.server_name(1)}",
+                f"--hs2 {self.client_url(2)} --hs2-name {self.server_name(2)}",
+            ]
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=["setup", "start", "stop", "command"])
+    parser.add_argument("--dir", default="~/nio-smith-test", help="directory of the test environment (default: %(default)s)")
+    group = parser.add_argument_group("setup only, saved in the environment")
+    group.add_argument("--synapse-version", default=SYNAPSE_VERSION, help="Synapse version to install (default: %(default)s)")
+    group.add_argument("--hs1-client-port", type=int, default=8081, help="(default: %(default)s)")
+    group.add_argument("--hs1-federation-port", type=int, default=8481, help="also part of hs1's server name (default: %(default)s)")
+    group.add_argument("--hs2-client-port", type=int, default=8082, help="(default: %(default)s)")
+    group.add_argument("--hs2-federation-port", type=int, default=8482, help="also part of hs2's server name (default: %(default)s)")
+    args = parser.parse_args()
+
+    if args.action == "setup":
+        settings_path = os.path.join(os.path.abspath(os.path.expanduser(args.dir)), SETTINGS_FILE)
+        settings: dict = {}
+        if os.path.exists(settings_path):
+            with open(settings_path) as f:
+                settings = json.load(f)
+        new_settings = {
+            "synapse_version": args.synapse_version,
+            "hs1_client_port": args.hs1_client_port,
+            "hs1_federation_port": args.hs1_federation_port,
+            "hs2_client_port": args.hs2_client_port,
+            "hs2_federation_port": args.hs2_federation_port,
+        }
+        # the server names are part of all ids and can't be changed once the servers have been created
+        for key in ("hs1_federation_port", "hs2_federation_port"):
+            if key in settings and settings[key] != new_settings[key]:
+                sys.exit(f"{key} is {settings[key]} in the existing environment and can't be changed, delete {args.dir} to start over.")
+        Environment(args.dir, new_settings).setup()
+
+    else:
+        environment = Environment.load(args.dir)
+        if args.action == "start":
+            environment.start()
+        elif args.action == "stop":
+            environment.stop()
+        else:
+            print(environment.test_command())
+
+
+if __name__ == "__main__":
+    main()
