@@ -48,7 +48,7 @@ def setup():
     plugin.add_command(
         "sample_sleep",
         sample_sleep,
-        "Sleep for five seconds, then post a message, to test parallel execution of commands",
+        "Sleep for five seconds, then post a message, to test that other plugins aren't blocked meanwhile",
     )
     plugin.add_command(
         "sample_user",
@@ -361,8 +361,8 @@ async def remove_command(
 
 async def sample_sleep(command: Command):
     """
-    Post a message before and after a timer, to demonstrate and test parallel execution of commands
-    If called twice in rapid succession, both timers should run in parallel
+    Post a message before and after a timer, to demonstrate and test that waiting doesn't block the bot
+    Commands of other plugins keep running meanwhile. If called twice in rapid succession, the calls run one after another
     :param command:
     :return:
     """
