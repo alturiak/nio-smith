@@ -63,6 +63,12 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
     - hour
 - ❌ not hook into other room-events (yet)
 
+## Concurrency
+Commands, hooks and timers of different plugins run concurrently. Those of the same plugin run one after another, so a
+plugin doesn't need to protect its data against itself. A timer isn't started again while it is still running.  
+This only works while a plugin is waiting using `await`. Blocking calls, e.g. `requests.get()`, still block the whole
+bot - consider running them using `await asyncio.to_thread(...)`.
+
 ## Plugins must
 - ✔ use async
 - ✔ instantiate `core.plugin.Plugin` as `plugin`

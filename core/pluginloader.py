@@ -1,3 +1,4 @@
+import asyncio
 import copy
 
 from nio import UnknownEvent, RoomMessageText, AsyncClient
@@ -10,7 +11,7 @@ from sys import modules
 from re import match
 from time import time
 import operator
-from typing import List, Dict
+from typing import List, Dict, Set, Callable, Coroutine
 import glob
 from os.path import basename, isfile, isdir
 import importlib
@@ -31,6 +32,12 @@ class PluginLoader:
         """
 
         self.config: Config = config
+        # references to running tasks, without them they might be garbage-collected before they're done
+        self.__tasks: Set[asyncio.Task] = set()
+        # one lock per plugin module, see __run_locked()
+        self.__plugin_locks: Dict[str, asyncio.Lock] = {}
+        # names of timers which have been started and are not done yet
+        self.__running_timers: Set[str] = set()
         # import all plugins
         module_all = glob.glob(f"{plugins_dir}/*")
         module_all.sort()
@@ -91,6 +98,70 @@ class PluginLoader:
                 for timer in plugin._get_timers():
                     timers.append(f"{timer.name} ({timer.frequency})")
                 logger.info(f"  Timers:   {', '.join(timers)}")
+
+    def __start_task(self, coroutine: Coroutine) -> None:
+        """
+        Run a coroutine in the background, so that it doesn't delay the processing of further events
+        :param coroutine: the coroutine to run
+        :return:
+        """
+
+        task: asyncio.Task = asyncio.create_task(coroutine)
+        self.__tasks.add(task)
+        task.add_done_callback(self.__tasks.discard)
+
+    def __get_lock(self, method: Callable) -> asyncio.Lock:
+        """
+        :param method: a method of a plugin
+        :return: the lock of the plugin the method belongs to
+        """
+
+        return self.__plugin_locks.setdefault(method.__module__, asyncio.Lock())
+
+    async def __run_locked(self, method: Callable, args: tuple, error_message: str) -> None:
+        """
+        Run a plugin's method. Methods of different plugins run concurrently, methods of the same plugin one after another
+        in the order they've been started. This keeps a plugin from overwriting its own changes when it reads, modifies and
+        stores data.
+        :param method: the method to run
+        :param args: arguments of the method
+        :param error_message: message to log if the method raises an exception
+        :return:
+        """
+
+        async with self.__get_lock(method):
+            # Make sure, exceptions raised by plugins do not kill the bot
+            try:
+                await method(*args)
+            except Exception:
+                logger.critical(error_message)
+                traceback.print_exc()
+
+    async def __run_timer(self, client, timer: Timer) -> None:
+        """
+        Run a timer which is due and save the state of its plugin afterwards
+        :param client:
+        :param timer:
+        :return:
+        """
+
+        try:
+            async with self.__get_lock(timer.method):
+                # the timer may have been removed while we've been waiting for the lock
+                if timer not in self.get_timers():
+                    return
+
+                try:
+                    if await timer.trigger(client):
+                        logger.debug(f"Timer {timer.name} triggered")
+                        plugin: Plugin = self.get_plugin_by_name(timer.name.split(".")[0])
+                        if plugin:
+                            plugin._save_state()
+                except Exception:
+                    logger.critical(f"Plugin failed to catch exception caused by timer {timer.name}:")
+                    traceback.print_exc()
+        finally:
+            self.__running_timers.discard(timer.name)
 
     def is_allowed_plugin(self, plugin: str):
         """
@@ -180,7 +251,7 @@ class PluginLoader:
         """
 
         :param command:
-        :return:    0 if command was found and executed successfully
+        :return:    0 if command was found and started
                     1 if command was not found (or not valid for room)
                     2 if command was found, but required power_level was not met
         """
@@ -211,12 +282,8 @@ class PluginLoader:
                 # check if the user's power_level matches the command's requirement
                 if command.room.power_levels.get_user_level(command.event.sender) >= self.get_commands()[run_command].power_level:
 
-                    # Make sure, exceptions raised by plugins do not kill the bot
-                    try:
-                        await self.get_commands()[run_command].method(command)
-                    except Exception:
-                        logger.critical(f"Plugin failed to catch exception caused by {command_start}:")
-                        traceback.print_exc()
+                    method: Callable = self.get_commands()[run_command].method
+                    self.__start_task(self.__run_locked(method, (command,), f"Plugin failed to catch exception caused by {command_start}:"))
                     return 0
                 else:
                     await send_text_to_room(
@@ -250,16 +317,17 @@ class PluginLoader:
                     # plugin_hook is valid for room of the current event and
                     # event relates to a specified event_id
 
-                    # Make sure, exceptions raised by plugins do not kill the bot
-                    try:
-                        await plugin_hook.method(client, room.room_id, event)
-                    except Exception as err:
-                        logger.critical(f"Plugin failed to catch exception caused by hook {plugin_hook.method} on {room} for {event}:")
-                        traceback.print_exc()
+                    self.__start_task(
+                        self.__run_locked(
+                            plugin_hook.method,
+                            (client, room.room_id, event),
+                            f"Plugin failed to catch exception caused by hook {plugin_hook.method} on {room} for {event}:",
+                        )
+                    )
 
     async def run_timers(self, client, timestamp: float) -> float:
         """
-        Checks all timers if their execution is due and executes them
+        Checks all timers if their execution is due and starts them. A timer isn't started again while it's still running.
         :param client:
         :param timestamp: timestamp of last execution to make sure we're not running more than once every 30s
         :return:
@@ -269,24 +337,17 @@ class PluginLoader:
         if time() >= timestamp + 30:
 
             timer: Timer
-            affected_plugins: List[str] = []
 
             # check all timers for execution
             for timer in self.get_timers():
-                try:
-                    if await timer.trigger(client):
-                        logger.debug(f"Timer {timer.name} triggered")
-                        affected_plugins.append(timer.name.split(".")[0])
-                except Exception:
-                    logger.critical(f"Plugin failed to catch exception caused by timer {timer.name}:")
-                    traceback.print_exc()
-
-            # save state of a plugin if it's timer has triggered
-            if affected_plugins:
-                plugin: Plugin
-                for plugin in self.get_plugins().values():
-                    if plugin.name in affected_plugins:
-                        plugin._save_state()
+                if timer.name not in self.__running_timers:
+                    try:
+                        if await timer.should_trigger():
+                            self.__running_timers.add(timer.name)
+                            self.__start_task(self.__run_timer(client, timer))
+                    except Exception:
+                        logger.critical(f"Could not check timer {timer.name}:")
+                        traceback.print_exc()
 
             return time()
         else:

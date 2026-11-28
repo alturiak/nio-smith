@@ -78,7 +78,9 @@ The class used by all plugins, providing plugins with interface methods as descr
 
 Handles dynamic (at startup) loading of any plugins in the `plugins`-directory.
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
- plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.
+ plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
+They are run as background tasks, so that a long-running one doesn't delay the processing of further events. Those of
+different plugins run concurrently, those of the same plugin one after another.
 
 #### `core/roomcache.py`
 
