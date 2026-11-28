@@ -169,8 +169,8 @@ class RoomUpgrader:
 
         self.__deferred_invites.setdefault(room_id, time())
 
-    def is_rejection_pending(self, room_id: str) -> bool:
-        return room_id in self.__deferred_invites
+    def cancel_rejection(self, room_id: str):
+        self.__deferred_invites.pop(room_id, None)
 
     async def request(self, old_room_id: str, new_room_id: str):
         """

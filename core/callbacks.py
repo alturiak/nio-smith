@@ -1,13 +1,18 @@
-from typing import List
+import asyncio
+from typing import List, Optional, Set
 
 from core.bot_commands import Command
-from nio import JoinError, MatrixRoom, ReactionEvent, InviteEvent, RoomMessageText
+from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, InviteEvent, InviteMemberEvent, RoomMessageText
 
 import logging
 
 from core.pluginloader import PluginLoader
+from core.roomsummary import get_joined_member_count
 
 logger = logging.getLogger(__name__)
+
+# time after joining a direct chat until its members are checked again
+DIRECT_CHAT_RECHECK_SECONDS = 10
 
 
 class Callbacks(object):
@@ -25,6 +30,8 @@ class Callbacks(object):
         self.config = config
         self.command_prefix = config.command_prefix
         self.plugin_loader: PluginLoader = plugin_loader
+        # references to running tasks, without them they might be garbage-collected before they're done
+        self.__tasks: Set[asyncio.Task] = set()
 
     async def message(self, room: MatrixRoom, event: RoomMessageText):
         """Callback for when a message event is received
@@ -84,39 +91,110 @@ class Callbacks(object):
         await self.plugin_loader.run_hooks(self.client, "m.reaction", room, event)
 
     async def invite(self, room: MatrixRoom, event: InviteEvent):
-        """Callback for when an invite is received. Join the room specified in the invite"""
+        """
+        Callback for when an invite is received. Decides whether to join the room, which is only done if
+        - the room is the replacement of an upgraded room,
+        - the inviter is a botmaster or no botmasters are configured, or
+        - it is an invite to a direct chat with the inviter.
+        Unauthorised invites are rejected without joining the room.
+        """
+
+        # an invite consists of several events with different senders, only the invitation of the bot itself matters
+        if not isinstance(event, InviteMemberEvent) or event.state_key != self.client.user_id or event.membership != "invite":
+            return
+
         logger.info(f"Got invite to {room.room_id} from {event.sender}.")
-
         upgrader = self.plugin_loader.room_upgrader
-        if upgrader:
-            if upgrader.is_replacement(room.room_id):
-                # joined and verified by the upgrader
-                upgrader.invited(room.room_id)
-                return
-            if upgrader.is_rejection_pending(room.room_id):
-                # this callback is called for every event of an invite, the invite has been found unauthorised already
-                return
 
-        # Only join when inviter is botmaster, botmasters are empty or room is DM
-        if self.config.botmasters == [] or event.sender in self.config.botmasters or room.is_group:
+        if upgrader and upgrader.is_replacement(room.room_id):
+            # joined and verified by the upgrader
+            upgrader.invited(room.room_id)
 
-            result = await self.client.join(room.room_id)
-            if type(result) == JoinError:
-                logger.error(f"Error joining room {room.room_id}: {result.message}")
-            else:
-                logger.info(f"Joined {room.room_id}")
+        elif not self.config.botmasters or event.sender in self.config.botmasters:
+            await self.join_room(room.room_id)
 
-            # room.is_group is not reliable before joining, verify:
-            if not room.is_group or room.member_count > 2:
-                # room is not a DM, check if we have been invited by botmaster or botmasters empty
-                if not self.config.botmasters == [] and event.sender not in self.config.botmasters:
-                    logger.warning(f"Leaving {room.display_name} ({room.room_id}) due to unauthorised invite.")
-                    await self.client.room_leave(room.room_id)
-
-        elif upgrader and upgrader.follow:
-            # the room may be the replacement of an upgraded room, which we only know after processing the whole sync
-            upgrader.defer_rejection(room.room_id)
+        elif event.content.get("is_direct") is True:
+            # needs requests to the server, which must not delay the processing of the sync response
+            task: asyncio.Task = asyncio.create_task(self.handle_direct_invite(room.room_id, event.sender))
+            self.__tasks.add(task)
+            task.add_done_callback(self.__tasks.discard)
 
         else:
-            logger.warning(f"Rejecting invite to {room.display_name} ({room.room_id}) due to unauthorised invite.")
-            await self.client.room_leave(room.room_id)
+            await self.reject_invite(room.room_id, event.sender)
+
+    async def handle_direct_invite(self, room_id: str, inviter: str):
+        """
+        Join a direct chat. Whether an invite is marked as direct is up to the inviter, so the room is only joined if the
+        inviter is its only member, which is checked using the room summary. The summary doesn't tell about invited
+        members, e.g. if a DM has been started with several people at once, so they're checked after joining and again a few
+        seconds later, and the room
+        is left again if it isn't a direct chat. If the summary isn't available, e.g. because the homeserver doesn't support
+        it or can't get it for rooms on other servers, only the check after joining is done.
+        :param room_id: the room the bot has been invited to
+        :param inviter: sender of the invite
+        :return:
+        """
+
+        member_count: Optional[int] = await get_joined_member_count(self.client, room_id, inviter)
+        if member_count is not None and member_count != 1:
+            logger.warning(f"{room_id} is not a direct chat, it has {member_count} members.")
+            await self.reject_invite(room_id, inviter)
+            return
+
+        if member_count is None:
+            logger.info(f"Could not get the summary of {room_id}, joining to verify that it is a direct chat.")
+        if await self.join_room(room_id) and await self.leave_if_not_direct(room_id) is False:
+            # the server sends the invites of a new room one after another, the bot's may have been the first
+            await asyncio.sleep(DIRECT_CHAT_RECHECK_SECONDS)
+            await self.leave_if_not_direct(room_id)
+
+    async def leave_if_not_direct(self, room_id: str) -> bool:
+        """
+        Leave a room which has been joined as a direct chat, unless the bot and the inviter are its only members, counting
+        both joined and invited members
+        :param room_id: the joined room
+        :return: True, if the room has been left
+        """
+
+        response = await self.client.room_get_state(room_id)
+        if not isinstance(response, RoomGetStateResponse):
+            logger.warning(f"Leaving {room_id}, as its members couldn't be checked: {response}")
+            await self.client.room_leave(room_id)
+            return True
+
+        members: Set[str] = {
+            event.get("state_key")
+            for event in response.events
+            if event.get("type") == "m.room.member" and event.get("content", {}).get("membership") in ["join", "invite"]
+        }
+        if len(members) > 2:
+            logger.warning(f"Leaving {room_id} due to unauthorised invite, it is not a direct chat ({len(members)} joined or invited members).")
+            await self.client.room_leave(room_id)
+            return True
+        return False
+
+    async def join_room(self, room_id: str) -> bool:
+        """
+        :param room_id: the room to join
+        :return: True, if the room has been joined
+        """
+
+        if self.plugin_loader.room_upgrader:
+            # an earlier invite to the room may have been unauthorised
+            self.plugin_loader.room_upgrader.cancel_rejection(room_id)
+
+        result = await self.client.join(room_id)
+        if type(result) == JoinError:
+            logger.error(f"Error joining room {room_id}: {result.message}")
+            return False
+        logger.info(f"Joined {room_id}")
+        return True
+
+    async def reject_invite(self, room_id: str, inviter: str):
+        upgrader = self.plugin_loader.room_upgrader
+        if upgrader and upgrader.follow:
+            # the room may be the replacement of an upgraded room, which we only know after processing the whole sync
+            upgrader.defer_rejection(room_id)
+        else:
+            logger.warning(f"Rejecting invite to {room_id} from {inviter} due to unauthorised invite.")
+            await self.client.room_leave(room_id)

@@ -38,8 +38,12 @@ The message callback function, `message`, checks if the message was for the
 bot, and whether it was a command. If both of those are true, the bot will
 process that command.
 
-The invite callback function, `invite`, processes the invite event and attempts
-to join the room. This way, the bot will auto-join any room it is invited to.
+The invite callback function, `invite`, processes invites and decides whether to
+join the room. Invites by botmasters (or by anyone, if there are none), to direct
+chats and to the replacements of upgraded rooms are accepted, all others are
+rejected without joining. Whether a room is a direct chat is checked using its
+summary before joining, and again after joining, counting invited members too;
+the bot leaves again if the room has other members.
 
 #### `core/chat_functions.py`
 
@@ -103,6 +107,10 @@ Knows which rooms have been replaced by which, to translate old room ids in plug
 
 Follows room upgrades: joins the replacement, verifies that settings may be moved to it, moves them and posts a notice
 listing necessary manual changes. Known upgrades are saved in `<store_filepath>/room_upgrades.json`.
+
+#### `core/roomsummary.py`
+
+Requests the number of members of a room the bot isn't in, to check invites to direct chats.
 
 #### `core/storage.py`
 
