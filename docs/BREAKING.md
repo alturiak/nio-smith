@@ -1,5 +1,10 @@
 ## Recent
 ### Next release
+#### Python 3.13
+The bot now requires Python 3.13 or later, the version of the current Debian stable release (Debian 13 "trixie"). The
+operating system requirements follow Debian stable and are raised with each new release of it, see the README.
+libolm is no longer needed, as matrix-nio uses vodozemac, which is installed with the Python dependencies.
+
 #### Cross-signing keys
 The bot now creates cross-signing keys for its account on start, so that users can verify it by comparing emoji in a
 direct chat with it. Accounts without cross-signing keys need no action.

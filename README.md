@@ -61,8 +61,14 @@ cross-signing and verification, or requires moving to a library based on matrix-
 
 ## Requirements
 
-- python 3.11 or later (be aware that specific plugins might require newer python versions).
-- [libolm](https://gitlab.matrix.org/matrix-org/olm)    
+The baseline for everything the bot needs from the operating system, like the Python version and system libraries, is
+[Debian stable](https://www.debian.org/releases/stable/) (currently Debian 13 "trixie"): it never requires anything
+newer than Debian stable ships. When a new Debian stable is released, these minimums are raised as far as it allows.
+Python packages installed with `pip install -r requirements.txt` aren't affected and may be newer than Debian's own
+packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
+
+- python 3.13 or later (be aware that specific plugins might require newer python versions).
+- a C compiler and the Python headers (e.g. `gcc libc6-dev python3-dev` on Debian) for building blurhash-python
 - [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) with end-to-end-encryption enabled
 - [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's worth it)
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling

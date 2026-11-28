@@ -3,4 +3,4 @@ yarl
 requests>=2.33.0
 howlongtobeatpy
 filelock>=4.2.1
-soupsieve>=4.1; python_full_version >= "3.11.5"
+soupsieve>=4.1

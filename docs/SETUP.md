@@ -16,13 +16,13 @@ git clone https://codeberg.org/alturiak/nio-smith.git nio-smith
 ```
 ## Dependencies
 
-### Install libolm
-You should be able to install [libolm](https://gitlab.matrix.org/matrix-org/olm) from your distribution's package 
-manager, e.g. `apt install libolm3 libolm-dev` on Debian/Ubuntu
+### Install build tools
+pip has to compile [blurhash-python](https://pypi.org/project/blurhash-python/) for Python 3.13 and later, which needs a
+C compiler and the Python headers, e.g. `apt install gcc libc6-dev python3-dev` on Debian/Ubuntu.
 
 ### Install Python dependencies
 
-Create and activate a Python 3 virtual environment:
+Create and activate a virtual environment with Python 3.13 or later:
 
 ```
 virtualenv -p python3 env
