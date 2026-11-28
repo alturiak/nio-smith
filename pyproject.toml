@@ -41,6 +41,7 @@ filelock = ">=4.2.1"
 h11 = ">=0.16.0"
 h2 = ">=4.4.1"
 idna = ">=3.15"
+multidict = ">=6.9.1"
 # soupsieve 4.x needs Python 3.11.5, older interpreters can only get a partially fixed version
 soupsieve = [
     { version = ">=4.1", python = ">=3.11.5" },
