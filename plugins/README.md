@@ -134,6 +134,7 @@ Please be advised that the plugin interface is about to
 
 #### Other
 - `get_mx_user_id`: given a displayname and a command, returns a mx user id
+- `get_user_power_level`: get the power level of a user in a room, including the creators of version 12 rooms
 - `is_user_in_room`: checks if a given displayname is a member of the current room
 - `is_user_id_in_room`: checks if a given userid is a member of the current room
 - `link_user`: given a displayname, returns a link to the user (rendered as userpill in [Element](https://element.io))

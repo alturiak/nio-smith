@@ -7,6 +7,7 @@ from core.chat_functions import send_text_to_room
 from core.plugin import Plugin, PluginCommand, PluginHook
 from core.timer import Timer
 from core.config import Config
+from core.powerlevels import get_user_level
 from sys import modules
 from re import match
 from time import time
@@ -280,7 +281,13 @@ class PluginLoader:
             if not self.get_commands()[run_command].room_id or command.room.room_id in self.get_commands()[run_command].room_id:
 
                 # check if the user's power_level matches the command's requirement
-                if command.room.power_levels.get_user_level(command.event.sender) >= self.get_commands()[run_command].power_level:
+                required_level: int = self.get_commands()[run_command].power_level
+                user_level: int = command.room.power_levels.get_user_level(command.event.sender)
+                if user_level < required_level:
+                    # the user may be a creator of the room, which may require a request to the server to find out
+                    user_level = await get_user_level(command.client, command.room, command.event.sender)
+
+                if user_level >= required_level:
 
                     method: Callable = self.get_commands()[run_command].method
                     self.__start_task(self.__run_locked(method, (command,), f"Plugin failed to catch exception caused by {command_start}:"))

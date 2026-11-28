@@ -82,6 +82,12 @@ Holds a list of all loaded plugins and serves as interface between the bot and t
 They are run as background tasks, so that a long-running one doesn't delay the processing of further events. Those of
 different plugins run concurrently, those of the same plugin one after another.
 
+#### `core/powerlevels.py`
+
+Determines the power level of users. matrix-nio doesn't know yet that the creators of version 12 rooms have an infinite
+power level, so their creators are requested from the homeserver if needed. Remove it once matrix-nio supports this
+([matrix-nio#546](https://github.com/matrix-nio/matrix-nio/pull/546)).
+
 #### `core/roomcache.py`
 
 Saves matrix-nio's in-memory room state (`client.rooms`) and the matching sync token to

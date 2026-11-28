@@ -25,6 +25,7 @@ from nio import (
     RoomSendError,
     MatrixRoom,
 )
+from core.powerlevels import get_user_level
 from core.timer import Timer
 from fuzzywuzzy import fuzz
 import copy
@@ -954,6 +955,18 @@ class Plugin:
                 return room_member
 
         return None
+
+    async def get_user_power_level(self, client: AsyncClient, room: MatrixRoom, user_id: str) -> int:
+        """
+        Get the power level of a user in a room. Use this instead of room.power_levels, which doesn't know about the
+        creators of version 12 rooms.
+        :param client:
+        :param room:
+        :param user_id:
+        :return: the power level of the user
+        """
+
+        return await get_user_level(client, room, user_id)
 
     async def link_user(
         self,

@@ -383,7 +383,7 @@ async def sample_user(command: Command):
     mxid: str = command.event.sender
     display_name: str = command.room.user_name(mxid)
     user_link: str = await plugin.link_user(command.client, command.room.room_id, display_name)
-    user_power_level: int = command.room.power_levels.get_user_level(command.event.sender)
+    user_power_level: int = await plugin.get_user_power_level(command.client, command.room, mxid)
     await plugin.respond_message(command, f"Command received from {display_name} ({mxid}) with power level {user_power_level}. Userlink: {user_link}")
 
 
