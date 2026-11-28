@@ -7,7 +7,6 @@ PyYAML>=6.0.1
 # capped because all plugin data is stored with it and 5.0 changes defaults: test loading existing data before raising the cap
 jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
-blurhash-python
 requests>=2.33.0
 uvloop>=0.21.0; platform_system != "Windows"
 commonmark

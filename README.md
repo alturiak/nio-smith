@@ -68,11 +68,9 @@ Python packages installed with `pip install -r requirements.txt` aren't affected
 packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
 
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
-- a C compiler and the Python headers (e.g. `gcc libc6-dev python3-dev` on Debian) for building blurhash-python
 - [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) with end-to-end-encryption enabled
 - [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's worth it)
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling
-- [blurhash-python](https://pypi.org/project/blurhash-python/) to generate blurhashes of image files
 - [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
 - [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys

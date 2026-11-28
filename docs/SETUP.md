@@ -16,10 +16,6 @@ git clone https://codeberg.org/alturiak/nio-smith.git nio-smith
 ```
 ## Dependencies
 
-### Install build tools
-pip has to compile [blurhash-python](https://pypi.org/project/blurhash-python/) for Python 3.13 and later, which needs a
-C compiler and the Python headers, e.g. `apt install gcc libc6-dev python3-dev` on Debian/Ubuntu.
-
 ### Install Python dependencies
 
 Create and activate a virtual environment with Python 3.13 or later:

@@ -10,7 +10,6 @@ from typing import Union, Optional
 import aiofiles.os
 from PIL import Image
 import uuid
-import blurhash
 
 from nio import (
     SendRetryError,
@@ -26,6 +25,8 @@ from nio import (
 )
 from nio.api import RelationshipType
 import commonmark
+
+from core import blurhash
 
 logger = logging.getLogger(__name__)
 
@@ -279,7 +280,7 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> s
 
     # first do an upload of image, then send URI of upload to room
     file_stat = await aiofiles.os.stat(temp_filename)
-    image_hash = await asyncio.to_thread(blurhash.encode, temp_filename, x_components=4, y_components=3)
+    image_hash = await asyncio.to_thread(blurhash.encode, image, x_components=4, y_components=3)
 
     try:
         async with aiofiles.open(temp_filename, "r+b") as f:

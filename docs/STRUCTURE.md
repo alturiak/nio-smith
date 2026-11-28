@@ -45,6 +45,12 @@ rejected without joining. Whether a room is a direct chat is checked using its
 summary before joining, and again after joining, counting invited members too;
 the bot leaves again if the room has other members.
 
+#### `core/blurhash.py`
+
+Calculates the [BlurHash](https://blurha.sh) of images the bot sends, which clients show as a placeholder while the
+image is loading. It's implemented here, as the libraries available either need to be compiled or install themselves
+under the same module name.
+
 #### `core/chat_functions.py`
 
 A separate file to hold helper methods related to messaging. Mostly just for
