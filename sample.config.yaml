@@ -36,8 +36,6 @@ matrix:
   botmasters: []
 
 storage:
-  # The path to the database
-  database_filepath: "bot.db"
   # The path to a directory for internal bot storage
   # containing encryption keys, sync tokens, etc.
   store_filepath: "./store"

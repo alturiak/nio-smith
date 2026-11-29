@@ -28,7 +28,6 @@ from core.verification import Verifier
 from core.devicestore import DisplayNameStore
 from core.roomcache import RoomCache
 from core.roomupgrade import RoomUpgrader
-from core.storage import Storage
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
 
 from core.pluginloader import PluginLoader
@@ -95,9 +94,6 @@ async def main():
     # Read config file
     config = Config(config_path)
 
-    # Configure the database
-    store = Storage(config.database_filepath)
-
     # Configuration options for the AsyncClient
     client_config = AsyncClientConfig(
         max_limit_exceeded=0,
@@ -133,7 +129,7 @@ async def main():
     room_upgrader.plugin_loader = plugin_loader
 
     # Set up event callbacks
-    callbacks = Callbacks(client, store, config, plugin_loader)
+    callbacks = Callbacks(client, config, plugin_loader)
     client.add_event_callback(callbacks.message, (RoomMessageText,))
     client.add_event_callback(callbacks.invite, (InviteEvent,))
     client.add_event_callback(callbacks.reaction, (ReactionEvent,))

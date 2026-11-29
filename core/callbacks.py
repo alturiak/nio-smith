@@ -16,17 +16,14 @@ DIRECT_CHAT_RECHECK_SECONDS = 10
 
 
 class Callbacks:
-    def __init__(self, client, store, config, plugin_loader):
+    def __init__(self, client, config, plugin_loader):
         """
         Args:
             client (nio.AsyncClient): nio client used to interact with matrix
 
-            store (Storage): Bot storage
-
             config (Config): Bot configuration parameters
         """
         self.client = client
-        self.store = store
         self.config = config
         self.command_prefix = config.command_prefix
         self.plugin_loader: PluginLoader = plugin_loader
@@ -69,7 +66,7 @@ class Callbacks:
                 line = line[len(self.command_prefix) :]
                 line = line.lstrip()
                 if line != "":
-                    command = Command(self.client, self.store, self.config, line, room, event, self.plugin_loader)
+                    command = Command(self.client, self.config, line, room, event, self.plugin_loader)
                     await self.plugin_loader.run_command(command)
 
         else:

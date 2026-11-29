@@ -124,14 +124,6 @@ listing necessary manual changes. Known upgrades are saved in `<store_filepath>/
 
 Requests the number of members of a room the bot isn't in, to check invites to direct chats.
 
-#### `core/storage.py`
-
-Creates (if necessary) and connects to a SQLite3 database and provides commands
-to put or retrieve data from it. Table definitions should be specified in
-`_initial_setup`, and any necessary migrations should be put in
-`_run_migrations`. There's currently no defined method for how migrations
-should work though.
-
 #### `core/verification.py`
 
 Lets users verify the bot by comparing emoji, as clients offer it in direct chats (verification by room events, which

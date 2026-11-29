@@ -128,7 +128,7 @@ synapse-venv/bin/register_new_matrix_user -c hs2/homeserver.yaml -u bob   -p bob
 ```
 
 To reset, stop the servers and delete `hs1/` and `hs2/` (except `homeserver.yaml`, the signing key and the TLS files),
-plus the bot's `store/` and `bot.db`.
+plus the bot's `store/`.
 
 ### Bot setup
 
@@ -158,7 +158,7 @@ Run the rsync again after every code change: it keeps test data and configuratio
 - `matrix.botmasters: ["@alice:localhost:8481"]`
 - `logging.level: INFO`. Set it to `DEBUG` to verify a run against the `[DEBUG]` log lines below, e.g. after changes to
   core functionality
-- `storage.database_filepath: "bot.db"`, `store_filepath: "./store"`
+- `storage.store_filepath: "./store"`
 
 The plugins' sample configurations are used as they are. Plugins needing API keys, accounts or room ids
 (`gamedetails`, `manage_bot`, `sonarr`, `songlinks`, `youtube`) aren't loaded then, which the tests don't need.
@@ -172,7 +172,7 @@ SSL_CERT_FILE=$(~/PycharmProjects/nio-smith/.venv/bin/python -m certifi) \
   ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/main.py config.yaml plugins
 ```
 
-The bot's working directory must be `~/nio-smith-test`, as `bot.db` and `store/` are relative to it. `testenv.py start`
+The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `testenv.py start`
 writes its output to `~/nio-smith-test/bot.out`.
 
 ## Running the tests

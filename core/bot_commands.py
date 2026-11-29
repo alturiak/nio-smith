@@ -2,13 +2,11 @@ from nio import RoomMessageText, AsyncClient, MatrixRoom
 
 
 class Command:
-    def __init__(self, client, store, config, command, room, event, plugin_loader):
+    def __init__(self, client, config, command, room, event, plugin_loader):
         """A command made by a user
 
         Args:
             client (nio.AsyncClient): The client to communicate to matrix with
-
-            store (Storage): Bot storage
 
             config (Config): Bot configuration parameters
 
@@ -19,7 +17,6 @@ class Command:
             event (nio.events.room_events.RoomMessageText): The event describing the command
         """
         self.client: AsyncClient = client
-        self.store = store
         self.config = config
         self.command = command
         self.room: MatrixRoom = room

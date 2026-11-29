@@ -25,6 +25,10 @@ Plugin data is no longer converted from the formats used before v0.0.3: pickle f
 If you still have data in one of these formats, run [v0.0.11](https://github.com/alturiak/nio-smith/releases/tag/v0.0.11)
 once before upgrading, it converts the data to `plugins/<name>/<name>.json`. Remaining `.pkl` files can be removed.
 
+#### Database
+The bot no longer creates the SQLite database set by `storage.database_filepath`, as nothing was stored in it. The
+setting is ignored and can be removed from `config.yaml`, as can the database file (`bot.db` by default).
+
 ## Upcoming
 ### Simplify plugins-interface
 Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 

@@ -42,7 +42,6 @@ class Config:
             logger.addHandler(handler)
 
         # Storage setup
-        self.database_filepath = self._get_cfg(["storage", "database_filepath"], required=True)
         self.store_filepath = self._get_cfg(["storage", "store_filepath"], required=True)
 
         # Create the store folder if it doesn't exist

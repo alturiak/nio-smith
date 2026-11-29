@@ -264,7 +264,9 @@ class Environment:
             }
         )
         # relative to the environment's directory, in which the bot is started
-        config["storage"].update({"database_filepath": "bot.db", "store_filepath": "./store"})
+        config["storage"].update({"store_filepath": "./store"})
+        # no longer used by the bot
+        config["storage"].pop("database_filepath", None)
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
