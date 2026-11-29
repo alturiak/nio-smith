@@ -162,8 +162,12 @@ Run the rsync again after every code change: it keeps test data and configuratio
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
 
-The plugins' sample configurations are used as they are. Plugins needing API keys, accounts or room ids
-(`gamedetails`, `manage_bot`, `sonarr`, `songlinks`, `youtube`) aren't loaded then, which the tests don't need.
+The plugins' sample configurations are used as they are, except for `plugins/manage_bot/manage_bot.yaml`:
+- `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't restricted to an admin room. They still
+  need power level 100 (the default `manage_bot_power_level`), which alice has as the creator of the rooms.
+
+Other plugins needing API keys, accounts or room ids (`gamedetails`, `sonarr`, `songlinks`, `youtube`) aren't loaded
+then, which the tests don't need.
 
 Start the bot from the repository with the test configuration and plugins. `SSL_CERT_FILE` points `urllib`, which
 `xkcd_comic` uses, to certifi's CA certificates: Python's installers for macOS don't set up the system's.
@@ -275,6 +279,8 @@ core.pluginloader [INFO]   Commands: federation, federation_update
 core.pluginloader [INFO]   Timers:   federation_status.update_federation_status (0:05:00)
 core.pluginloader [INFO] Loaded plugin help:
 core.pluginloader [INFO]   Commands: help
+core.pluginloader [INFO] Loaded plugin manage_bot:
+core.pluginloader [INFO]   Commands: bot_rooms_list, bot_rooms_cleanup, bot_leave_room, room_migrate
 core.pluginloader [INFO] Loaded plugin meter:
 core.pluginloader [INFO]   Commands: meter
 core.pluginloader [INFO] Loaded plugin oracle:
@@ -299,7 +305,7 @@ core.pluginloader [INFO]   Timers:   xkcd_comic.xkcd_check (1:00:00)
 
 The other plugins are skipped, which is logged before these lines:
 - `sample`: `core.pluginloader [INFO] Skipping plugin sample as it hasn't been allowed by configuration.`
-- `gamedetails`, `manage_bot`, `sonarr` (missing configuration):
+- `gamedetails`, `sonarr` (missing configuration):
   `core.plugin [WARNING] Required configuration item {item} for plugin {plugin} could not be found`, then
   `core.pluginloader [ERROR] Error importing {plugin} due to missing configuration items. Skipping.`
 - plugins whose requirements aren't installed (`friendly_frontends`, `songlinks`, `translate`, `youtube`):
@@ -903,6 +909,55 @@ levels, `date_del` needs power level 50.
 
 - Reply: reaction ✅.
 - Check: `<reaction ✅>`
+
+### Managing the bot
+
+#### `bot_rooms_list: group rooms`
+
+alice in main: `!bot_rooms_list`, after the room upgrade.
+
+- Replies: two `m.notice`s, one table each: the group rooms, then the direct chats. Both list the rooms of earlier runs
+  too, sorted by member count, the largest rooms first, and by name. The plain text versions have a row per line, with
+  tab-separated cells:
+  ```
+  Group rooms ({n})
+
+  Name	Room ID	Version	Members	Other members
+  main {time}	{main}	12	4	
+  upgrade {time}	{replacement}	12	3	
+  plain {time}	{plain}	12	2	alice (@alice:localhost:8481)
+  reminders {time}	{reminders}	12	2	alice (@alice:localhost:8481)
+  ```
+  ```
+  Direct chats ({n})
+
+  Name	Room ID	Version	Members	Other members
+  bob	{dm_bob}	12	2	bob (@bob:localhost:8482)
+  carol	{dm_carol}	12	2	carol (@carol:localhost:8481)
+  ```
+  The replacement has 3 members, as bob is invited but doesn't join, and has version 12: nio rejects the create events
+  of rooms replacing others since version 12 without `core/niofixes.py`, listing them with version 1.
+- Check: the rows of main, plain, reminders and the replacement in the group rooms table are as above.
+
+#### `bot_rooms_list: direct chats`
+
+- Check: the rows of dm_carol and dm_bob in the direct chats table are as above.
+
+#### `bot_rooms_list: rooms the bot isn't in are missing`
+
+- Check: upgrade, which the bot left after the upgrade, dm_multi, which it left right away, and group, whose invite it
+  hasn't accepted, aren't in either table.
+
+#### `bot_rooms_list: sorted by member count`
+
+- Check: the member counts of each table don't increase.
+
+#### `bot_rooms_list with too low power level`
+
+carol in main: `!bot_rooms_list`
+
+- Reply: `m.notice` `Required power level for command bot_rooms_list not met`
+- Check: `Required power level for command bot_rooms_list not met`
 
 ### Timers and end of run
 

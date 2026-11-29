@@ -267,6 +267,24 @@ def text(events: list) -> str:
     return " ‖ ".join(texts)
 
 
+ROOM_LIST_HEADER = ["Name", "Room ID", "Version", "Members", "Other members"]
+
+
+def room_tables(events: list) -> dict[str, list[list[str]]]:
+    """
+    Tables posted by bot_rooms_list, read from the plain text versions of the messages: a title line, e.g. "Direct chats
+    (2)", followed by a row per line with tab-separated cells
+    :return: the tables' rows, without the header, by title without the count
+    """
+
+    tables: dict[str, list[list[str]]] = {}
+    for e in events:
+        lines: list[str] = [line for line in getattr(e, "body", "").splitlines() if line.strip()]
+        if len(lines) >= 2 and lines[1].split("\t") == ROOM_LIST_HEADER:
+            tables[re.sub(r" \(\d+\)$", "", lines[0])] = [line.split("\t") for line in lines[2:]]
+    return tables
+
+
 async def wait_for(predicate: Callable[[], Awaitable[bool]], wait: float = 20) -> bool:
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
@@ -391,6 +409,7 @@ async def run(args) -> bool:
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<image|xkcd 353", wait=40)
 
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
+        replacement: str | None = None
         await expect("date_add before upgrade", alice, upgrade, 'date_add upgrade_test "2031-01-01 00:00"', r"Date upgrade_test added", count=2)
         try:
             replacement = await alice.upgrade_room(upgrade, "12")
@@ -410,6 +429,32 @@ async def run(args) -> bool:
             check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
             await expect("creator of a version 12 room has full power", alice, replacement, "date_del upgrade_test", r"<reaction ✅>")
+
+        # --- managing the bot, after the room upgrade so that the list contains the replacement room
+        events = await alice.ask(main, f"{p}bot_rooms_list", count=2)
+        tables = room_tables(events)
+        groups = {row[1]: row for row in tables.get("Group rooms", [])}
+        direct_chats = {row[1]: row for row in tables.get("Direct chats", [])}
+        expected_groups = {
+            main: [f"main {stamp}", main, "12", "4", ""],
+            plain: [f"plain {stamp}", plain, "12", "2", f"alice ({alice.user_id})"],
+            reminders: [f"reminders {stamp}", reminders, "12", "2", f"alice ({alice.user_id})"],
+        }
+        if replacement:
+            # bob has been invited, but doesn't join
+            expected_groups[replacement] = [f"upgrade {stamp}", replacement, "12", "3", ""]
+        expected_direct_chats = {
+            dm_carol: ["carol", dm_carol, "12", "2", f"carol ({carol.user_id})"],
+            dm_bob: ["bob", dm_bob, "12", "2", f"bob ({bob.user_id})"],
+        }
+        detail: str = text(events)
+        check("bot_rooms_list: group rooms", all(groups.get(room) == row for room, row in expected_groups.items()), detail)
+        check("bot_rooms_list: direct chats", all(direct_chats.get(room) == row for room, row in expected_direct_chats.items()), detail)
+        left = [room for room in (upgrade, dm_multi, group) if room in groups or room in direct_chats]
+        check("bot_rooms_list: rooms the bot isn't in are missing", bool(tables) and not left, ", ".join(left))
+        counts = [[int(row[3]) for row in rows] for rows in tables.values()]
+        check("bot_rooms_list: sorted by member count", bool(counts) and all(c == sorted(c, reverse=True) for c in counts), str(counts))
+        await expect("bot_rooms_list with too low power level", carol, main, "bot_rooms_list", r"Required power level for command bot_rooms_list not met")
 
         # --- late checks, time-dependent
         remaining = 90 - (time.monotonic() - reminder_sent)

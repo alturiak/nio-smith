@@ -129,6 +129,7 @@ class Environment:
             self.__configure_homeserver(i)
         self.__configure_bot()
         self.sync_plugins()
+        self.__configure_plugins()
 
         started: bool = not all(self.__homeserver_running(i) for i in (1, 2))
         self.start_homeservers()
@@ -271,6 +272,21 @@ class Environment:
         config["storage"].pop("database_filepath", None)
         # checked by the room upgrade tests, environments set up before it became the default have it disabled
         config.setdefault("room_upgrades", {})["leave_old_room"] = True
+        with open(config_path, "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+
+    def __configure_plugins(self):
+        """
+        Configure the plugins checked by the tests that need configuration. Run after sync_plugins(), which creates the
+        configuration files from the samples.
+        """
+
+        # the rooms are created by each run, so the commands aren't restricted to any room. They still need power level
+        # 100, which alice has as the creator of the rooms
+        config_path = os.path.join(self.dir, "plugins", "manage_bot", "manage_bot.yaml")
+        with open(config_path) as f:
+            config: dict = yaml.safe_load(f) or {}
+        config["manage_bot_rooms"] = []
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 

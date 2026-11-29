@@ -5,12 +5,16 @@ Various commands to manage the bot interactively.
 ## Commands
 
 ### bot_rooms_list
-Usage: `bot_room_list`  
-Display a list of all rooms the bot is in, including their name, room_id and member count.
+Usage: `bot_rooms_list`  
+Display tables of all rooms the bot is in, with their name, room_id, room version and member count, sorted by member
+count, the largest rooms first. Direct chats are posted as a separate table after the group rooms. Unnamed rooms
+without an alias with the bot and at most one other member are considered direct chats. For rooms with up to two
+members, the members other than the bot are listed by display name and user id.
 
 ### bot_rooms_cleanup
-Usage: `bot_rooms_cleanup`
-Make the bot leave all rooms in which it is the only member.  
+Usage: `bot_rooms_cleanup`  
+Make the bot leave all rooms in which it is the only member, and display a table of the rooms and whether they could be
+left.  
 **Warning**: This might permanently render invite-only rooms inaccessible, as nobody is left within the room to invite 
 anyone.
 
