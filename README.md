@@ -33,7 +33,8 @@ See [plugins/README.md](plugins/README.md) for further details on plugin capabil
 - ❌ user-management
 
 ## AI-Use in development
-Since nearly abandoning the project, I recently picked it up again, making good use of Claude code. So, as a heads-up: if that may not fit your expecations: Release v0.0.10 is the last without significant AI-contributions.
+After nearly abandoning the project, I recently picked it up again, making good use of Claude Code. So, as a heads-up,
+in case that doesn't fit your expectations: release v0.0.10 is the last one without significant AI contributions.
 
 ## Matrix 2.0 roadmap
 [Matrix 2.0](https://matrix.org/blog/2024/10/29/matrix-2.0-is-here/) mostly concerns clients: Simplified Sliding Sync
