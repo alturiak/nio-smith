@@ -124,20 +124,6 @@ class Plugin:
                     return True
             return False
 
-    def _get_help_text(self):
-        """
-        Extract helptexts from commands
-
-        :return:
-        List[dict]: {command: helptext}
-        """
-
-        command_help: list[dict] = []
-        for command in self.commands:
-            command_help.append({command[0]: command[2]})
-
-        return command_help
-
     def add_command(self, command: str, method: Callable, help_text: str, room_id: list[str] = None, power_level: int = 0, command_type: str = "static"):
         """
         Adds a new command

@@ -71,14 +71,6 @@ class Server:
         if self.last_alive and self.last_update:
             return self.last_alive >= self.last_update
 
-    async def time_until_expire(self) -> datetime.timedelta:
-        """
-        Returns the time left until the server's cert expires
-        :return:
-        """
-
-        return self.cert_expiry - datetime.datetime.now()
-
     async def is_expired(self) -> bool:
         """
         Checks if the server's certificate is currently expired

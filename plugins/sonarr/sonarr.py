@@ -371,20 +371,6 @@ class SeriesList:
             series = Series(show_json, tags, qualityprofiles)
             self.series[series.id] = series
 
-    def find_series_by_titleslug(self, titleSlug: str) -> Series | None:
-        """
-
-        :param titleSlug:
-        :return:
-        """
-
-        show: Series
-        for show in self.series.values():
-            if show.titleSlug == titleSlug:
-                return show
-        else:
-            return None
-
     def find_series_by_seriesId(self, seriesId: int) -> Series | None:
         """
 
@@ -453,17 +439,6 @@ class SeriesList:
             change_message = f"<ul>{change_message}</ul>"
 
         return change_message
-
-    async def print_html_table(self) -> str:
-        """
-
-        :return:
-        """
-        pass
-
-    async def find_most_recently_aired_series(self) -> Series:
-
-        pass
 
 
 async def print_diff(name: str, old_value: int | str, new_value: int | str) -> str:

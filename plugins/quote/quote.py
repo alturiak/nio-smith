@@ -33,7 +33,6 @@ def setup():
         quote_command,
         "Post quotes, either randomly, by id, or by search string",
     )
-    # plugin.add_command("quote_detail", quote_detail_command, "View a detailed output of a specific quote")
     plugin.add_command("quote_add", quote_add_command, "Add a quote")
     plugin.add_command(
         "quote_stats",
@@ -261,21 +260,6 @@ class Quote:
                     quote_text += f"[{line.message}]  \n"
 
         return f"**Quote {self.id}**:  \n{quote_text}"
-
-    async def display_details(self, command) -> str:
-        """
-        Build the textual output of a quotes' full details
-        :return: the detailed textual representation of the quote
-        """
-
-        full_text: str = (
-            f"{self.display_text(command)}\n  "
-            f"Date: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(self.date))}\n"
-            f"Added by: {self.user} / {self.mxuser}\n"
-            f"Added on: {self.chan} / {self.mxroom}\n"
-            f"Rank: {self.rank}\n"
-        )
-        return full_text
 
     async def match(self, search_terms: list[str]) -> bool:
         """
@@ -539,30 +523,6 @@ async def find_quote_by_id(quotes: dict[str, Quote], quote_id: str) -> Quote | N
         return quote_object
     except KeyError:
         return None
-
-
-async def find_quote_by_attributes(quotes: dict[str, Quote], attribute: str, values: list[str]) -> Quote | None:
-    """
-    Find a quote by its attributes
-    :param quotes: The dict containing all current quotes
-    :param attribute: the attribute by which to find the quote
-    :param values: the values of the attribute the quote has to match
-    :return: the Quote that has been found, None otherwise
-    """
-
-    # TODO: implement this :)
-    return None
-
-
-async def quote_detail_command(command):
-    """
-    Display a detailed output of the quote
-    :param command:
-    :return:
-    """
-
-    # TODO: implement this :)
-    pass
 
 
 async def quote_add_command(command):
