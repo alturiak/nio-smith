@@ -24,6 +24,7 @@ from nio import (
 )
 from core.callbacks import Callbacks
 from core.config import Config
+from core import niofixes
 from core.crosssigning import CrossSigning
 from core.verification import Verifier
 from core.devicestore import DisplayNameStore
@@ -68,6 +69,8 @@ async def main():
     # probably using https://docs.python.org/3.8/library/functools.html#functools.partial
     global client
     global plugin_loader
+
+    niofixes.apply()
 
     # SIGINT is sent by CTRL+C, SIGTERM by service managers like systemd or docker when stopping the bot
     signal.signal(signal.SIGINT, signal_handler)

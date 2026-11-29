@@ -9,7 +9,8 @@ from nio import AsyncClient, Response, SyncResponse
 
 logger = logging.getLogger(__name__)
 
-SNAPSHOT_VERSION = 3
+# 4: rooms replacing a room of version 12 or later were cached with version "1", see core/niofixes.py
+SNAPSHOT_VERSION = 4
 NIO_VERSION = version("matrix-nio")
 SYNC_RETRY_SECONDS = 15
 
