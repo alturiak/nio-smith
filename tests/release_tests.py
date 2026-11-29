@@ -405,6 +405,7 @@ async def run(args) -> bool:
                 return any(r == replacement and "This room replaces" in text([e]) for r, e in alice.received)
 
             check("bot posts the moved settings", await wait_for(moved_notice, wait=30))
+            check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
             await expect("creator of a version 12 room has full power", alice, replacement, "date_del upgrade_test", r"<reaction ✅>")
 

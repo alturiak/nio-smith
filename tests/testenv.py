@@ -267,6 +267,8 @@ class Environment:
         config["storage"].update({"store_filepath": "./store"})
         # no longer used by the bot
         config["storage"].pop("database_filepath", None)
+        # checked by the room upgrade tests, environments set up before it became the default have it disabled
+        config.setdefault("room_upgrades", {})["leave_old_room"] = True
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 

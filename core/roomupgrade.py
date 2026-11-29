@@ -74,7 +74,7 @@ class RoomState:
 
 
 class RoomUpgrader:
-    def __init__(self, client: AsyncClient, store_dir: str, follow: bool = True, leave_old_room: bool = False):
+    def __init__(self, client: AsyncClient, store_dir: str, follow: bool = True, leave_old_room: bool = True):
         """
         Loads the known upgrades, so this has to be instantiated before the plugins are loaded.
 

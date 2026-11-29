@@ -56,6 +56,10 @@ plugin to `plugins/<name>/<name>.py`, along with its configuration (`plugins/<na
 (`plugins/<name>/<name>.json`). In the data, references to the plugin's classes have to be changed from
 `"py/object": "plugins.<name>.` to `"py/object": "plugins.<name>.<name>.`.
 
+#### Leaving upgraded rooms
+`room_upgrades.leave_old_room` now defaults to `true`: after following a room upgrade, the bot leaves the old room once
+it has posted in the replacement what it has moved. To stay a member of old rooms, set it to `false` in `config.yaml`.
+
 ## Upcoming
 ### Simplify plugins-interface
 Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 

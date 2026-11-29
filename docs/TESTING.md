@@ -159,6 +159,7 @@ Run the rsync again after every code change: it keeps test data and configuratio
 - `logging.level: INFO`. Set it to `DEBUG` to verify a run against the `[DEBUG]` log lines below, e.g. after changes to
   core functionality
 - `storage.store_filepath: "./store"`
+- `room_upgrades.leave_old_room: true`
 
 The plugins' sample configurations are used as they are. Plugins needing API keys, accounts or room ids
 (`gamedetails`, `manage_bot`, `sonarr`, `songlinks`, `youtube`) aren't loaded then, which the tests don't need.
@@ -197,7 +198,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `59/59 passed`.
+1. All checks print `PASS`, and the last line is `60/60 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -855,9 +856,15 @@ alice upgrades upgrade to version 12 using the server's upgrade API, then invite
 
   No configuration files need to be changed.
 
-  I'm still a member of the old room.
+  I'm leaving the old room.
   ```
 - Check: a message containing `This room replaces` within 30s.
+
+#### `bot leaves the old room`
+
+After posting the moved settings, the bot leaves upgrade (`room_upgrades.leave_old_room: true`, the default).
+
+- Check: the bot's membership in upgrade becomes `leave` within 30s.
 
 #### `dates moved to the replacement room`
 

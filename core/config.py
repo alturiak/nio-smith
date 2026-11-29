@@ -72,7 +72,7 @@ class Config:
 
         # room upgrades
         self.follow_room_upgrades = self._get_cfg(["room_upgrades", "follow"], default=True, required=False)
-        self.leave_upgraded_rooms = self._get_cfg(["room_upgrades", "leave_old_room"], default=False, required=False)
+        self.leave_upgraded_rooms = self._get_cfg(["room_upgrades", "leave_old_room"], default=True, required=False)
 
         # plugins
         self.plugins_allowlist = self._get_cfg(["plugins", "allowlist"], required=False, default=[])

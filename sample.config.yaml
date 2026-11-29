@@ -62,8 +62,8 @@ logging:
 room_upgrades:
   # Join the replacement of an upgraded room and move the bot's settings there
   follow: true
-  # Leave the old room afterwards
-  leave_old_room: false
+  # Leave the old room afterwards, once the bot has posted in the replacement what it has moved
+  leave_old_room: true
 
 # Optional plugin configurations
 # Note: the internal configuration of the actual plugins has to be done within configuration files of plugins.
