@@ -22,7 +22,7 @@
 ## Releases
 - Release notes are published with the release on Codeberg (https://codeberg.org/alturiak/nio-smith/releases), where
   earlier ones can be read for reference, e.g. through `https://codeberg.org/api/v1/repos/alturiak/nio-smith/releases`.
-  Draft them from the commits since the last tag (`git log <last tag>..HEAD`) and the "Next release" section of
+  Draft them from the commits since the last tag (`git log <last tag>..HEAD`) and the "Unreleased" section of
   `docs/BREAKING.md`, in this format:
 
   ```markdown
@@ -64,5 +64,12 @@
   Sections without entries are left out, plugins are listed alphabetically. Commits only changing instructions for
   contributors (CLAUDE.md) or formatting aren't listed, and nothing about plugins developed in their own repositories.
 - The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
-  (`git clone --branch`, `git checkout`), and renames the "Next release" heading in `docs/BREAKING.md` to the new
-  version.
+  (`git clone --branch`, `git checkout`), and updates `docs/BREAKING.md`.
+- `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
+  - "Unreleased": breaking changes on `master` without a release yet, under `### master`. Add an entry (`#### <title>`)
+    in the same commit as the breaking change.
+  - "Recent": releases of the last two months, as `### v<version> (<release date>)`, "No breaking changes." if a release
+    has none. With each release, `### master` becomes the new version's heading under "Recent", and an empty
+    `### master` stays under "Unreleased".
+  - "Past": older releases. Move releases from "Recent" to "Past" once they're older than two months, e.g. when
+    preparing a release.

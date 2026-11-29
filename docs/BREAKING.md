@@ -1,5 +1,12 @@
-## Recent
-### Next release
+Breaking changes
+===
+Changes that require action when upgrading, newest first. Releases are listed under "Recent" for two months after
+their release, then under "Past".
+
+## Unreleased
+Breaking changes on the `master` branch that haven't been released yet.
+
+### master
 #### Python 3.13
 The bot now requires Python 3.13 or later, the version of the current Debian stable release (Debian 13 "trixie"). The
 operating system requirements follow Debian stable and are raised with each new release of it, see the README.
@@ -52,17 +59,12 @@ plugin to `plugins/<name>/<name>.py`, along with its configuration (`plugins/<na
 (`plugins/<name>/<name>.json`). In the data, references to the plugin's classes have to be changed from
 `"py/object": "plugins.<name>.` to `"py/object": "plugins.<name>.<name>.`.
 
-## Upcoming
-### Simplify plugins-interface
-Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 
-methods should not be visible to plugins.  
-This change is currently targeted for [v0.1.0](https://github.com/alturiak/nio-smith/milestone/3).  
-Ideas:  
-- argument checking and parsing of commands by plugin-interface, not plugins itself
-- methods could accept either client or command as argument
+## Recent
+### v0.0.11 (2026-11-28)
+No breaking changes.
 
 ## Past
-### v0.0.6
+### v0.0.6 (2022-02-07)
 #### Expandable messages
 The optional arguments for
 - `Plugin.send_message()`
@@ -81,7 +83,7 @@ handling within the plugin. (https://github.com/alturiak/nio-smith/commit/5a2af2
 #### Renamed parameter of hooks
 Optional parameter `room_id` of `Plugin.add_hook()`, `Plugin.del_hook()` and `Plugin.has_hook()` has been renamed to `room_id_list` to better reflect its usage.
 
-### v0.0.3
+### v0.0.3 (2020-12-31)
 With release [v0.0.3](https://github.com/alturiak/nio-smith/releases/tag/v0.0.3), all included plugins are being 
 moved to directories. Stored data will automatically be moved over if the bot has been run with
 [v0.0.2](https://github.com/alturiak/nio-smith/releases/tag/v0.0.2) at least once.  
@@ -89,7 +91,7 @@ If you notice missing data after upgrading, make sure to check out
 [v0.0.2](https://github.com/alturiak/nio-smith/releases/tag/v0.0.2) and run it once, before updating to
 [v0.0.3](https://github.com/alturiak/nio-smith/releases/tag/v0.0.3) again.
 
-### v0.0.2
+### v0.0.2 (2020-12-26)
 With Release [v0.0.2](https://github.com/alturiak/nio-smith/releases/tag/v0.0.2), the backend to store plugin data has 
 changed from pickle files to json. 
 - Please make sure you have `jsonpickle` installed (update requirements, e.g. `pip install -r requirements.txt`).
@@ -97,5 +99,5 @@ changed from pickle files to json.
 they will be loaded as `str` from now on. The old `.pkl`-file will be preserved. Please make sure, your plugins work 
 with the new storage-backend before deleting it. 
   
-### v0.0.1
+### v0.0.1 (2020-12-26)
 This release has been replaced by v0.0.2.

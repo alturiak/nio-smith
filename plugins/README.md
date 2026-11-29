@@ -119,8 +119,7 @@ Additional files may be placed in the plugin's directory (e.g. an external datab
 ## Plugin Interface
 The class `Plugin` is used by all plugins, providing the following methods. See 
 [sample.py](sample/sample.py) for examples.  
-Please be advised that the plugin interface is about to
-[change](https://github.com/alturiak/nio-smith/blob/master/BREAKING.md#simplify-plugins-interface) in future releases.
+Please be advised that the plugin interface is about to change in future releases.
 
 ### Commands
 - `add_command`: define
