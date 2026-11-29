@@ -145,13 +145,14 @@ tree:
 
 ```shell
 cd ~/nio-smith-test
-rsync -a --delete --include '*.sample.yaml' --exclude '*.json' --exclude '*.json.bak.*' --exclude '*.yaml' \
+rsync -a --delete --exclude .git --include '*.sample.yaml' --exclude '*.json' --exclude '*.json.bak.*' --exclude '*.yaml' \
   ~/PycharmProjects/nio-smith/plugins/ plugins/
 for f in plugins/*/*.sample.yaml; do cp -n "$f" "${f%.sample.yaml}.yaml"; done
 cp ~/PycharmProjects/nio-smith/sample.config.yaml config.yaml
 ```
 
-Run the rsync again after every code change: it keeps test data and configuration, but updates the code.
+`.git` is excluded for plugins developed in their own repositories inside `plugins/`. Run the rsync again after every
+code change: it keeps test data and configuration, but updates the code.
 
 `config.yaml`:
 - `matrix.user_id: "@bot:localhost:8481"`, `user_password: "bot"`, `homeserver_url: http://localhost:8081`

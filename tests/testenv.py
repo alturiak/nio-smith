@@ -54,6 +54,8 @@ PLUGIN_MODULES = {"coingecko": "pycoingecko", "dates": "dateparser", "federation
 # plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
 # copied along with the code)
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
+# not copied to the environment: caches, and the repositories of plugins developed in their own
+SKIPPED_DIRS = {"__pycache__", ".git"}
 
 
 def log(message: str):
@@ -293,7 +295,7 @@ class Environment:
     def sync_plugins(self):
         """
         Copy the plugins' code to the environment, keeping its plugin data and configuration. Configuration files are
-        created from the samples if missing.
+        created from the samples if missing. Plugins developed in their own repositories are copied without it.
         """
 
         source_root = os.path.join(REPO, "plugins")
@@ -303,7 +305,7 @@ class Environment:
             return not name.endswith(".sample.yaml") and any(fnmatch.fnmatch(name, pattern) for pattern in KEEP_PATTERNS)
 
         for source_dir, dirs, files in os.walk(source_root):
-            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS]
             relative = os.path.relpath(source_dir, source_root)
             target_dir = os.path.join(target_root, relative)
             os.makedirs(target_dir, exist_ok=True)
@@ -314,7 +316,7 @@ class Environment:
         # remove code that has been removed from the repository
         for target_dir, dirs, files in os.walk(target_root, topdown=False):
             relative = os.path.relpath(target_dir, target_root)
-            if "__pycache__" in relative.split(os.sep):
+            if SKIPPED_DIRS.intersection(relative.split(os.sep)):
                 continue
             source_dir = os.path.join(source_root, relative)
             for name in files:
