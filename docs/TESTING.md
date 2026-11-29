@@ -260,6 +260,8 @@ core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
 
 - `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a
   message has been lost, e.g. rate-limited more than 10 times in a row
+- `core.chat_functions [WARNING] Could not redact {event} in {room}: {error}`: the bot couldn't redact an event, e.g.
+  remove the click on a button
 - `core.chat_functions [WARNING] Not sending {type} to {room}: the event is too large ({n} bytes of content). The event is lost!`:
   a message has been rejected by the homeserver as larger than it accepts, a plugin has to send less
 - `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is

@@ -13,6 +13,7 @@ from core import roommap
 from core.chat_functions import (
     send_text_to_room,
     send_reaction,
+    redact_event,
     send_replace,
     send_image,
 )
@@ -24,6 +25,7 @@ from nio import (
     RoomMember,
     RoomSendResponse,
     RoomSendError,
+    RoomRedactResponse,
     MatrixRoom,
 )
 from core.powerlevels import get_user_level
@@ -750,17 +752,17 @@ class Plugin:
             message = await self.__expandable_message_body(message, expanded_message)
         return await send_replace(client, room_id, event_id, message, message_type="m.text", link_previews=link_previews)
 
-    async def redact_message(self, client: AsyncClient, room_id: str, event_id: str, reason: str = ""):
+    async def redact_message(self, client: AsyncClient, room_id: str, event_id: str, reason: str = "") -> bool:
         """
-        Redact an event
+        Redact an event, trying again if the homeserver rate-limits it
         :param client: (nio.AsyncClient) The client to communicate to matrix with
         :param room_id: (str) room_id to send the redaction to
         :param event_id: (str) event_id to redact
         :param reason: (str) optional reason for the redaction
-        :return:
+        :return: True if the event has been redacted, failures are logged
         """
 
-        await client.room_redact(room_id, event_id, reason)
+        return isinstance(await redact_event(client, room_id, event_id, reason), RoomRedactResponse)
 
     async def send_image(self, client: AsyncClient, room_id: str, image: Image.Image):
         """

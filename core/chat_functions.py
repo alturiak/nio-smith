@@ -22,6 +22,8 @@ from nio import (
     RoomSendError,
     MegolmEvent,
     EncryptionError,
+    RoomRedactResponse,
+    ErrorResponse,
 )
 from nio.api import RelationshipType
 import commonmark
@@ -190,6 +192,24 @@ async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=T
     except SendRetryError:
         logger.exception(f"Unable to send message response to {room_id}")
         return None
+
+
+async def redact_event(client: AsyncClient, room_id: str, event_id: str, reason: str = "", log_forbidden: bool = True) -> RoomRedactResponse | ErrorResponse:
+    """
+    Redact an event, trying again as long as the homeserver rate-limits it. Redactions count as messages, so they wait for
+    the events being sent, like these wait for each other (see room_send). Failures are logged.
+    :param client: (nio.AsyncClient) The client to communicate to matrix with
+    :param room_id: the event's room
+    :param event_id: the event to redact
+    :param reason: optional reason for the redaction
+    :param log_forbidden: False if the caller logs it when the bot isn't allowed to redact the event (M_FORBIDDEN)
+    :return: the homeserver's response: RoomRedactResponse if the event has been redacted
+    """
+
+    response = await with_retries(lambda: client.room_redact(room_id, event_id, reason or None), f"redact {event_id} in {room_id}", "send")
+    if not isinstance(response, RoomRedactResponse) and (log_forbidden or getattr(response, "status_code", None) != "M_FORBIDDEN"):
+        logger.warning(f"Could not redact {event_id} in {room_id}: {response}")
+    return response
 
 
 async def send_reaction(client, room_id, event_id: str, reaction: str):
