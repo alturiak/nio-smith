@@ -82,7 +82,7 @@ class Config:
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.botmasters = self._get_cfg(["matrix", "botmasters"], required=False, default=[])
 
-        self.command_prefix = self._get_cfg(["command_prefix"], default="!c ")
+        self.command_prefix = self._get_cfg(["command_prefix"], default="!")
 
         # room upgrades
         self.follow_room_upgrades = self._get_cfg(["room_upgrades", "follow"], default=True, required=False)

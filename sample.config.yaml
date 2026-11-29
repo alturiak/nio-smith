@@ -2,8 +2,8 @@
 # Below you will find various config sections and options
 # Default values are shown
 
-# The string to prefix messages with to talk to the bot in group chats
-command_prefix: "!c"
+# The string to prefix messages with to talk to the bot, e.g. "!help" or "! help". Spaces after it are ignored.
+command_prefix: "!"
 
 # Options for connecting to the bot's Matrix account
 matrix:

@@ -158,6 +158,7 @@ Run the rsync again after every code change: it keeps test data and configuratio
 - `matrix.botmasters: ["@alice:localhost:8481"]`
 - `logging.level: INFO`. Set it to `DEBUG` to verify a run against the `[DEBUG]` log lines below, e.g. after changes to
   core functionality
+- `command_prefix: "!"`
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
 
@@ -198,7 +199,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `60/60 passed`.
+1. All checks print `PASS`, and the last line is `61/61 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -332,7 +333,8 @@ core.callbacks [INFO] Got invite to {room} from {inviter}.
 
 ## Checks
 
-Commands use the default prefix `!c`. Each check is listed under the name the script prints.
+Commands use the default prefix `!`, directly followed by the command (`!help`). Each check is listed under the name
+the script prints.
 
 ### Bot start
 
@@ -431,23 +433,31 @@ core.pluginloader [DEBUG] Running Command {command line without the prefix} with
 
 | Check                                     | Sent by | Room       | Message                         | Log (`core.pluginloader [DEBUG]`)                          | Reply (`m.text`) |
 |-------------------------------------------|---------|------------|---------------------------------|------------------------------------------------------------|------------------|
-| `echo in encrypted room`                  | alice   | main       | `!c echo hello alice`           | `Running Command echo hello alice with args ['hello', 'alice']` | `hello alice` |
-| `echo in encrypted room from other server`| bob     | main       | `!c echo hello bob`             | `Running Command echo hello bob with args ['hello', 'bob']` | `hello bob`      |
-| `echo in unencrypted room`                | alice   | plain      | `!c echo plain`                 | `Running Command echo plain with args ['plain']`           | `plain`          |
-| `echo in direct chat`                     | carol   | dm_carol   | `!c echo dm`                    | `Running Command echo dm with args ['dm']`                 | `dm`             |
-| `echo in direct chat from other server`   | bob     | dm_bob     | `!c echo dm bob`                | `Running Command echo dm bob with args ['dm', 'bob']`      | `dm bob`         |
-| `fuzzy matching`                          | alice   | main       | `!c ehco fuzzy`                 | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
+| `echo in encrypted room`                  | alice   | main       | `!echo hello alice`             | `Running Command echo hello alice with args ['hello', 'alice']` | `hello alice` |
+| `echo in encrypted room from other server`| bob     | main       | `!echo hello bob`               | `Running Command echo hello bob with args ['hello', 'bob']` | `hello bob`      |
+| `echo in unencrypted room`                | alice   | plain      | `!echo plain`                   | `Running Command echo plain with args ['plain']`           | `plain`          |
+| `echo in direct chat`                     | carol   | dm_carol   | `!echo dm`                      | `Running Command echo dm with args ['dm']`                 | `dm`             |
+| `echo in direct chat from other server`   | bob     | dm_bob     | `!echo dm bob`                  | `Running Command echo dm bob with args ['dm', 'bob']`      | `dm bob`         |
+| `fuzzy matching`                          | alice   | main       | `!ehco fuzzy`                   | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
 
 Check: the reply's body contains the text. Replies over federation may take up to 25s.
+
+#### `space after the prefix`
+
+alice in main: `! echo spaced`. Spaces between the prefix and the command are ignored.
+
+- Log: `core.pluginloader [DEBUG] Running Command echo spaced with args ['spaced']`
+- Reply: `m.text` `spaced`
+- Check: `spaced`
 
 #### `several commands in one message`
 
 alice in main, one message with two commands separated by an empty line:
 
 ```
-!c echo one
+!echo one
 
-!c echo two
+!echo two
 ```
 
 - Log, both at once:
@@ -460,7 +470,7 @@ alice in main, one message with two commands separated by an empty line:
 
 #### `unknown command ignored`
 
-alice in main: `!c doesnotexist`
+alice in main: `!doesnotexist`
 
 - Log: `core.pluginloader [DEBUG] Running Command doesnotexist with args []`
 - Reply: none.
@@ -468,15 +478,15 @@ alice in main: `!c doesnotexist`
 
 #### `edits don't trigger commands`
 
-alice in main: `* !c echo edit` (how clients without edit support show an edit)
+alice in main: `* !echo edit` (how clients without edit support show an edit)
 
-- Log: none, the message is ignored before it's logged.
+- Log: no `Running Command` line, the message is ignored after logging it (`core.callbacks [DEBUG] Message in ...`).
 - Reply: none.
 - Check: no event from the bot within 6s.
 
 #### `power level not met`
 
-carol (power level 0) in main: `!c date_del x` (`date_del` needs power level 50)
+carol (power level 0) in main: `!date_del x` (`date_del` needs power level 50)
 
 - Log: `core.pluginloader [DEBUG] Running Command date_del x with args ['x']`
 - Reply: `m.notice` `Required power level for command date_del x not met`
@@ -484,7 +494,7 @@ carol (power level 0) in main: `!c date_del x` (`date_del` needs power level 50)
 
 #### `power level met (other server)`
 
-bob (hs2, power level 50) in main: `!c date_del x`
+bob (hs2, power level 50) in main: `!date_del x`
 
 - Log: `core.pluginloader [DEBUG] Running Command date_del x with args ['x']`
 - Reply: reaction ❌ (there's no date `x`).
@@ -497,7 +507,7 @@ if the plugin logs more.
 
 #### `help`
 
-`!c help`
+`!help`
 
 - Reply: `m.notice`
   ```
@@ -524,7 +534,7 @@ if the plugin logs more.
 
 #### `help <plugin>`
 
-`!c help echo`
+`!help echo`
 
 - Reply: `m.notice`
   ```
@@ -536,7 +546,7 @@ if the plugin logs more.
 
 #### `pick`
 
-`!c pick python, java`
+`!pick python, java`
 
 - Reply: `m.text`, one of the following with `{pick}` being `python` or `java`:
   `The computer simulation recommends **{pick}**.`, `Result: **{pick}**`, `The answer is **{pick}**.`,
@@ -545,21 +555,21 @@ if the plugin logs more.
 
 #### `pick with message`
 
-`!c pick python, java: is the better language`
+`!pick python, java: is the better language`
 
 - Reply: `m.text` `**python** is the better language` or `**java** is the better language`
 - Check: `^\*\*(python|java)\*\* is the better language$`
 
 #### `pick with empty item and placeholder`
 
-`!c pick , not: python is %s useful`, sent again until the empty item has been picked, at most 15 times.
+`!pick , not: python is %s useful`, sent again until the empty item has been picked, at most 15 times.
 
 - Reply to each: `m.text` `python is **not** useful` or `python is useful`, never `python is **** useful`.
 - Check: every reply matches `python is (\*\*not\*\* )?useful` exactly, and one is `python is useful`.
 
 #### `roll`
 
-`!c roll 3d8`
+`!roll 3d8`
 
 - Reply: `m.text` `**Result:** {sum}  ({a} + {b} + {c})`, the three dice from 1 to 8 and their sum, e.g.
   `**Result:** 13  (5 + 4 + 4)`
@@ -567,14 +577,14 @@ if the plugin logs more.
 
 #### `roll with invalid input`
 
-`!c roll abc`
+`!roll abc`
 
 - Reply: `m.notice` `Malformed argument! Use 1d6, 3d10 etc.`
 - Check: `Malformed argument`
 
 #### `meter`
 
-`!c meter alice coolness`
+`!meter alice coolness`
 
 - Reply: `m.text` `coolness-o-Meter ▐{gauge}▌ {level}/10 alice {comment}`, with a random level from 0 to 10, `{gauge}`
   ten characters, `▓` for each level and `▒` for the rest, and `{comment}` depending on the level, e.g.
@@ -584,7 +594,7 @@ if the plugin logs more.
 
 #### `oracle`
 
-`!c oracle Wird es regnen?`
+`!oracle Wird es regnen?`
 
 - Reply: `m.text` `**Antwort:** {answer}`, one of the answers in `plugins/oracle/oracle.py`, e.g.
   `**Antwort:** Lassen Sie es bleiben.`
@@ -592,7 +602,7 @@ if the plugin logs more.
 
 #### `spruch`
 
-`!c spruch`
+`!spruch`
 
 - Reply: `m.text`, a random line of `plugins/spruch/spruchdb.txt`, including its tab and line end, e.g.
   `Unser himmlischer Vater erfand den Menschen, weil er vom Affen enttäuscht war.	(Mark Twain, amerikan. Schriftsteller, 1835-1910)`
@@ -600,21 +610,21 @@ if the plugin logs more.
 
 #### `wissen`
 
-`!c wissen`
+`!wissen`
 
 - Reply: `m.notice` `{entry} ({index}/273)`, a random line of `plugins/wissen/wissen.txt` and its number.
 - Check: `\(\d+/\d+\)`
 
 #### `wissen <index>`
 
-`!c wissen 1`
+`!wissen 1`
 
 - Reply: `m.notice` `Weihnachten wurde 1647 vom englischen Parlament offiziell abgeschafft. (1/273)`
 - Check: `\(1/\d+\)`
 
 #### `cashup-register`
 
-`!c cashup-register alice; bob;`
+`!cashup-register alice; bob;`
 
 - Log: `plugins.cashup.cashup [DEBUG] cashup-register called with ['alice;', 'bob;']`
 - Reply: two `m.text` messages:
@@ -632,16 +642,16 @@ if the plugin logs more.
 
 | Check                               | Message                       | Reply (`m.text`)                                |
 |-------------------------------------|-------------------------------|-------------------------------------------------|
-| `cashup-ae <user> <value>`          | `!c cashup-ae alice 10€`      | `Successfully added 10.00€ expense for alice!`  |
-| `cashup-add-expense <user> <value>` | `!c cashup-add-expense bob 4` | `Successfully added 4.00€ expense for bob!`     |
-| `cashup-ae <value> for sender`      | `!c cashup-ae 2`              | `Successfully added 2.00€ expense for alice!`   |
+| `cashup-ae <user> <value>`          | `!cashup-ae alice 10€`        | `Successfully added 10.00€ expense for alice!`  |
+| `cashup-add-expense <user> <value>` | `!cashup-add-expense bob 4`   | `Successfully added 4.00€ expense for bob!`     |
+| `cashup-ae <value> for sender`      | `!cashup-ae 2`                | `Successfully added 2.00€ expense for alice!`   |
 
 Check: `added 10\.00€ expense for alice`, `added 4\.00€ expense for bob`, `added 2\.00€ expense for alice`. The last one
 uses the sender's display name, `alice`.
 
 #### `cashup-p`
 
-`!c cashup-p`
+`!cashup-p`
 
 - Reply: `m.text`
   ```
@@ -653,7 +663,7 @@ uses the sender's display name, `alice`.
 
 #### `cashup settles evenly`
 
-`!c cashup`
+`!cashup`
 
 - Reply: `m.text`
   ```
@@ -664,14 +674,14 @@ uses the sender's display name, `alice`.
 
 #### `date_add`
 
-`!c date_add new_year "2030-01-01 00:00" "A new year"`
+`!date_add new_year "2030-01-01 00:00" "A new year"`
 
 - Reply: `m.notice` `Date new_year added for 2030-01-01 00:00:00.` and reaction ✅.
 - Check: `Date new_year added.*<reaction ✅>`
 
 #### `date_list`
 
-`!c date_list`
+`!date_list`
 
 - Reply: `m.text`
   ```
@@ -682,7 +692,7 @@ uses the sender's display name, `alice`.
 
 #### `date_show`, `date_next`
 
-`!c date_show new_year`, then `!c date_next`
+`!date_show new_year`, then `!date_next`
 
 - Reply to each: `m.text`
   ```
@@ -695,14 +705,14 @@ uses the sender's display name, `alice`.
 
 #### `dates are room-specific`
 
-`!c date_list` in plain
+`!date_list` in plain
 
 - Reply: reaction ❌ (no dates stored for plain).
 - Check: no `new_year` within 8s.
 
 #### `date_add relative`
 
-`!c date_add soon "in 1 minute" Reminder test` in reminders
+`!date_add soon "in 1 minute" Reminder test` in reminders
 
 - Reply: `m.notice` `Date soon added for {date}.`, `{date}` being a minute from now (`2026-11-29 12:13:10.484544`),
   and reaction ✅.
@@ -712,7 +722,7 @@ The date is today, so the bot starts posting its reminders, checked [at the end]
 
 #### `quote_add`
 
-`!c quote_add <alice> hello there {time} | <bob> hi`
+`!quote_add <alice> hello there {time} | <bob> hi`
 
 - Reply: `m.notice` `Quote {n} added`. Quotes aren't room-specific and are kept between runs, so `{n}` is 1 in the first
   run and counts up.
@@ -720,7 +730,7 @@ The date is today, so the bot starts posting its reminders, checked [at the end]
 
 #### `quote <search>`
 
-`!c quote {time}`
+`!quote {time}`
 
 - Reply: `m.notice`
   ```
@@ -734,7 +744,7 @@ The date is today, so the bot starts posting its reminders, checked [at the end]
 
 #### `quote_stats`
 
-`!c quote_stats`
+`!quote_stats`
 
 - Reply: `m.notice`, with `{n}` the number of runs so far and `{ids}` the quotes' ids (`'1', '2', ...`):
   ```
@@ -753,14 +763,14 @@ The date is today, so the bot starts posting its reminders, checked [at the end]
 
 #### `quote_del with too low power level`
 
-carol in main: `!c quote_del 1`
+carol in main: `!quote_del 1`
 
 - Reply: `m.notice` `Required power level for command quote_del 1 not met`
 - Check: `Required power level`
 
 #### `federation lists both servers`
 
-`!c federation`
+`!federation`
 
 - Reply: `m.notice`, users in main per server: alice, carol and the bot on hs1, bob on hs2. The public federation tester
   can't reach the servers, so they're listed as offline, with the plugin's default certificate expiry:
@@ -775,7 +785,7 @@ carol in main: `!c quote_del 1`
 
 #### `wiki`, `wd`
 
-`!c wiki Matrix`, then `!c wd Python`
+`!wiki Matrix`, then `!wd Python`
 
 - Reply to each: `m.notice` `[{title}]({url}): {summary}`, the first three sentences of the article, which may change:
   ```
@@ -797,14 +807,14 @@ If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to
 
 #### `cgprice`
 
-`!c cgprice bitcoin`
+`!cgprice bitcoin`
 
 - Reply: `m.text` `1 bitcoin = {price} eur`, the current price.
 - Check: `1 bitcoin = \d+`, within 30s.
 
 #### `xkcd in unencrypted room`
 
-`!c xkcd 353` in plain
+`!xkcd 353` in plain
 
 - Reply: an `m.image` with body `{32 hex digits}.png`, the comic, then `m.text`:
   ```
@@ -819,7 +829,7 @@ macOS (see [Bot setup](#bot-setup)).
 
 #### `xkcd in encrypted room`
 
-`!c xkcd 353` in main
+`!xkcd 353` in main
 
 - Reply: the encrypted image and the same `m.text` as in plain.
 - Check: `<image|xkcd 353`, within 40s: the test users may not receive the encrypted image as an image event.
@@ -828,7 +838,7 @@ macOS (see [Bot setup](#bot-setup)).
 
 #### `date_add before upgrade`
 
-alice in upgrade (version 11): `!c date_add upgrade_test "2031-01-01 00:00"`
+alice in upgrade (version 11): `!date_add upgrade_test "2031-01-01 00:00"`
 
 - Reply: `m.notice` `Date upgrade_test added for 2031-01-01 00:00:00.` and reaction ✅.
 - Check: `Date upgrade_test added`
@@ -877,7 +887,7 @@ After posting the moved settings, the bot leaves upgrade (`room_upgrades.leave_o
 
 #### `dates moved to the replacement room`
 
-alice in the replacement: `!c date_list`
+alice in the replacement: `!date_list`
 
 - Reply: `m.text`
   ```
@@ -888,7 +898,7 @@ alice in the replacement: `!c date_list`
 
 #### `creator of a version 12 room has full power`
 
-alice in the replacement: `!c date_del upgrade_test`. alice created the version 12 room and isn't listed in its power
+alice in the replacement: `!date_del upgrade_test`. alice created the version 12 room and isn't listed in its power
 levels, `date_del` needs power level 50.
 
 - Reply: reaction ✅.

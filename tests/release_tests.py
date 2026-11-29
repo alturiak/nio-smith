@@ -289,7 +289,7 @@ async def run(args) -> bool:
         await user.start(user.name)
 
     async def expect(name: str, user: User, room: str, command: str, pattern: str, wait: float = 15, count: int = 1) -> list:
-        events = await user.ask(room, f"{p} {command}", wait=wait, count=count)
+        events = await user.ask(room, f"{p}{command}", wait=wait, count=count)
         check(name, bool(re.search(pattern, text(events), re.S)), text(events))
         return events
 
@@ -332,13 +332,15 @@ async def run(args) -> bool:
         await expect("echo in direct chat", carol, dm_carol, "echo dm", r"dm")
         await expect("echo in direct chat from other server", bob, dm_bob, "echo dm bob", r"dm bob", wait=FEDERATION_WAIT)
         await expect("fuzzy matching", alice, main, "ehco fuzzy", r"fuzzy")
-        await expect("several commands in one message", alice, main, f"echo one\n\n{p} echo two", r"one.*two|two.*one", count=2)
-        events = await alice.ask(main, f"{p} doesnotexist", wait=6)
+        events = await alice.ask(main, f"{p} echo spaced")
+        check("space after the prefix", "spaced" in text(events), text(events))
+        await expect("several commands in one message", alice, main, f"echo one\n\n{p}echo two", r"one.*two|two.*one", count=2)
+        events = await alice.ask(main, f"{p}doesnotexist", wait=6)
         check("unknown command ignored", not events, text(events))
-        events = await alice.ask(main, f"* {p} echo edit", wait=6)
+        events = await alice.ask(main, f"* {p}echo edit", wait=6)
         check("edits don't trigger commands", not events, text(events))
         await expect("power level not met", carol, main, "date_del x", r"Required power level for command date_del x not met")
-        events = await bob.ask(main, f"{p} date_del x", wait=FEDERATION_WAIT)
+        events = await bob.ask(main, f"{p}date_del x", wait=FEDERATION_WAIT)
         check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
 
         # --- plugins
@@ -349,7 +351,7 @@ async def run(args) -> bool:
         # the empty item is picked at random: try until it has been, at most 15 times (missing it every time: 1 in 32768)
         replies: list[str] = []
         while len(replies) < 15 and "python is useful" not in replies:
-            replies.append(text(await alice.ask(main, f"{p} pick , not: python is %s useful")))
+            replies.append(text(await alice.ask(main, f"{p}pick , not: python is %s useful")))
         ok = all(re.fullmatch(r"python is (\*\*not\*\* )?useful", reply) for reply in replies) and "python is useful" in replies
         check("pick with empty item and placeholder", ok, " | ".join(replies))
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
@@ -371,7 +373,7 @@ async def run(args) -> bool:
         await expect("date_list", alice, main, "date_list", r"new_year")
         await expect("date_show", alice, main, "date_show new_year", r"new_year")
         await expect("date_next", alice, main, "date_next", r"new_year")
-        events = await alice.ask(plain, f"{p} date_list", wait=8)
+        events = await alice.ask(plain, f"{p}date_list", wait=8)
         check("dates are room-specific", "new_year" not in text(events), text(events))
         reminder_sent = time.monotonic()
         await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
@@ -438,7 +440,7 @@ async def run(args) -> bool:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--prefix", default="!c", help="the bot's command prefix (default: %(default)s)")
+    parser.add_argument("--prefix", default="!", help="the bot's command prefix (default: %(default)s)")
     parser.add_argument("--bot", default="@bot:localhost:8481", help="the bot's user id (default: %(default)s)")
     parser.add_argument("--hs1", default="http://localhost:8081", help="client API of hs1 (default: %(default)s)")
     parser.add_argument("--hs1-name", default="localhost:8481", help="server name of hs1 (default: %(default)s)")

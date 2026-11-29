@@ -263,6 +263,8 @@ class Environment:
                 "botmasters": [f"@alice:{self.server_name(1)}"],
             }
         )
+        # the tests' default, environments set up before it became the bot's default use "!c"
+        config["command_prefix"] = "!"
         # relative to the environment's directory, in which the bot is started
         config["storage"].update({"store_filepath": "./store"})
         # no longer used by the bot
