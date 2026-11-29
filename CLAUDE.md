@@ -66,10 +66,10 @@
 - The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
   (`git clone --branch`, `git checkout`), and updates `docs/BREAKING.md`.
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
-  - "Unreleased": breaking changes on `master` without a release yet, under `### master`. Add an entry (`#### <title>`)
-    in the same commit as the breaking change.
-  - "Recent": releases of the last two months, as `### v<version> (<release date>)`, "No breaking changes." if a release
-    has none. With each release, `### master` becomes the new version's heading under "Recent", and an empty
-    `### master` stays under "Unreleased".
+  - "Unreleased": breaking changes on `master` without a release yet, one `### <title>` each. Add an entry in the same
+    commit as the breaking change.
+  - "Recent": releases of the last two months, as `### v<version> (<release date>)` with their entries as
+    `#### <title>`, "No breaking changes." if a release has none. With each release, the entries of "Unreleased" move
+    there under the new version's heading, one level down.
   - "Past": older releases. Move releases from "Recent" to "Past" once they're older than two months, e.g. when
     preparing a release.
