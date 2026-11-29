@@ -1,6 +1,6 @@
 import asyncio
 import logging
-import math
+from collections.abc import Awaitable
 import os
 from asyncio import sleep
 from io import StringIO
@@ -26,20 +26,47 @@ from nio.api import RelationshipType
 import commonmark
 
 from core import blurhash
+from core.membership import with_retries
 
 logger = logging.getLogger(__name__)
+
+# retries of an event as long as the homeserver rate-limits it. Events are sent one after another, so they don't compete
+# for the slots the homeserver allows, and a retry usually succeeds, unless the bot is sending a lot (e.g. leaving rooms,
+# which counts as a message, or other clients of the bot's account)
+SEND_RATELIMIT_RETRIES: int = 10
+# retries of an event after other errors
+SEND_ERROR_RETRIES: int = 3
+
+
+# tags removed from the plain-text body of messages, anything else in angle brackets is kept as text, e.g. placeholders like
+# `help <pluginname>` or nicks in quotes
+# fmt: off
+HTML_TAGS: set[str] = {
+    "a", "b", "blockquote", "br", "caption", "code", "del", "details", "div", "em", "font", "h1", "h2", "h3", "h4", "h5", "h6",
+    "hr", "i", "img", "li", "mx-reply", "ol", "p", "pre", "s", "span", "strike", "strong", "sub", "summary", "sup", "table",
+    "tbody", "td", "th", "thead", "tr", "u", "ul",
+}
+# fmt: on
 
 
 class MLStripper(HTMLParser):
     def __init__(self):
-        super().__init__()
-        self.reset()
-        self.strict = False
-        self.convert_charrefs = True
+        super().__init__(convert_charrefs=True)
         self.text = StringIO()
 
     def handle_data(self, d):
         self.text.write(d)
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in HTML_TAGS:
+            self.text.write(self.get_starttag_text())
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag not in HTML_TAGS:
+            self.text.write(f"</{tag}>")
 
     def get_data(self):
         return self.text.getvalue()
@@ -55,8 +82,9 @@ async def room_send(
     client: AsyncClient, room_id: str, message_type: str, content: dict, tx_id: str | None = None, ignore_unverified_devices: bool = False
 ) -> RoomSendResponse:
     """
-    Small wrapper function for client.room_send that implements a simple rate-limit. If more than 8 events are being sent in less than two seconds,
-    all future events are being queued up and sent every two seconds until the queue has cooled down again (e.g. no events sent for more than two seconds)
+    Wrapper for client.room_send which tries again if sending fails. Events are sent one after another, and as long as the
+    homeserver rate-limits them, each waits as long as the homeserver asks (see core.membership.with_retries): retrying
+    several events at the same time, they would use up each other's slots, and events would be lost if the bot is busy.
     :param client: (nio.AsyncClient) The client to communicate to matrix with
     :param room_id: (str) The room id of the room where the message should be sent to.
     :param message_type: (str) A string identifying the type of the message.
@@ -67,35 +95,31 @@ async def room_send(
     :return: RoomSendResponse
     """
 
+    # the same transaction id for all attempts, so that the homeserver doesn't post an event twice if a response got lost
+    tx_id = tx_id or str(uuid.uuid4())
+    description: str = f"send {message_type} to {room_id}"
+
+    def send() -> Awaitable[RoomSendResponse | RoomSendError]:
+        return client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
+
     send_retries: int = 0
-    max_retries: int = 3
-    send_response: RoomSendResponse | RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
-    while isinstance(send_response, RoomSendError) and send_retries <= max_retries:
+    send_response: RoomSendResponse | RoomSendError = await with_retries(send, description, "send", max_retries=SEND_RATELIMIT_RETRIES)
+    while isinstance(send_response, RoomSendError):
         if send_response.status_code == "M_FORBIDDEN":
             # e.g. the power level is too low, which doesn't change by trying again
             logger.warning(f"Not allowed to send {message_type} to {room_id}: {send_response.message}")
             return send_response
+        if send_response.status_code == "M_LIMIT_EXCEEDED" or send_retries >= SEND_ERROR_RETRIES:
+            break
 
-        elif send_response.status_code == "M_LIMIT_EXCEEDED":
-            # we're being rate-limited, try again after the given time
-            send_retries += 1
-            logger.warning(
-                f"Ratelimit hit with {message_type} to {room_id}! Server is asking us to wait {send_response.retry_after_ms}ms. "
-                f"Sending again in {math.ceil(send_response.retry_after_ms/1000)}s (Retry: {send_retries}/{max_retries})."
-            )
-            await sleep(math.ceil(send_response.retry_after_ms / 1000))
-            send_response: RoomSendResponse | RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
+        # unknown error, just try again after three seconds
+        send_retries += 1
+        logger.warning(f"Error sending {message_type} to {room_id}: {send_response}. Retrying in 3s (Retry: {send_retries}/{SEND_ERROR_RETRIES}).")
+        await sleep(3)
+        send_response = await with_retries(send, description, "send", max_retries=SEND_RATELIMIT_RETRIES)
 
-        else:
-            # unknown error, just try again after three seconds
-            send_retries += 1
-            logger.warning(f"Unknown error sending {message_type} to {room_id}. Retrying in 3 sec ({send_retries}/{max_retries}).")
-            await sleep(3)
-            send_response: RoomSendResponse | RoomSendError = await client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
-
-    if send_retries > max_retries:
-        # log message if it could not be sent
-        logger.warning(f"Could not send {message_type} to {room_id} after {send_retries} retries. Giving up. Message {content.get('body')} is lost!")
+    if isinstance(send_response, RoomSendError):
+        logger.warning(f"Could not send {message_type} to {room_id}, giving up: {send_response}. Message {content.get('body')} is lost!")
     return send_response
 
 

@@ -30,23 +30,24 @@ MAX_RETRY_SECONDS: float = 60
 _queues: dict[str, asyncio.Lock] = {}
 
 
-async def with_retries(request: Callable[[], Awaitable[Response]], description: str, kind: str) -> Response:
+async def with_retries(request: Callable[[], Awaitable[Response]], description: str, kind: str, max_retries: int = MAX_RETRIES) -> Response:
     """
-    Send a request, repeating it as long as the homeserver rate-limits it, up to MAX_RETRIES times. Requests of the same
+    Send a request, repeating it as long as the homeserver rate-limits it, up to max_retries times. Requests of the same
     kind wait for each other.
     :param request: sends the request and returns its response
     :param description: what the request does, for the log
     :param kind: which queue the request belongs to, e.g. "join"
+    :param max_retries: how often to try again at most
     :return: the last response
     """
 
     async with _queues.setdefault(kind, asyncio.Lock()):
         response: Response = await request()
         retries: int = 0
-        while isinstance(response, ErrorResponse) and response.status_code == "M_LIMIT_EXCEEDED" and retries < MAX_RETRIES:
+        while isinstance(response, ErrorResponse) and response.status_code == "M_LIMIT_EXCEEDED" and retries < max_retries:
             retries += 1
             wait: float = min(response.retry_after_ms / 1000 if response.retry_after_ms else DEFAULT_RETRY_SECONDS, MAX_RETRY_SECONDS)
-            logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s (Retry: {retries}/{MAX_RETRIES}).")
+            logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s (Retry: {retries}/{max_retries}).")
             await asyncio.sleep(wait)
             response = await request()
         return response

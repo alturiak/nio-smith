@@ -489,40 +489,44 @@ async def post_reminders(client):
     store_date: StoreDate
     for store_date in dates.values():
         if await store_date.is_today() and await store_date.needs_reminding():
+            message_id: str | None = None
             if store_date.date_type == "birthday":
                 user_link: str = await plugin.link_user(client, store_date.mx_room, store_date.description)
-                message_id: str = await plugin.send_message(
+                message_id = await plugin.send_message(
                     client,
                     store_date.mx_room,
                     f"🎉 @room, it's {user_link}'s birthday! 🎉  \n",
                 )
 
-                # post 3 to 6 random emoji
-                emoji_list: list[str] = random.sample(celebratory_emoji, random.randint(3, 6))
-                emoji: str
-                for emoji in emoji_list:
-                    await plugin.send_reaction(client, store_date.mx_room, message_id, emoji)
-                # sleep for 15 seconds to avoid being ratelimited if there's multiple birthdays
-                await sleep(15)
+                if message_id:
+                    # post 3 to 6 random emoji
+                    emoji_list: list[str] = random.sample(celebratory_emoji, random.randint(3, 6))
+                    emoji: str
+                    for emoji in emoji_list:
+                        await plugin.send_reaction(client, store_date.mx_room, message_id, emoji)
+                    # sleep for 15 seconds to avoid being ratelimited if there's multiple birthdays
+                    await sleep(15)
 
             elif store_date.date_type == "date":
                 if datetime.datetime.now() < store_date.date:
                     # date is in the future, post start of day reminder
-                    await plugin.send_message(
+                    message_id = await plugin.send_message(
                         client,
                         store_date.mx_room,
                         f"**Reminder:** {store_date.name} is today!  \n" f"**Date:** {store_date.date}  \n" f"**Description:** {store_date.description}",
                     )
                 else:
                     # date is in the past, post alert
-                    await plugin.send_message(
+                    message_id = await plugin.send_message(
                         client,
                         store_date.mx_room,
                         f"**{store_date.name}** ({store_date.description}) is **now**!  \n",
                     )
 
-            await store_date.set_reminded()
-            await plugin.store_data("stored_dates", dates)
+            # if the reminder couldn't be posted (e.g. rate-limited for too long), it's tried again the next time the timer runs
+            if message_id:
+                await store_date.set_reminded()
+                await plugin.store_data("stored_dates", dates)
 
 
 async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageText):

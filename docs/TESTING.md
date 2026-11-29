@@ -1,12 +1,15 @@
 Testing
 ===
 
-Tests of the bot's basic functionality and of the included plugins, run by
-[`tests/release_tests.py`](../tests/release_tests.py) against two local Synapse instances set up by
-[`tests/testenv.py`](../tests/testenv.py). Run them before every release.
+[`tests/release_tests.py`](../tests/release_tests.py) tests the bot and the included plugins against two local Synapse
+instances, set up by [`tests/testenv.py`](../tests/testenv.py). Run it before every release.
+
+This file lists every check of the script: the command a test user sends, the lines the bot logs and what the other
+users see. A run is verified against it: each `PASS`/`FAIL` line of the script carries the name of a check below, and the
+bot's log and the messages it sent have to match.
 
 **Keep this file up to date**: when functionality is added or changed, add or adjust the matching checks in
-`tests/release_tests.py` and their description in [Tests](#tests) in the same commit.
+`tests/release_tests.py` and their description in [Checks](#checks) in the same commit.
 
 ## Test environment
 
@@ -22,8 +25,9 @@ Everything lives outside the repository, in `~/nio-smith-test/` (adjust as neede
 
 ### Setup with `tests/testenv.py`
 
-`tests/testenv.py` does everything described in the following sections: it installs a pinned Synapse version, configures both homeservers, registers the accounts, configures the bot and copies the
-plugins. Run it with the bot's virtualenv, from the repository:
+`tests/testenv.py` does everything described in the following sections: it installs a pinned Synapse version, configures
+both homeservers, registers the accounts, configures the bot and copies the plugins. Run it with the bot's virtualenv,
+from the repository:
 
 ```shell
 .venv/bin/python tests/testenv.py setup     # once, or again to complete or update the environment
@@ -32,10 +36,11 @@ plugins. Run it with the bot's virtualenv, from the repository:
 .venv/bin/python tests/testenv.py stop
 ```
 
-It runs on Linux and macOS. `setup` and `start` first check what's needed (Python 3.13 or later, matrix-nio with
-encryption, `openssl`, `localhost` resolving to `127.0.0.1`, the IPv6 loopback `::1`, free ports) and list everything missing before
-changing anything. If no prebuilt Synapse package is available for the system, pip builds it from source, which needs
-a Rust toolchain.
+It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
+anything: Python 3.13 or later, matrix-nio with encryption, the requirements of the plugins checked by the tests
+(`coingecko`, `dates`, `federation_status`, `wiki`, `xkcd_comic`), `openssl`, `localhost` resolving to `127.0.0.1`, the
+IPv6 loopback `::1` and free ports. If no prebuilt Synapse package is available for the system, pip builds it from
+source, which needs a Rust toolchain.
 
 `setup` keeps existing accounts, rooms, plugin data and sessions, and can be run on an environment set up manually.
 `--dir` and the port options (`--help`) allow several environments side by side, e.g. to try a setup from scratch
@@ -127,6 +132,14 @@ plus the bot's `store/` and `bot.db`.
 
 ### Bot setup
 
+The bot's virtualenv needs `requirements.txt` and the requirements of the plugins the tests check:
+
+```shell
+cd ~/PycharmProjects/nio-smith
+.venv/bin/pip install -r requirements.txt
+for p in coingecko dates federation_status wiki xkcd_comic; do .venv/bin/pip install -r plugins/$p/requirements.txt; done
+```
+
 The tests run on a copy of the plugins directory, so that test data and configuration don't end up in the working
 tree:
 
@@ -143,22 +156,26 @@ Run the rsync again after every code change: it keeps test data and configuratio
 `config.yaml`:
 - `matrix.user_id: "@bot:localhost:8481"`, `user_password: "bot"`, `homeserver_url: http://localhost:8081`
 - `matrix.botmasters: ["@alice:localhost:8481"]`
-- `logging.level: DEBUG` during the first run after changes to core functionality, `INFO` otherwise
+- `logging.level: INFO`. Set it to `DEBUG` to verify a run against the `[DEBUG]` log lines below, e.g. after changes to
+  core functionality
 - `storage.database_filepath: "bot.db"`, `store_filepath: "./store"`
 
 The plugins' sample configurations are used as they are. Plugins needing API keys, accounts or room ids
 (`gamedetails`, `manage_bot`, `sonarr`, `songlinks`, `youtube`) aren't loaded then, which the tests don't need.
 
-Start the bot from the repository with the test configuration and plugins:
+Start the bot from the repository with the test configuration and plugins. `SSL_CERT_FILE` points `urllib`, which
+`xkcd_comic` uses, to certifi's CA certificates: Python's installers for macOS don't set up the system's.
 
 ```shell
 cd ~/nio-smith-test
-~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/main.py config.yaml plugins
+SSL_CERT_FILE=$(~/PycharmProjects/nio-smith/.venv/bin/python -m certifi) \
+  ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/main.py config.yaml plugins
 ```
 
-The bot's working directory must be `~/nio-smith-test`, as `bot.db` and `store/` are relative to it.
+The bot's working directory must be `~/nio-smith-test`, as `bot.db` and `store/` are relative to it. `testenv.py start`
+writes its output to `~/nio-smith-test/bot.out`.
 
-## Tests
+## Running the tests
 
 With the servers and the bot running, `tests/testenv.py command` prints the command running the tests with the
 environment's ports. With the defaults:
@@ -168,84 +185,701 @@ cd ~/nio-smith-test
 ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
 ```
 
-The script logs in alice, carol and bob as encrypted clients (their stores and sessions are kept in `clients/`, so
-that repeated runs don't hit the homeserver's rate limit for logins), creates new rooms on each run and checks the
-bot's answers. It takes about 5 minutes, as some checks wait for timers (deferred invite rejection, date reminders),
-and exits with 1 if a check failed. Options (`--help`) allow other server names, ports and command prefixes.
+The script logs in alice, carol and bob as encrypted clients (their stores and sessions are kept in `clients/`, so that
+repeated runs don't hit the homeserver's rate limit for logins), creates new rooms and runs the checks below in the
+order listed. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
+`<passed>/<total> passed` and the failed checks, and exits with 1 if a check failed. A run takes 5-6 minutes: the bot's
+answers are slowed down by the homeserver's rate limit for messages, and some checks wait for timers. Options
+(`--help`) allow other server names, ports and command prefixes.
 
-The script matches replies by time, as the bot doesn't mark its answers as replies: a timer posting in the same room
-at the same moment can make a check fail. Run the tests again before treating such a failure as a bug.
+The script matches replies by time, as the bot doesn't mark its answers as replies: a reply arriving late, after the
+next command, is counted for that one. Run the tests again before treating a single failure as a bug.
 
-### Rooms
+### Verifying a run
 
-Each run creates these rooms. Synapse creates rooms of version 12 by default: alice, as the creator, has an infinite
-power level and isn't listed in the power levels.
+1. All checks print `PASS`, and the last line is `58/58 passed`.
+2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
+   [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
+   ```shell
+   grep -E '^\S+ \S+ \| (core|plugins|__main__)[a-z_.]* \[' ~/nio-smith-test/bot.out
+   ```
+3. The messages listed with the checks are what alice, bob and carol see in their clients.
 
-| Room          | Created by | Members                | Encrypted | Version | Used for                                 |
-|---------------|------------|------------------------|-----------|---------|------------------------------------------|
-| main          | alice      | alice, bob, carol, bot | yes       | 12      | most commands, bob has power level 50    |
-| plain         | alice      | alice, bot             | no        | 12      | unencrypted messages, room-specific data |
-| reminders     | alice      | alice, bot             | yes       | 12      | the date reminder                        |
-| upgrade       | alice      | alice, bob, bot        | yes       | 11      | the room upgrade to version 12           |
-| carol group   | carol      | carol (bot invited)    | yes       | 12      | unauthorised invite                      |
-| direct chats  | carol, bob | creator, bot           | yes       | 12      | direct chats, also from the other server |
-| "direct chat" | carol      | carol (bot and alice invited) | yes | 12   | direct chat with several invitees        |
+### Notation
 
-Commands below use the default prefix `!c`.
+- Log lines are shown without the leading timestamp (`2026-11-29 12:09:18,158 | `): `<logger> [<LEVEL>] <message>`.
+  `[DEBUG]` lines are only logged with `logging.level: DEBUG`.
+- Placeholders are written in braces: `{main}` is the id of the room main (see [Rooms](#rooms)), `{n}` a number,
+  `{time}` the time the run started (`HH:MM:SS`, part of the room names), `{...}` any text described next to it.
+- Messages are given as their message type (`m.text` or `m.notice`) and their plain-text `body`, which is what the
+  script checks. Bodies are Markdown, clients show the formatted version: `**x**` in bold, `` `x` `` as code. In
+  multi-line bodies, lines ending in a Markdown line break end in two spaces, included in the blocks below.
+- A reaction is the bot reacting to the command's message, e.g. ✅ or ❌.
+- *Check* is the condition the script tests, a regular expression searched in the bodies of the bot's events in reply
+  (reactions as `<reaction ✅>`, images as `<image {name}>`, events joined by ` ‖ `).
+
+### Log lines allowed anywhere
+
+The homeserver rate-limits the bot's messages and reactions (Synapse: 10 in a row, then one every 5 seconds), so after
+the first few checks most replies are delayed by a few seconds. The bot sends one event after another and waits as
+asked:
+
+```
+core.membership [WARNING] Ratelimit hit trying to send m.room.message to {room}, trying again in {n.n}s (Retry: {n}/10).
+core.membership [WARNING] Ratelimit hit trying to send m.reaction to {room}, trying again in {n.n}s (Retry: {n}/10).
+```
+
+Joins and leaves are rate-limited too, usually from the second run in a row on:
+
+```
+core.membership [WARNING] Ratelimit hit trying to join {room}, trying again in {n.n}s (Retry: {n}/5).
+core.membership [WARNING] Ratelimit hit trying to leave {room}, trying again in {n.n}s (Retry: {n}/5).
+```
+
+### Log lines that mean a failure
+
+- `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. Message {body} is lost!`: a
+  message has been lost, e.g. rate-limited more than 10 times in a row
+- `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
+  logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` followed by a traceback
+- `core.callbacks [ERROR] Error joining room {room}: {error}` and `core.membership [ERROR] Could not leave {room}: {error}`
+
+## Bot start
+
+`testenv.py start` waits for `__main__ [INFO] Logged in as @bot:localhost:8481`. Before that the bot logs which plugins
+it loaded. The tests need these lines:
+
+```
+core.pluginloader [INFO] Loaded plugin cashup:
+core.pluginloader [INFO]   Commands: cashup-register, cashup-add-expense, cashup-print, cashup, cashup-ae, cashup-p
+core.pluginloader [INFO] Loaded plugin coingecko:
+core.pluginloader [INFO]   Commands: cgprice, cgdetails
+core.pluginloader [INFO] Loaded plugin dates:
+core.pluginloader [INFO]   Commands: date, date_add, date_del, date_list, date_next, date_show
+core.pluginloader [INFO]   Timers:   dates.day_start (daily)
+core.pluginloader [INFO] Loaded plugin echo:
+core.pluginloader [INFO]   Commands: echo
+core.pluginloader [INFO] Loaded plugin federation_status:
+core.pluginloader [INFO]   Commands: federation, federation_update
+core.pluginloader [INFO]   Timers:   federation_status.update_federation_status (0:05:00)
+core.pluginloader [INFO] Loaded plugin help:
+core.pluginloader [INFO]   Commands: help
+core.pluginloader [INFO] Loaded plugin meter:
+core.pluginloader [INFO]   Commands: meter
+core.pluginloader [INFO] Loaded plugin oracle:
+core.pluginloader [INFO]   Commands: oracle
+core.pluginloader [INFO] Loaded plugin pick:
+core.pluginloader [INFO]   Commands: pick
+core.pluginloader [INFO] Loaded plugin quote:
+core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_replace_nick, quote_del_annotations, quote_links, quote_links_fuzzy, quote_upgrade
+core.pluginloader [INFO]   Hooks:    m.reaction
+core.pluginloader [INFO] Loaded plugin roll:
+core.pluginloader [INFO]   Commands: roll
+core.pluginloader [INFO] Loaded plugin spruch:
+core.pluginloader [INFO]   Commands: spruch
+core.pluginloader [INFO] Loaded plugin wiki:
+core.pluginloader [INFO]   Commands: w, wd, wiki
+core.pluginloader [INFO] Loaded plugin wissen:
+core.pluginloader [INFO]   Commands: wissen
+core.pluginloader [INFO] Loaded plugin xkcd_comic:
+core.pluginloader [INFO]   Commands: xkcd
+core.pluginloader [INFO]   Timers:   xkcd_comic.xkcd_check (1:00:00)
+```
+
+The other plugins are skipped, which is logged before these lines:
+- `sample`: `core.pluginloader [INFO] Skipping plugin sample as it hasn't been allowed by configuration.`
+- `gamedetails`, `manage_bot`, `sonarr` (missing configuration):
+  `core.plugin [WARNING] Required configuration item {item} for plugin {plugin} could not be found`, then
+  `core.pluginloader [ERROR] Error importing {plugin} due to missing configuration items. Skipping.`
+- plugins whose requirements aren't installed (`friendly_frontends`, `songlinks`, `translate`, `youtube`):
+  `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
+  If they're installed, `songlinks` and `youtube` are skipped for missing configuration instead.
+
+## Rooms
+
+Each run creates these rooms, named with the time the run started. Synapse creates rooms of version 12 by default:
+alice, as the creator, has an infinite power level and isn't listed in the power levels.
+
+| Room           | Name                   | Created by | Invited                | Encrypted | Version | Used for                                 |
+|----------------|------------------------|------------|------------------------|-----------|---------|------------------------------------------|
+| `{main}`       | `main {time}`          | alice      | bob, carol, bot        | yes       | 12      | most commands, bob has power level 50    |
+| `{plain}`      | `plain {time}`         | alice      | bot                    | no        | 12      | unencrypted messages, room-specific data |
+| `{reminders}`  | `reminders {time}`     | alice      | bot                    | yes       | 12      | the date reminders                       |
+| `{upgrade}`    | `upgrade {time}`       | alice      | bob, bot               | yes       | 11      | the room upgrade to version 12           |
+| `{group}`      | `carol group {time}`   | carol      | bot                    | yes       | 12      | unauthorised invite                      |
+| `{dm_carol}`   | none, direct chat      | carol      | bot                    | yes       | 12      | direct chat                              |
+| `{dm_bob}`     | none, direct chat      | bob        | bot                    | yes       | 12      | direct chat from the other server        |
+| `{dm_multi}`   | none, direct chat      | carol      | bot, alice             | yes       | 12      | "direct chat" with several invitees      |
+
+bob and carol join the rooms they're invited to. Room ids of version 12 rooms have no server name
+(`!ST8F91p_kD_RGs5jHVLCYgx6CyHFUP7kCVRjYQZT2S0`), those of version 11 have one (`!kocLTZPHogTKLsLryb:localhost:8481`).
+
+The bot's log shows each invite as it arrives:
+
+```
+core.callbacks [INFO] Got invite to {room} from {inviter}.
+```
+
+## Checks
+
+Commands use the default prefix `!c`. Each check is listed under the name the script prints.
 
 ### Invites
-- alice (botmaster) invites the bot to main: the bot joins
-- carol (not a botmaster) invites the bot to a group room: it's rejected without joining. With
-  `room_upgrades.follow: true` the rejection is deferred by 60s (the room might turn out to be the replacement of an
-  upgraded room) and done with the next sync, so it takes 60-90s
-- carol starts a direct chat with the bot: the bot joins
-- bob (other server, not a botmaster) starts a direct chat with the bot: the bot joins
-- carol starts a "direct chat" with the bot and alice at once: the bot doesn't stay
-- The bot's joins may hit the homeserver's rate limit (Synapse: 10 in a row, then one every 10s), usually from the
-  second run in a row on: the bot logs `Ratelimit hit trying to join ...` and joins after waiting, the checks allow
-  for this
+
+#### `invite by botmaster: bot joins`
+
+alice (botmaster) creates main and invites the bot. The bot also joins plain, reminders and upgrade, which aren't checked
+separately.
+
+- Log:
+  ```
+  core.callbacks [INFO] Got invite to {main} from @alice:localhost:8481.
+  core.callbacks [INFO] Joined {main}
+  ```
+- Check: the bot's membership in main becomes `join` within 120s.
+
+#### `direct chat by non-botmaster: bot joins`
+
+carol (not a botmaster) creates a direct chat, inviting the bot only.
+
+- Log:
+  ```
+  core.callbacks [INFO] Got invite to {dm_carol} from @carol:localhost:8481.
+  core.callbacks [INFO] Joined {dm_carol}
+  ```
+- Check: the bot's membership becomes `join` within 120s.
+
+#### `direct chat from other server: bot joins`
+
+bob (hs2, not a botmaster) creates a direct chat, inviting the bot only.
+
+- Log:
+  ```
+  core.callbacks [INFO] Got invite to {dm_bob} from @bob:localhost:8482.
+  core.callbacks [INFO] Joined {dm_bob}
+  ```
+  If hs1 can't get the room summary from hs2, `core.callbacks [INFO] Could not get the summary of {dm_bob}, joining to verify that it is a direct chat.`
+  comes before `Joined`.
+- Check: the bot's membership becomes `join` within 120s.
+
+#### `direct chat with several invitees: bot doesn't stay`
+
+carol creates a direct chat inviting the bot and alice at once. The bot joins, sees three joined or invited members and
+leaves, either at once or when checking again 10s later.
+
+- Log:
+  ```
+  core.callbacks [INFO] Got invite to {dm_multi} from @carol:localhost:8481.
+  core.callbacks [INFO] Joined {dm_multi}
+  core.callbacks [WARNING] Leaving {dm_multi} due to unauthorised invite, it is not a direct chat (3 joined or invited members).
+  ```
+- Check: the bot's membership becomes `leave` within 120s.
+
+The rejection of the invite to carol's group room is checked [at the end](#invite-to-group-room-by-non-botmaster-rejected).
 
 ### Commands
-- `!c echo ...` is answered in main by alice and by bob (other server), in plain (unencrypted), and in the direct
-  chats of carol and bob
-- Fuzzy matching: `!c ehco fuzzy` runs `echo`
-- Several commands in one message, separated by an empty line, are all run
-- An unknown command (`!c doesnotexist`) and an edit of a command (`* !c echo edit`) get no answer
-- Power levels: carol (power level 0) gets `Required power level for command date_del x not met`, bob (50, other
-  server) gets the ❌ reaction of `date_del` (no such date)
-- All messages the bot sent during the run could be decrypted by the test users
 
-### Room upgrade
-- alice upgrades the `upgrade` room from version 11 to 12 and invites its members to the replacement, like Element
-  offers to (the replacement of an invite-only room is invite-only too)
-- The bot joins the replacement room and posts the settings it moved (`This room replaces ...`)
-- A date added before the upgrade is listed in the replacement room
-- alice, as the creator of the version 12 replacement, can run `date_del` (power level 50) without being listed in
-  the power levels: ✅ reaction
+Each command is logged when it's run:
+
+```
+core.pluginloader [DEBUG] Running Command {command line without the prefix} with args {arguments as a Python list}
+```
+
+| Check                                     | Sent by | Room       | Message                         | Log (`core.pluginloader [DEBUG]`)                          | Reply (`m.text`) |
+|-------------------------------------------|---------|------------|---------------------------------|------------------------------------------------------------|------------------|
+| `echo in encrypted room`                  | alice   | main       | `!c echo hello alice`           | `Running Command echo hello alice with args ['hello', 'alice']` | `hello alice` |
+| `echo in encrypted room from other server`| bob     | main       | `!c echo hello bob`             | `Running Command echo hello bob with args ['hello', 'bob']` | `hello bob`      |
+| `echo in unencrypted room`                | alice   | plain      | `!c echo plain`                 | `Running Command echo plain with args ['plain']`           | `plain`          |
+| `echo in direct chat`                     | carol   | dm_carol   | `!c echo dm`                    | `Running Command echo dm with args ['dm']`                 | `dm`             |
+| `echo in direct chat from other server`   | bob     | dm_bob     | `!c echo dm bob`                | `Running Command echo dm bob with args ['dm', 'bob']`      | `dm bob`         |
+| `fuzzy matching`                          | alice   | main       | `!c ehco fuzzy`                 | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
+
+Check: the reply's body contains the text. Replies over federation may take up to 25s.
+
+#### `several commands in one message`
+
+alice in main, one message with two commands separated by an empty line:
+
+```
+!c echo one
+
+!c echo two
+```
+
+- Log, both at once:
+  ```
+  core.pluginloader [DEBUG] Running Command echo one with args ['one']
+  core.pluginloader [DEBUG] Running Command echo two with args ['two']
+  ```
+- Reply: two `m.text` messages, `one` and `two`, in either order.
+- Check: `one.*two|two.*one`
+
+#### `unknown command ignored`
+
+alice in main: `!c doesnotexist`
+
+- Log: `core.pluginloader [DEBUG] Running Command doesnotexist with args []`
+- Reply: none.
+- Check: no event from the bot within 6s.
+
+#### `edits don't trigger commands`
+
+alice in main: `* !c echo edit` (how clients without edit support show an edit)
+
+- Log: none, the message is ignored before it's logged.
+- Reply: none.
+- Check: no event from the bot within 6s.
+
+#### `power level not met`
+
+carol (power level 0) in main: `!c date_del x` (`date_del` needs power level 50)
+
+- Log: `core.pluginloader [DEBUG] Running Command date_del x with args ['x']`
+- Reply: `m.notice` `Required power level for command date_del x not met`
+- Check: `Required power level for command date_del x not met`
+
+#### `power level met (other server)`
+
+bob (hs2, power level 50) in main: `!c date_del x`
+
+- Log: `core.pluginloader [DEBUG] Running Command date_del x with args ['x']`
+- Reply: reaction ❌ (there's no date `x`).
+- Check: `<reaction ❌>` and not `Required power level`.
 
 ### Plugins
-- `help` lists the plugins (`echo`, `quote`, ...), `help echo` the commands of `echo`
-- `pick`:
-  - `pick python, java` picks one of them
-  - `pick python, java: is the better language` gives `**<pick>** is the better language`
-  - `pick , not: python is %s useful` gives `python is **not** useful` or `python is useful`, never
-    `python is **** useful` (repeated until the empty item has been picked, at most 15 times)
-- `roll 3d8` gives the result and the three dice, `roll abc` a usage message (`Malformed argument`)
-- `meter alice coolness`, `oracle ...` and `spruch` give an answer, `wissen` a random and `wissen 1` the first entry
-- `cashup`:
-  - `cashup-register alice; bob;` registers the group
-  - `cashup-ae alice 10€`, `cashup-add-expense bob 4` and, as alice, `cashup-ae 2` record the expenses
-  - `cashup-p` shows the state, `cashup` settles evenly (bob owes alice 4.00€)
-- `dates`:
-  - `date_add new_year "2030-01-01 00:00" "A new year"` confirms with a message and ✅
-  - `date_list`, `date_show new_year` and `date_next` show it, `date_list` in plain doesn't (room-specific)
-  - `date_add soon "in 1 minute" Reminder test` in reminders: the reminder is posted at the time of the event
-- `quote`:
-  - `quote_add <alice> hello there <time> | <bob> hi` adds a quote (irc-style), `quote <time>` finds it
-  - `quote_stats` shows the statistics
-  - `quote_del 1` is refused for carol (power level 0)
-- `federation` lists both servers with their ports (`localhost:8481`, `localhost:8482`). The public federation
-  tester can't reach them, so they're listed as offline.
-- `wiki Matrix` and `wd Python` answer with summaries from en.wikipedia.org and de.wikipedia.org
-- `cgprice bitcoin` gives the price in EUR
-- `xkcd 353` posts the comic as image in plain; in main, the image or the comic's caption is accepted
+
+All sent by alice in main unless noted. Every command logs its `Running Command` line as above, which is only listed
+if the plugin logs more.
+
+#### `help`
+
+`!c help`
+
+- Reply: `m.notice`
+  ```
+  **Available Plugins in this room**  
+  use `help <pluginname>` to get detailed help  
+  
+  `cashup`: A very simple cashup plugin to share expenses in a group  
+  `coingecko`: Get data from the Coingecko API  
+  `dates`: Stores dates and birthdays, posts reminders  
+  `echo`: A very simple Echo plugin  
+  `federation_status`: Keeps track of federation status with all homeservers in the bot's rooms  
+  `help`: Provide helpful help  
+  `meter`: Plugin to provide a simple, randomized !meter  
+  `oracle`: Plugin to provide a simple, randomized !oracle  
+  `pick`: Plugin to provide a simple, randomized !pick  
+  `quote`: Store (more or less) funny quotes and access them randomly or by search term  
+  `roll`: Plugin to provide a simple, randomized !roll of dice  
+  `spruch`: Plugin to provide a simple, randomized !spruch  
+  `wiki`: Lookup keywords in various online encyclopedias  
+  `wissen`: Post a random or specific entry of the database of useless knowledge.  
+  `xkcd_comic`: Fetch an xkcd-comic and post it to the room  
+  ```
+- Check: ``use `help <pluginname>` to get detailed help.*`echo`.*`quote` ``
+
+#### `help <plugin>`
+
+`!c help echo`
+
+- Reply: `m.notice`
+  ```
+  **Plugin echo**  
+  
+  `echo`: make someone agree with you for once  
+  ```
+- Check: `echo`
+
+#### `pick`
+
+`!c pick python, java`
+
+- Reply: `m.text`, one of the following with `{pick}` being `python` or `java`:
+  `The computer simulation recommends **{pick}**.`, `Result: **{pick}**`, `The answer is **{pick}**.`,
+  `Optimal choice: **{pick}**`
+- Check: `\*\*(python|java)\*\*`
+
+#### `pick with message`
+
+`!c pick python, java: is the better language`
+
+- Reply: `m.text` `**python** is the better language` or `**java** is the better language`
+- Check: `^\*\*(python|java)\*\* is the better language$`
+
+#### `pick with empty item and placeholder`
+
+`!c pick , not: python is %s useful`, sent again until the empty item has been picked, at most 15 times.
+
+- Reply to each: `m.text` `python is **not** useful` or `python is useful`, never `python is **** useful`.
+- Check: every reply matches `python is (\*\*not\*\* )?useful` exactly, and one is `python is useful`.
+
+#### `roll`
+
+`!c roll 3d8`
+
+- Reply: `m.text` `**Result:** {sum}  ({a} + {b} + {c})`, the three dice from 1 to 8 and their sum, e.g.
+  `**Result:** 13  (5 + 4 + 4)`
+- Check: `Result:\*\* \d+ +\(\d \+ \d \+ \d\)`
+
+#### `roll with invalid input`
+
+`!c roll abc`
+
+- Reply: `m.notice` `Malformed argument! Use 1d6, 3d10 etc.`
+- Check: `Malformed argument`
+
+#### `meter`
+
+`!c meter alice coolness`
+
+- Reply: `m.text` `coolness-o-Meter ▐{gauge}▌ {level}/10 alice {comment}`, with a random level from 0 to 10, `{gauge}`
+  ten characters, `▓` for each level and `▒` for the rest, and `{comment}` depending on the level, e.g.
+  `coolness-o-Meter ▐▓▓▓▓▒▒▒▒▒▒▌ 4/10 alice is sorta coolness`. `alice` is a link to her in the formatted version. One
+  time in 1000 the level is 11: `COOLNESS-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN COOLNESS`.
+- Check: `coolness-o-Meter`, ignoring case.
+
+#### `oracle`
+
+`!c oracle Wird es regnen?`
+
+- Reply: `m.text` `**Antwort:** {answer}`, one of the answers in `plugins/oracle/oracle.py`, e.g.
+  `**Antwort:** Lassen Sie es bleiben.`
+- Check: `Antwort`
+
+#### `spruch`
+
+`!c spruch`
+
+- Reply: `m.text`, a random line of `plugins/spruch/spruchdb.txt`, including its tab and line end, e.g.
+  `Unser himmlischer Vater erfand den Menschen, weil er vom Affen enttäuscht war.	(Mark Twain, amerikan. Schriftsteller, 1835-1910)`
+- Check: any text.
+
+#### `wissen`
+
+`!c wissen`
+
+- Reply: `m.notice` `{entry} ({index}/273)`, a random line of `plugins/wissen/wissen.txt` and its number.
+- Check: `\(\d+/\d+\)`
+
+#### `wissen <index>`
+
+`!c wissen 1`
+
+- Reply: `m.notice` `Weihnachten wurde 1647 vom englischen Parlament offiziell abgeschafft. (1/273)`
+- Check: `\(1/\d+\)`
+
+#### `cashup-register`
+
+`!c cashup-register alice; bob;`
+
+- Log: `plugins.cashup.cashup [DEBUG] cashup-register called with ['alice;', 'bob;']`
+- Reply: two `m.text` messages:
+  ```
+  Successfully registered a new group:
+  ```
+  ```
+  **Group**: splits_evenly: True,  
+  alice spend 0.00€  
+  bob spend 0.00€  
+  ```
+- Check: `registered a new group`
+
+#### `cashup-ae <user> <value>`, `cashup-add-expense <user> <value>`, `cashup-ae <value> for sender`
+
+| Check                               | Message                       | Reply (`m.text`)                                |
+|-------------------------------------|-------------------------------|-------------------------------------------------|
+| `cashup-ae <user> <value>`          | `!c cashup-ae alice 10€`      | `Successfully added 10.00€ expense for alice!`  |
+| `cashup-add-expense <user> <value>` | `!c cashup-add-expense bob 4` | `Successfully added 4.00€ expense for bob!`     |
+| `cashup-ae <value> for sender`      | `!c cashup-ae 2`              | `Successfully added 2.00€ expense for alice!`   |
+
+Check: `added 10\.00€ expense for alice`, `added 4\.00€ expense for bob`, `added 2\.00€ expense for alice`. The last one
+uses the sender's display name, `alice`.
+
+#### `cashup-p`
+
+`!c cashup-p`
+
+- Reply: `m.text`
+  ```
+  **Group**: splits_evenly: True,  
+  alice spend 12.00€  
+  bob spend 4.00€  
+  ```
+- Check: `alice.*bob|bob.*alice`
+
+#### `cashup settles evenly`
+
+`!c cashup`
+
+- Reply: `m.text`
+  ```
+  **Result of group cashup**:  
+  bob owes alice 4.00€  
+  ```
+- Check: `4\.00`
+
+#### `date_add`
+
+`!c date_add new_year "2030-01-01 00:00" "A new year"`
+
+- Reply: `m.notice` `Date new_year added for 2030-01-01 00:00:00.` and reaction ✅.
+- Check: `Date new_year added.*<reaction ✅>`
+
+#### `date_list`
+
+`!c date_list`
+
+- Reply: `m.text`
+  ```
+  **All stored dates for this room**  
+  2030-01-01 00:00:00 - new_year - A new year  
+  ```
+- Check: `new_year`
+
+#### `date_show`, `date_next`
+
+`!c date_show new_year`, then `!c date_next`
+
+- Reply to each: `m.text`
+  ```
+  **Name:** new_year  
+  **Date:** 2030-01-01 00:00:00  
+  **Type:** date  
+  **Description:** A new year  
+  ```
+- Check: `new_year`
+
+#### `dates are room-specific`
+
+`!c date_list` in plain
+
+- Reply: reaction ❌ (no dates stored for plain).
+- Check: no `new_year` within 8s.
+
+#### `date_add relative`
+
+`!c date_add soon "in 1 minute" Reminder test` in reminders
+
+- Reply: `m.notice` `Date soon added for {date}.`, `{date}` being a minute from now (`2026-11-29 12:13:10.484544`),
+  and reaction ✅.
+- Check: `Date soon added`
+
+The date is today, so the bot starts posting its reminders, checked [at the end](#date-reminder-posted-for-a-date-today).
+
+#### `quote_add`
+
+`!c quote_add <alice> hello there {time} | <bob> hi`
+
+- Reply: `m.notice` `Quote {n} added`. Quotes aren't room-specific and are kept between runs, so `{n}` is 1 in the first
+  run and counts up.
+- Check: `Quote (\d+) added`
+
+#### `quote <search>`
+
+`!c quote {time}`
+
+- Reply: `m.notice`
+  ```
+  **Quote {n}**:  
+  <alice> hello there {time}  
+  <bob> hi  
+    
+  Match 1 of 1
+  ```
+- Check: `hello there`
+
+#### `quote_stats`
+
+`!c quote_stats`
+
+- Reply: `m.notice`, with `{n}` the number of runs so far and `{ids}` the quotes' ids (`'1', '2', ...`):
+  ```
+  **Total Quotes:** {n}  
+  **Highest ID:** {n}  
+  **Shortest Quote:** 1 (22 chars)  
+  **Longest Quote:** 1 (22 chars)  
+  **Highest Legacy Rank:** 0 (0)  
+  **Most Reactions:** 0 (0)  
+    
+  **Most Participated** (Top 5 of 2 in `quote_stats full`):  
+  alice: {n} ([{ids}])  
+  bob: {n} ([{ids}])  
+  ```
+- Check: `Total Quotes`
+
+#### `quote_del with too low power level`
+
+carol in main: `!c quote_del 1`
+
+- Reply: `m.notice` `Required power level for command quote_del 1 not met`
+- Check: `Required power level`
+
+#### `federation lists both servers`
+
+`!c federation`
+
+- Reply: `m.notice`, users in main per server: alice, carol and the bot on hs1, bob on hs2. The public federation tester
+  can't reach the servers, so they're listed as offline, with the plugin's default certificate expiry:
+  ```
+  Federation status (this room only):  
+  localhost:8481 offline (last alive: None). **Cert expiry**: 2500-01-01 00:00:00 ({time left}). **Users**: 3.  
+  localhost:8482 offline (last alive: None). **Cert expiry**: 2500-01-01 00:00:00 ({time left}). **Users**: 1.  
+  ```
+  `{time left}` is e.g. `172792 days, 11:47:19.187668`. In the formatted version, the server names are red.
+  If the servers haven't been checked since the bot joined main, a line reads `localhost:848{i}: not checked yet.`.
+- Check: `localhost:8481.*localhost:8482`, within 60s.
+
+#### `wiki`, `wd`
+
+`!c wiki Matrix`, then `!c wd Python`
+
+- Reply to each: `m.notice` `[{title}]({url}): {summary}`, the first three sentences of the article, which may change:
+  ```
+  [The Matrix](https://en.wikipedia.org/wiki/The_Matrix): The Matrix is a 1999 science fiction–action film written and directed by the Wachowskis. ...
+  ```
+  ```
+  [Python (Programmiersprache)](https://de.wikipedia.org/wiki/Python_(Programmiersprache)): Python ([ˈpʰaɪθn̩], [ˈpʰaɪθɑn], auf Deutsch auch [ˈpʰyːtɔn]) ist eine universell nutzbare, ...
+  ```
+- Check: `en\.wikipedia\.org`, `de\.wikipedia\.org`, within 30s.
+
+Wikipedia occasionally refuses requests, answering with an error page instead of JSON. The check fails then, run the
+tests again:
+
+- Log: `plugins.wiki.wiki [WARNING] Invalid response from wikipedia: JSONDecodeError('Expecting value: line 1 column 1 (char 0)')`
+- Reply: `m.notice` `Error: Invalid response from wikipedia, try again later.`
+
+If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to wikipedia: {error}` and `m.notice`
+`Error: Error connecting to wikipedia.`
+
+#### `cgprice`
+
+`!c cgprice bitcoin`
+
+- Reply: `m.text` `1 bitcoin = {price} eur`, the current price.
+- Check: `1 bitcoin = \d+`, within 30s.
+
+#### `xkcd in unencrypted room`
+
+`!c xkcd 353` in plain
+
+- Reply: an `m.image` with body `{32 hex digits}.png`, the comic, then `m.text`:
+  ```
+  xkcd 353:  Python  
+  I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
+  Explanation: https://explainxkcd.com/353
+  ```
+- Check: `<image`, within 40s.
+
+If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, e.g. if `SSL_CERT_FILE` isn't set on
+macOS (see [Bot setup](#bot-setup)).
+
+#### `xkcd in encrypted room`
+
+`!c xkcd 353` in main
+
+- Reply: the encrypted image and the same `m.text` as in plain.
+- Check: `<image|xkcd 353`, within 40s: the test users may not receive the encrypted image as an image event.
+
+### Room upgrade
+
+#### `date_add before upgrade`
+
+alice in upgrade (version 11): `!c date_add upgrade_test "2031-01-01 00:00"`
+
+- Reply: `m.notice` `Date upgrade_test added for 2031-01-01 00:00:00.` and reaction ✅.
+- Check: `Date upgrade_test added`
+
+#### `bot joins the replacement room`
+
+alice upgrades upgrade to version 12 using the server's upgrade API, then invites the bot and bob to the replacement
+(the replacement of an invite-only room is invite-only too), as Element offers to.
+
+- Log:
+  ```
+  core.roomupgrade [INFO] Room {upgrade} has been upgraded to {replacement}
+  core.callbacks [INFO] Got invite to {replacement} from @alice:localhost:8481.
+  core.roomupgrade [INFO] Moved settings of room {upgrade} to {replacement}
+  ```
+  If the bot tries to join before alice's invite arrives, which is usual, it posts to the old room that it can't, which
+  isn't allowed there anymore. Then these lines come before `Got invite`:
+  ```
+  core.roomupgrade [WARNING] Could not join {replacement}, the replacement of {upgrade}: JoinError: M_FORBIDDEN You are not invited to this room.
+  ```
+  and after it:
+  ```
+  core.chat_functions [WARNING] Not allowed to send m.room.message to {upgrade}: You don't have permission to post that to the room. user_level (0) < send_level (50)
+  core.roomupgrade [WARNING] Could not post to {upgrade}: RoomSendError: M_FORBIDDEN You don't have permission to post that to the room. user_level (0) < send_level (50). The message was:
+  I couldn't join the new room `{replacement}`. Please invite me to it.
+  ```
+- Check: the bot's membership in the replacement becomes `join` within 120s.
+
+#### `bot posts the moved settings`
+
+- Message in the replacement, without a command: `m.notice`
+  ```
+  This room replaces `{upgrade}`. I've moved my settings for it here.
+
+  No configuration files need to be changed.
+
+  I'm still a member of the old room.
+  ```
+- Check: a message containing `This room replaces` within 30s.
+
+#### `dates moved to the replacement room`
+
+alice in the replacement: `!c date_list`
+
+- Reply: `m.text`
+  ```
+  **All stored dates for this room**  
+  2031-01-01 00:00:00 - upgrade_test -   
+  ```
+- Check: `upgrade_test`
+
+#### `creator of a version 12 room has full power`
+
+alice in the replacement: `!c date_del upgrade_test`. alice created the version 12 room and isn't listed in its power
+levels, `date_del` needs power level 50.
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
+
+### Timers and end of run
+
+#### `date reminder posted for a date today`
+
+Posted in reminders by the timer started by [`date_add relative`](#date_add-relative), within seconds of adding the date,
+while the bot is still busy answering the following commands:
+
+- Message: `m.text`
+  ```
+  **Reminder:** soon is today!  
+  **Date:** {date}  
+  **Description:** Reminder test
+  ```
+- Check: a message in reminders starting with `**Reminder:** soon is today!`.
+
+#### `date reminder posted at the time of the event`
+
+Posted in reminders when the date is reached, a minute after adding it. The script waits for it up to 90s after adding
+the date.
+
+- Message: `m.text` `**soon** (Reminder test) is **now**!  ` (ending in two spaces)
+- Check: a message in reminders starting with `**soon** (Reminder test) is **now**!`.
+
+#### `invite to group room by non-botmaster rejected`
+
+carol (not a botmaster) invited the bot to group at the start. With `room_upgrades.follow: true` (the default), the
+rejection is deferred by 60s, in case the room turns out to be the replacement of an upgraded room, and done with the
+next sync: 60-90s after the invite.
+
+- Log, 60-90s after `core.callbacks [INFO] Got invite to {group} from @carol:localhost:8481.`:
+  ```
+  core.roomupgrade [WARNING] Rejecting invite to {group} due to unauthorised invite.
+  ```
+- Messages: none, the bot never joins.
+- Check: the bot's membership becomes `leave` within 100s.
+
+#### `all of the bot's messages could be decrypted`
+
+- Check: none of the events the bot sent to alice, bob and carol during the run is undecryptable (`MegolmEvent`).

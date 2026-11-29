@@ -314,7 +314,7 @@ async def run(args) -> bool:
         check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
 
         # --- plugins
-        await expect("help", alice, main, "help", r"echo.*quote")
+        await expect("help", alice, main, "help", r"use `help <pluginname>` to get detailed help.*`echo`.*`quote`")
         await expect("help <plugin>", alice, main, "help echo", r"echo")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
@@ -326,7 +326,7 @@ async def run(args) -> bool:
         check("pick with empty item and placeholder", ok, " | ".join(replies))
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
-        await expect("meter", alice, main, "meter alice coolness", r"coolness-o-Meter")
+        await expect("meter", alice, main, "meter alice coolness", r"(?i)coolness-o-Meter")
         await expect("oracle", alice, main, "oracle Wird es regnen?", r"Antwort")
         await expect("spruch", alice, main, "spruch", r".+")
         await expect("wissen", alice, main, "wissen", r"\(\d+/\d+\)")
@@ -383,10 +383,15 @@ async def run(args) -> bool:
         # --- late checks, time-dependent
         remaining = 90 - (time.monotonic() - reminder_sent)
 
-        async def reminder_posted() -> bool:
-            return any(r == reminders and "Reminder" in text([e]) and "soon" in text([e]) for r, e in alice.received)
+        def posted(pattern: str) -> Callable[[], Awaitable[bool]]:
+            async def predicate() -> bool:
+                return any(r == reminders and re.search(pattern, text([e])) for r, e in alice.received)
 
-        ok = await wait_for(reminder_posted, wait=max(remaining, 1))
+            return predicate
+
+        # posted right after adding a date for today, while the bot is busy answering the other commands
+        check("date reminder posted for a date today", await wait_for(posted(r"^\*\*Reminder:\*\* soon is today!"), wait=1))
+        ok = await wait_for(posted(r"^\*\*soon\*\* \(Reminder test\) is \*\*now\*\*!"), wait=max(remaining, 1))
         check("date reminder posted at the time of the event", ok)
         # direct chats aren't affected: the bot defers the rejection of unauthorised invites for 60s, it might be a room upgrade
         ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)

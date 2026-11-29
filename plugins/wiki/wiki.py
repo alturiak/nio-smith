@@ -1,6 +1,7 @@
 import asyncio
 import logging
 
+import requests
 import wikipedia
 from urllib3.exceptions import NewConnectionError
 
@@ -44,25 +45,32 @@ async def lookup_wikipedia(command: Command, lang: str | None = None):
         lang: str = plugin.read_config("default_lang")
         query: str = " ".join(command.args)
 
-    if lang in await asyncio.to_thread(wiki.languages):
-        await asyncio.to_thread(wiki.set_lang, lang)
-    else:
-        await asyncio.to_thread(wiki.set_lang, plugin.read_config("default_lang"))
-        await plugin.respond_notice(command, f"Warning: invalid language specified, defaulting to {plugin.read_config('default_lang')}.")
-
+    # all requests to wikipedia may fail, e.g. if it refuses them and answers with an error page instead of JSON
     try:
+        if lang in await asyncio.to_thread(wiki.languages):
+            await asyncio.to_thread(wiki.set_lang, lang)
+        else:
+            await asyncio.to_thread(wiki.set_lang, plugin.read_config("default_lang"))
+            await plugin.respond_notice(command, f"Warning: invalid language specified, defaulting to {plugin.read_config('default_lang')}.")
+
         page: wikipedia.WikipediaPage = await asyncio.to_thread(wiki.page, query)
+        summary: str = await asyncio.to_thread(wiki.summary, query, sentences=3)
     except wikipedia.exceptions.DisambiguationError as e:
         await plugin.respond_notice(command, f"Error: Disambiguation. You may want to try {' | '.join(e.options[:10])}. ")
         return
     except wikipedia.exceptions.PageError:
         await plugin.respond_notice(command, "Error: No article found.")
         return
-    except (NewConnectionError, ConnectionError):
+    except (NewConnectionError, ConnectionError, requests.exceptions.ConnectionError, requests.exceptions.Timeout, wikipedia.exceptions.HTTPTimeoutError) as err:
+        logger.warning(f"Could not connect to wikipedia: {err!r}")
         await plugin.respond_notice(command, "Error: Error connecting to wikipedia.")
         return
+    except (requests.exceptions.RequestException, ValueError, wikipedia.exceptions.WikipediaException) as err:
+        # requests' JSONDecodeError is both a RequestException and a ValueError
+        logger.warning(f"Invalid response from wikipedia: {err!r}")
+        await plugin.respond_notice(command, "Error: Invalid response from wikipedia, try again later.")
+        return
 
-    summary: str = await asyncio.to_thread(wiki.summary, query, sentences=3)
     await plugin.respond_notice(command, f"[{page.title}]({page.url}): {summary}")
 
 

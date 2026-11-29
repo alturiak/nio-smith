@@ -20,6 +20,7 @@ docs/TESTING.md describes the same setup step by step: keep both in line when ch
 import argparse
 import errno
 import fnmatch
+import importlib.util
 import json
 import os
 import shutil
@@ -47,6 +48,9 @@ SETTINGS_FILE = "testenv.json"
 USERS = {1: ["bot", "alice", "carol"], 2: ["bob"]}
 START_TIMEOUT = 90  # seconds
 
+# plugins checked by the release tests which need further packages: their requirements.txt and a module each provides
+PLUGIN_MODULES = {"coingecko": "pycoingecko", "dates": "dateparser", "federation_status": "humanize", "wiki": "wikipedia", "xkcd_comic": "xkcd"}
+
 # plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
 # copied along with the code)
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
@@ -58,6 +62,23 @@ def log(message: str):
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(command, check=True, **kwargs)
+
+
+def bot_environment() -> dict[str, str]:
+    """
+    The bot's environment: plugins using urllib (e.g. xkcd_comic) rely on the system's CA certificates, which Python's
+    installers for macOS don't set up. Use certifi's, which requests uses anyway.
+    """
+
+    env = dict(os.environ)
+    if "SSL_CERT_FILE" not in env:
+        try:
+            import certifi
+
+            env["SSL_CERT_FILE"] = certifi.where()
+        except ImportError:
+            pass
+    return env
 
 
 class Environment:
@@ -333,6 +354,11 @@ class Environment:
         except ImportError:
             problems.append("matrix-nio is missing: run the script with the bot's virtualenv, in which requirements.txt is installed.")
 
+        missing = [plugin for plugin, module in PLUGIN_MODULES.items() if importlib.util.find_spec(module) is None]
+        if missing:
+            files = " ".join(f"-r plugins/{plugin}/requirements.txt" for plugin in missing)
+            problems.append(f"Requirements of the plugins {', '.join(missing)} are missing: {sys.executable} -m pip install {files}")
+
         if setup and not shutil.which("openssl"):
             problems.append("openssl is missing, it's needed to create the homeservers' certificates.")
 
@@ -442,6 +468,7 @@ class Environment:
             process = subprocess.Popen(
                 [sys.executable, os.path.join(REPO, "main.py"), "config.yaml", "plugins"],
                 cwd=self.dir,
+                env=bot_environment(),
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
