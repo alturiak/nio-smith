@@ -16,7 +16,7 @@ import operator
 from typing import Any
 from collections.abc import Callable, Coroutine
 import glob
-from os.path import basename, isfile, isdir
+from os.path import basename, isdir
 import importlib
 from fuzzywuzzy import fuzz
 import logging
@@ -47,7 +47,6 @@ class PluginLoader:
         module_all = glob.glob(f"{plugins_dir}/*")
         module_all.sort()
         module_dirs: list[str] = [basename(d) for d in module_all if isdir(d) and not d.endswith("__pycache__")]
-        module_files: list[str] = [basename(f)[:-3] for f in module_all if isfile(f) and f.endswith(".py") and not f.endswith("__init__.py")]
 
         if self.config.plugins_allowlist:
             logger.info(f"Plugin allowlist: {self.config.plugins_allowlist}")
@@ -61,19 +60,6 @@ class PluginLoader:
                 except ModuleNotFoundError as err:
                     # usually an optional requirement of the plugin that isn't installed
                     logger.warning(f"Skipping plugin {module}, module {err.name} is missing. Its requirements are listed in plugins/{module}/requirements.txt.")
-                except KeyError:
-                    logger.error(f"Error importing {module} due to missing configuration items. Skipping.")
-                except Exception:
-                    logger.error(f"Error importing {module} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
-            else:
-                logger.info(f"Skipping plugin {module} as it hasn't been allowed by configuration.")
-        for module in module_files:
-            if self.is_allowed_plugin(module):
-                try:
-                    logger.warning(f"DEPRECATION WARNING: Single-file plugin {module} detected. This will not be loaded from 0.2.0 onwards.")
-                    globals()[module] = importlib.import_module(f"plugins.{module}")
-                except ModuleNotFoundError as err:
-                    logger.warning(f"Skipping plugin {module}, module {err.name} is missing.")
                 except KeyError:
                     logger.error(f"Error importing {module} due to missing configuration items. Skipping.")
                 except Exception:

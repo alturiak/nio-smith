@@ -87,12 +87,7 @@ class Plugin:
         self.room_upgrade_handlers: list[Callable] = []
         self.rooms: list[str] = []
         self.client: AsyncClient | None = None
-        if path.isdir(f"plugins/{self.name}"):
-            self.is_directory_based: bool = True
-            self.basepath: str = f"plugins/{self.name}/{self.name}"
-        else:
-            self.is_directory_based: bool = False
-            self.basepath: str = f"plugins/{self.name}"
+        self.basepath: str = f"plugins/{self.name}/{self.name}"
 
         self.plugin_dataj_filename: str = f"{self.basepath}.json"
         self.plugin_state_filename: str = f"{self.basepath}_state.json"

@@ -44,9 +44,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 
 ## Plugins can
 - ✔ use (almost) arbitrary python-code
-- ✔ be supplied
-  - inside their own directory (e.g. `plugins/sample/sample.py`) (encouraged since [v0.0.2](https://github.com/alturiak/nio-smith/releases/tag/v0.0.2))
-  - as a single file (e.g. `plugins/sample.py`) (deprecated with [v0.1.0](https://github.com/alturiak/nio-smith/releases/tag/v0.1.0))
+- ✔ be supplied inside their own directory (e.g. `plugins/sample/sample.py`)
 - ✔ send room-messages
 - ✔ replace (edit) their sent messages
 - ✔ hook into to received room-messages

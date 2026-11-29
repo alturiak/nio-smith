@@ -43,6 +43,12 @@ The aliases deprecated since v0.0.5 have been removed. Plugins still using them 
 | `message_redact` | `redact_message`  |
 | `message_delete` | `redact_message`  |
 
+#### Single-file plugins
+Plugins supplied as a single file (`plugins/<name>.py`), deprecated since v0.0.3, aren't loaded anymore. Move such a
+plugin to `plugins/<name>/<name>.py`, along with its configuration (`plugins/<name>/<name>.yaml`) and data
+(`plugins/<name>/<name>.json`). In the data, references to the plugin's classes have to be changed from
+`"py/object": "plugins.<name>.` to `"py/object": "plugins.<name>.<name>.`.
+
 ## Upcoming
 ### Simplify plugins-interface
 Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 
