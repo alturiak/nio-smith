@@ -22,6 +22,8 @@ matrix:
   #
   # Enabling this requires installing the matrix-nio encryption dependencies
   # as described here: https://github.com/poljar/matrix-nio#installation
+  # Without encryption, the bot doesn't post to encrypted rooms (or rooms it hasn't synced yet), as its messages
+  # wouldn't be encrypted.
   enable_encryption: true
   # With encryption enabled, users can verify the bot by comparing emoji in a direct chat with it. This needs
   # cross-signing keys, which the bot creates. If the account already has some, e.g. because it has been logged in

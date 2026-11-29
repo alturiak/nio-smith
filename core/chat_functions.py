@@ -78,9 +78,25 @@ def strip_tags(html):
     return s.get_data()
 
 
+def cannot_encrypt(client: AsyncClient, room_id: str) -> bool:
+    """
+    Without encryption, matrix-nio sends events to encrypted rooms in plain text, which the homeservers of all members
+    can read. That must not happen, e.g. if a plugin posts confidential data.
+    :param client: (nio.AsyncClient) The client to communicate to matrix with
+    :param room_id: (str) The room an event is to be sent to
+    :return: True, if the room is encrypted, or may be, and the bot can't encrypt events
+    """
+
+    if client.olm:
+        return False
+    room = client.rooms.get(room_id)
+    # without encryption, the bot can't know whether a room it hasn't synced yet is encrypted
+    return room is None or room.encrypted
+
+
 async def room_send(
     client: AsyncClient, room_id: str, message_type: str, content: dict, tx_id: str | None = None, ignore_unverified_devices: bool = False
-) -> RoomSendResponse:
+) -> RoomSendResponse | RoomSendError:
     """
     Wrapper for client.room_send which tries again if sending fails. Events are sent one after another, and as long as the
     homeserver rate-limits them, each waits as long as the homeserver asks (see core.membership.with_retries): retrying
@@ -92,8 +108,12 @@ async def room_send(
     :param tx_id: (str) The transaction ID of this event used to uniquely identify this message.
     :param ignore_unverified_devices: (bool) If the room is encrypted and contains unverified devices, the devices can be marked as ignored here. Ignored
     devices will still receive encryption keys for messages but they won't be marked as verified.
-    :return: RoomSendResponse
+    :return: RoomSendResponse, or RoomSendError if sending failed or the event would not have been encrypted
     """
+
+    if cannot_encrypt(client, room_id):
+        logger.warning(f"Not sending {message_type} to {room_id}: the room is encrypted or unknown, and encryption is disabled (matrix.enable_encryption)")
+        return RoomSendError("the room is encrypted or unknown, and encryption is disabled", room_id=room_id)
 
     # the same transaction id for all attempts, so that the homeserver doesn't post an event twice if a response got lost
     tx_id = tx_id or str(uuid.uuid4())
@@ -119,7 +139,7 @@ async def room_send(
         send_response = await with_retries(send, description, "send", max_retries=SEND_RATELIMIT_RETRIES)
 
     if isinstance(send_response, RoomSendError):
-        logger.warning(f"Could not send {message_type} to {room_id}, giving up: {send_response}. Message {content.get('body')} is lost!")
+        logger.warning(f"Could not send {message_type} to {room_id}, giving up: {send_response}. The event is lost!")
     return send_response
 
 
@@ -290,6 +310,11 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> s
     :return:     (str) the event-id of the new room-event
                 None if sending image or message failed
     """
+
+    # without encryption, the image would be uploaded unencrypted before room_send() refuses to send the event
+    if cannot_encrypt(client, room_id):
+        logger.warning(f"Not sending an image to {room_id}: the room is encrypted or unknown, and encryption is disabled (matrix.enable_encryption)")
+        return None
 
     # temporarily save the image to a file
     temp_filename: str = f"{uuid.uuid4().hex}.png"

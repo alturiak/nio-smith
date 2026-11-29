@@ -1,7 +1,8 @@
 # Sample configuration of sonarr-plugin. Rename to sonarr.yaml to use.
 
-# mandatory room_id in which the plugin is active. Currently, only one room is supported.
-# room_id: ["!rdBDrHapAsYdvmgGMP:pack.rocks"]
+# mandatory room_id in which the plugin is active. Only one room is supported, sonarr's data is never posted anywhere
+# else.
+# room_id: "!rdBDrHapAsYdvmgGMP:pack.rocks"
 
 # mandatory url of sonarr's V3-api
 # api_base: "http://localhost:8989/api/v3"
@@ -9,7 +10,7 @@
 # mandatory api key to use for connecting to sonarr's api, as configured via Settings -> API Key
 # api_key: ""
 
-# Enable tracking changes to monitored series
+# Post changes to the series tracked by sonarr once a day, e.g. new seasons or a changed status
 # series_tracking: True
 
 # Verify TLS-Certificates when connecting to the API

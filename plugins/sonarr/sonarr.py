@@ -48,17 +48,23 @@ def setup():
     plugin.add_config("series_tracking", is_required=False, default_value=True)
     plugin.add_config("tls_verify", is_required=False, default_value=True)
 
+    # sonarr's data is confidential: refuse to load, instead of guessing, if the room isn't configured unambiguously
+    if not isinstance(configured_room(), str):
+        err_str: str = f'Configuration item room_id for plugin {plugin.name} has to be a single room id, e.g. "!abc:example.org"'
+        logger.error(err_str)
+        raise KeyError(err_str)
+
     plugin.add_command(
         "series",
         print_series,
         "Get a list of currently tracked series",
-        room_id=[plugin.read_config("room_id")],
+        room_id=[configured_room()],
     )
     plugin.add_command(
         "episodes",
         current_episodes,
         "Post a new message that is tracking episodes",
-        room_id=[plugin.read_config("room_id")],
+        room_id=[configured_room()],
     )
 
     # initially post current episodes at the start of the week
@@ -66,7 +72,31 @@ def setup():
     # check for updates to the episodes' status and update the message accordingly
     plugin.add_timer(update_current_episodes, frequency=datetime.timedelta(minutes=5))
     # check for changes to currently tracked series
-    plugin.add_timer(check_series_changes, frequency="daily")
+    if plugin.read_config("series_tracking"):
+        plugin.add_timer(check_series_changes, frequency="daily")
+
+
+def configured_room() -> str | None:
+    """
+    The room the plugin is restricted to. Earlier sample configurations listed it as a list with one room id.
+    :return: the room id, None if room_id isn't a single room id
+    """
+
+    room_id: str | list | None = plugin.read_config("room_id")
+    if isinstance(room_id, list) and len(room_id) == 1:
+        room_id = room_id[0]
+    if isinstance(room_id, str) and room_id.startswith("!"):
+        return room_id
+    return None
+
+
+def api_headers() -> dict[str, str]:
+    """
+    The API key is sent as a header, not as a query parameter: URLs end up in error messages and logs
+    :return: headers for requests to sonarr's API
+    """
+
+    return {"X-Api-Key": plugin.read_config("api_key")}
 
 
 class QualityProfile:
@@ -466,11 +496,9 @@ async def fetch_sonarr_api(api_path: str) -> list[str] | None:
     :param api_path:
     :return:
     """
-    api_parameters = {"apikey": plugin.read_config("api_key")}
-
     try:
         response: requests.Response = await asyncio.to_thread(
-            requests.get, plugin.read_config("api_base") + f"/{api_path}", params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
+            requests.get, plugin.read_config("api_base") + f"/{api_path}", headers=api_headers(), verify=plugin.read_config("tls_verify"), timeout=30
         )
     except requests.exceptions.RequestException as err:
         logger.warning(f"Connection to sonarr failed: {err}")
@@ -530,7 +558,7 @@ async def check_series_changes(client):
         if await stored_series.list_diffs(tracked_series):
             change_message: str = f"{await stored_series.print_diff(tracked_series)}"
             if not debug:
-                await plugin.send_notice(client, plugin.read_config("room_id"), change_message)
+                await plugin.send_notice(client, configured_room(), change_message)
             else:
                 print(change_message)
 
@@ -598,13 +626,17 @@ async def get_calendar_episodes(start_date: str, end_date: str) -> list | None:
 
     api_path = "/calendar"
     api_parameters = {
-        "apikey": plugin.read_config("api_key"),
         "start": start_date,
         "end": end_date,
     }
     try:
         response: requests.Response = await asyncio.to_thread(
-            requests.get, plugin.read_config("api_base") + api_path, params=api_parameters, verify=plugin.read_config("tls_verify"), timeout=30
+            requests.get,
+            plugin.read_config("api_base") + api_path,
+            params=api_parameters,
+            headers=api_headers(),
+            verify=plugin.read_config("tls_verify"),
+            timeout=30,
         )
     except requests.exceptions.RequestException as err:
         logger.warning(f"Connection to sonarr failed: {err}")
@@ -688,7 +720,7 @@ async def current_episodes(command_client: Command | AsyncClient):
 
     if message != "":
         # store event_id for later editing
-        event_id = await plugin.send_notice(client, plugin.read_config("room_id"), message)
+        event_id = await plugin.send_notice(client, configured_room(), message)
         await plugin.store_data("today_message", event_id)
         await plugin.store_data("today_message_text", message)
 
@@ -706,7 +738,7 @@ async def update_current_episodes(client):
     if message != "" and message != await plugin.read_data("today_message_text"):
         message_id: str | None = await plugin.replace_notice(
             client,
-            plugin.read_config("room_id"),
+            configured_room(),
             await plugin.read_data("today_message"),
             message,
         )

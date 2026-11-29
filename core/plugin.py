@@ -103,7 +103,8 @@ class Plugin:
         self.plugin_data: dict[str, Any] = {}
         self.config_items: dict[str, Any] = {}
         self.configuration: dict[Hashable, Any] | list | None = self.__load_config()
-        logger.debug(f"{self.name}: Configuration loaded from file: {self.configuration}")
+        # only the names of the items, their values may be secrets like API keys
+        logger.debug(f"{self.name}: Configuration loaded from file: {list(self.configuration or [])}")
 
         self.add_config("doc_url", is_required=False)
         self.doc_url: str = self.read_config("doc_url")
@@ -705,7 +706,8 @@ class Plugin:
         if isinstance(event_response, RoomSendResponse):
             return event_response.event_id
         else:
-            logger.warning(f"Error sending {message} to {room_id}: {event_response}")
+            # not the message itself, it may contain confidential data
+            logger.warning(f"Error sending a message to {room_id}: {event_response}")
             return None
 
     async def respond_message(
@@ -781,7 +783,8 @@ class Plugin:
         if isinstance(event_response, RoomSendResponse):
             return event_response.event_id
         else:
-            logger.warning(f"Error sending {message} to {room_id}: {event_response}")
+            # not the message itself, it may contain confidential data
+            logger.warning(f"Error sending a message to {room_id}: {event_response}")
             return None
 
     async def respond_notice(
@@ -1118,7 +1121,7 @@ class Plugin:
         else:
             # check for the value in configuration file and apply it if found
             if self.configuration and config_item in self.configuration.keys():
-                logger.debug(f"{self.name}: add_config: Applying {config_item} from config-file. Value: {self.configuration.get(config_item)}")
+                logger.debug(f"{self.name}: add_config: Applying {config_item} from config-file.")
                 self.config_items[config_item] = self.configuration.get(config_item)
             # otherwise, apply default
             elif default_value is not None:

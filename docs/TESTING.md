@@ -238,7 +238,7 @@ core.membership [WARNING] Ratelimit hit trying to leave {room}, trying again in 
 
 ### Log lines that mean a failure
 
-- `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. Message {body} is lost!`: a
+- `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a
   message has been lost, e.g. rate-limited more than 10 times in a row
 - `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
   logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` followed by a traceback
