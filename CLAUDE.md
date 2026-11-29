@@ -31,7 +31,7 @@
   ⚠️ Upgrade notes
   ===
   - What admins have to do or will notice: new requirements, changed defaults, removed features, migrations. Point to
-    docs/BREAKING.md for details. Leave the section out if there's nothing to note.
+    [BREAKING.md](https://codeberg.org/alturiak/nio-smith/src/branch/master/docs/BREAKING.md) for details. Leave the section out if there's nothing to note.
 
   ✨ Features
   ===
@@ -48,10 +48,10 @@
 
   🧩 Plugins
   ===
-  #### New plugin: [<name>](plugins/<name>)
+  #### New plugin: [<name>](https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>)
   what it does, required accounts or keys (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
 
-  #### [<name>](plugins/<name>)
+  #### [<name>](https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>)
   - lowercase entries, one per change (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
 
   ⚙Internal
@@ -61,6 +61,9 @@
   **Full Changelog**: https://codeberg.org/alturiak/nio-smith/compare/<last tag>...<new tag>
   ```
 
+  Link files with their full URL, as relative links don't work from the release page: `docs/BREAKING.md` as
+  https://codeberg.org/alturiak/nio-smith/src/branch/master/docs/BREAKING.md, plugins as
+  https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>.
   Sections without entries are left out, plugins are listed alphabetically. Commits only changing instructions for
   contributors (CLAUDE.md) or formatting aren't listed, and nothing about plugins developed in their own repositories.
 - The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
