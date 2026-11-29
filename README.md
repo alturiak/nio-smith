@@ -44,7 +44,7 @@ are relevant:
 ### Next-generation authentication (OAuth via matrix-authentication-service)
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer
 - ❌ OAuth login (e.g. the device authorization grant for clients without a browser), not supported by matrix-nio
-- ❌ replacing existing cross-signing keys (`replace_cross_signing_keys`): servers using matrix-authentication-service
+- ❌ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)): servers using matrix-authentication-service
   require approving it in a browser ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)), the bot
   can only confirm it with its password. Creating the first keys of an account isn't affected.
 
@@ -55,7 +55,7 @@ Clients are moving towards warning about or ignoring devices that aren't cross-s
 - ❌ the bot's device keys aren't included in its encrypted to-device messages
   ([MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147))
 - ❌ key backup and recovery: if the store directory is lost, the bot can't decrypt earlier messages anymore, and its
-  cross-signing keys have to be replaced
+  cross-signing keys are replaced
 
 matrix-nio doesn't implement these parts of Matrix 2.0. Each of them has to be built in the bot itself, like
 cross-signing and verification, or requires moving to a library based on matrix-rust-sdk.

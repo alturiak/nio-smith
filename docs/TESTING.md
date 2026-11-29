@@ -197,7 +197,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `58/58 passed`.
+1. All checks print `PASS`, and the last line is `59/59 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -323,6 +323,40 @@ core.callbacks [INFO] Got invite to {room} from {inviter}.
 ## Checks
 
 Commands use the default prefix `!c`. Each check is listed under the name the script prints.
+
+### Bot start
+
+#### `bot's devices are cross-signed`
+
+alice and bob query the bot's keys from their homeservers, as their clients would. Clients may exclude devices that
+aren't cross-signed by their owner ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)), not
+showing their messages in encrypted rooms.
+
+- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+  ```
+  core.crosssigning [INFO] Uploaded new cross-signing keys, the master key is {key}
+  core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key
+  ```
+  On later starts the bot logs nothing about its keys, as they're still valid.
+- Check: for both users, the bot has a master key, which signs its self-signing key, and each of the bot's devices is
+  signed by the self-signing key. A device left behind by an earlier session of the bot fails the check: log it out.
+
+Replacing existing keys needs restarts and another client, so it isn't scripted. To check it manually, stop the bot,
+log in as the bot with Element, let Element reset the account's cryptographic identity (it offers this instead of
+verifying the new session), and start the bot again:
+- With the Element session still logged in, the bot keeps Element's keys and refuses verification:
+  ```
+  core.crosssigning [ERROR] @bot:localhost:8481 already has cross-signing keys whose private keys the bot doesn't have, e.g. because it has been logged in with another client, and the account has other sessions: {device} ({name}). Users can't verify the bot, ...
+  ```
+  The check above fails then.
+- After logging out the Element session and restarting the bot, it replaces the keys:
+  ```
+  core.crosssigning [WARNING] Replacing the cross-signing keys of @bot:localhost:8481, whose private keys the bot doesn't have, as the bot is its only session. Everyone who has verified @bot:localhost:8481 before has to verify it again.
+  core.crosssigning [INFO] Uploaded new cross-signing keys, the master key is {key}
+  core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key
+  ```
+- With `replace_cross_signing_keys: true` and the Element session logged in, the keys are replaced too, after
+  `core.crosssigning [WARNING] Replacing the cross-signing keys of @bot:localhost:8481, as replace_cross_signing_keys is set. ...`
 
 ### Invites
 

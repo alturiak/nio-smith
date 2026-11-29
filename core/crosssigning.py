@@ -91,13 +91,7 @@ class CrossSigning:
         )
 
         if not local_matches:
-            if server_master and not self.replace_keys:
-                logger.error(
-                    f"{user_id} already has cross-signing keys whose private keys the bot doesn't have, e.g. because it has "
-                    f"been logged in with another client. Users can't verify the bot until they're replaced, which is done "
-                    f"by setting matrix: replace_cross_signing_keys: true. Everyone who has verified {user_id} before has "
-                    f"to verify it again then."
-                )
+            if server_master and not await self.__may_replace_keys():
                 return False
             if server_master or not self.__keys:
                 # new keys are saved before uploading them, so that they aren't lost if the bot stops in between
@@ -119,6 +113,45 @@ class CrossSigning:
 
         self.master_key = self.__keys["master"].public_key
         return True
+
+    async def __may_replace_keys(self) -> bool:
+        """
+        Check whether the account's cross-signing keys, whose private keys the bot doesn't have, may be replaced. They're
+        replaced if replace_cross_signing_keys is set or the bot is the account's only session: other sessions would lose
+        their cross-signing, and clients excluding devices that aren't cross-signed (MSC4153) would exclude them.
+        :return: True, if the keys may be replaced
+        """
+
+        user_id: str = self.client.user_id
+        consequences: str = (
+            f"Everyone who has verified {user_id} before has to verify it again, and other sessions of {user_id} are no " f"longer cross-signed."
+        )
+        if self.replace_keys:
+            logger.warning(f"Replacing the cross-signing keys of {user_id}, as replace_cross_signing_keys is set. {consequences}")
+            return True
+
+        status, response = await self.request("GET", "/_matrix/client/v3/devices")
+        if status != 200:
+            logger.error(f"Could not list the sessions of {user_id}, so its cross-signing keys aren't replaced: {status} {response}")
+            return False
+        others: list[dict] = [device for device in response.get("devices", []) if device.get("device_id") != self.client.device_id]
+        if not others:
+            logger.warning(
+                f"Replacing the cross-signing keys of {user_id}, whose private keys the bot doesn't have, as the bot is its "
+                f"only session. Everyone who has verified {user_id} before has to verify it again."
+            )
+            return True
+
+        sessions: str = ", ".join(f"{device.get('device_id')} ({device.get('display_name') or 'no name'})" for device in others)
+        logger.error(
+            f"{user_id} already has cross-signing keys whose private keys the bot doesn't have, e.g. because it has been "
+            f"logged in with another client, and the account has other sessions: {sessions}. Users can't verify the bot, "
+            f"and clients excluding devices that aren't cross-signed (MSC4153, announced by Element) won't show its "
+            f"messages in encrypted rooms or share their room keys with it. If {user_id} is only used by the bot, log out "
+            f"the other sessions, the keys are replaced on the next start. To replace them anyway, set matrix: "
+            f"replace_cross_signing_keys: true. {consequences}"
+        )
+        return False
 
     async def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         """

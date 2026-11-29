@@ -185,6 +185,30 @@ class User:
             await asyncio.sleep(0.2)
         return collect()
 
+    async def unsigned_devices(self, user_id: str) -> list[str] | None:
+        """
+        Query a user's keys, as the user's client sees them, for devices that aren't cross-signed by their owner
+        :return: ids of the user's devices not signed by its self-signing key (signed by its master key), None if the
+            user has no such keys
+        """
+
+        response = await self.client.send(
+            "POST",
+            "/_matrix/client/v3/keys/query",
+            data=json.dumps({"device_keys": {user_id: []}}),
+            headers={"Authorization": f"Bearer {self.client.access_token}", "Content-Type": "application/json"},
+        )
+        async with response:
+            keys: dict = await response.json()
+        master: dict = keys.get("master_keys", {}).get(user_id, {})
+        self_signing: dict = keys.get("self_signing_keys", {}).get(user_id, {})
+        master_id: str | None = next(iter(master.get("keys", {})), None)
+        self_signing_id: str | None = next(iter(self_signing.get("keys", {})), None)
+        if not master_id or not self_signing_id or master_id not in self_signing.get("signatures", {}).get(user_id, {}):
+            return None
+        devices: dict = keys.get("device_keys", {}).get(user_id, {})
+        return [device_id for device_id, device in devices.items() if self_signing_id not in device.get("signatures", {}).get(user_id, {})]
+
     async def membership(self, room_id: str, user_id: str) -> str | None:
         response = await self.client.room_get_state_event(room_id, "m.room.member", user_id)
         return getattr(response, "content", {}).get("membership")
@@ -270,6 +294,10 @@ async def run(args) -> bool:
         return events
 
     try:
+        # --- bot start: the bot sets up its cross-signing keys before logging "Logged in as"
+        unsigned: dict[str, list[str] | None] = {user.name: await user.unsigned_devices(bot) for user in (alice, bob)}
+        check("bot's devices are cross-signed", all(devices == [] for devices in unsigned.values()), str(unsigned))
+
         # --- invites and rooms
         stamp = time.strftime("%H:%M:%S")
         # rooms are of version 12 by default: alice as the creator must not be listed in the power levels
