@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable
 import os
@@ -128,6 +129,11 @@ async def room_send(
         if send_response.status_code == "M_FORBIDDEN":
             # e.g. the power level is too low, which doesn't change by trying again
             logger.warning(f"Not allowed to send {message_type} to {room_id}: {send_response.message}")
+            return send_response
+        if send_response.status_code == "M_TOO_LARGE":
+            # larger than the homeserver accepts (64KiB, including the encryption's overhead), which doesn't change either
+            size: int = len(json.dumps(content).encode())
+            logger.warning(f"Not sending {message_type} to {room_id}: the event is too large ({size} bytes of content). The event is lost!")
             return send_response
         if send_response.status_code == "M_LIMIT_EXCEEDED" or send_retries >= SEND_ERROR_RETRIES:
             break
