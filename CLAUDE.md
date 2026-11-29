@@ -18,3 +18,51 @@
   `docs/TESTING.md`.
 - When preparing a new release, set up the test environment with `tests/testenv.py setup`, start it and run
   `tests/release_tests.py`. Report which checks passed and which failed before the release is tagged.
+
+## Releases
+- Release notes are published with the release on Codeberg (https://codeberg.org/alturiak/nio-smith/releases), where
+  earlier ones can be read for reference, e.g. through `https://codeberg.org/api/v1/repos/alturiak/nio-smith/releases`.
+  Draft them from the commits since the last tag (`git log <last tag>..HEAD`) and the "Next release" section of
+  `docs/BREAKING.md`, in this format:
+
+  ```markdown
+  One or two sentences on the release's highlights and requirement changes, e.g. a new minimum Python or matrix-nio version.
+
+  ⚠️ Upgrade notes
+  ===
+  - What admins have to do or will notice: new requirements, changed defaults, removed features, migrations. Point to
+    docs/BREAKING.md for details. Leave the section out if there's nothing to note.
+
+  ✨ Features
+  ===
+  - Describe the change from a user's point of view (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
+  - Mention fixed issues as (#39), several commits are comma-separated in the same parentheses
+
+  🔒 Security
+  ===
+  - ...
+
+  🐛 Bug Fixes
+  ===
+  - ...
+
+  🧩 Plugins
+  ===
+  #### New plugin: [<name>](plugins/<name>)
+  what it does, required accounts or keys (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
+
+  #### [<name>](plugins/<name>)
+  - lowercase entries, one per change (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
+
+  ⚙Internal
+  ===
+  - Tests, dependencies, refactoring, documentation
+
+  **Full Changelog**: https://codeberg.org/alturiak/nio-smith/compare/<last tag>...<new tag>
+  ```
+
+  Sections without entries are left out, plugins are listed alphabetically. Commits only changing instructions for
+  contributors (CLAUDE.md) or formatting aren't listed, and nothing about plugins developed in their own repositories.
+- The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
+  (`git clone --branch`, `git checkout`), and renames the "Next release" heading in `docs/BREAKING.md` to the new
+  version.
