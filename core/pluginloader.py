@@ -18,7 +18,7 @@ from collections.abc import Callable, Coroutine
 import glob
 from os.path import basename, isdir
 import importlib
-from fuzzywuzzy import fuzz
+from core import fuzzy
 import logging
 import traceback
 
@@ -328,12 +328,12 @@ class PluginLoader:
         if command_start in self.get_commands().keys():
             run_command = command_start
 
-        # Command not found, try fuzzy matching
-        else:
+        # Command not found, try fuzzy matching, if available
+        elif fuzzy.AVAILABLE:
             ratios: dict[str, int] = {}
             for key in self.get_commands().keys():
-                if fuzz.ratio(command_start, key) > 60:
-                    ratios[key] = fuzz.ratio(command_start, key)
+                if (score := fuzzy.ratio(command_start, key)) > 60:
+                    ratios[key] = score
 
             # Sort matching commands by match percentage and get the highest match
             if ratios != {}:

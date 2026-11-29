@@ -74,8 +74,6 @@ packages. Optional dependencies, e.g. those of single plugins, may require newer
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
 - [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) 0.26.x with end-to-end-encryption enabled
   (`matrix-nio[e2e]`). Newer versions need checking first, as the bot relies on some of its internals.
-- [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's worth it),
-  with [python-Levenshtein](https://pypi.org/project/python-Levenshtein/) to speed it up
 - [PyYAML](https://pypi.org/project/PyYAML/) for the configuration of the bot and its plugins
 - [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)
 - [commonmark](https://pypi.org/project/commonmark/) for formatting messages written in Markdown
@@ -87,6 +85,9 @@ packages. Optional dependencies, e.g. those of single plugins, may require newer
 - [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
+- optional: [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's
+  worth it), with [python-Levenshtein](https://pypi.org/project/python-Levenshtein/) to speed it up. Without it,
+  commands have to be spelled correctly and nicks have to match display names exactly, except for case.
 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.
 

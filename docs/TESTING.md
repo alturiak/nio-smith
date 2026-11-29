@@ -37,7 +37,8 @@ from the repository:
 ```
 
 It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
-anything: Python 3.13 or later, matrix-nio with encryption, the requirements of the plugins checked by the tests
+anything: Python 3.13 or later, matrix-nio with encryption, fuzzywuzzy (optional for the bot, but the tests check fuzzy
+matching), the requirements of the plugins checked by the tests
 (`coingecko`, `dates`, `federation_status`, `rss`, `wiki`, `xkcd_comic`), `openssl`, `localhost` resolving to `127.0.0.1`, the
 IPv6 loopback `::1` and free ports. If no prebuilt Synapse package is available for the system, pip builds it from
 source, which needs a Rust toolchain.
@@ -455,6 +456,10 @@ core.pluginloader [DEBUG] Running Command {command line without the prefix} with
 | `fuzzy matching`                          | alice   | main       | `!ehco fuzzy`                   | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
 
 Check: the reply's body contains the text. Replies over federation may take up to 25s.
+
+`fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
+`core.fuzzy [INFO] fuzzywuzzy is not installed, fuzzy matching of commands and display names is disabled. …` on start
+and doesn't answer misspelled commands.
 
 #### `space after the prefix`
 

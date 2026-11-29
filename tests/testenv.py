@@ -390,6 +390,12 @@ class Environment:
         except ImportError:
             problems.append("matrix-nio is missing: run the script with the bot's virtualenv, in which requirements.txt is installed.")
 
+        # optional for the bot, but checked by the tests ("fuzzy matching")
+        if importlib.util.find_spec("fuzzywuzzy") is None:
+            problems.append(
+                f"fuzzywuzzy is missing, which the tests' fuzzy command matching needs: install requirements.txt ({sys.executable} -m pip install fuzzywuzzy python-Levenshtein)."
+            )
+
         missing = [plugin for plugin, module in PLUGIN_MODULES.items() if importlib.util.find_spec(module) is None]
         if missing:
             files = " ".join(f"-r plugins/{plugin}/requirements.txt" for plugin in missing)

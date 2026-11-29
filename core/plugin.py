@@ -28,7 +28,7 @@ from nio import (
 )
 from core.powerlevels import get_user_level
 from core.timer import Timer
-from fuzzywuzzy import fuzz
+from core import fuzzy
 import copy
 import jsonpickle
 import commonmark
@@ -798,7 +798,7 @@ class Plugin:
         :param strictness: how strict to match the nickname
                             strict: exact match
                             loose: case-insensitive match (default)
-                            fuzzy: fuzzy matching
+                            fuzzy: fuzzy matching, loose matching if fuzzywuzzy isn't installed
         :param fuzziness: if strictness == fuzzy, fuzziness determines the required percentage for a match
         :return:    RoomMember matching the displayname if found,
                     None otherwise
@@ -806,6 +806,9 @@ class Plugin:
 
         room_members: JoinedMembersResponse = await client.joined_members(room_id)
         room_member: RoomMember
+
+        if strictness == "fuzzy" and not fuzzy.AVAILABLE:
+            strictness = "loose"
 
         if strictness == "strict" or strictness == "loose":
             for room_member in room_members.members:
@@ -826,7 +829,7 @@ class Plugin:
             ratios: dict[int, RoomMember] = {}
             for room_member in room_members.members:
                 score: int = 0
-                if room_member.display_name and (score := fuzz.ratio(display_name.lower(), room_member.display_name.lower())) >= fuzziness:
+                if room_member.display_name and (score := fuzzy.ratio(display_name.lower(), room_member.display_name.lower())) >= fuzziness:
                     ratios[score] = room_member
 
             if ratios != {}:
@@ -881,7 +884,7 @@ class Plugin:
         :param strictness: how strict to match the nickname
                             strict: exact match
                             loose: case-insensitive match (default)
-                            fuzzy: fuzzy matching
+                            fuzzy: fuzzy matching, loose matching if fuzzywuzzy isn't installed
         :param fuzziness: if strictness == fuzzy, fuzziness determines the required percentage for a match
         :return:    string with the userlink-html-code if found,
                     given display_name otherwise
@@ -924,7 +927,7 @@ class Plugin:
         :param strictness: how strict to match the nickname
                             strict: exact match
                             loose: case-insensitive match (default)
-                            fuzzy: fuzzy matching
+                            fuzzy: fuzzy matching, loose matching if fuzzywuzzy isn't installed
         :param fuzziness: if strictness == fuzzy, fuzziness determines the required percentage for a match
         :return:    string with the user_id if found
                     None otherwise

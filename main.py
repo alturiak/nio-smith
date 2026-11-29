@@ -24,6 +24,7 @@ from nio import (
 )
 from core.callbacks import Callbacks
 from core.config import Config
+from core import fuzzy
 from core import niofixes
 from core.crosssigning import CrossSigning
 from core.verification import Verifier
@@ -97,6 +98,7 @@ async def main():
 
     # Read config file
     config = Config(config_path)
+    fuzzy.log_availability()
 
     # Configuration options for the AsyncClient
     client_config = AsyncClientConfig(

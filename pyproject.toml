@@ -16,6 +16,7 @@ commonmark = ">=0.9.1"
 dateparser = ">=1.2.0"
 feedparser = ">=6.0.11"
 freetranslate = ">=0.2.2"
+# optional: fuzzy matching of commands and display names, disabled if fuzzywuzzy isn't installed
 fuzzywuzzy = ">=0.18.0"
 humanize = ">=4.9.0"
 jsonpickle = ">=3.0.2,<5"
