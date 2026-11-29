@@ -513,21 +513,23 @@ async def fetch_sonarr_api(api_path: str) -> list[str] | None:
 async def fetch_sonarr_data() -> dict[str, list[dict[str, Any]]] | None:
     """
     Retrieve currently tracked series and other required data from sonarr
-    :return: (str) sorted JSON of currently tracked series
+    :return:    dict of the sorted JSON of currently tracked series, tags and quality profiles,
+                None if any of them couldn't be retrieved
     """
 
-    series_json: list[dict[str, Any]] = sorted(await fetch_sonarr_api("series"), key=lambda i: i["sortTitle"])
-    tags_json: list[dict[str, Any]] = await fetch_sonarr_api("tag")
-    qualityprofiles_json: list[dict[str, Any]] = await fetch_sonarr_api("qualityprofile")
+    series_json: list[dict[str, Any]] | None = await fetch_sonarr_api("series")
+    tags_json: list[dict[str, Any]] | None = await fetch_sonarr_api("tag")
+    qualityprofiles_json: list[dict[str, Any]] | None = await fetch_sonarr_api("qualityprofile")
 
-    if series_json and tags_json and qualityprofiles_json:
-        return {
-            "series_json": series_json,
-            "tags_json": tags_json,
-            "qualityprofiles_json": qualityprofiles_json,
-        }
-    else:
+    # empty lists are valid, e.g. if no tags have been defined
+    if series_json is None or tags_json is None or qualityprofiles_json is None:
         return None
+
+    return {
+        "series_json": sorted(series_json, key=lambda i: i["sortTitle"]),
+        "tags_json": tags_json,
+        "qualityprofiles_json": qualityprofiles_json,
+    }
 
 
 async def check_series_changes(client):
@@ -540,14 +542,18 @@ async def check_series_changes(client):
     stored_series_json: list[dict[str, Any]] = await plugin.read_data("stored_shows")
     stored_tags_json: list[dict[str, Any]] = await plugin.read_data("stored_tags")
     stored_qualityprofiles_json: list[dict[str, Any]] = await plugin.read_data("stored_qualityprofiles")
-    tracked_data: dict[str, list[dict[str, Any]]] = await fetch_sonarr_data()
+    tracked_data: dict[str, list[dict[str, Any]]] | None = await fetch_sonarr_data()
+
+    if not tracked_data:
+        # sonarr isn't available, check again next time
+        return
 
     if not stored_series_json or not stored_qualityprofiles_json:
         await plugin.store_data("stored_shows", tracked_data.get("series_json"))
         await plugin.store_data("stored_tags", tracked_data.get("tags_json"))
         await plugin.store_data("stored_qualityprofiles", tracked_data.get("qualityprofiles_json"))
 
-    elif tracked_data:
+    else:
         tracked_series: SeriesList = SeriesList(
             tracked_data.get("series_json"),
             tracked_data.get("tags_json"),
@@ -575,9 +581,9 @@ async def print_series(command):
     :return:
     """
 
-    shows: list[str] | None = (await fetch_sonarr_data())["series_json"]
+    tracked_data: dict[str, list[dict[str, Any]]] | None = await fetch_sonarr_data()
 
-    if shows:
+    if tracked_data and (shows := tracked_data["series_json"]):
         message = "<table><tr>"
         cols = ["Title", "Seasons", "Episodes on Disk", "Size", "Status", "Rating"]
         for col in cols:
@@ -653,13 +659,17 @@ async def compose_upcoming(start_date: str, end_date: str) -> str:
     Get the list of episodes between start_date and end_date and format them as a list, grouped by day, highlighting current day and file-status of episodes
     :param start_date: start_date to get episodes for in datetime.date.isoformat
     :param end_date: end_date to get episodes for in datetime.date.isoformat
-    :return: formatted message
+    :return: formatted message, empty if sonarr isn't available, so that the current message isn't replaced
     """
 
     message: str = "#### Episodes expected this week  \n"
 
-    tracked_data: dict[str, list[dict[str, Any]]] = await fetch_sonarr_data()
-    if (episodes := await get_calendar_episodes(start_date, end_date)) and (tracked_data := await fetch_sonarr_data()):
+    episodes: list | None = await get_calendar_episodes(start_date, end_date)
+    tracked_data: dict[str, list[dict[str, Any]]] | None = await fetch_sonarr_data()
+    if episodes is None or tracked_data is None:
+        return ""
+
+    if episodes:
         tracked_series: SeriesList = SeriesList(tracked_data.get("series_json"), tracked_data.get("tags_json"), tracked_data.get("qualityprofiles_json"))
 
         episodes_by_day: dict[str, list[Any]] = {}
@@ -723,6 +733,8 @@ async def current_episodes(command_client: Command | AsyncClient):
         event_id = await plugin.send_notice(client, configured_room(), message)
         await plugin.store_data("today_message", event_id)
         await plugin.store_data("today_message_text", message)
+    elif isinstance(command_client, Command):
+        await plugin.respond_notice(command_client, "Error retrieving episodes.")
 
 
 async def update_current_episodes(client):
