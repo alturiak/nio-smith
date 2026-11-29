@@ -630,20 +630,6 @@ class Plugin:
             link_previews=link_previews,
         )
 
-    async def message(self, client, room_id, message: str, delay: int = 0) -> str | None:
-        """
-        ** DEPRECATED ** Alias for send_message
-        """
-        logger.warning(f"Deprecated function 'message' used - use 'send_message' instead")
-        return await self.send_message(client, room_id, message, delay=delay)
-
-    async def reply(self, command, message: str, delay: int = 0) -> str | None:
-        """
-        ** DEPRECATED ** Alias for respond
-        """
-        logger.warning(f"Deprecated function 'reply' used - use 'respond_message' instead")
-        return await self.respond_message(command, message, delay=delay)
-
     async def send_notice(
         self,
         client,
@@ -686,7 +672,7 @@ class Plugin:
         link_previews: bool = True,
     ) -> str | None:
         """
-        Simplified version of self.notice() to reply to commands
+        Simplified version of self.send_notice() to reply to commands
         :param command: the command object passed by the message we're responding to
         :param message: the actual message
         :param expanded_message: an optional part of the message only visible after expanding the message (at least on Element Web)
@@ -703,20 +689,6 @@ class Plugin:
             markdown_convert=markdown_convert,
             link_previews=link_previews,
         )
-
-    async def notice(self, client, room_id: str, message: str) -> str | None:
-        """
-        ** DEPRECATED ** Alias for send_notice
-        """
-        logger.warning(f"Deprecated function 'notice' used - use 'send_notice' instead")
-        return await self.send_notice(client, room_id, message)
-
-    async def reply_notice(self, command, message: str) -> str | None:
-        """
-        ** DEPRECATED ** Alias for respond_notice
-        """
-        logger.warning(f"Deprecated function 'reply_notice' used - use 'respond_notice' instead")
-        return await self.respond_notice(command, message)
 
     async def replace_notice(
         self,
@@ -755,13 +727,6 @@ class Plugin:
 
         await send_reaction(client, room_id, event_id, reaction)
 
-    async def react(self, client, room_id: str, event_id: str, reaction: str):
-        """
-        ** DEPRECATED ** Alias for send_redaction
-        """
-        logger.warning(f"Deprecated function 'react' used - use 'send_reaction' instead")
-        await self.send_reaction(client, room_id, event_id, reaction)
-
     async def replace_message(
         self,
         client: AsyncClient,
@@ -787,13 +752,6 @@ class Plugin:
             message = await self.__expandable_message_body(message, expanded_message)
         return await send_replace(client, room_id, event_id, message, message_type="m.text", link_previews=link_previews)
 
-    async def replace(self, client: AsyncClient, room_id: str, event_id: str, message: str) -> str | None:
-        """
-        ** DEPRECATED ** Alias for replace_message
-        """
-        logger.warning(f"Deprecated function 'replace' used - use 'replace_message' instead")
-        return await self.replace_message(client, room_id, event_id, message)
-
     async def redact_message(self, client: AsyncClient, room_id: str, event_id: str, reason: str = ""):
         """
         Redact an event
@@ -805,20 +763,6 @@ class Plugin:
         """
 
         await client.room_redact(room_id, event_id, reason)
-
-    async def message_redact(self, client: AsyncClient, room_id: str, event_id: str, reason: str = ""):
-        """
-        ** DEPRECATED ** Alias for redact_message
-        """
-        logger.warning(f"Deprecated function 'message_redact' used - use 'redact_message' instead")
-        return await self.redact_message(client, room_id, event_id, reason)
-
-    async def message_delete(self, client: AsyncClient, room_id: str, event_id: str, reason: str = ""):
-        """
-        ** DEPRECATED ** Alias for redact_message
-        """
-        logger.warning(f"Deprecated function 'message_delete' used - use 'redact_message' instead")
-        await self.redact_message(client, room_id, event_id, reason)
 
     async def send_image(self, client: AsyncClient, room_id: str, image: Image.Image):
         """

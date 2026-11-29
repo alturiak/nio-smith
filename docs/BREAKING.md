@@ -29,6 +29,20 @@ once before upgrading, it converts the data to `plugins/<name>/<name>.json`. Rem
 The bot no longer creates the SQLite database set by `storage.database_filepath`, as nothing was stored in it. The
 setting is ignored and can be removed from `config.yaml`, as can the database file (`bot.db` by default).
 
+#### Deprecated methods of `Plugin`
+The aliases deprecated since v0.0.5 have been removed. Plugins still using them have to call the current methods:
+
+| removed          | use instead       |
+|------------------|-------------------|
+| `message`        | `send_message`    |
+| `reply`          | `respond_message` |
+| `notice`         | `send_notice`     |
+| `reply_notice`   | `respond_notice`  |
+| `react`          | `send_reaction`   |
+| `replace`        | `replace_message` |
+| `message_redact` | `redact_message`  |
+| `message_delete` | `redact_message`  |
+
 ## Upcoming
 ### Simplify plugins-interface
 Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 
