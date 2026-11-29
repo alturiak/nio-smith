@@ -83,6 +83,8 @@ packages. Optional dependencies, e.g. those of single plugins, may require newer
 - [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
 - [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys
+- [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification (installed with `matrix-nio[e2e]`)
+- [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
 

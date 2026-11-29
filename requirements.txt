@@ -13,6 +13,8 @@ commonmark
 aiofiles
 # signs the bot's cross-signing keys, matrix-nio's crypto library can't sign with other keys than the device's
 pycryptodome>=3.19.1
+# emoji verification, installed with matrix-nio[e2e], but used directly
+vodozemac>=0.9.0.post2
 
 # minimum versions of indirect dependencies with fixed security issues
 aiohttp>=3.14.4

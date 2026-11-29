@@ -52,7 +52,7 @@ START_TIMEOUT = 90  # seconds
 PLUGIN_MODULES = {
     "coingecko": "pycoingecko",
     "dates": "dateparser",
-    "federation_status": "humanize",
+    "federation_status": "pytz",
     "rss": "feedparser",
     "wiki": "wikipedia",
     "xkcd_comic": "xkcd",
