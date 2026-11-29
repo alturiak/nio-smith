@@ -362,8 +362,9 @@ async def run(args) -> bool:
         check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
 
         # --- plugins
-        await expect("help", alice, main, "help", r"use `help <pluginname>` to get detailed help.*`echo`.*`quote`")
-        await expect("help <plugin>", alice, main, "help echo", r"echo")
+        await expect("help", alice, main, "help", rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`")
+        await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo`: ")
+        await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
         # the empty item is picked at random: try until it has been, at most 15 times (missing it every time: 1 in 32768)

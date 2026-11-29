@@ -2,19 +2,20 @@ from core.plugin import Plugin, PluginCommand
 from re import match
 
 
-def build_sorted_text_output(headline: str, content: list[tuple[str, str, int]]) -> str:
+def build_sorted_text_output(headline: str, content: list[tuple[str, str, int]], prefix: str = "") -> str:
     """
     Takes a headline and a list of items and their respective descriptions,
     sorts it and returns a nicely readable output
+    :param prefix: put in front of each item, e.g. the command prefix for commands
     """
 
     content.sort()
     output: str = f"{headline}  \n\n"
     for item, description, power_level in content:
         if power_level != 0:
-            output = f"{output}`{item}`: {description} (PL: {power_level})  \n"
+            output = f"{output}`{prefix}{item}`: {description} (PL: {power_level})  \n"
         else:
-            output = f"{output}`{item}`: {description}  \n"
+            output = f"{output}`{prefix}{item}`: {description}  \n"
 
     return output
 
@@ -23,6 +24,7 @@ async def print_help(command):
     """Show the help text"""
 
     help_text: str = ""
+    prefix: str = plugin.command_prefix
     current_room_id: str = command.room.room_id
 
     if len(command.args) == 0:
@@ -36,7 +38,7 @@ async def print_help(command):
             if loaded_plugin._is_valid_for_room(command.room.room_id):
                 plugin_texts.append((loaded_plugin.name, loaded_plugin.description, 0))
 
-        headline: str = f"**Available Plugins in this room**  \nuse `help <pluginname>` to get detailed help"
+        headline: str = f"**Available Plugins in this room**  \nuse `{prefix}help <pluginname>` to get detailed help"
         help_text = build_sorted_text_output(headline, plugin_texts)
 
     elif len(command.args) == 1 and match("[A-z]*", command.args[0]):
@@ -70,7 +72,7 @@ async def print_help(command):
                     headline: str = f"**Plugin {requested_plugin.name}**"
                     if requested_plugin.doc_url:
                         headline += f" ([Documentation]({requested_plugin.doc_url}))"
-                    help_text = build_sorted_text_output(headline, command_texts)
+                    help_text = build_sorted_text_output(headline, command_texts, prefix)
                     if additional_commands:
                         help_text += f"\nNote: This plugin exposes additional commands which are restricted to other rooms.\n"
 
@@ -83,11 +85,11 @@ async def print_help(command):
                 raise ValueError
 
         except ValueError:
-            help_text = "Plugin not active (in this room), try `help`"
+            help_text = f"Plugin not active (in this room), try `{prefix}help`"
 
     else:
         # too many arguments or invalid plugin-name
-        help_text = "try `help` ;-)"
+        help_text = f"try `{prefix}help` ;-)"
 
     await plugin.respond_notice(command, help_text)
 

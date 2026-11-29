@@ -519,7 +519,7 @@ if the plugin logs more.
 - Reply: `m.notice`
   ```
   **Available Plugins in this room**  
-  use `help <pluginname>` to get detailed help  
+  use `!help <pluginname>` to get detailed help  
   
   `cashup`: A very simple cashup plugin to share expenses in a group  
   `coingecko`: Get data from the Coingecko API  
@@ -537,7 +537,8 @@ if the plugin logs more.
   `wissen`: Post a random or specific entry of the database of useless knowledge.  
   `xkcd_comic`: Fetch an xkcd-comic and post it to the room  
   ```
-- Check: ``use `help <pluginname>` to get detailed help.*`echo`.*`quote` ``
+- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote` ``, with the prefix the script has been
+  given (`--prefix`)
 
 #### `help <plugin>`
 
@@ -547,9 +548,17 @@ if the plugin logs more.
   ```
   **Plugin echo**  
   
-  `echo`: make someone agree with you for once  
+  `!echo`: make someone agree with you for once  
   ```
-- Check: `echo`
+  Commands are listed with the bot's command prefix.
+- Check: ``^\*\*Plugin echo\*\*\s+`!echo`: ``, with the prefix the script has been given
+
+#### `help <unknown plugin>`
+
+`!help doesnotexist`
+
+- Reply: `m.notice` ``Plugin not active (in this room), try `!help` ``
+- Check: ``^Plugin not active \(in this room\), try `!help`$``, with the prefix the script has been given
 
 #### `pick`
 
