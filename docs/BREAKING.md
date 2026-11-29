@@ -19,6 +19,12 @@ works otherwise as before. To let users verify it, set `replace_cross_signing_ke
 - The setting can stay enabled: the keys are only replaced if the server has keys the bot doesn't have, e.g. after
   losing `<store_filepath>/cross_signing.json`.
 
+#### Plugin data from before v0.0.3
+Plugin data is no longer converted from the formats used before v0.0.3: pickle files (`plugins/<name>.pkl`,
+`plugins/<name>/<name>.pkl`) and the json files of single-file plugins (`plugins/<name>.json`) aren't read anymore.
+If you still have data in one of these formats, run [v0.0.11](https://github.com/alturiak/nio-smith/releases/tag/v0.0.11)
+once before upgrading, it converts the data to `plugins/<name>/<name>.json`. Remaining `.pkl` files can be removed.
+
 ## Upcoming
 ### Simplify plugins-interface
 Method naming, required parameters and return values are inconsistent between methods of the Plugin-class. Internal 

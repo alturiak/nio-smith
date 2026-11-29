@@ -2,7 +2,6 @@ import asyncio
 import io
 import os.path
 from os import remove, path
-import pickle
 import shutil
 from typing import Any
 from collections.abc import Callable, Hashable
@@ -95,7 +94,6 @@ class Plugin:
             self.is_directory_based: bool = False
             self.basepath: str = f"plugins/{self.name}"
 
-        self.plugin_data_filename: str = f"{self.basepath}.pkl"
         self.plugin_dataj_filename: str = f"{self.basepath}.json"
         self.plugin_state_filename: str = f"{self.basepath}_state.json"
         self.config_items_filename: str = f"{self.basepath}.yaml"
@@ -447,7 +445,7 @@ class Plugin:
 
     async def store_data(self, name: str, data: Any) -> bool:
         """
-        Store data in plugins/<pluginname>.dill
+        Store data in plugins/<pluginname>/<pluginname>.json
         :param name: Name of the data to store, used as a reference to retrieve it later
         :param data: data to be stored
         :return:    True, if data was successfully stored
@@ -502,108 +500,22 @@ class Plugin:
         else:
             return False
 
-    async def __load_pickle_data_from_file(self, filename: str) -> dict[str, Any]:
-        """
-        Load data from a pickle-file
-        :param filename: filename to load data from
-        :return: loaded data
-        """
-
-        with open(filename, "rb") as file:
-            return pickle.load(file)
-
-    async def __load_json_data_from_file(self, filename: str, convert: bool = False) -> dict[str, Any]:
-        """
-        Load data from a json-file
-        :param filename: filename to load data from
-        :param convert: If data needs to be converted from single-file to directory-based
-        :return: loaded data
-        """
-
-        with open(filename) as file:
-            json_data: str = file.read()
-        if convert and f'"py/object": "plugins.{self.name}.{self.name}.' not in json_data:
-            json_data = json_data.replace(
-                f'"py/object": "plugins.{self.name}.',
-                f'"py/object": "plugins.{self.name}.{self.name}.',
-            )
-        data = jsonpickle.decode(json_data, keys=False)
-
-        return data
-
     async def _load_data_from_file(self) -> dict[str, Any]:
         """
         Load plugin_data from file
         :return: Data read from file to be loaded into self.plugin_data
         """
 
-        plugin_data_from_json: dict[str, Any] = {}
-        plugin_data_from_pickle: dict[str, Any] = {}
-        abandoned_data: bool = False
+        if not os.path.isfile(self.plugin_dataj_filename):
+            return {}
 
         try:
-            if os.path.isfile(self.plugin_dataj_filename):
-                # local json data found, convert if needed
-                plugin_data_from_json = await self.__load_json_data_from_file(self.plugin_dataj_filename, self.is_directory_based)
-                if os.path.isfile(self.plugin_data_filename):
-                    logger.warning(
-                        f"Data for {self.name} read from {self.plugin_dataj_filename}, but {self.plugin_data_filename} still exists. After "
-                        f"verifying, that {self.name} is running correctly, please remove {self.plugin_data_filename}"
-                    )
-
-            elif os.path.isfile(self.plugin_data_filename):
-                # local pickle-data found
-                logger.warning(f"Reading data for {self.name} from pickle. This should only happen once. Data will be stored in new format.")
-                plugin_data_from_pickle = await self.__load_pickle_data_from_file(self.plugin_data_filename)
-
-            else:
-                # no local data found, check for abandoned data
-                if self.is_directory_based:
-                    abandoned_json_file: str = f"plugins/{self.name}.json"
-                    if os.path.isfile(abandoned_json_file):
-                        abandoned_data = True
-                        logger.warning(f"Loading abandoned data for {self.name} from {abandoned_json_file}. This should only happen once.")
-                        plugin_data_from_json = await self.__load_json_data_from_file(abandoned_json_file, convert=True)
-
+            with open(self.plugin_dataj_filename) as file:
+                return jsonpickle.decode(file.read(), keys=False)
         except Exception as err:
             logger.critical(f"Could not load plugin_data for {self.name}: {err}")
-            candidates: list[str] = [self.plugin_dataj_filename, self.plugin_data_filename, f"plugins/{self.name}.json"]
-            for filename in dict.fromkeys(candidates):
-                if os.path.isfile(filename):
-                    preserve_damaged_file(filename)
+            preserve_damaged_file(self.plugin_dataj_filename)
             return {}
-
-        if abandoned_data:
-            if "abandoned_json_file" in locals() and os.path.isfile(abandoned_json_file):
-                logger.warning(f"You may remove {abandoned_json_file} now, it is no longer being used.")
-            await self.__save_data_to_json_file(plugin_data_from_json, self.plugin_dataj_filename)
-
-        if plugin_data_from_pickle != {} and not os.path.isfile(self.plugin_dataj_filename):
-            logger.warning(f"Converting data for {self.name} to {self.plugin_dataj_filename}. This should only happen once.")
-            if os.path.isfile(self.plugin_data_filename):
-                logger.warning(f"You may remove {self.plugin_data_filename} now, it is no longer being used.")
-
-        if plugin_data_from_pickle != {}:
-            return plugin_data_from_pickle
-        elif plugin_data_from_json != {}:
-            return plugin_data_from_json
-        else:
-            return {}
-
-    async def __save_data_to_pickle_file(self, data: dict[str, Any], filename: str):
-        """
-        Save data to a pickle-file
-        :param data: data to save
-        :param filename: filename to save the data to
-        :return:    True, if data stored successfully
-                    False, otherwise
-        """
-        try:
-            pickle.dump(data, open(filename, "wb"))
-            return True
-        except Exception as err:
-            logger.critical(f"Could not write plugin_data to {self.plugin_data_filename}: {err}")
-            return False
 
     async def __save_data_to_json_file(self, data: dict[str, Any], filename: str):
         """
@@ -618,7 +530,7 @@ class Plugin:
             write_file_atomically(filename, jsonpickle.encode(data, keys=False))
             return True
         except Exception as err:
-            logger.critical(f"Could not write plugin_data to {self.plugin_data_filename}: {err}")
+            logger.critical(f"Could not write plugin_data to {filename}: {err}")
             return False
 
     async def __save_data_to_file(self) -> bool:
@@ -635,14 +547,6 @@ class Plugin:
         else:
             logger.debug("No data to save, remove datafiles")
             """no data to save, remove file"""
-            if os.path.isfile(self.plugin_data_filename):
-                try:
-                    remove(self.plugin_data_filename)
-                    return True
-                except Exception as err:
-                    logger.critical(f"Could not remove file {self.plugin_data_filename}: {err}")
-                    return False
-
             if os.path.isfile(self.plugin_dataj_filename):
                 try:
                     remove(self.plugin_dataj_filename)
