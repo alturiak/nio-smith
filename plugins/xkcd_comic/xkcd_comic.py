@@ -135,9 +135,7 @@ async def xkcd_check(client):
 
     room_list: list[str] = plugin.read_config("room_list")
     if room_list:
-        known_recent: int = await plugin.read_data("known_recent")
-        if known_recent is None:
-            known_recent = 0
+        known_recent: int = await plugin.read_data("known_recent") or 0
 
         try:
             comic: xkcd.Comic = await asyncio.to_thread(xkcd.getLatestComic)
