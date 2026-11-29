@@ -40,6 +40,9 @@ from xml.sax.saxutils import escape as xml_escape
 from email.utils import formatdate
 from urllib.parse import quote
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core.version import VERSION  # noqa: E402
+
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
 CLOCK_MARGIN_MS = 500
 # time to let replies to earlier commands arrive before sending the next one. Only needed if federation is involved,
@@ -434,7 +437,9 @@ async def run(args) -> bool:
         check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
 
         # --- plugins
-        await expect("help", alice, main, "help", rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`")
+        await expect(
+            "help", alice, main, "help", rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}\*$"
+        )
         await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo`: ")
         await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")

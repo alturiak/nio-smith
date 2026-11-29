@@ -1,4 +1,5 @@
 from core.plugin import Plugin, PluginCommand
+from core.version import VERSION
 from re import match
 
 
@@ -39,7 +40,7 @@ async def print_help(command):
                 plugin_texts.append((loaded_plugin.name, loaded_plugin.description, 0))
 
         headline: str = f"**Available Plugins in this room**  \nuse `{prefix}help <pluginname>` to get detailed help"
-        help_text = build_sorted_text_output(headline, plugin_texts)
+        help_text = build_sorted_text_output(headline, plugin_texts) + f"\n*nio-smith v{VERSION}*"
 
     elif len(command.args) == 1 and match("[A-z]*", command.args[0]):
 

@@ -534,18 +534,23 @@ if the plugin logs more.
   `echo`: A very simple Echo plugin  
   `federation_status`: Keeps track of federation status with all homeservers in the bot's rooms  
   `help`: Provide helpful help  
+  `manage_bot`: Provide functions to manage the bot from an admin-room  
   `meter`: Plugin to provide a simple, randomized !meter  
   `oracle`: Plugin to provide a simple, randomized !oracle  
   `pick`: Plugin to provide a simple, randomized !pick  
   `quote`: Store (more or less) funny quotes and access them randomly or by search term  
   `roll`: Plugin to provide a simple, randomized !roll of dice  
+  `rss`: Subscribe to RSS and Atom feeds and post their new items  
   `spruch`: Plugin to provide a simple, randomized !spruch  
   `wiki`: Lookup keywords in various online encyclopedias  
   `wissen`: Post a random or specific entry of the database of useless knowledge.  
   `xkcd_comic`: Fetch an xkcd-comic and post it to the room  
+  
+  *nio-smith v0.0.12*
   ```
-- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote` ``, with the prefix the script has been
-  given (`--prefix`)
+  The last line is the bot's version from `pyproject.toml`.
+- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v0.0.12\*$``, with the prefix
+  the script has been given (`--prefix`) and the version in the repository's `pyproject.toml`
 
 #### `help <plugin>`
 
