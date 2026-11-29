@@ -61,7 +61,13 @@ async def lookup_wikipedia(command: Command, lang: str | None = None):
     except wikipedia.exceptions.PageError:
         await plugin.respond_notice(command, "Error: No article found.")
         return
-    except (NewConnectionError, ConnectionError, requests.exceptions.ConnectionError, requests.exceptions.Timeout, wikipedia.exceptions.HTTPTimeoutError) as err:
+    except (
+        NewConnectionError,
+        ConnectionError,
+        requests.exceptions.ConnectionError,
+        requests.exceptions.Timeout,
+        wikipedia.exceptions.HTTPTimeoutError,
+    ) as err:
         logger.warning(f"Could not connect to wikipedia: {err!r}")
         await plugin.respond_notice(command, "Error: Error connecting to wikipedia.")
         return
