@@ -10,6 +10,7 @@ import signal
 from nio import (
     AsyncClient,
     AsyncClientConfig,
+    RoomMessageNotice,
     RoomMessageText,
     InviteEvent,
     LocalProtocolError,
@@ -131,6 +132,7 @@ async def main():
     # Set up event callbacks
     callbacks = Callbacks(client, config, plugin_loader)
     client.add_event_callback(callbacks.message, (RoomMessageText,))
+    client.add_event_callback(callbacks.notice, (RoomMessageNotice,))
     client.add_event_callback(callbacks.invite, (InviteEvent,))
     client.add_event_callback(callbacks.reaction, (ReactionEvent,))
     client.add_response_callback(run_plugins)

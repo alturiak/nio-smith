@@ -237,6 +237,15 @@ core.membership [WARNING] Ratelimit hit trying to join {room}, trying again in {
 core.membership [WARNING] Ratelimit hit trying to leave {room}, trying again in {n.n}s (Retry: {n}/5).
 ```
 
+With `logging.level: DEBUG`, every message and notice in the bot's rooms is logged as it arrives, including the bot's
+own and edits. matrix-nio's lines about handling them (`nio.rooms [INFO] Room {room} handling event of type
+RoomMessageText`) are dropped:
+
+```
+core.callbacks [DEBUG] Message in {room} ({room name}) from {sender}: {body}
+core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
+```
+
 ### Log lines that mean a failure
 
 - `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a

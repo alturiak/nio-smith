@@ -8,6 +8,19 @@ from core.errors import ConfigError
 
 logger = logging.getLogger()
 
+# event types whose "handling event" lines of matrix-nio are dropped, see RoomMessageLogFilter
+ROOM_MESSAGE_TYPES: tuple[str, ...] = ("RoomMessageText", "RoomMessageNotice")
+
+
+class RoomMessageLogFilter(logging.Filter):
+    """
+    matrix-nio logs every room event it handles at INFO, without its content. For messages and notices, core.callbacks
+    logs them at DEBUG instead, with their room and text.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not record.getMessage().endswith(tuple(f"handling event of type {event_type}" for event_type in ROOM_MESSAGE_TYPES))
+
 
 class Config:
     def __init__(self, filepath):
@@ -27,6 +40,7 @@ class Config:
 
         log_level = self._get_cfg(["logging", "level"], default="INFO")
         logger.setLevel(log_level)
+        logging.getLogger("nio.rooms").addFilter(RoomMessageLogFilter())
 
         file_logging_enabled = self._get_cfg(["logging", "file_logging", "enabled"], default=False)
         file_logging_filepath = self._get_cfg(["logging", "file_logging", "filepath"], default="bot.log")

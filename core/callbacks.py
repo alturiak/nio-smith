@@ -1,7 +1,7 @@
 import asyncio
 
 from core.bot_commands import Command
-from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, InviteEvent, InviteMemberEvent, RoomMessageText
+from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, InviteEvent, InviteMemberEvent, RoomMessageNotice, RoomMessageText
 
 import logging
 
@@ -30,6 +30,16 @@ class Callbacks:
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
 
+    @staticmethod
+    def __log_message(room: MatrixRoom, event: RoomMessageText | RoomMessageNotice):
+        """Log a message or notice at DEBUG, replacing matrix-nio's line about handling it (see core.config.RoomMessageLogFilter)"""
+        kind: str = "Notice" if isinstance(event, RoomMessageNotice) else "Message"
+        logger.debug(f"{kind} in {room.room_id} ({room.display_name}) from {event.sender}: {event.body}")
+
+    async def notice(self, room: MatrixRoom, event: RoomMessageNotice):
+        """Callback for notices, which are only logged: commands and hooks are only run for messages"""
+        self.__log_message(room, event)
+
     async def message(self, room: MatrixRoom, event: RoomMessageText):
         """Callback for when a message event is received
 
@@ -41,12 +51,11 @@ class Callbacks:
         """
         # Extract the message text
         msg: str = event.body
+        self.__log_message(room, event)
 
         # Ignore messages from ourselves, ignore edits
         if event.sender == self.client.user or msg.startswith("* "):
             return
-
-        logger.debug(f"Bot message received for room {room.display_name} | " f"{room.user_name(event.sender)}: {msg}")
 
         # check if the whole message contains a line with a command
         # if so, run all lines with commands
