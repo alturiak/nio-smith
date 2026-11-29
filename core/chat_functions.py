@@ -212,14 +212,14 @@ async def redact_event(client: AsyncClient, room_id: str, event_id: str, reason:
     return response
 
 
-async def send_reaction(client, room_id, event_id: str, reaction: str):
+async def send_reaction(client, room_id, event_id: str, reaction: str) -> str | None:
     """
     Send a reaction to a specific event
     :param client: (nio.AsyncClient) The client to communicate to matrix with
     :param room_id: (str) room_id to send the reaction to (is this actually being used?)
     :param event_id: (str) event_id to react to
     :param reaction: (str) the reaction to send
-    :return:
+    :return: the event_id of the reaction, or None if it couldn't be sent
     """
 
     content = {
@@ -230,7 +230,8 @@ async def send_reaction(client, room_id, event_id: str, reaction: str):
         }
     }
 
-    await room_send(client, room_id, "m.reaction", content, ignore_unverified_devices=True)
+    response = await room_send(client, room_id, "m.reaction", content, ignore_unverified_devices=True)
+    return response.event_id if isinstance(response, RoomSendResponse) else None
 
 
 async def get_latest_content(client: AsyncClient, room_id: str, original_event: Event) -> dict:

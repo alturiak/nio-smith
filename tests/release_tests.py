@@ -28,6 +28,7 @@ from nio import (
     MatrixRoom,
     MegolmEvent,
     ReactionEvent,
+    RedactionEvent,
     RoomCreateResponse,
     RoomEncryptedImage,
     RoomMessageImage,
@@ -101,7 +102,9 @@ class User:
         client = AsyncClient(
             self.__homeserver, self.user_id, store_path=self.__store_path, config=AsyncClientConfig(encryption_enabled=True, store_sync_tokens=True)
         )
-        client.add_event_callback(self.__on_event, (RoomMessageText, RoomMessageNotice, RoomMessageImage, RoomEncryptedImage, MegolmEvent, ReactionEvent))
+        client.add_event_callback(
+            self.__on_event, (RoomMessageText, RoomMessageNotice, RoomMessageImage, RoomEncryptedImage, MegolmEvent, ReactionEvent, RedactionEvent)
+        )
         return client
 
     async def __on_event(self, room: MatrixRoom, event):
@@ -174,7 +177,8 @@ class User:
         def collect() -> list:
             events = []
             for r, e in self.received[start:]:
-                if r != room_id:
+                # redactions aren't replies, they're checked separately (see redacted)
+                if r != room_id or isinstance(e, RedactionEvent):
                     continue
                 if isinstance(e, ReactionEvent):
                     if e.reacts_to == event_id:
@@ -214,6 +218,35 @@ class User:
             return None
         devices: dict = keys.get("device_keys", {}).get(user_id, {})
         return [device_id for device_id, device in devices.items() if self_signing_id not in device.get("signatures", {}).get(user_id, {})]
+
+    async def react(self, room_id: str, event_id: str, key: str, wait: float = 15, count: int = 1) -> list:
+        """
+        React to an event, e.g. click a button, and collect the messages the bot sends to the room afterwards
+        :param count: number of messages to wait for, further ones arriving within QUIET_SECONDS are included
+        :param wait: maximum time to wait for count messages
+        """
+
+        start = len(self.received)
+        content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": event_id, "key": key}}
+        response = await self.client.room_send(room_id, "m.reaction", content, ignore_unverified_devices=True)
+        # to check whether the bot removes the click
+        self.last_reaction = getattr(response, "event_id", "")
+
+        def collect() -> list:
+            return [e for r, e in self.received[start:] if r == room_id and not isinstance(e, (ReactionEvent, RedactionEvent))]
+
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if len(collect()) >= count:
+                await asyncio.sleep(QUIET_SECONDS)
+                break
+            await asyncio.sleep(0.2)
+        return collect()
+
+    def redacted(self, event_id: str) -> bool:
+        """Whether the bot has redacted an event"""
+
+        return any(isinstance(e, RedactionEvent) and e.redacts == event_id for _, e in self.received)
 
     async def membership(self, room_id: str, user_id: str) -> str | None:
         response = await self.client.room_get_state_event(room_id, "m.room.member", user_id)
@@ -356,6 +389,10 @@ def room_tables(events: list) -> dict[str, list[list[str]]]:
     return tables
 
 
+async def as_awaitable(value: bool) -> bool:
+    return value
+
+
 async def wait_for(predicate: Callable[[], Awaitable[bool]], wait: float = 20) -> bool:
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
@@ -392,7 +429,7 @@ async def run(args) -> bool:
         # --- invites and rooms
         stamp = time.strftime("%H:%M:%S")
         # rooms are of version 12 by default: alice as the creator must not be listed in the power levels
-        main = await alice.create_room(f"main {stamp}", [bob.user_id, carol.user_id, bot], users_pl={bob.user_id: 50})
+        main = await alice.create_room(f"main {stamp}", [bob.user_id, carol.user_id, bot], users_pl={bob.user_id: 50, bot: 50})
         await bob.join(main)
         await carol.join(main)
         check("invite by botmaster: bot joins", await wait_for(lambda: alice.is_member(main, bot, "join"), wait=MEMBERSHIP_WAIT))
@@ -516,6 +553,31 @@ async def run(args) -> bool:
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image", wait=40)
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<image|xkcd 353", wait=40)
+
+        # --- buttons: the bot reacts to its own message, reactions of users with the same key call the button's method
+        events = await expect("sample_buttons posts a message", alice, main, "sample_buttons", r"Click 🅰️")
+        buttons_id = next((e.event_id for e in events if "Click 🅰️" in text([e])), "")
+
+        async def offered() -> bool:
+            keys = {e.key for r, e in alice.received if isinstance(e, ReactionEvent) and e.reacts_to == buttons_id}
+            return {"🅰️", "🅱️"} <= keys
+
+        check("bot offers the buttons as reactions", bool(buttons_id) and await wait_for(offered, wait=15))
+        events = await alice.react(main, buttons_id, "🅰️")
+        check("button calls its method", "Button 🅰️ clicked by " + alice.user_id in text(events), text(events))
+        # the bot has power level 50 in main, which allows redacting other users' events
+        click: str = alice.last_reaction
+        check("bot removes the click", await wait_for(lambda: as_awaitable(alice.redacted(click)), wait=15), click)
+        events = await bob.react(main, buttons_id, "🅰️", wait=FEDERATION_WAIT)
+        check("button clicked from other server", "Button 🅰️ clicked by " + bob.user_id in text(events), text(events))
+        click = bob.last_reaction
+        check("bot removes the click from other server", await wait_for(lambda: as_awaitable(bob.redacted(click)), wait=FEDERATION_WAIT), click)
+        events = await alice.react(main, buttons_id, "👍", wait=6)
+        check("other reactions are no clicks", not events and not alice.redacted(alice.last_reaction), text(events))
+        events = await alice.react(main, buttons_id, "🅱️")
+        check("button removing the buttons", "Buttons removed" in text(events), text(events))
+        events = await carol.react(main, buttons_id, "🅰️", wait=6)
+        check("removed buttons aren't clicked", not events, text(events))
 
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
         replacement: str | None = None

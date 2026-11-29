@@ -163,6 +163,7 @@ code change: it keeps test data and configuration, but updates the code.
 - `command_prefix: "!"`
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
+- `plugins.denylist: []`: the tests use the `sample` plugin's buttons, which the sample configuration doesn't load
 
 The plugins' sample configurations are used as they are, except for:
 - `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't
@@ -304,6 +305,8 @@ core.pluginloader [INFO]   Commands: roll
 core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
+core.pluginloader [INFO] Loaded plugin sample:
+core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_reaction_test, sample_react, sample_replace, sample_buttons, sample_add_command, sample_sleep, sample_user, sample_add_config, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_get_client, sample_markdown
 core.pluginloader [INFO] Loaded plugin spruch:
 core.pluginloader [INFO]   Commands: spruch
 core.pluginloader [INFO] Loaded plugin wiki:
@@ -316,7 +319,6 @@ core.pluginloader [INFO]   Timers:   xkcd_comic.xkcd_check (1:00:00)
 ```
 
 The other plugins are skipped, which is logged before these lines:
-- `sample`: `core.pluginloader [INFO] Skipping plugin sample as it hasn't been allowed by configuration.`
 - `gamedetails`, `sonarr` (missing configuration):
   `core.plugin [WARNING] Required configuration item {item} for plugin {plugin} could not be found`, then
   `core.pluginloader [ERROR] Error importing {plugin} due to missing configuration items. Skipping.`
@@ -331,7 +333,7 @@ alice, as the creator, has an infinite power level and isn't listed in the power
 
 | Room           | Name                   | Created by | Invited                | Encrypted | Version | Used for                                 |
 |----------------|------------------------|------------|------------------------|-----------|---------|------------------------------------------|
-| `{main}`       | `main {time}`          | alice      | bob, carol, bot        | yes       | 12      | most commands, bob has power level 50    |
+| `{main}`       | `main {time}`          | alice      | bob, carol, bot        | yes       | 12      | most commands; bob, bot: power level 50  |
 | `{plain}`      | `plain {time}`         | alice      | bot                    | no        | 12      | unencrypted messages, room-specific data |
 | `{reminders}`  | `reminders {time}`     | alice      | bot                    | yes       | 12      | the date reminders                       |
 | `{feeds}`      | `feeds {time}`         | alice      | bot                    | yes       | 12      | the feed's new items                     |
@@ -952,6 +954,70 @@ macOS (see [Bot setup](#bot-setup)).
 
 - Reply: the encrypted image and the same `m.text` as in plain.
 - Check: `<image|xkcd 353`, within 40s: the test users may not receive the encrypted image as an image event.
+
+### Buttons
+
+The `sample` plugin's message offering buttons: reactions of users with the same key as one of the bot's reactions call
+the button's method.
+
+#### `sample_buttons posts a message`
+
+`!sample_buttons` in main
+
+- Reply: `m.notice` `Click 🅰️ to say hello, 🅱️ to remove the buttons`
+- Check: `Click 🅰️`
+
+#### `bot offers the buttons as reactions`
+
+- The bot reacts to its message with 🅰️ and 🅱️.
+- Check: both reactions arrive within 15s.
+
+#### `button calls its method`
+
+alice reacts to the message with 🅰️.
+
+- Reply: `m.notice` `Button 🅰️ clicked by @alice:localhost:8481`
+- Check: `Button 🅰️ clicked by @alice:localhost:8481`
+
+#### `bot removes the click`
+
+- The bot redacts alice's reaction, so the button can be clicked again. Its power level 50 in main allows redacting
+  other users' events.
+- Check: the redaction arrives within 15s.
+
+#### `button clicked from other server`
+
+bob reacts to the message with 🅰️.
+
+- Reply: `m.notice` `Button 🅰️ clicked by @bob:localhost:8482`
+- Check: the same, within 25s.
+
+#### `bot removes the click from other server`
+
+- The bot redacts bob's reaction.
+- Check: the redaction arrives within 25s.
+
+#### `other reactions are no clicks`
+
+alice reacts to the message with 👍.
+
+- Reply: none within 6s, and the reaction isn't redacted.
+
+#### `button removing the buttons`
+
+alice reacts to the message with 🅱️.
+
+- The bot redacts its reactions 🅰️ and 🅱️.
+- Reply: `m.notice` `Buttons removed`
+- Check: `Buttons removed`
+
+#### `removed buttons aren't clicked`
+
+carol reacts to the message with 🅰️.
+
+- Reply: none within 6s.
+
+Redactions are no replies: the script collects them separately, and the checks of replies ignore them.
 
 ### Room upgrade
 

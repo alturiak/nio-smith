@@ -33,6 +33,10 @@ Post a message and record reactions to this message
 Usage: `sample_react`  
 Post reactions to a command
 
+### sample_buttons
+Usage: `sample_buttons`  
+Post a message offering two buttons: clicking 🅰️ posts who clicked it, 🅱️ removes both buttons
+
 ### sample_replace
 Usage: `sample_replace`  
 Post a message and edit it afterwards

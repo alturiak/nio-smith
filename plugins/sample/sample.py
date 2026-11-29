@@ -39,6 +39,7 @@ def setup():
     )
     plugin.add_command("sample_react", sample_react, "Post reactions to a command")
     plugin.add_command("sample_replace", sample_replace, "Post a message and edit it afterwards")
+    plugin.add_command("sample_buttons", sample_buttons, "Post a message offering buttons")
     plugin.add_command(
         "sample_add_command",
         add_command,
@@ -240,6 +241,41 @@ async def sample_react(command):
     if len(command.args) == 0:
         await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "Hello")
         await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "👋")
+
+
+async def sample_buttons(command):
+    """
+    Posts a message offering two buttons: 🅰️ posts who clicked it, 🅱️ removes both buttons
+    :param command:
+    :return:
+    """
+
+    event_id: str | None = await plugin.respond_notice(command, "Click 🅰️ to say hello, 🅱️ to remove the buttons")
+    if event_id:
+        await plugin.add_buttons(command.client, command.room.room_id, event_id, {"🅰️": button_hello, "🅱️": button_remove})
+
+
+async def button_hello(client: AsyncClient, room_id: str, event_id: str, key: str, sender: str):
+    """
+    Called when a user clicks 🅰️ on the message posted by `sample_buttons`
+    :param client: AsyncClient
+    :param room_id: the room of the message
+    :param event_id: the message offering the button
+    :param key: the button's key, the reaction
+    :param sender: the user who clicked the button
+    :return:
+    """
+
+    await plugin.send_notice(client, room_id, f"Button {key} clicked by {sender}")
+
+
+async def button_remove(client: AsyncClient, room_id: str, event_id: str, key: str, sender: str):
+    """
+    Called when a user clicks 🅱️ on the message posted by `sample_buttons`: remove its buttons
+    """
+
+    await plugin.del_buttons(client, event_id)
+    await plugin.send_notice(client, room_id, "Buttons removed")
 
 
 async def sample_replace(command):

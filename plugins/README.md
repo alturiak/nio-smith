@@ -68,6 +68,7 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
 - ✔ hook into to received room-messages
 - ✔ send reactions to specific messages
 - ✔ hook into to received reactions
+- ✔ offer buttons, reactions calling a method when a user clicks them
 - ✔ add multiple commands (with required power levels) 
 - ✔ limit commands to certain rooms
 - ✔ use built-in persistent storage
@@ -146,7 +147,16 @@ All of them accept `link_previews=False` to ask clients not to show previews of 
 them.
 
 #### Reactions
-- `send_reaction`: react to a specific event
+- `send_reaction`: react to a specific event, returns the reaction's event_id
+
+#### Buttons
+- `add_buttons`: offer buttons on an event: the bot reacts to it with each button's key (e.g. `⏸`), and when a user
+  reacts with the same key, in the same room, the button's method `(client, room_id, event_id, key, sender)` is called.
+  Afterwards, the bot removes the user's reaction, so the button can be clicked again (`remove_clicks=False` keeps it).
+  That needs a power level allowing to redact other users' events (moderator, by default): if the homeserver refuses,
+  the bot logs it once and doesn't try again in that room for an hour. Buttons are kept across restarts.
+- `del_buttons`: remove an event's buttons, or some of them, and the bot's reactions offering them
+- `get_buttons`: the keys of the buttons offered on an event
 
 #### Deletion
 - `redact_event`: Redact (delete) an event (e.g. a message, notice or reaction)

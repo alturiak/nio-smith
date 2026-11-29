@@ -95,6 +95,7 @@ class Callbacks:
             return
 
         await self.plugin_loader.run_hooks(self.client, "m.reaction", room, event)
+        await self.plugin_loader.run_buttons(self.client, room, event)
 
     async def invite(self, room: MatrixRoom, event: InviteEvent):
         """

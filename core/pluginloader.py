@@ -1,10 +1,10 @@
 import asyncio
 import copy
 
-from nio import UnknownEvent, RoomMessageText, AsyncClient
+from nio import UnknownEvent, RoomMessageText, AsyncClient, ReactionEvent
 
-from core.chat_functions import send_text_to_room
-from core.plugin import Plugin, PluginCommand, PluginHook
+from core.chat_functions import redact_event, send_text_to_room
+from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
 from core.timer import Timer
 from core import roommap
 from core.config import Config
@@ -24,6 +24,9 @@ import traceback
 
 logger = logging.getLogger(__name__)
 
+# how long the bot doesn't try to remove the clicks on buttons in a room after it wasn't allowed to
+NO_REDACTIONS_RETRY_SECONDS = 3600
+
 
 class PluginLoader:
     def __init__(self, config: Config, client: AsyncClient, plugins_dir: str = "plugins"):
@@ -39,6 +42,8 @@ class PluginLoader:
         self.room_upgrader = None
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
+        # rooms in which the bot isn't allowed to remove the clicks on buttons, and when it has found out
+        self.__no_redactions: dict[str, float] = {}
         # one lock per plugin module, see __run_locked()
         self.__plugin_locks: dict[str, asyncio.Lock] = {}
         # names of timers which have been started and are not done yet
@@ -394,6 +399,41 @@ class PluginLoader:
                             f"Plugin failed to catch exception caused by hook {plugin_hook.method} on {room} for {event}:",
                         )
                     )
+
+    async def run_buttons(self, client: AsyncClient, room, event: ReactionEvent):
+        """
+        Run the method of the button clicked by a reaction, if the reaction is one, see Plugin.add_buttons()
+        :param client:
+        :param room: the room of the reaction
+        :param event: the reaction
+        :return:
+        """
+
+        for plugin in self.get_plugins().values():
+            if button := plugin._get_button(room.room_id, event.reacts_to, event.key):
+                self.__start_task(self.__click_button(client, room, event, button))
+
+    async def __click_button(self, client: AsyncClient, room, event: ReactionEvent, button: PluginButton):
+        """
+        Call a button's method, then remove the user's reaction, if the button wants that and the bot may redact it
+        """
+
+        await self.__run_locked(
+            button.method,
+            (client, room.room_id, button.event_id, button.key, event.sender),
+            f"Plugin failed to catch exception caused by button {button.key} of {button.event_id} in {room.room_id}:",
+        )
+        if not button.remove_clicks or time() - self.__no_redactions.get(room.room_id, 0) < NO_REDACTIONS_RETRY_SECONDS:
+            return
+        # the homeserver decides whether the bot may redact the click: matrix-nio's copy of the room's power levels may
+        # be outdated
+        response = await redact_event(client, room.room_id, event.event_id, log_forbidden=False)
+        if getattr(response, "status_code", None) == "M_FORBIDDEN":
+            self.__no_redactions[room.room_id] = time()
+            logger.info(
+                f"Not allowed to remove clicks on buttons in {room.room_id}, not trying again for {NO_REDACTIONS_RETRY_SECONDS // 60} minutes: "
+                f"{getattr(response, 'message', response)}"
+            )
 
     async def run_timers(self, client, timestamp: float) -> float:
         """

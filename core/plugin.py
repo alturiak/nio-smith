@@ -86,6 +86,8 @@ class Plugin:
         self.help_texts: dict[str, str] = {}
         self.hooks: dict[str, list[PluginHook]] = {}
         self.timers: list[Timer] = []
+        # buttons offered on events, by event_id and reaction key, see add_buttons()
+        self.buttons: dict[str, dict[str, PluginButton]] = {}
         self.room_upgrade_handlers: list[Callable] = []
         self.rooms: list[str] = []
         self.client: AsyncClient | None = None
@@ -715,17 +717,79 @@ class Plugin:
             message = await self.__expandable_message_body(message, expanded_message)
         return await send_replace(client, room_id, event_id, message, message_type="m.notice", link_previews=link_previews)
 
-    async def send_reaction(self, client, room_id: str, event_id: str, reaction: str):
+    async def send_reaction(self, client, room_id: str, event_id: str, reaction: str) -> str | None:
         """
         React to a specific event
         :param client: (nio.AsyncClient) The client to communicate to matrix with
         :param room_id: (str) room_id to send the reaction to (is this actually being used?)
         :param event_id: (str) event_id to react to
         :param reaction: (str) the reaction to send
+        :return: the event_id of the reaction, or None if it couldn't be sent
+        """
+
+        return await send_reaction(client, room_id, event_id, reaction)
+
+    async def add_buttons(self, client: AsyncClient, room_id: str, event_id: str, buttons: dict[str, Callable], remove_clicks: bool = True) -> bool:
+        """
+        Offer buttons on an event: the bot reacts to the event with each button's key, and when a user reacts with the same
+        key in the same room, the button's method is called with (client, room_id, event_id, key, sender).
+        Buttons are kept across restarts until they're removed with del_buttons(). Adding a key the event already has
+        replaces its method, without reacting again.
+        :param client: (nio.AsyncClient) The client to communicate to matrix with
+        :param room_id: the room of the event, clicks in other rooms are ignored
+        :param event_id: the event offering the buttons, usually one sent by the plugin
+        :param buttons: the buttons' reaction keys, e.g. "⏸", and their methods
+        :param remove_clicks: redact the users' reactions after calling the method, so that the button can be clicked again.
+                              Needs a power level allowing to redact other users' events, see PluginLoader.run_buttons()
+        :return: True if all reactions have been sent
+        """
+
+        ok: bool = True
+        event_buttons: dict[str, PluginButton] = self.buttons.setdefault(event_id, {})
+        for key, method in buttons.items():
+            if key in event_buttons:
+                event_buttons[key].method = method
+                event_buttons[key].remove_clicks = remove_clicks
+                continue
+            reaction_id: str | None = await self.send_reaction(client, room_id, event_id, key)
+            ok = ok and reaction_id is not None
+            event_buttons[key] = PluginButton(room_id, event_id, key, method, reaction_id, remove_clicks)
+        self._save_state()
+        return ok
+
+    async def del_buttons(self, client: AsyncClient, event_id: str, keys: list[str] | None = None):
+        """
+        Remove buttons from an event, redacting the bot's reactions offering them
+        :param client: (nio.AsyncClient) The client to communicate to matrix with
+        :param event_id: the event offering the buttons
+        :param keys: the buttons to remove, all of the event's buttons if None
         :return:
         """
 
-        await send_reaction(client, room_id, event_id, reaction)
+        event_buttons: dict[str, PluginButton] = self.buttons.get(event_id, {})
+        for key in list(event_buttons) if keys is None else keys:
+            if button := event_buttons.pop(key, None):
+                if button.reaction_id:
+                    await self.redact_message(client, button.room_id, button.reaction_id)
+        if not event_buttons:
+            self.buttons.pop(event_id, None)
+        self._save_state()
+
+    def get_buttons(self, event_id: str) -> list[str]:
+        """
+        :param event_id: an event
+        :return: the keys of the buttons offered on the event
+        """
+
+        return list(self.buttons.get(event_id, {}))
+
+    def _get_button(self, room_id: str, event_id: str, key: str) -> PluginButton | None:
+        """
+        :return: the button clicked by reacting with key to event_id in room_id, or None if there's none
+        """
+
+        button: PluginButton | None = self.buttons.get(event_id, {}).get(key)
+        return button if button and button.room_id == room_id else None
 
     async def replace_message(
         self,
@@ -1013,7 +1077,7 @@ class Plugin:
 
     def _save_state(self) -> bool:
         """
-        Save dynamic commands, dynamic hooks and all timers to state file
+        Save dynamic commands, dynamic hooks, all timers and buttons to state file
         :return:
         """
 
@@ -1035,13 +1099,14 @@ class Plugin:
                     else:
                         dynamic_hooks[event_type] = [hook]
 
-        plugin_state: tuple[dict, dict, list] = (
+        plugin_state: tuple[dict, dict, list, dict] = (
             dynamic_commands,
             dynamic_hooks,
             self._get_timers(),
+            self.buttons,
         )
 
-        if plugin_state != ({}, {}, []):
+        if plugin_state != ({}, {}, [], {}):
             # we have an actual state to save
             try:
                 write_file_atomically(self.plugin_state_filename, jsonpickle.encode(plugin_state, keys=False))
@@ -1061,7 +1126,7 @@ class Plugin:
 
     def _load_state(self):
         """
-        Load dynamic commands, dynamic hooks and all timers from state file
+        Load dynamic commands, dynamic hooks, all timers and buttons from state file
         :return:
         """
 
@@ -1075,8 +1140,13 @@ class Plugin:
         dynamic_commands: dict[str, PluginCommand]
         dynamic_hooks: dict[str, PluginHook]
         timers: list[Timer]
+        buttons: dict[str, dict[str, PluginButton]] = {}
         try:
-            dynamic_commands, dynamic_hooks, timers = jsonpickle.decode(json_data, keys=False)
+            state: tuple = jsonpickle.decode(json_data, keys=False)
+            # state files of earlier versions have no buttons
+            dynamic_commands, dynamic_hooks, timers = state[:3]
+            if len(state) > 3:
+                buttons = state[3]
         except Exception as err:
             logger.critical(f"Could not load plugin_state for {self.name}, starting without it: {err}")
             preserve_damaged_file(self.plugin_state_filename)
@@ -1093,6 +1163,8 @@ class Plugin:
                 self._get_hooks()[event] += hooks_list
             else:
                 self.hooks[event] = hooks_list
+
+        self.buttons.update(buttons)
 
         # add last execution for static timers and all dynamic timers
         state_timer: Timer
@@ -1248,6 +1320,26 @@ class PluginCommand:
         """
 
         return not self.room_id or room_id in self.room_id
+
+
+class PluginButton:
+    def __init__(self, room_id: str, event_id: str, key: str, method: Callable, reaction_id: str | None, remove_clicks: bool = True):
+        """
+        A button offered on an event by reacting to it, see Plugin.add_buttons()
+        :param room_id: the room of the event
+        :param event_id: the event offering the button
+        :param key: the reaction's key
+        :param method: called with (client, room_id, event_id, key, sender) when a user reacts with key
+        :param reaction_id: the event_id of the bot's reaction offering the button, None if it couldn't be sent
+        :param remove_clicks: redact the users' reactions after calling the method
+        """
+
+        self.room_id: str = room_id
+        self.event_id: str = event_id
+        self.key: str = key
+        self.method: Callable = method
+        self.reaction_id: str | None = reaction_id
+        self.remove_clicks: bool = remove_clicks
 
 
 class PluginHook:
