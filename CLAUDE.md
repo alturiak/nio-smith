@@ -2,6 +2,9 @@
 
 ## Git
 - Commit directly to `master`, without creating a branch first. Push only when asked.
+- Prefix the subject of commits changing a plugin with `Plugin <pluginname>: `, continuing in lowercase
+  (`Plugin dates: fix dates with time zones`), or `Plugins <a> and <b>: ` for several. Commits changing core
+  functionality as well keep an unprefixed subject, and their body prefixes the lines about a plugin the same way.
 
 ## Testing
 - `tests/release_tests.py` tests the bot and its plugins against two local Synapse instances, `docs/TESTING.md`
