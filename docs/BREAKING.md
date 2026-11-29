@@ -6,12 +6,16 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### Python 3.13
+None yet.
+
+## Recent
+### v0.0.12 (2026-11-29)
+#### Python 3.13
 The bot now requires Python 3.13 or later, the version of the current Debian stable release (Debian 13 "trixie"). The
 operating system requirements follow Debian stable and are raised with each new release of it, see the README.
 libolm is no longer needed, as matrix-nio uses vodozemac, which is installed with the Python dependencies.
 
-### Cross-signing keys
+#### Cross-signing keys
 The bot now creates cross-signing keys for its account on start, so that users can verify it by comparing emoji in a
 direct chat with it. Accounts without cross-signing keys need no action.
 
@@ -32,13 +36,13 @@ Keys are only replaced if the server has keys the bot doesn't have, e.g. after l
 `<store_filepath>/cross_signing.json`, so the setting can stay enabled. Losing the whole store directory makes the bot
 log in as a new session unless `device_id` is set, and the old one counts as another session until it is logged out.
 
-### Plugin data from before v0.0.3
+#### Plugin data from before v0.0.3
 Plugin data is no longer converted from the formats used before v0.0.3: pickle files (`plugins/<name>.pkl`,
 `plugins/<name>/<name>.pkl`) and the json files of single-file plugins (`plugins/<name>.json`) aren't read anymore.
 If you still have data in one of these formats, run [v0.0.11](https://github.com/alturiak/nio-smith/releases/tag/v0.0.11)
 once before upgrading, it converts the data to `plugins/<name>/<name>.json`. Remaining `.pkl` files can be removed.
 
-### Deprecated methods of `Plugin`
+#### Deprecated methods of `Plugin`
 The aliases deprecated since v0.0.5 have been removed. Plugins still using them have to call the current methods:
 
 | removed          | use instead       |
@@ -52,13 +56,12 @@ The aliases deprecated since v0.0.5 have been removed. Plugins still using them 
 | `message_redact` | `redact_message`  |
 | `message_delete` | `redact_message`  |
 
-### Single-file plugins
+#### Single-file plugins
 Plugins supplied as a single file (`plugins/<name>.py`), deprecated since v0.0.3, aren't loaded anymore. Move such a
 plugin to `plugins/<name>/<name>.py`, along with its configuration (`plugins/<name>/<name>.yaml`) and data
 (`plugins/<name>/<name>.json`). In the data, references to the plugin's classes have to be changed from
 `"py/object": "plugins.<name>.` to `"py/object": "plugins.<name>.<name>.`.
 
-## Recent
 ### v0.0.11 (2026-11-28)
 No breaking changes.
 
