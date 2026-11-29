@@ -1,6 +1,3 @@
-urlextract
-yarl
 requests>=2.33.0
 howlongtobeatpy
-filelock>=4.2.1
 soupsieve>=4.1

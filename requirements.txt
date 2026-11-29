@@ -10,9 +10,9 @@ Pillow>=13.0.0
 requests>=2.33.0
 uvloop>=0.21.0; platform_system != "Windows"
 commonmark
+aiofiles
 # signs the bot's cross-signing keys, matrix-nio's crypto library can't sign with other keys than the device's
 pycryptodome>=3.19.1
-howlongtobeatpy
 
 # minimum versions of indirect dependencies with fixed security issues
 aiohttp>=3.14.4

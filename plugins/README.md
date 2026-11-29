@@ -23,24 +23,39 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `xkcd_comic`: Post an xkcd-comic as image or url. ([README.md](xkcd_comic/README.md))
 
 ## Included plugins' 3rd party requirements
+Each plugin lists them in its `requirements.txt`. Plugins whose requirements aren't installed are skipped on start.
 - `coingecko`:
   - [pycoingecko](https://pypi.org/project/pycoingecko/)
 - `dates`:
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
+- `federation_status`:
+  - [pytz](https://pypi.org/project/pytz/) for the time zones of certificate expiry dates
 - `friendly_frontends`:
   - [yarl](https://pypi.org/project/yarl/)
   - [urlextract](https://pypi.org/project/urlextract/)
+- `gamedetails`:
+  - [requests](https://pypi.org/project/requests/) to query game databases
+  - [howlongtobeatpy](https://pypi.org/project/howlongtobeatpy/) for HowLongToBeat (optional, without it these
+    details show n/a)
 - `sonarr`:
   - [requests](https://pypi.org/project/requests/) to query sonarr's API
   - [humanize](https://pypi.org/project/humanize/)
   - [python-dateutil](https://pypi.org/project/python-dateutil/)
+- `songlinks`:
+  - [requests](https://pypi.org/project/requests/) to query musiclink.one
+  - [yarl](https://pypi.org/project/yarl/)
+  - [urlextract](https://pypi.org/project/urlextract/)
 - `translate`:
-  - Python 3.9 
   - [freetranslate](https://pypi.org/project/freetranslate/) to provide language detection and translation
 - `wiki`:
   - [wikipedia](https://pypi.org/project/wikipedia/) to interact with wikipedia
 - `xkcd_comic`:
   - [xkcd](https://pypi.org/project/xkcd/) to retrieve xkcd-comics
+- `youtube`:
+  - [requests](https://pypi.org/project/requests/) to query YouTube's API
+  - [humanize](https://pypi.org/project/humanize/)
+  - [yarl](https://pypi.org/project/yarl/)
+  - [urlextract](https://pypi.org/project/urlextract/)
 
 ## Plugins can
 - ✔ use (almost) arbitrary python-code

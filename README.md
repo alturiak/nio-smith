@@ -72,12 +72,19 @@ Python packages installed with `pip install -r requirements.txt` aren't affected
 packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
 
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
-- [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) with end-to-end-encryption enabled
-- [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's worth it)
+- [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) 0.26.x with end-to-end-encryption enabled
+  (`matrix-nio[e2e]`). Newer versions need checking first, as the bot relies on some of its internals.
+- [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's worth it),
+  with [python-Levenshtein](https://pypi.org/project/python-Levenshtein/) to speed it up
+- [PyYAML](https://pypi.org/project/PyYAML/) for the configuration of the bot and its plugins
+- [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)
+- [commonmark](https://pypi.org/project/commonmark/) for formatting messages written in Markdown
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling
 - [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
 - [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys
+- optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
+  Windows)
 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.
 
