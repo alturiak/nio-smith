@@ -49,7 +49,14 @@ USERS = {1: ["bot", "alice", "carol"], 2: ["bob"]}
 START_TIMEOUT = 90  # seconds
 
 # plugins checked by the release tests which need further packages: their requirements.txt and a module each provides
-PLUGIN_MODULES = {"coingecko": "pycoingecko", "dates": "dateparser", "federation_status": "humanize", "wiki": "wikipedia", "xkcd_comic": "xkcd"}
+PLUGIN_MODULES = {
+    "coingecko": "pycoingecko",
+    "dates": "dateparser",
+    "federation_status": "humanize",
+    "rss": "feedparser",
+    "wiki": "wikipedia",
+    "xkcd_comic": "xkcd",
+}
 
 # plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
 # copied along with the code)
@@ -283,14 +290,19 @@ class Environment:
         configuration files from the samples.
         """
 
+        def configure(plugin: str, settings: dict):
+            config_path = os.path.join(self.dir, "plugins", plugin, f"{plugin}.yaml")
+            with open(config_path) as f:
+                config: dict = yaml.safe_load(f) or {}
+            config.update(settings)
+            with open(config_path, "w") as f:
+                yaml.safe_dump(config, f, sort_keys=False)
+
         # the rooms are created by each run, so the commands aren't restricted to any room. They still need power level
         # 100, which alice has as the creator of the rooms
-        config_path = os.path.join(self.dir, "plugins", "manage_bot", "manage_bot.yaml")
-        with open(config_path) as f:
-            config: dict = yaml.safe_load(f) or {}
-        config["manage_bot_rooms"] = []
-        with open(config_path, "w") as f:
-            yaml.safe_dump(config, f, sort_keys=False)
+        configure("manage_bot", {"manage_bot_rooms": []})
+        # the tests serve the feed from localhost, and wait for its new item for at most two minutes
+        configure("rss", {"check_interval": 1, "allow_private_addresses": True})
 
     def sync_plugins(self):
         """

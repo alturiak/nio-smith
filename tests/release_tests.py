@@ -35,7 +35,10 @@ from nio import (
     RoomMessageText,
     WhoamiResponse,
 )
-from aiohttp import ClientSession
+from aiohttp import ClientSession, web
+from xml.sax.saxutils import escape as xml_escape
+from email.utils import formatdate
+from urllib.parse import quote
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
 CLOCK_MARGIN_MS = 500
@@ -267,6 +270,71 @@ def text(events: list) -> str:
     return " ‖ ".join(texts)
 
 
+# size of the parts the test feed is sent in
+FEED_CHUNK_BYTES = 64 * 1024
+
+
+class FeedServer:
+    """Serves the RSS feed the rss plugin is subscribed to, and a page that isn't a feed"""
+
+    def __init__(self):
+        # title, description, publication time, newest first
+        # the large item makes the feed arrive in several chunks, all of which have to be read: the items after it are
+        # missing otherwise
+        now = time.time()
+        self.items: list[tuple[str, str, float]] = [
+            ("Large item", "<p>" + "A large item. " * 40000 + "</p>", now - 3600),
+            ("Second item", "<p>The second item</p>", now - 7200),
+            ("First item", "<p>The first item</p>", now - 10800),
+        ]
+        self.runner: web.AppRunner | None = None
+        self.port: int = 0
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/feed.xml", self.feed)
+        app.router.add_get("/page", self.page)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        self.port = site._server.sockets[0].getsockname()[1]
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    async def feed(self, request: web.Request) -> web.Response:
+        # links and guids stay the same when items are added, like in real feeds
+        items = "".join(
+            f"<item><title>{xml_escape(title)}</title><link>{self.url}/item/{quote(title)}</link><guid>{self.url}/{quote(title)}</guid>"
+            f"<description>{xml_escape(description)}</description><pubDate>{formatdate(published, usegmt=True)}</pubDate></item>"
+            for title, description, published in self.items
+        )
+        rss = f'<?xml version="1.0"?><rss version="2.0"><channel><title>Test feed</title><link>{self.url}/</link>{items}</channel></rss>'
+        # sent in parts with pauses, like over a network, so the bot has to read several chunks
+        body: bytes = rss.encode()
+        response = web.StreamResponse(headers={"Content-Type": "application/rss+xml"})
+        response.content_length = len(body)
+        await response.prepare(request)
+        try:
+            for start in range(0, len(body), FEED_CHUNK_BYTES):
+                await response.write(body[start : start + FEED_CHUNK_BYTES])
+                await asyncio.sleep(0.01)
+            await response.write_eof()
+        except ConnectionResetError:
+            # the bot stopped reading
+            pass
+        return response
+
+    async def page(self, request: web.Request) -> web.Response:
+        return web.Response(text="<html><body>Not a feed</body></html>", content_type="text/html")
+
+
 ROOM_LIST_HEADER = ["Name", "Room ID", "Version", "Members", "Other members"]
 
 
@@ -302,6 +370,8 @@ async def run(args) -> bool:
     carol = User("carol", f"@carol:{args.hs1_name}", args.hs1, bot, args.store_dir)
     bob = User("bob", f"@bob:{args.hs2_name}", args.hs2, bot, args.store_dir)
     users = (alice, bob, carol)
+    feed_server = FeedServer()
+    await feed_server.start()
     run_start_ms = int(time.time() * 1000)
     for user in users:
         await user.start(user.name)
@@ -327,6 +397,7 @@ async def run(args) -> bool:
         plain = await alice.create_room(f"plain {stamp}", [bot], encrypted=False)
         await wait_for(lambda: alice.is_member(plain, bot, "join"), wait=MEMBERSHIP_WAIT)
         reminders = await alice.create_room(f"reminders {stamp}", [bot])
+        feeds = await alice.create_room(f"feeds {stamp}", [bot])
         upgrade = await alice.create_room(f"upgrade {stamp}", [bob.user_id, bot], room_version="11")
         await bob.join(upgrade)
 
@@ -341,6 +412,7 @@ async def run(args) -> bool:
         ok = await wait_for(lambda: carol.is_member(dm_multi, bot, "leave"), wait=MEMBERSHIP_WAIT)
         check("direct chat with several invitees: bot doesn't stay", ok, await carol.membership(dm_multi, bot) or "")
         await wait_for(lambda: alice.is_member(reminders, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await wait_for(lambda: alice.is_member(feeds, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(upgrade, bot, "join"), wait=MEMBERSHIP_WAIT)
 
         # --- commands
@@ -396,6 +468,37 @@ async def run(args) -> bool:
         check("dates are room-specific", "new_year" not in text(events), text(events))
         reminder_sent = time.monotonic()
         await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
+
+        feed_url = f"{feed_server.url}/feed.xml"
+        await expect("rss_add with too low power level", carol, main, f"rss_add {feed_url}", r"Required power level for command rss_add .* not met")
+        await expect(
+            "rss_add",
+            alice,
+            feeds,
+            f"rss_add {feed_url} Test feed",
+            # the feed's first item is its most recent one, its preview is shortened to 300 characters
+            r"^Subscribed to \*\*\[Test feed\]\(.*\)\*\* \(3 items\)\. New items will be posted here\.\n\nThe most recent item:\n\n"
+            r"\*\*\[Large item\]\(.*\)\*\*  \n(A large item\. )+.*…  \n\*\d{4}-\d\d-\d\d \d\d:\d\d\*$",
+        )
+        await expect("rss_add of a subscribed feed", alice, feeds, f"rss_add {feed_url}", r"^This room is subscribed to Test feed already\.$")
+        await expect(
+            "rss_add of a page that isn't a feed", alice, feeds, f"rss_add {feed_server.url}/page", r"^Could not subscribe to .*/page: not an RSS or Atom feed$"
+        )
+        await expect(
+            "rss_add of an unsupported url",
+            alice,
+            feeds,
+            "rss_add ftp://example.org/feed.xml",
+            r"^Could not subscribe to .*: only http and https urls are supported$",
+        )
+        await expect(
+            "rss_list", alice, feeds, "rss_list", rf"^\*\*Feeds of this room\*\* \(checked every minute\)\s+1\. \[Test feed\]\(.*\): {re.escape(feed_url)}$"
+        )
+        await expect("rss_check without new items", alice, feeds, "rss_check", r"^Checked 1 feed: no new items\.$")
+        await expect("rss_check with too low power level", carol, main, "rss_check", r"Required power level for command rss_check not met")
+        # posted with the next check of the feeds, at most a minute later
+        feed_server.items.insert(0, (f"New item {stamp}", "<p>Preview of the <b>new</b> item</p>", time.time()))
+        feed_item_added = time.monotonic()
 
         await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
         await expect("quote <search>", alice, main, f"quote {stamp}", r"hello there")
@@ -474,12 +577,40 @@ async def run(args) -> bool:
         ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
         check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")
 
+        async def feed_posted() -> bool:
+            pattern = rf"^\*\*\[Test feed\]\(.*\)\*\*: 1 new item\n\n\*\*\[New item {re.escape(stamp)}\]\(.*\)\*\*  \nPreview of the new item  \n\*[\d: -]+\*$"
+            return any(r == feeds and re.search(pattern, text([e])) for r, e in alice.received)
+
+        ok = await wait_for(feed_posted, wait=max(150 - (time.monotonic() - feed_item_added), 1))
+        check("rss posts new items", ok, " | ".join(text([e]) for r, e in alice.received if r == feeds))
+        # right after the timer has posted the last item, so that it doesn't check the feed in the meantime. Two new items,
+        # posted newest first, and an old one with an unknown guid, which isn't posted
+        now = time.time()
+        feed_server.items[0:0] = [
+            (f"Checked item 2 {stamp}", "<p>The second checked item</p>", now + 1),
+            (f"Checked item 1 {stamp}", "<p>The first checked item</p>", now),
+        ]
+        feed_server.items.append((f"Old item {stamp}", "<p>An old item</p>", now - 86400))
+        date = r"  \n\*[\d: -]+\*"
+        await expect(
+            "rss_check posts new items, newest first",
+            alice,
+            feeds,
+            "rss_check",
+            rf"^\*\*\[Test feed\]\(.*\)\*\*: 2 new items\n\n\*\*\[Checked item 2 {re.escape(stamp)}\]\(.*\)\*\*  \nThe second checked item{date}\n\n"
+            rf"\*\*\[Checked item 1 {re.escape(stamp)}\]\(.*\)\*\*  \nThe first checked item{date} ‖ Checked 1 feed: 2 new items\.$",
+            count=2,
+        )
+        await expect("rss_remove", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
+        await expect("rss_list without feeds", alice, feeds, "rss_list", r"^This room isn't subscribed to any feeds\.")
+
         undecryptable = [e for u in users for r, e in u.received if isinstance(e, MegolmEvent) and e.server_timestamp >= run_start_ms]
         check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
 
     finally:
         for user in users:
             await user.stop()
+        await feed_server.stop()
 
     return check.summary()
 

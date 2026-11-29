@@ -38,7 +38,7 @@ from the repository:
 
 It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
 anything: Python 3.13 or later, matrix-nio with encryption, the requirements of the plugins checked by the tests
-(`coingecko`, `dates`, `federation_status`, `wiki`, `xkcd_comic`), `openssl`, `localhost` resolving to `127.0.0.1`, the
+(`coingecko`, `dates`, `federation_status`, `rss`, `wiki`, `xkcd_comic`), `openssl`, `localhost` resolving to `127.0.0.1`, the
 IPv6 loopback `::1` and free ports. If no prebuilt Synapse package is available for the system, pip builds it from
 source, which needs a Rust toolchain.
 
@@ -137,7 +137,7 @@ The bot's virtualenv needs `requirements.txt` and the requirements of the plugin
 ```shell
 cd ~/PycharmProjects/nio-smith
 .venv/bin/pip install -r requirements.txt
-for p in coingecko dates federation_status wiki xkcd_comic; do .venv/bin/pip install -r plugins/$p/requirements.txt; done
+for p in coingecko dates federation_status rss wiki xkcd_comic; do .venv/bin/pip install -r plugins/$p/requirements.txt; done
 ```
 
 The tests run on a copy of the plugins directory, so that test data and configuration don't end up in the working
@@ -163,9 +163,12 @@ code change: it keeps test data and configuration, but updates the code.
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
 
-The plugins' sample configurations are used as they are, except for `plugins/manage_bot/manage_bot.yaml`:
-- `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't restricted to an admin room. They still
-  need power level 100 (the default `manage_bot_power_level`), which alice has as the creator of the rooms.
+The plugins' sample configurations are used as they are, except for:
+- `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't
+  restricted to an admin room. They still need power level 100 (the default `manage_bot_power_level`), which alice has
+  as the creator of the rooms.
+- `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
+  `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 
 Other plugins needing API keys, accounts or room ids (`gamedetails`, `sonarr`, `songlinks`, `youtube`) aren't loaded
 then, which the tests don't need.
@@ -293,6 +296,9 @@ core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, q
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
+core.pluginloader [INFO] Loaded plugin rss:
+core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
+core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
 core.pluginloader [INFO] Loaded plugin spruch:
 core.pluginloader [INFO]   Commands: spruch
 core.pluginloader [INFO] Loaded plugin wiki:
@@ -323,6 +329,7 @@ alice, as the creator, has an infinite power level and isn't listed in the power
 | `{main}`       | `main {time}`          | alice      | bob, carol, bot        | yes       | 12      | most commands, bob has power level 50    |
 | `{plain}`      | `plain {time}`         | alice      | bot                    | no        | 12      | unencrypted messages, room-specific data |
 | `{reminders}`  | `reminders {time}`     | alice      | bot                    | yes       | 12      | the date reminders                       |
+| `{feeds}`      | `feeds {time}`         | alice      | bot                    | yes       | 12      | the feed's new items                     |
 | `{upgrade}`    | `upgrade {time}`       | alice      | bob, bot               | yes       | 11      | the room upgrade to version 12           |
 | `{group}`      | `carol group {time}`   | carol      | bot                    | yes       | 12      | unauthorised invite                      |
 | `{dm_carol}`   | none, direct chat      | carol      | bot                    | yes       | 12      | direct chat                              |
@@ -736,6 +743,88 @@ uses the sender's display name, `alice`.
 
 The date is today, so the bot starts posting its reminders, checked [at the end](#date-reminder-posted-for-a-date-today).
 
+#### `rss_add with too low power level`
+
+The script serves an RSS feed, `Test feed` with the items `Large item`, `Second item` and `First item`, published one,
+two and three hours ago, at `http://127.0.0.1:{port}/feed.xml` (`{feed_url}`), on a free port, and an HTML page at
+`http://127.0.0.1:{port}/page`. The items' links (`http://127.0.0.1:{port}/item/{title}`) and guids are made from their
+titles, so they stay the same when items are added.
+`Large item` has a description of about 560KB, and the feed is sent in parts of 64KB with pauses of 10ms, so that it
+arrives in several chunks, which all have to be read.
+
+carol in main: `!rss_add {feed_url}`
+
+- Reply: `m.notice` `Required power level for command rss_add {feed_url} not met`
+- Check: `Required power level for command rss_add .* not met`
+
+#### `rss_add`
+
+alice in feeds: `!rss_add {feed_url} Test feed`
+
+- Reply: `m.notice`, with the feed's most recent item. Its preview is shortened to 300 characters (`preview_length`), its
+  date is shown in the bot's time zone:
+  ```
+  Subscribed to **[Test feed](<http://127.0.0.1:{port}/>)** (3 items). New items will be posted here.
+
+  The most recent item:
+
+  **[Large item](<http://127.0.0.1:{port}/item/Large%20item>)**  
+  A large item. A large item. … A large item. A large…  
+  *{date}*
+  ```
+  `{date}` is e.g. `2026-11-29 16:51`. The feed's other items aren't posted. If only the feed's first chunk is read,
+  only `Large item` is counted.
+- Check: ``^Subscribed to \*\*\[Test feed\]\(.*\)\*\* \(3 items\)\. New items will be posted here\.\n\nThe most recent item:\n\n\*\*\[Large item\]\(.*\)\*\*  \n(A large item\. )+.*…  \n\*\d{4}-\d\d-\d\d \d\d:\d\d\*$``
+
+#### `rss_add of a subscribed feed`
+
+alice in feeds: `!rss_add {feed_url}`
+
+- Reply: `m.notice` `This room is subscribed to Test feed already.`
+- Check: `^This room is subscribed to Test feed already\.$`
+
+#### `rss_add of a page that isn't a feed`
+
+alice in feeds: `!rss_add http://127.0.0.1:{port}/page`
+
+- Reply: `m.notice` `Could not subscribe to http://127.0.0.1:{port}/page: not an RSS or Atom feed`
+- Check: `^Could not subscribe to .*/page: not an RSS or Atom feed$`
+
+#### `rss_add of an unsupported url`
+
+alice in feeds: `!rss_add ftp://example.org/feed.xml`
+
+- Reply: `m.notice` `Could not subscribe to ftp://example.org/feed.xml: only http and https urls are supported`
+- Check: `^Could not subscribe to .*: only http and https urls are supported$`
+
+#### `rss_list`
+
+alice in feeds: `!rss_list`
+
+- Reply: `m.notice`
+  ```
+  **Feeds of this room** (checked every minute)  
+  1. [Test feed](<http://127.0.0.1:{port}/>): {feed_url}
+  ```
+- Check: ``^\*\*Feeds of this room\*\* \(checked every minute\)\s+1\. \[Test feed\]\(.*\): {feed_url}$``
+
+#### `rss_check without new items`
+
+alice in feeds: `!rss_check`
+
+- Reply: `m.notice` `Checked 1 feed: no new items.`
+- Check: `^Checked 1 feed: no new items\.$`
+
+#### `rss_check with too low power level`
+
+carol in main: `!rss_check`
+
+- Reply: `m.notice` `Required power level for command rss_check not met`
+- Check: `Required power level for command rss_check not met`
+
+Then the script adds the item `New item {time}` to the feed, posted with the bot's next check of the feeds, checked
+[at the end](#rss-posts-new-items).
+
 #### `quote_add`
 
 `!quote_add <alice> hello there {time} | <bob> hi`
@@ -935,6 +1024,7 @@ alice in main: `!bot_rooms_list`, after the room upgrade.
   Name	Room ID	Version	Members	Other members
   main {time}	{main}	12	4	
   upgrade {time}	{replacement}	12	3	
+  feeds {time}	{feeds}	12	2	alice (@alice:localhost:8481)
   plain {time}	{plain}	12	2	alice (@alice:localhost:8481)
   reminders {time}	{reminders}	12	2	alice (@alice:localhost:8481)
   ```
@@ -1004,6 +1094,64 @@ next sync: 60-90s after the invite.
   ```
 - Messages: none, the bot never joins.
 - Check: the bot's membership becomes `leave` within 100s.
+
+#### `rss posts new items`
+
+Posted in feeds by the timer `rss.check_feeds`, within a minute after the item has been added
+([`rss_list`](#rss_list)). The script waits for it up to 150s after adding the item.
+
+- Message: `m.notice`, without link previews:
+  ```
+  **[Test feed](<http://127.0.0.1:{port}/>)**: 1 new item
+
+  **[New item {time}](<http://127.0.0.1:{port}/item/New%20item%20{time}>)**  
+  Preview of the new item  
+  *{date}*
+  ```
+  The item's HTML description is shown as plain text. The feed's other items, which were there when it was added, aren't
+  posted again.
+- Check: a message in feeds matching
+  ``^\*\*\[Test feed\]\(.*\)\*\*: 1 new item\n\n\*\*\[New item {time}\]\(.*\)\*\*  \nPreview of the new item  \n\*[\d: -]+\*$``.
+
+#### `rss_check posts new items, newest first`
+
+Right after the previous check, so that the bot's timer doesn't check the feed in the meantime, the script adds the items
+`Checked item 1 {time}`, published now, and `Checked item 2 {time}`, a second later, at the top of the feed, and
+`Old item {time}`, published a day ago, at its end. The old item's guid and link are new, but it's older than the items
+seen before, so it isn't posted, like old items whose ids have changed.
+
+alice in feeds: `!rss_check`
+
+- Replies: the new items, the most recent first, `m.notice`, then the result, `m.notice`:
+  ```
+  **[Test feed](<http://127.0.0.1:{port}/>)**: 2 new items
+
+  **[Checked item 2 {time}](<http://127.0.0.1:{port}/item/Checked%20item%202%20{time}>)**  
+  The second checked item  
+  *{date}*
+
+  **[Checked item 1 {time}](<http://127.0.0.1:{port}/item/Checked%20item%201%20{time}>)**  
+  The first checked item  
+  *{date}*
+  ```
+  ```
+  Checked 1 feed: 2 new items.
+  ```
+- Check: both replies, in this order.
+
+#### `rss_remove`
+
+alice in feeds: `!rss_remove 1`
+
+- Reply: `m.notice` `Unsubscribed from Test feed.`
+- Check: `^Unsubscribed from Test feed\.$`
+
+#### `rss_list without feeds`
+
+alice in feeds: `!rss_list`
+
+- Reply: `m.notice` ``This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.``
+- Check: `^This room isn't subscribed to any feeds\.`
 
 #### `all of the bot's messages could be decrypted`
 

@@ -1,0 +1,23 @@
+# Sample configuration of rss-plugin. Rename to rss.yaml to use, all items are optional.
+
+# Minutes between checks of the subscribed feeds (default: 5)
+# check_interval: 5
+
+# Power level required to add, remove and check feeds (default: 50, moderators)
+# power_level: 50
+
+# Maximum number of new items posted per feed and check, older ones are counted only (default: 5)
+# max_items: 5
+
+# Maximum length of an item's preview, in characters (default: 300)
+# preview_length: 300
+
+# Maximum number of feeds per room (default: 20)
+# max_feeds: 20
+
+# Allow feeds on loopback, private and other non-public addresses, e.g. in the bot's own network. Their content would be
+# posted to the rooms, so only enable this if everyone allowed to add feeds may see it (default: false)
+# allow_private_addresses: false
+
+# Optional documentation url
+# doc_url: "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/rss/README.md"
