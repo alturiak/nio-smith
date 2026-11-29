@@ -16,7 +16,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
 - `rss`: Subscribe rooms to RSS and Atom feeds and post their new items. ([README.md](rss/README.md))
 - `sample`: Collection of several sample commands to illustrate usage and maybe serve as a plugin template. ([README.md](sample/README.md)) Not loaded with the sample configuration, remove it from `plugins.denylist` to try it.
-- `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md))
+- `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md)) **Deprecated**, will be removed in a future release.
 - `spruch`: Posts a random quote by more or less famous persons. (german, sorry) ([README.md](spruch/README.md))
 - `translate`: Provide translations of all room-messages via Google Translate ([README.md](translate/README.md))
 - `wiki`: Lookup keywords in various online encyclopedias. ([README.md](wiki/README.md))

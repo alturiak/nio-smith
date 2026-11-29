@@ -1,5 +1,8 @@
 Plugin: sonarr
 ===
+**Deprecated:** this plugin is no longer developed and will be removed in a future release. It keeps working until
+then, and logs a warning when it's loaded.
+
 Provides commands to query sonarr's V3 API. Posts expected episodes for the coming week and keeps posting updated with
 the current status.  
 Optionally posts changes to tracked series, e.g. information about a new season or state of the series 

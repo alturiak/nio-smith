@@ -42,6 +42,8 @@ def setup():
     :return: -
     """
 
+    logger.warning("The sonarr plugin is deprecated and will be removed in a future release")
+
     plugin.add_config("api_base", is_required=True)
     plugin.add_config("api_key", is_required=True)
     plugin.add_config("room_id", is_required=True)

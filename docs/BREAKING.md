@@ -6,7 +6,9 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-None yet.
+### Plugin sonarr deprecated
+The `sonarr` plugin is deprecated and will be removed in a future release. It keeps working until then, and logs a
+warning when it's loaded.
 
 ## Recent
 ### v0.0.12 (2026-11-29)
