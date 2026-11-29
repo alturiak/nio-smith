@@ -32,10 +32,6 @@ Plugin data is no longer converted from the formats used before v0.0.3: pickle f
 If you still have data in one of these formats, run [v0.0.11](https://github.com/alturiak/nio-smith/releases/tag/v0.0.11)
 once before upgrading, it converts the data to `plugins/<name>/<name>.json`. Remaining `.pkl` files can be removed.
 
-#### Database
-The bot no longer creates the SQLite database set by `storage.database_filepath`, as nothing was stored in it. The
-setting is ignored and can be removed from `config.yaml`, as can the database file (`bot.db` by default).
-
 #### Deprecated methods of `Plugin`
 The aliases deprecated since v0.0.5 have been removed. Plugins still using them have to call the current methods:
 
@@ -55,10 +51,6 @@ Plugins supplied as a single file (`plugins/<name>.py`), deprecated since v0.0.3
 plugin to `plugins/<name>/<name>.py`, along with its configuration (`plugins/<name>/<name>.yaml`) and data
 (`plugins/<name>/<name>.json`). In the data, references to the plugin's classes have to be changed from
 `"py/object": "plugins.<name>.` to `"py/object": "plugins.<name>.<name>.`.
-
-#### Leaving upgraded rooms
-`room_upgrades.leave_old_room` now defaults to `true`: after following a room upgrade, the bot leaves the old room once
-it has posted in the replacement what it has moved. To stay a member of old rooms, set it to `false` in `config.yaml`.
 
 ## Upcoming
 ### Simplify plugins-interface
