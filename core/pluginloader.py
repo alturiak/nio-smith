@@ -78,6 +78,7 @@ class PluginLoader:
         for plugin in self.__plugin_list.values():
             """Set the bot's client instance"""
             plugin._set_client(client)
+            plugin.command_prefix = self.config.command_prefix
 
             """Display details about the loaded plugins, this does nothing else"""
             logger.info(f"Loaded plugin {plugin.name}:")

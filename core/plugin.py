@@ -87,6 +87,9 @@ class Plugin:
         self.room_upgrade_handlers: list[Callable] = []
         self.rooms: list[str] = []
         self.client: AsyncClient | None = None
+        # the bot's command prefix, e.g. for hints about commands in messages. Set when the plugins have been loaded, so not
+        # yet available while the plugin is being set up
+        self.command_prefix: str = "!"
         self.basepath: str = f"plugins/{self.name}/{self.name}"
 
         self.plugin_dataj_filename: str = f"{self.basepath}.json"
