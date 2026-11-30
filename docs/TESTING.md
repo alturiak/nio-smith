@@ -250,7 +250,11 @@ core.membership [WARNING] Ratelimit hit trying to leave {room}, trying again in 
 
 With `logging.level: DEBUG`, every message and notice in the bot's rooms is logged as it arrives, including the bot's
 own and edits. matrix-nio's lines about handling them (`nio.rooms [INFO] Room {room} handling event of type
-RoomMessageText`) are dropped:
+RoomMessageText`) are dropped. Its lines about handling other events, e.g. `ReactionEvent`, and about the group
+sessions of encrypted rooms (`Sharing group session for room {room}`, `Creating outbound group session for {room}`,
+`Created outbound group session for {room}`, `Creating inbound group session for {room} from {key}`,
+`Received new group session key for room {room} from {user}`, `Marking outbound group session for room {room} as shared`) are logged at `DEBUG` instead of `INFO`, so only with
+`logging.level: DEBUG`:
 
 ```
 core.callbacks [DEBUG] Message in {room} ({room name}) from {sender}: {body}

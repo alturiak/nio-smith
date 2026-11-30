@@ -8,18 +8,40 @@ from core.errors import ConfigError
 
 logger = logging.getLogger()
 
-# event types whose "handling event" lines of matrix-nio are dropped, see RoomMessageLogFilter
+# event types whose "handling event" lines of matrix-nio are dropped, see NioLogFilter
 ROOM_MESSAGE_TYPES: tuple[str, ...] = ("RoomMessageText", "RoomMessageNotice")
+# lines matrix-nio logs at INFO that are logged at DEBUG, by logger: how they start or end
+NIO_DEBUG_LINES: dict[str, tuple[str, ...]] = {
+    # the group sessions of encrypted rooms, created and shared whenever the bot sends to a room after its members changed
+    "nio.crypto.log": (
+        "Sharing group session for room ",
+        "Creating outbound group session for ",
+        "Creating inbound group session for ",
+        "Created outbound group session for ",
+        "Received new group session key for room ",
+    ),
+    "nio.client.base_client": ("Marking outbound group session for room ",),
+}
 
 
-class RoomMessageLogFilter(logging.Filter):
+class NioLogFilter(logging.Filter):
     """
-    matrix-nio logs every room event it handles at INFO, without its content. For messages and notices, core.callbacks
-    logs them at DEBUG instead, with their room and text.
+    Logs routine lines of matrix-nio at DEBUG instead of INFO, dropping them if the bot doesn't log at DEBUG:
+    - every room event it handles, without its content. For messages and notices, core.callbacks logs them at DEBUG
+      with their room and text, so these are dropped
+    - the group sessions of encrypted rooms (NIO_DEBUG_LINES)
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        return not record.getMessage().endswith(tuple(f"handling event of type {event_type}" for event_type in ROOM_MESSAGE_TYPES))
+        message: str = record.getMessage()
+        if record.name == "nio.rooms" and " handling event of type " in message:
+            if message.endswith(tuple(f"handling event of type {event_type}" for event_type in ROOM_MESSAGE_TYPES)):
+                return False
+        elif not message.startswith(NIO_DEBUG_LINES.get(record.name, ())):
+            return True
+        if record.levelno > logging.DEBUG:
+            record.levelno, record.levelname = logging.DEBUG, logging.getLevelName(logging.DEBUG)
+        return logging.getLogger().isEnabledFor(logging.DEBUG)
 
 
 class Config:
@@ -40,7 +62,8 @@ class Config:
 
         log_level = self._get_cfg(["logging", "level"], default="INFO")
         logger.setLevel(log_level)
-        logging.getLogger("nio.rooms").addFilter(RoomMessageLogFilter())
+        for name in ("nio.rooms", *NIO_DEBUG_LINES):
+            logging.getLogger(name).addFilter(NioLogFilter())
 
         file_logging_enabled = self._get_cfg(["logging", "file_logging", "enabled"], default=False)
         file_logging_filepath = self._get_cfg(["logging", "file_logging", "filepath"], default="bot.log")

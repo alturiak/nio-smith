@@ -32,7 +32,7 @@ class Callbacks:
 
     @staticmethod
     def __log_message(room: MatrixRoom, event: RoomMessageText | RoomMessageNotice):
-        """Log a message or notice at DEBUG, replacing matrix-nio's line about handling it (see core.config.RoomMessageLogFilter)"""
+        """Log a message or notice at DEBUG, replacing matrix-nio's line about handling it (see core.config.NioLogFilter)"""
         kind: str = "Notice" if isinstance(event, RoomMessageNotice) else "Message"
         logger.debug(f"{kind} in {room.room_id} ({room.display_name}) from {event.sender}: {event.body}")
 
