@@ -321,7 +321,9 @@ core.pluginloader [INFO]   Timers:   xkcd_comic.xkcd_check (1:00:00)
 The other plugins are skipped, which is logged before these lines:
 - `gamedetails`, `sonarr` (missing configuration):
   `core.plugin [WARNING] Required configuration item {item} for plugin {plugin} could not be found`, then
-  `core.pluginloader [ERROR] Error importing {plugin} due to missing configuration items. Skipping.`
+  `core.pluginloader [ERROR] Error importing {plugin} due to missing configuration items. Skipping.` `sonarr` is
+  deprecated and logs `plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in a future release`
+  before that.
 - plugins whose requirements aren't installed (`friendly_frontends`, `songlinks`, `translate`, `youtube`):
   `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
   If they're installed, `songlinks` and `youtube` are skipped for missing configuration instead.
