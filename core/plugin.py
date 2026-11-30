@@ -1177,9 +1177,12 @@ class Plugin:
                     break
 
             else:
-                # state_timer not found in static_timers, add if dynamic
-                if state_timer.timer_type == "dynamic":
+                # state_timer not found in static_timers, add if dynamic and its method still exists: jsonpickle restores a
+                # method the plugin doesn't define anymore as None
+                if state_timer.timer_type == "dynamic" and callable(state_timer.method):
                     self.timers.append(state_timer)
+                elif state_timer.timer_type == "dynamic":
+                    logger.warning(f"Dropping dynamic timer {state_timer.name} of plugin {self.name}: its method doesn't exist anymore")
 
     async def fetch_image_from_url(self, url: str) -> Image.Image | None:
         """

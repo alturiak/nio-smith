@@ -328,6 +328,11 @@ The other plugins are skipped, which is logged before these lines:
   `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
   If they're installed, `songlinks` and `youtube` are skipped for missing configuration instead.
 
+Before `Logged in as`, the bot logs that it drops a dynamic timer whose method the plugin doesn't define anymore:
+`core.plugin [WARNING] Dropping dynamic timer dates.removed_reminder_method of plugin dates: its method doesn't exist anymore`.
+`testenv.py start` adds this timer to the state of `dates` (`plugins/dates/dates_state.json`) each time, so that the bot
+drops it at every start. Without this line, a timer of a removed method would be restored, and fail whenever it fires.
+
 ## Rooms
 
 Each run creates these rooms, named with the time the run started. Synapse creates rooms of version 12 by default:

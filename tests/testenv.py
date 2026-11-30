@@ -63,6 +63,8 @@ PLUGIN_MODULES = {
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
 # not copied to the environment: caches, and the repositories of plugins developed in their own
 SKIPPED_DIRS = {"__pycache__", ".git"}
+# a dynamic timer of the dates plugin whose method doesn't exist, which the bot drops when it starts
+STALE_TIMER = "dates.removed_reminder_method"
 
 
 def log(message: str):
@@ -543,10 +545,40 @@ class Environment:
             time.sleep(0.5)
         os.remove(os.path.join(self.dir, "bot.pid"))
 
+    def plant_stale_timer(self):
+        """
+        Add a dynamic timer to the dates plugin's state whose method the plugin doesn't define: the bot drops it when it
+        loads the plugin, and logs that (docs/TESTING.md, "Bot start")
+        """
+
+        path = os.path.join(self.dir, "plugins", "dates", "dates_state.json")
+        try:
+            with open(path) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            # dynamic commands, dynamic hooks, timers and buttons
+            state = {"py/tuple": [{}, {}, [], {}]}
+        timers = state["py/tuple"][2]
+        if not any(timer.get("name") == STALE_TIMER for timer in timers):
+            timers.append(
+                {
+                    "py/object": "core.timer.Timer",
+                    "name": STALE_TIMER,
+                    "method": {"py/function": f"plugins.dates.dates.{STALE_TIMER.split('.')[1]}"},
+                    "last_execution": None,
+                    "timer_type": "dynamic",
+                    "valid_frequencies": ["weekly", "daily", "hourly"],
+                    "frequency": None,
+                }
+            )
+            with open(path, "w") as f:
+                json.dump(state, f)
+
     def start(self):
         self.check_prerequisites(setup=False)
         # the bot is run with the current code of the plugins
         self.sync_plugins()
+        self.plant_stale_timer()
         self.start_homeservers()
         self.start_bot()
         log(f"Running. Run the tests with: {self.test_command()}")
