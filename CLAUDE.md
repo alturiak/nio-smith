@@ -26,7 +26,13 @@
   `docs/BREAKING.md`, in this format:
 
   ```markdown
-  One or two sentences on the release's highlights and requirement changes, e.g. a new minimum Python or matrix-nio version.
+  **Users:** one or two sentences on what users of the bot will notice: new or changed commands, plugins, messages.
+
+  **Admins:** one or two sentences on what admins running the bot need to know: requirement changes (e.g. a new minimum
+  Python or matrix-nio version), new config options, changed defaults, required actions.
+
+  **Developers:** one or two sentences on what plugin developers need to know: new or changed plugin api, hooks,
+  helpers, deprecations.
 
   ⚠️ Upgrade notes
   ===
@@ -64,8 +70,9 @@
   Link files with their full URL, as relative links don't work from the release page: `docs/BREAKING.md` as
   https://codeberg.org/alturiak/nio-smith/src/branch/master/docs/BREAKING.md, plugins as
   https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>.
-  Sections without entries are left out, plugins are listed alphabetically. Commits only changing instructions for
-  contributors (CLAUDE.md) or formatting aren't listed, and nothing about plugins developed in their own repositories.
+  Sections without entries, and parts of the summary with nothing to say, are left out, plugins are listed
+  alphabetically. Commits only changing instructions for contributors (CLAUDE.md) or formatting aren't listed, and
+  nothing about plugins developed in their own repositories.
 - The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
   (`git clone --branch`, `git checkout`), and updates `docs/BREAKING.md`.
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
