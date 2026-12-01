@@ -11,6 +11,23 @@ count, the largest rooms first. Direct chats are posted as a separate table afte
 without an alias with the bot and at most one other member are considered direct chats. For rooms with up to two
 members, the members other than the bot are listed by display name and user id.
 
+Example: `bot_rooms_list`
+> **Group rooms** (3)
+>
+> | Name      | Room ID                                     | Version | Members | Other members                  |
+> |-----------|---------------------------------------------|---------|---------|--------------------------------|
+> | Main room | !ST8F91p_kD_RGs5jHVLCYgx6CyHFUP7kCVRjYQZT2S0 | 12      | 14      |                                |
+> | Admins    | !kocLTZPHogTKLsLryb:example.org             | 11      | 3       |                                |
+> | Feeds     | !Xq3mT0bHk2ZtE9vLpR7aYcJ1sWnD4fGuB6iO8eK5hM | 12      | 2       | alice (@alice:example.org)     |
+
+> **Direct chats** (1)
+>
+> | Name  | Room ID                                     | Version | Members | Other members              |
+> |-------|---------------------------------------------|---------|---------|----------------------------|
+> | carol | !Pz7uY2cV9bN4mQ1wE8rT6yU3iO0pA5sD2fG9hJ4kL7 | 12      | 2       | carol (@carol:example.org) |
+
+Invited members are marked `(invited)`.
+
 ### bot_rooms_cleanup
 Usage: `bot_rooms_cleanup`  
 Make the bot leave all rooms in which it is the only member, and display a table of the rooms and whether they could be
@@ -18,15 +35,42 @@ left.
 **Warning**: This might permanently render invite-only rooms inaccessible, as nobody is left within the room to invite 
 anyone.
 
+Example: `bot_rooms_cleanup`
+> | Name        | Room ID                         | Result                       |
+> |-------------|---------------------------------|------------------------------|
+> | Old project | !aBcDeFgHiJkLmNoPqR:example.org | left                         |
+> | Empty room  | !sTuVwXyZaBcDeFgHiJ:example.org | could not leave, see the log |
+
+If the bot isn't alone in any room, it answers `No rooms to leave.`
+
 ### bot_leave_room
 Usage: `bot_leave_room <room_id>`  
 Make the bot leave a specific room
+
+Example: `bot_leave_room !aBcDeFgHiJkLmNoPqR:example.org`
+> Left room Old project (!aBcDeFgHiJkLmNoPqR:example.org)
+
+If the bot isn't in the room, it answers `Error: I'm not in room !aBcDeFgHiJkLmNoPqR:example.org`, if leaving fails
+`Error: could not leave Old project (!aBcDeFgHiJkLmNoPqR:example.org), see the log`.
 
 ### room_migrate
 Usage: `room_migrate <old_room_id> <new_room_id>`  
 Move the bot's settings (room restrictions, enabled features and plugin data) from one room to another, e.g. if a room has
 been replaced without an upgrade or an upgrade has been refused. The bot joins the new room if necessary. It is **not**
 verified that the rooms belong together. The result is posted to the new room.
+
+Example: `room_migrate !aBcDeFgHiJkLmNoPqR:example.org !Xq3mT0bHk2ZtE9vLpR7aYcJ1sWnD4fGuB6iO8eK5hM`
+> Moving settings from !aBcDeFgHiJkLmNoPqR:example.org to !Xq3mT0bHk2ZtE9vLpR7aYcJ1sWnD4fGuB6iO8eK5hM, the result will be posted there.
+
+In the new room:
+> This room replaces `!aBcDeFgHiJkLmNoPqR:example.org`. I've moved my settings for it here.
+>
+> No configuration files need to be changed.
+>
+> I'm leaving the old room.
+
+If room ids in configuration files need to be replaced, they're listed under **Manual changes needed:** instead, and
+differences between the rooms, e.g. a missing encryption, under **Please check:**.
 
 ## Configuration
 This plugin requires configuration in `manage_bot.yaml`:  

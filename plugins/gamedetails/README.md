@@ -42,6 +42,20 @@ The title has to match a PCGamingWiki page name exactly. Otherwise the bot lists
 🐕 Pet the dog: You can pet the dog in Example Game.
 ```
 
+The title links to the game's PCGamingWiki page, values and bars are coloured.
+
+`gd Portal`, a title that isn't a page name
+> No exact matches. Try one the following:  
+> * Portal 2
+> * Portal Stories: Mel
+> * Portal Knights
+
+`gd xyzzyabcdefg`
+> No matches found.
+
+If PCGamingWiki can't be searched, the bot answers `Error searching pcgamingwiki for xyzzyabcdefg`, if the game's
+details can't be fetched `Error fetching details from pcgamingwiki for Example Game`.
+
 ## Data details
 
 - If PCGamingWiki lists no native Linux release, Linux shows "via Proton" when ProtonDB rates the game Platinum, Gold, Silver or Bronze.

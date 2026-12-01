@@ -10,6 +10,41 @@ Usage: `federation [global]`
 Display the current federation status and certificate expiry date of all homeservers in the room. When called with 
 the otional `global` parameter, displays information about all homeservers known to the bot.
 
+Example: `federation`
+> Federation status (this room only):  
+> **example.org online**. **Server**: Synapse (1.140.0). **Cert expiry**: 2027-02-14 11:02:33 (75 days, 14:21:07.512310). **Users**: 3.  
+> **matrix.example.com warning**. **Server**: Synapse (1.139.2). **Cert expiry**: 2026-12-05 08:00:00 (3 days, 11:18:34.105200). **Users**: 1.  
+> **old.example.net offline (last alive: 2026-11-30 21:15:02.123456)**. **Users**: 2.
+
+Server names are green if they're online, yellow if their certificate expires within `warn_cert_expiry` days, red if
+they're offline. Servers that have joined since the last check read `new.example.org: not checked yet.`
+
+Example: all homeservers known to the bot  
+`federation global`
+> Federation status (all known rooms):  
+> …
+
+### federation_update
+Usage: `federation_update`  
+Check all homeservers now, instead of waiting for their data to reach `server_max_age`. There's no reply, changes are
+posted as described below.
+
+## Automatic messages
+
+### Servers going offline and coming back
+With `report_connectivity_changes`, the bot posts to each room when one of its servers goes offline:
+> Federation error: old.example.net offline.  
+> Isolated users: [carol](https://matrix.to/#/@carol:old.example.net), [dave](https://matrix.to/#/@dave:old.example.net).
+
+and when it's back:
+> Federation recovery: old.example.net back online.  
+> Welcome back, [carol](https://matrix.to/#/@carol:old.example.net), [dave](https://matrix.to/#/@dave:old.example.net).
+
+### Expiring certificates
+When the certificate of one of a room's servers expires within `warn_cert_expiry` days:
+> Federation warning: matrix.example.com's certificate will expire on 2026-12-05 08:00:00 (in 3 days, 11:18:34.105200)  
+> [bob](https://matrix.to/#/@bob:matrix.example.com) will be isolated until the server's certificate has been renewed.
+
 ## Configuration
 This plugin allows configuration in `federation_status.yaml`:
 - `room_list`: Optional list of rooms to enable federation_status on. Active on all rooms by default.

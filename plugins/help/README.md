@@ -9,11 +9,36 @@ Usage: `help [name of a plugin]`
 Display all plugins valid for the room and their description, and the bot's version. If supplied with a plugin-name, display all commands 
 of the plugin and their respective help texts. Commands are shown with the bot's command prefix (`command_prefix`).
 
-Example: `help`  
-Displays the general help menu consisting of all plugins valid for the room
+Example: display the general help menu consisting of all plugins valid for the room  
+`help`
+> **Available Plugins in this room**  
+> use `!help <pluginname>` to get detailed help
+>
+> `dates`: Stores dates and birthdays, posts reminders  
+> `echo`: A very simple Echo plugin  
+> `help`: Provide helpful help  
+> `roll`: Plugin to provide a simple, randomized !roll of dice
+>
+> *nio-smith v0.0.12*
 
-Example: `help echo`  
-Displays the all commands for the plugin `echo` and their help texts
+Example: display all commands of the plugin `dates` and their help texts, with the required power level if it isn't 0  
+`help dates`
+> **Plugin dates**
+>
+> `!date`: Display the details of the next upcoming date or a specific date  
+> `!date_add`: Add a date or birthday  
+> `!date_del`: Delete a date or birthday (PL: 50)  
+> `!date_list`: Display a list of all stored dates  
+> `!date_next`: Display details of the next upcoming date  
+> `!date_show`: Display details of a specific date
+
+Plugins with a `doc_url` link to their documentation after their name (`**Plugin dates** ([Documentation](…))`). If some
+of the plugin's commands are restricted to other rooms, the list ends with
+`Note: This plugin exposes additional commands which are restricted to other rooms.`
+
+Example: a plugin that doesn't exist or isn't active in the room  
+`help doesnotexist`
+> Plugin not active (in this room), try `!help`
 
 ## External Requirements
 - none

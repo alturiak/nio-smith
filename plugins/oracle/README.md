@@ -9,8 +9,9 @@ Ported from Hydralisk/Pyrate. Original author: [VooDoo](https://matrix.to/#/@voo
 Usage: `oracle <question>`  
 Make the bot respond with a randomized answer to the question.
 
-Example: check if it will be raining today
+Example: check if it will be raining today  
 `oracle Wird es heute regnen?`
+> **Antwort:** Die Zeichen stehen gut.
 
 ## Configuration
 - none

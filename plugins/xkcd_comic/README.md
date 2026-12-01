@@ -10,6 +10,27 @@ if a new comic is available.
 Usage: `xkcd [id]`  
 Post the most recent xkcd-comic. If id is given, post the specified one.
 
+Example: post comic 353  
+`xkcd 353`
+> *(the comic as image)*
+
+> xkcd 353:  Python  
+> I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
+> Explanation: https://explainxkcd.com/353
+
+With `url_only`, or if the image can't be fetched, no image is posted and `xkcd 353` links to the comic
+(`[xkcd 353](https://xkcd.com/353/)`). If the comic can't be fetched at all, the bot answers `Error fetching comic.`,
+an invalid id with ``Too many arguments or malformed id - Usage: `xkcd [id]` ``.
+
+## Automatic messages
+
+### New comics
+If `room_list` is configured, the bot checks for a new comic every hour. With `notification_only` (the default), it posts
+a notification to each of the rooms and reacts to it with 👀:
+> New xkcd-Comic: [Python (353)](https://xkcd.com/353/). `!xkcd` or 👀 to display.
+
+Reacting with 👀 posts the comic as `xkcd` does. Without `notification_only`, the new comic is posted right away.
+
 ## Configuration
 `xkcd_comic.yaml`:
 - `url_only`: if true, do not post an actual image but the url instead (make use of clients' url-preview features) 

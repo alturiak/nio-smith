@@ -14,9 +14,46 @@ Optionally posts changes to tracked series, e.g. information about a new season 
 Usage: `series`  
 Display a list of all tracked series.
 
+Example: `series`
+> | **Title**                                              | **Seasons** | **Episodes on Disk** | **Size**  | **Status** | **Rating** |
+> |--------------------------------------------------------|-------------|----------------------|-----------|------------|------------|
+> | [The Expanse](https://www.imdb.com/title/tt3230854)    | 6           | 62                   | 152.3 GiB | ended      | 8.5        |
+> | [Severance](https://www.imdb.com/title/tt11280740)     | 2           | 19                   | 48.7 GiB  | continuing | 8.7        |
+
+The titles link to the series on IMDb. If sonarr can't be reached, the bot answers `Error retrieving series.`
+
 ### episodes
 Usage: `episodes`  
-Recreate the weekly posting with the current status of tracked episodes.
+Recreate the weekly posting with the current status of tracked episodes, see [Episodes of the week](#episodes-of-the-week).
+If sonarr can't be reached, the bot answers `Error retrieving episodes.`
+
+## Automatic messages
+
+### Episodes of the week
+Once a week, the bot posts the episodes expected this week, grouped by day, the current day in orange. Downloaded
+episodes are marked ✅ (green), missing episodes whose air date has passed ❌ (red), upcoming ones ⌛️:
+> #### Episodes expected this week
+> **Monday**  
+> ✅ The Expanse S06E01 Strange Dogs  
+> ✅ Severance S02E03 Who Is Alive?  
+> **Wednesday**  
+> ❌ Andor S02E04 Harvest  
+> ⌛️Slow Horses S05E02 Wrong Number  
+> **Friday**  
+> ⌛️The Bear S04E01 Tomorrow
+
+Every 5 minutes, the message is edited to show the current status of the episodes. A week without episodes reads
+`such empty, much nothing.  very sad.`
+
+### Changes to series
+With `series_tracking`, the bot posts changes to the tracked series once a day, e.g.:
+> - Added [Slow Horses](https://www.imdb.com/title/tt5875444)
+> - Changed [Severance](https://www.imdb.com/title/tt11280740):
+>   - status: upcoming ➡ continuing
+>   - Season 2:
+>     - episodeFileCount: 17 📈 19
+>     - sizeOnDisk: 44.1 GiB 📈 48.7 GiB
+> - Removed [Old Show](https://www.imdb.com/title/tt0000001)
 
 ## Configuration
 This plugin requires configuration in `sonarr.yaml`:  

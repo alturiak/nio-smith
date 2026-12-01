@@ -1,9 +1,7 @@
 Plugin: friendly_frontends
 ===
 Once enabled in a room, posts links to the same content on up to three privacy-friendly frontends whenever a link to a
-supported service is detected, e.g.:
-
-> **view this post on privacy-friendly frontends:** [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)
+supported service is detected, see [Automatic messages](#automatic-messages).
 
 Common tracking parameters are removed. The bot doesn't contact the service. After posting the links, it checks whether
 each frontend is reachable and reacts to its message with `up: <frontend>` or `down: <frontend>`, or with a single
@@ -16,6 +14,25 @@ check or rate limit count as up, only server errors (5xx), timeouts (10 seconds)
 ### friendly_frontends
 Usage: `friendly_frontends` (Power Level: 50)  
 Enable/disable the frontend links for the current room. Disabled by default.
+
+Example: `friendly_frontends`
+> Friendly frontends enabled.
+
+Sent again, it answers `Friendly frontends disabled.`
+
+## Automatic messages
+
+### Frontend links
+Once enabled, a message containing e.g. `https://x.com/jack/status/20` is answered with:
+> **view this post on privacy-friendly frontends:** [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)
+
+The bot then reacts to its message with the frontends' availability, e.g. `up: nitter.mie.foundation`,
+`down: nitter.net` and `up: nitter.kareem.one`, or just `all up`.
+
+A message with links to several posts is answered with one line per link:
+> **view these posts on privacy-friendly frontends:**  
+> X (Twitter): [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)  
+> YouTube: [invidious.tiekoetter.com](https://invidious.tiekoetter.com/watch?v=dQw4w9WgXcQ) · [yt.chocolatemoo53.com](https://yt.chocolatemoo53.com/watch?v=dQw4w9WgXcQ) · [yewtu.be](https://yewtu.be/watch?v=dQw4w9WgXcQ)
 
 ## Supported services
 

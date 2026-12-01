@@ -8,8 +8,21 @@ This plugin currently uses https://musiclink.one/ which requires a free account 
 
 ### songlinks
 
-Usage: `songlinks`  
+Usage: `songlinks` (Power Level: 50)  
 Enable/disable automatic songlinks
+
+Example: `songlinks`
+> Automatic songlinks enabled.
+
+Sent again, it answers `Automatic songlinks disabled.`
+
+## Automatic messages
+
+### Songlinks
+Once enabled, a message containing a link to a supported music platform, e.g.
+`https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT`, is answered with a link to the song on musiclink.one, which
+links it on all streaming services:
+> Listen on your favorite streaming service: [Rick Astley - Never Gonna Give You Up](https://musiclink.one/…)
 
 ## Configuration
 

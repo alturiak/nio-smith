@@ -12,12 +12,36 @@ Toggle translation of all following messages in the room via Google Translate.
 
 Example: Enable translation using default values (or disable active translation):  
 `translate`
+> Unidirectional translations (['any']=>en) enabled.  
+> **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
+
+Sent again while translations are active, it answers `Translations disabled`.
 
 Example: Bidirectional translation between german and english:  
 `translate bi de en`
+> Bidirectional translations (de<=>en) enabled.  
+> **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
 
-Example: Unidirectional translation from german and english to japanese:
-`translate de en jp`
+Example: Unidirectional translation from german and english to japanese:  
+`translate de en ja`
+> Unidirectional translations (['de', 'en']=>ja) enabled.  
+> **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
+
+An unknown language code is answered with `Invalid language specified.`, `translate bi` without both languages with
+``Syntax: `!translate [[bi] source_lang... dest_lang]` ``.
+
+## Automatic messages
+
+### Translations
+While translations are active, each message in one of the source languages is answered with its translation, e.g. with
+`translate bi de en`:
+
+`Wie wird das Wetter morgen?`
+> How will the weather be tomorrow?
+
+Special characters are removed before translating. If the translation service fails, the bot disables the translations
+and posts:
+> Error in backend translation module. Translations disabled.
 
 ## Configuration
 Sensible defaults can be provided in `translate.yaml`:  
