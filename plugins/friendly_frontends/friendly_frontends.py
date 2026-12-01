@@ -289,7 +289,7 @@ async def post_availability(client: AsyncClient, room_id: str, event_id: str, fr
     """
     Check the availability of the frontends and react to the message linking them with "up: <frontend>" or
     "down: <frontend>", the status first to keep it readable in clients cutting off long reactions. A single reaction
-    "up: all" or "down: all" is sent if all frontends have the same status.
+    "all up" or "all down" is sent if all frontends have the same status.
     :param client:
     :param room_id:
     :param event_id: the message linking the frontends
@@ -303,7 +303,7 @@ async def post_availability(client: AsyncClient, room_id: str, event_id: str, fr
 
     # a single reaction if all frontends have the same status
     if len(set(results)) == 1:
-        await plugin.send_reaction(client, room_id, event_id, f"{status(results[0])}: all")
+        await plugin.send_reaction(client, room_id, event_id, f"all {status(results[0])}")
         return
 
     for name, reachable in zip(frontends, results):
