@@ -6,7 +6,8 @@ supported service is detected, e.g.:
 > **Privacy-Friendly Frontends:** [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)
 
 Common tracking parameters are removed. The bot doesn't contact the service. After posting the links, it checks whether
-each frontend is reachable and reacts to its message with `<frontend>: up` or `<frontend>: down`. Only the start page of
+each frontend is reachable and reacts to its message with `up: <frontend>` or `down: <frontend>`, or with a single
+`up: all` or `down: all` if all frontends have the same status. Only the start page of
 each frontend is requested for that, so the frontends don't learn which content was shared. Frontends showing a bot
 check or rate limit count as up, only server errors (5xx), timeouts (10 seconds) and failed connections as down.
 

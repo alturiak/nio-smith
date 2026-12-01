@@ -276,9 +276,20 @@ async def is_reachable(session: aiohttp.ClientSession, url: URL) -> bool:
         return False
 
 
+def status(reachable: bool) -> str:
+    """
+    :param reachable: whether a frontend is reachable
+    :return: the status shown in the reactions
+    """
+
+    return "up" if reachable else "down"
+
+
 async def post_availability(client: AsyncClient, room_id: str, event_id: str, frontends: dict[str, URL]):
     """
-    Check the availability of the frontends and react to the message linking them with "<frontend>: up" or "<frontend>: down"
+    Check the availability of the frontends and react to the message linking them with "up: <frontend>" or
+    "down: <frontend>", the status first to keep it readable in clients cutting off long reactions. A single reaction
+    "up: all" or "down: all" is sent if all frontends have the same status.
     :param client:
     :param room_id:
     :param event_id: the message linking the frontends
@@ -290,8 +301,13 @@ async def post_availability(client: AsyncClient, room_id: str, event_id: str, fr
     async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
         results: list[bool] = await asyncio.gather(*[is_reachable(session, url) for url in frontends.values()])
 
+    # a single reaction if all frontends have the same status
+    if len(set(results)) == 1:
+        await plugin.send_reaction(client, room_id, event_id, f"{status(results[0])}: all")
+        return
+
     for name, reachable in zip(frontends, results):
-        await plugin.send_reaction(client, room_id, event_id, f"{name}: {'up' if reachable else 'down'}")
+        await plugin.send_reaction(client, room_id, event_id, f"{status(reachable)}: {name}")
 
 
 async def frontends_command(command: Command):
