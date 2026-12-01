@@ -1,0 +1,19 @@
+# Sample configuration of uptimerobot-plugin. Rename to uptimerobot.yaml to use, all items are optional.
+
+# Minutes between checks of the status pages (default: 1)
+# check_interval: 1
+
+# Power level required to add and remove status pages and set their downtimes (default: 50, moderators)
+# power_level: 50
+
+# Maximum number of status pages per room (default: 10)
+# max_dashboards: 10
+
+# Number of days shown as bars of the monitors' uptime in the overview, 0 to leave them out (default: 30)
+# bar_days: 30
+
+# Where status pages are served, only status pages there can be added (default: https://stats.uptimerobot.com)
+# base_url: "https://stats.uptimerobot.com"
+
+# Optional documentation url
+# doc_url: "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/uptimerobot/README.md"

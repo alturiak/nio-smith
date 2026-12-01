@@ -171,6 +171,8 @@ The plugins' sample configurations are used as they are, except for:
   as the creator of the rooms.
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
+- `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
+  UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run).
 
 Other plugins needing API keys, accounts or room ids (`gamedetails`, `sonarr`, `songlinks`, `youtube`) aren't loaded
 then, which the tests don't need.
@@ -313,6 +315,9 @@ core.pluginloader [INFO] Loaded plugin sample:
 core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_reaction_test, sample_react, sample_replace, sample_buttons, sample_add_command, sample_sleep, sample_user, sample_add_config, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_get_client, sample_markdown
 core.pluginloader [INFO] Loaded plugin spruch:
 core.pluginloader [INFO]   Commands: spruch
+core.pluginloader [INFO] Loaded plugin uptimerobot:
+core.pluginloader [INFO]   Commands: uptime, uptime_list, uptime_add, uptime_remove, uptime_downtime
+core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (0:01:00)
 core.pluginloader [INFO] Loaded plugin wiki:
 core.pluginloader [INFO]   Commands: w, wd, wiki
 core.pluginloader [INFO] Loaded plugin wissen:
@@ -348,6 +353,7 @@ alice, as the creator, has an infinite power level and isn't listed in the power
 | `{plain}`      | `plain {time}`         | alice      | bot                    | no        | 12      | unencrypted messages, room-specific data |
 | `{reminders}`  | `reminders {time}`     | alice      | bot                    | yes       | 12      | the date reminders                       |
 | `{feeds}`      | `feeds {time}`         | alice      | bot                    | yes       | 12      | the feed's new items                     |
+| `{status}`     | `status {time}`        | alice      | bot                    | yes       | 12      | the status pages' outages and recoveries |
 | `{upgrade}`    | `upgrade {time}`       | alice      | bob, bot               | yes       | 11      | the room upgrade to version 12           |
 | `{group}`      | `carol group {time}`   | carol      | bot                    | yes       | 12      | unauthorised invite                      |
 | `{dm_carol}`   | none, direct chat      | carol      | bot                    | yes       | 12      | direct chat                              |
@@ -564,6 +570,7 @@ if the plugin logs more.
   `roll`: Plugin to provide a simple, randomized !roll of dice  
   `rss`: Subscribe to RSS and Atom feeds and post their new items  
   `spruch`: Plugin to provide a simple, randomized !spruch  
+  `uptimerobot`: Monitor UptimeRobot status pages and post outages and recoveries  
   `wiki`: Lookup keywords in various online encyclopedias  
   `wissen`: Post a random or specific entry of the database of useless knowledge.  
   `xkcd_comic`: Fetch an xkcd-comic and post it to the room  
@@ -852,6 +859,139 @@ carol in main: `!rss_check`
 Then the script adds the item `New item {time}` to the feed, posted with the bot's next check of the feeds, checked
 [at the end](#rss-posts-new-items).
 
+#### `uptime_add with too low power level`
+
+The script serves the API of UptimeRobot's status pages (`/api/getMonitorList/{key}`, `/api/getMonitor/{key}?m={id}`)
+at `http://127.0.0.1:8490` (`{base}`, the plugin's `base_url`), for two status pages:
+- `teststatus`, titled `Test Status`, with the monitors `Website` (up, 99.500% uptime), `API` (up, 100.000%) and `Mail`
+  (paused, 100.000%)
+- `quietstatus`, titled `Quiet Status`, with the monitor `Backup` (up, 100.000%)
+
+Each monitor has an uptime of 100% on each of the last 90 days, except for 98% ten days ago. Unknown keys are answered
+with HTTP status 404, like UptimeRobot does.
+
+carol in main: `!uptime_add {base}/teststatus`
+
+- Reply: `m.notice` `Required power level for command uptime_add {base}/teststatus not met`
+- Check: `Required power level for command uptime_add .* not met`
+
+#### `uptime_add`
+
+alice in status: `!uptime_add {base}/teststatus`
+
+- Reply: `m.notice`, without link previews, styled like UptimeRobot's status pages: the dots, statuses, uptimes and bars
+  are coloured (up: green `#3bd671`, 99-100%: light green `#9debb8`, 95-99%: orange `#f29030`, down: red `#df484a`,
+  paused: grey `#687790`), the title links to `{base}/teststatus`. The plain text version:
+  ```
+  Monitoring Test Status (3 monitors). Outages and recoveries will be posted here.
+
+  Test Status
+  ● All systems Operational
+  ● Website · 99.500% · Operational
+  ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮
+  ● API · 100.000% · Operational
+  ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮
+  ● Mail · 100.000% · Paused
+  ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮
+  Up: 2 · Down: 0 · Paused: 1 · last 30 days
+  ```
+  The bars are the uptime of the last 30 days (`bar_days`), the one of ten days ago orange, the others green.
+- Check: the plain text version as above.
+
+#### `uptime_add of a monitored status page`
+
+alice in status: `!uptime_add teststatus`, the status page's key
+
+- Reply: `m.notice` `This room monitors Test Status already.`
+- Check: `^This room monitors Test Status already\.$`
+
+#### `uptime_add of an unknown status page`
+
+alice in status: `!uptime_add unknownkey`
+
+- Reply: `m.notice` `Could not add {base}/unknownkey: status page not found`
+- Check: `^Could not add {base}/unknownkey: status page not found$`
+
+#### `uptime_add of another site`
+
+alice in status: `!uptime_add https://example.org/abcdef`
+
+- Reply: `m.notice` `https://example.org/abcdef is not a status page on {base}.`
+- Check: `^https://example\.org/abcdef is not a status page on {base}\.$`
+
+#### `uptime_add of a second status page`
+
+alice in status: `!uptime_add {base}/quietstatus`
+
+- Reply: `m.notice`, as for `uptime_add`, starting with
+  ```
+  Monitoring Quiet Status (1 monitor). Outages and recoveries will be posted here.
+
+  Quiet Status
+  ● All systems Operational
+  ```
+- Check: the beginning as above.
+
+#### `uptime_downtime without status page`
+
+alice in status: `!uptime_downtime 05:00-05:30`. The status page may only be left out if the room monitors one.
+
+- Reply: `m.notice`
+  `Usage: uptime_downtime [number or url] <HH:MM-HH:MM|off>, e.g. uptime_downtime 1 05:15-05:30` (formatted as code)
+- Check: `^Usage: uptime_downtime \[number or url\] <HH:MM-HH:MM\|off>`
+
+#### `uptime_downtime`
+
+alice in status: `!uptime_downtime 2 {start}-{end}`, a downtime from an hour ago (`{start}`, e.g. `13:05`) to an hour from
+now (`{end}`), in the time zone of the bot, which runs on the same machine.
+
+- Reply: `m.notice` `Outages of Quiet Status starting between {start} and {end} won't be posted, unless they last beyond {end}.`
+- Check: the reply as above.
+
+#### `uptime_downtime with too low power level`
+
+carol in main: `!uptime_downtime 1 off`
+
+- Reply: `m.notice` `Required power level for command uptime_downtime 1 off not met`
+- Check: `Required power level for command uptime_downtime .* not met`
+
+#### `uptime of any status page, by anyone`
+
+carol in main: `!uptime {base}/teststatus`. main doesn't monitor it, and carol has power level 0.
+
+- Reply: `m.notice`, the overview of Test Status as in [`uptime_add`](#uptime_add), from `Test Status` on.
+- Check: the plain text version as above.
+
+#### `uptime of the room's status pages`
+
+alice in status: `!uptime`
+
+- Replies: two `m.notice`s, the overviews of the room's status pages, numbered: `1. Test Status` as above, then
+  ```
+  2. Quiet Status
+  ● All systems Operational
+  ● Backup · 100.000% · Operational
+  ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮
+  Up: 1 · Down: 0 · Paused: 0 · last 30 days · outages aren't posted {start}–{end}
+  ```
+- Check: both replies, in this order.
+
+#### `uptime_list`
+
+alice in status: `!uptime_list`
+
+- Reply: `m.notice`, the titles linking to the status pages. The plain text version:
+  ```
+  Status pages of this room (checked every minute)
+  1. Test Status · 3 monitors
+  2. Quiet Status · 1 monitor · outages aren't posted {start}–{end}
+  ```
+- Check: the plain text version as above.
+
+Then the script sets `Website` and `Backup` down, with the reason `503 Service Unavailable`. Website's outage is posted
+with the bot's next check of the status pages, Backup's isn't, as it's in the downtime, checked
+[at the end](#uptimerobot-posts-outages).
+
 #### `quote_add`
 
 `!quote_add <alice> hello there {time} | <bob> hi`
@@ -1116,6 +1256,7 @@ alice in main: `!bot_rooms_list`, after the room upgrade.
   main {time}	{main}	12	4	
   upgrade {time}	{replacement}	12	3	
   feeds {time}	{feeds}	12	2	alice (@alice:localhost:8481)
+  status {time}	{status}	12	2	alice (@alice:localhost:8481)
   plain {time}	{plain}	12	2	alice (@alice:localhost:8481)
   reminders {time}	{reminders}	12	2	alice (@alice:localhost:8481)
   ```
@@ -1243,6 +1384,93 @@ alice in feeds: `!rss_list`
 
 - Reply: `m.notice` ``This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.``
 - Check: `^This room isn't subscribed to any feeds\.`
+
+#### `uptimerobot posts outages`
+
+Posted in status by the timer `uptimerobot.check_dashboards`, within a minute after Website went down
+([`uptime of the room's status pages`](#uptime-of-the-rooms-status-pages)). The script waits for it up to 150s.
+
+- Message: `m.notice`, without link previews, styled like the overview. The plain text version:
+  ```
+  Test Status
+  ● Website is Down · 503 Service Unavailable · since {time}
+  ● Some systems down
+  ```
+  `{time}` is when Website went down, in the bot's time zone, e.g. `13:05`, or with the date if it isn't today. The
+  reason and time are fetched from the monitor's latest events.
+- Check: a message in status matching
+  `^Test Status\n● Website is Down · 503 Service Unavailable · since [\d: -]+\n● Some systems down$`.
+
+#### `uptimerobot posts no outages during a downtime`
+
+- Check: no message in status contains `Backup is Down`: Backup went down in Quiet Status's downtime, and the timer has
+  checked it at least once.
+
+#### `uptime_downtime off`
+
+Right after the outage has been posted, so that the timer doesn't check the status pages in the meantime, the script
+sets Website up again.
+
+alice in status: `!uptime_downtime 2 off`
+
+- Reply: `m.notice` `Removed the downtime of Quiet Status, all outages will be posted.`
+- Check: `^Removed the downtime of Quiet Status, all outages will be posted\.$`
+
+#### `uptimerobot posts recoveries`
+
+Posted in status by the timer, within a minute. The script waits for it up to 150s.
+
+- Message: `m.notice`. The plain text version:
+  ```
+  Test Status
+  ● Website is Up again · down for {duration}
+  ● All systems Operational
+  ```
+  `{duration}` is e.g. `1 min`, or `less than a minute`.
+- Check: a message in status matching
+  `^Test Status\n● Website is Up again · down for (\d+ min|less than a minute)\n● All systems Operational$`.
+
+#### `uptimerobot posts outages lasting beyond a downtime`
+
+Posted by the same check as the recovery, as Backup is still down after its downtime has been removed:
+
+- Message: `m.notice`. The plain text version:
+  ```
+  Quiet Status
+  ● Backup is Down · 503 Service Unavailable · since {time}
+  ● All systems Down
+  ```
+- Check: a message in status matching
+  `^Quiet Status\n● Backup is Down · 503 Service Unavailable · since [\d: -]+\n● All systems Down$`.
+
+#### `uptime_remove`
+
+alice in status: `!uptime_remove 2`
+
+- Reply: `m.notice` `Stopped monitoring Quiet Status.`
+- Check: `^Stopped monitoring Quiet Status\.$`
+
+#### `uptime_remove by url`
+
+alice in status: `!uptime_remove {base}/teststatus`
+
+- Reply: `m.notice` `Stopped monitoring Test Status.`
+- Check: `^Stopped monitoring Test Status\.$`
+
+#### `uptime without status pages`
+
+alice in status: `!uptime`
+
+- Reply: `m.notice` `This room doesn't monitor any status pages. Moderators can add one with uptime_add <url>.`
+  (`uptime_add <url>` formatted as code)
+- Check: `^This room doesn't monitor any status pages\.`
+
+#### `uptime_list without status pages`
+
+alice in status: `!uptime_list`
+
+- Reply: `m.notice`, the same as for [`uptime without status pages`](#uptime-without-status-pages).
+- Check: `^This room doesn't monitor any status pages\.`
 
 #### `all of the bot's messages could be decrypted`
 

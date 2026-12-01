@@ -371,6 +371,99 @@ class FeedServer:
         return web.Response(text="<html><body>Not a feed</body></html>", content_type="text/html")
 
 
+# port of the UptimeRobot API served by the script, testenv.py configures it as the uptimerobot plugin's base_url
+UPTIMEROBOT_PORT = 8490
+
+
+class StatusPageServer:
+    """Serves the API of UptimeRobot's status pages, for the status pages the uptimerobot plugin monitors"""
+
+    def __init__(self, port: int):
+        self.port: int = port
+        # status of a monitor: success (up), danger (down) or paused
+        self.pages: dict[str, dict] = {
+            "teststatus": {
+                "title": "Test Status",
+                "monitors": [
+                    {"id": 1001, "name": "Website", "status": "success", "ratio": "99.500"},
+                    {"id": 1002, "name": "API", "status": "success", "ratio": "100.000"},
+                    {"id": 1003, "name": "Mail", "status": "paused", "ratio": "100.000"},
+                ],
+            },
+            "quietstatus": {"title": "Quiet Status", "monitors": [{"id": 2001, "name": "Backup", "status": "success", "ratio": "100.000"}]},
+        }
+        # time each monitor went down
+        self.down_since: dict[int, float] = {}
+        self.runner: web.AppRunner | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def set_status(self, key: str, name: str, status: str):
+        monitor = next(monitor for monitor in self.pages[key]["monitors"] if monitor["name"] == name)
+        monitor["status"] = status
+        if status == "danger":
+            self.down_since[monitor["id"]] = time.time()
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/api/getMonitorList/{key}", self.monitor_list)
+        app.router.add_get("/api/getMonitor/{key}", self.monitor)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", self.port).start()
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    def last_downtime(self, monitor: dict) -> dict | None:
+        if monitor["id"] not in self.down_since:
+            return None
+        start = self.down_since[monitor["id"]]
+        return {"date": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(start)), "duration": int(time.time() - start), "reason": "Incident detected"}
+
+    async def monitor_list(self, request: web.Request) -> web.Response:
+        page = self.pages.get(request.match_info["key"])
+        if not page:
+            return web.json_response({"error": "PSP not found"}, status=404)
+        today = time.time()
+        days = [time.strftime("%Y-%m-%d", time.localtime(today - 86400 * n)) for n in range(89, -1, -1)]
+        monitors = [
+            {
+                "monitorId": monitor["id"],
+                "createdAt": "2026-01-01 00:00:00",
+                "statusClass": monitor["status"],
+                "name": monitor["name"],
+                "url": None,
+                "type": "HTTP(s)",
+                "groupId": 0,
+                "groupName": "Monitors (default)",
+                # one day with 98% uptime, shown as an orange bar
+                "dailyRatios": [
+                    {"date": day, "ratio": "98.000" if n == 80 else "100.000", "label": "excellent", "color": "green"} for n, day in enumerate(days)
+                ],
+                "ratio": {"ratio": monitor["ratio"], "label": "excellent", "color": "green"},
+                "lastDowntime": self.last_downtime(monitor),
+            }
+            for monitor in page["monitors"]
+        ]
+        psp = {"monitors": monitors, "totalMonitors": len(monitors), "perPage": 30, "timezone": "+00:00"}
+        return web.json_response({"status": "ok", "data": monitors, "psp": psp, "days": days})
+
+    async def monitor(self, request: web.Request) -> web.Response:
+        page = self.pages.get(request.match_info["key"])
+        monitor = next((m for m in (page or {}).get("monitors", []) if str(m["id"]) == request.query.get("m")), None)
+        if not monitor:
+            return web.json_response({"error": "Not Authorized"}, status=422)
+        logs = []
+        if monitor["id"] in self.down_since:
+            start = self.down_since[monitor["id"]]
+            logs.append({"class": "danger", "label": "down", "time": int(start), "reason": {"code": "503", "detail": {"short": "Service Unavailable"}}})
+        return web.json_response({"status": "ok", "title": page["title"], "monitor": {"monitorId": monitor["id"], "name": monitor["name"], "logs": logs}})
+
+
 ROOM_LIST_HEADER = ["Name", "Room ID", "Version", "Members", "Other members"]
 
 
@@ -412,6 +505,8 @@ async def run(args) -> bool:
     users = (alice, bob, carol)
     feed_server = FeedServer()
     await feed_server.start()
+    status_server = StatusPageServer(args.uptimerobot_port)
+    await status_server.start()
     run_start_ms = int(time.time() * 1000)
     for user in users:
         await user.start(user.name)
@@ -438,6 +533,7 @@ async def run(args) -> bool:
         await wait_for(lambda: alice.is_member(plain, bot, "join"), wait=MEMBERSHIP_WAIT)
         reminders = await alice.create_room(f"reminders {stamp}", [bot])
         feeds = await alice.create_room(f"feeds {stamp}", [bot])
+        status = await alice.create_room(f"status {stamp}", [bot])
         upgrade = await alice.create_room(f"upgrade {stamp}", [bob.user_id, bot], room_version="11")
         await bob.join(upgrade)
 
@@ -453,6 +549,7 @@ async def run(args) -> bool:
         check("direct chat with several invitees: bot doesn't stay", ok, await carol.membership(dm_multi, bot) or "")
         await wait_for(lambda: alice.is_member(reminders, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(feeds, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await wait_for(lambda: alice.is_member(status, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(upgrade, bot, "join"), wait=MEMBERSHIP_WAIT)
 
         # --- commands
@@ -541,6 +638,82 @@ async def run(args) -> bool:
         # posted with the next check of the feeds, at most a minute later
         feed_server.items.insert(0, (f"New item {stamp}", "<p>Preview of the <b>new</b> item</p>", time.time()))
         feed_item_added = time.monotonic()
+
+        base = status_server.url
+        bars = "▮{30}"
+        overview = (
+            rf"Test Status\n● All systems Operational\n● Website · 99\.500% · Operational\n{bars}\n● API · 100\.000% · Operational\n{bars}\n"
+            rf"● Mail · 100\.000% · Paused\n{bars}\nUp: 2 · Down: 0 · Paused: 1 · last 30 days"
+        )
+        await expect(
+            "uptime_add with too low power level", carol, main, f"uptime_add {base}/teststatus", r"Required power level for command uptime_add .* not met"
+        )
+        await expect(
+            "uptime_add",
+            alice,
+            status,
+            f"uptime_add {base}/teststatus",
+            rf"^Monitoring Test Status \(3 monitors\)\. Outages and recoveries will be posted here\.\n\n{overview}$",
+        )
+        await expect("uptime_add of a monitored status page", alice, status, "uptime_add teststatus", r"^This room monitors Test Status already\.$")
+        await expect(
+            "uptime_add of an unknown status page",
+            alice,
+            status,
+            "uptime_add unknownkey",
+            rf"^Could not add {re.escape(base)}/unknownkey: status page not found$",
+        )
+        await expect(
+            "uptime_add of another site",
+            alice,
+            status,
+            "uptime_add https://example.org/abcdef",
+            rf"^https://example\.org/abcdef is not a status page on {re.escape(base)}\.$",
+        )
+        await expect(
+            "uptime_add of a second status page",
+            alice,
+            status,
+            f"uptime_add {base}/quietstatus",
+            r"^Monitoring Quiet Status \(1 monitor\)\. Outages and recoveries will be posted here\.\n\nQuiet Status\n● All systems Operational\n",
+        )
+        await expect(
+            "uptime_downtime without status page", alice, status, "uptime_downtime 05:00-05:30", r"^Usage: uptime_downtime \[number or url\] <HH:MM-HH:MM\|off>"
+        )
+        # a downtime from an hour ago to an hour from now, in the bot's time zone, which is this machine's
+        window_start, window_end = (time.strftime("%H:%M", time.localtime(time.time() + offset)) for offset in (-3600, 3600))
+        await expect(
+            "uptime_downtime",
+            alice,
+            status,
+            f"uptime_downtime 2 {window_start}-{window_end}",
+            rf"^Outages of Quiet Status starting between {window_start} and {window_end} won't be posted, unless they last beyond {window_end}\.$",
+        )
+        await expect(
+            "uptime_downtime with too low power level", carol, main, "uptime_downtime 1 off", r"Required power level for command uptime_downtime .* not met"
+        )
+        await expect("uptime of any status page, by anyone", carol, main, f"uptime {base}/teststatus", rf"^{overview}$")
+        await expect(
+            "uptime of the room's status pages",
+            alice,
+            status,
+            "uptime",
+            rf"^1\. {overview} ‖ 2\. Quiet Status\n● All systems Operational\n● Backup · 100\.000% · Operational\n{bars}\n"
+            rf"Up: 1 · Down: 0 · Paused: 0 · last 30 days · outages aren't posted {window_start}–{window_end}$",
+            count=2,
+        )
+        await expect(
+            "uptime_list",
+            alice,
+            status,
+            "uptime_list",
+            rf"^Status pages of this room \(checked every minute\)\n1\. Test Status · 3 monitors\n"
+            rf"2\. Quiet Status · 1 monitor · outages aren't posted {window_start}–{window_end}$",
+        )
+        # posted with the next check of the status pages, Backup's outage only after its downtime has been removed
+        status_server.set_status("teststatus", "Website", "danger")
+        status_server.set_status("quietstatus", "Backup", "danger")
+        outage_started = time.monotonic()
 
         await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
         await expect("quote <search>", alice, main, f"quote {stamp}", r"hello there")
@@ -671,6 +844,38 @@ async def run(args) -> bool:
         await expect("rss_remove", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
         await expect("rss_list without feeds", alice, feeds, "rss_list", r"^This room isn't subscribed to any feeds\.")
 
+        def status_posted(pattern: str) -> Callable[[], Awaitable[bool]]:
+            async def predicate() -> bool:
+                return any(r == status and re.search(pattern, text([e])) for r, e in alice.received)
+
+            return predicate
+
+        def status_messages() -> str:
+            return " | ".join(text([e]) for r, e in alice.received if r == status)
+
+        since = r" · since [\d: -]+"
+        ok = await wait_for(
+            status_posted(rf"^Test Status\n● Website is Down · 503 Service Unavailable{since}\n● Some systems down$"),
+            wait=max(150 - (time.monotonic() - outage_started), 1),
+        )
+        check("uptimerobot posts outages", ok, status_messages())
+        check("uptimerobot posts no outages during a downtime", not await status_posted(r"Backup is Down")(), status_messages())
+        # right after the timer has posted the outage, so that it doesn't check the status pages in the meantime
+        status_server.set_status("teststatus", "Website", "success")
+        await expect("uptime_downtime off", alice, status, "uptime_downtime 2 off", r"^Removed the downtime of Quiet Status, all outages will be posted\.$")
+        recovered = await wait_for(
+            status_posted(r"^Test Status\n● Website is Up again · down for (\d+ min|less than a minute)\n● All systems Operational$"), wait=150
+        )
+        check("uptimerobot posts recoveries", recovered, status_messages())
+        ok = await wait_for(
+            status_posted(rf"^Quiet Status\n● Backup is Down · 503 Service Unavailable{since}\n● All systems Down$"), wait=1 if recovered else 90
+        )
+        check("uptimerobot posts outages lasting beyond a downtime", ok, status_messages())
+        await expect("uptime_remove", alice, status, "uptime_remove 2", r"^Stopped monitoring Quiet Status\.$")
+        await expect("uptime_remove by url", alice, status, f"uptime_remove {base}/teststatus", r"^Stopped monitoring Test Status\.$")
+        await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
+        await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
+
         undecryptable = [e for u in users for r, e in u.received if isinstance(e, MegolmEvent) and e.server_timestamp >= run_start_ms]
         check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
 
@@ -678,6 +883,7 @@ async def run(args) -> bool:
         for user in users:
             await user.stop()
         await feed_server.stop()
+        await status_server.stop()
 
     return check.summary()
 
@@ -690,6 +896,9 @@ def main():
     parser.add_argument("--hs1-name", default="localhost:8481", help="server name of hs1 (default: %(default)s)")
     parser.add_argument("--hs2", default="http://localhost:8082", help="client API of hs2 (default: %(default)s)")
     parser.add_argument("--hs2-name", default="localhost:8482", help="server name of hs2 (default: %(default)s)")
+    parser.add_argument(
+        "--uptimerobot-port", type=int, default=UPTIMEROBOT_PORT, help="port of the UptimeRobot API served for the uptimerobot plugin (default: %(default)s)"
+    )
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
     args = parser.parse_args()
 

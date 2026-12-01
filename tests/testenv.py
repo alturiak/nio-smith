@@ -58,6 +58,9 @@ PLUGIN_MODULES = {
     "xkcd_comic": "xkcd",
 }
 
+# port of the UptimeRobot API served by release_tests.py
+UPTIMEROBOT_PORT = 8490
+
 # plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
 # copied along with the code)
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
@@ -307,6 +310,8 @@ class Environment:
         configure("manage_bot", {"manage_bot_rooms": []})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
+        # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
+        configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}"})
 
     def sync_plugins(self):
         """
