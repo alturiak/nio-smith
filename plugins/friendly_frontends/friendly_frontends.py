@@ -1,5 +1,9 @@
+import asyncio
 import html
 import logging
+from typing import NamedTuple
+
+import aiohttp
 
 from nio import AsyncClient, RoomMessageText
 from urlextract import URLExtract
@@ -34,19 +38,26 @@ DEFAULT_DOMAINS: dict[str, str] = {
     "tiktok.com": "tiktok",
 }
 
-# The frontend used for each service. Public instances come and go, override them in friendly_frontends.yaml if they stop working.
+# The frontends used for each service, a hostname (or base url) or a list of up to MAX_FRONTENDS of them. Public instances
+# come and go, override them in friendly_frontends.yaml if they stop working.
 # An empty frontend disables the service: there is no known working public instance for it.
-DEFAULT_FRONTENDS: dict[str, dict[str, str]] = {
-    "twitter": {"service_name": "X (Twitter)", "frontend": "nitter.mie.foundation"},
-    "youtube": {"service_name": "YouTube", "frontend": "invidious.tiekoetter.com"},
-    "instagram": {"service_name": "Instagram", "frontend": "kg.meowing.de"},
-    "reddit": {"service_name": "Reddit", "frontend": "redlib.zanity.net"},
-    "medium": {"service_name": "Medium", "frontend": "scribe.rawbit.ninja"},
-    "imgur": {"service_name": "Imgur", "frontend": "imgur.nerdvpn.de"},
+DEFAULT_FRONTENDS: dict[str, dict[str, str | list[str]]] = {
+    "twitter": {"service_name": "X (Twitter)", "frontend": ["nitter.mie.foundation", "nitter.net", "nitter.kareem.one"]},
+    "youtube": {"service_name": "YouTube", "frontend": ["invidious.tiekoetter.com", "yt.chocolatemoo53.com", "yewtu.be"]},
+    "instagram": {"service_name": "Instagram", "frontend": ["kittygram.nadeko.net", "kittygram.kareem.one", "kittygram.pussthecat.org"]},
+    "reddit": {"service_name": "Reddit", "frontend": ["redlib.zanity.net", "redlib.reallyaweso.me", "safereddit.com"]},
+    "medium": {"service_name": "Medium", "frontend": ["scribe.rawbit.ninja", "scribe.r4fo.com"]},
+    "imgur": {"service_name": "Imgur", "frontend": ["rimgo.bloat.cat", "imgur.artemislena.eu", "r.opnxng.com"]},
     "facebook": {"service_name": "Facebook", "frontend": ""},
     "linkedin": {"service_name": "LinkedIn", "frontend": ""},
     "tiktok": {"service_name": "TikTok", "frontend": ""},
 }
+
+# frontends linked per service, further configured ones are ignored
+MAX_FRONTENDS: int = 3
+# time to wait for a frontend's response when checking its availability
+CHECK_TIMEOUT_SECONDS: int = 10
+USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://codeberg.org/alturiak/nio-smith)"
 
 IGNORED_SUBDOMAINS: list[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
 
@@ -56,6 +67,12 @@ TRACKING_PARAMETERS: list[str] = ["fbclid", "gclid", "igsh", "igshid", "si", "fe
 SERVICE_TRACKING_PARAMETERS: dict[str, list[str]] = {"twitter": ["s", "t"]}
 
 extractor: URLExtract | None = None
+
+
+class FrontendLink(NamedTuple):
+    name: str  # the name the frontend is shown with
+    base: URL  # base url of the frontend
+    url: URL  # link to the content on the frontend
 
 
 def setup():
@@ -84,12 +101,12 @@ def get_domains() -> dict[str, str]:
     return {**DEFAULT_DOMAINS, **(plugin.read_config("allowed_domains") or {})}
 
 
-def get_frontends() -> dict[str, dict[str, str]]:
+def get_frontends() -> dict[str, dict[str, str | list[str]]]:
     """
     :return: the default frontends. Configured entries only have to contain the settings that differ from the default.
     """
 
-    frontends: dict[str, dict[str, str]] = {service: dict(settings) for service, settings in DEFAULT_FRONTENDS.items()}
+    frontends: dict[str, dict[str, str | list[str]]] = {service: dict(settings) for service, settings in DEFAULT_FRONTENDS.items()}
     for service, settings in (plugin.read_config("frontends") or {}).items():
         frontends.setdefault(service, {}).update(settings or {})
     return frontends
@@ -113,6 +130,35 @@ def find_service(host: str, domains: dict[str, str]) -> str | None:
     return None
 
 
+def frontend_list(frontend: str | list[str] | None) -> list[str]:
+    """
+    :param frontend: the configured frontend setting of a service: a hostname (or base url), a list of them or empty
+    :return: the first MAX_FRONTENDS non-empty frontends
+    """
+
+    frontends: list[str] = [frontend] if isinstance(frontend, str) else list(frontend or [])
+    return [str(entry) for entry in frontends if entry][:MAX_FRONTENDS]
+
+
+def frontend_base(frontend: str) -> URL:
+    """
+    :param frontend: hostname (or base url) of a frontend
+    :return: the base url of the frontend
+    """
+
+    return URL(frontend if "://" in frontend else f"https://{frontend}")
+
+
+def frontend_name(frontend: str) -> str:
+    """
+    :param frontend: hostname (or base url) of a frontend
+    :return: the name the frontend is shown with: its hostname, followed by the path of a base url
+    """
+
+    base: URL = frontend_base(frontend)
+    return f"{base.host}{base.path.rstrip('/')}"
+
+
 def build_frontend_url(url: URL, service: str, frontend: str) -> URL | None:
     """
     Build the link to the same content on the frontend
@@ -122,7 +168,7 @@ def build_frontend_url(url: URL, service: str, frontend: str) -> URL | None:
     :return: the new link, None if the original link doesn't point to any specific content
     """
 
-    base: URL = URL(frontend if "://" in frontend else f"https://{frontend}")
+    base: URL = frontend_base(frontend)
     path: str = url.path
     query: dict[str, str] = dict(url.query)
     segments: list[str] = [segment for segment in path.split("/") if segment]
@@ -156,11 +202,12 @@ def build_frontend_url(url: URL, service: str, frontend: str) -> URL | None:
     return base.with_path(base.path.rstrip("/") + path).with_query(query).with_fragment(url.fragment)
 
 
-def convert_url(link: str) -> str | None:
+def convert_url(link: str) -> tuple[str, list[FrontendLink]] | None:
     """
-    Convert a link to a supported service into a link to the configured frontend
+    Convert a link to a supported service into links to the configured frontends
     :param link: the original link
-    :return: HTML for the new link, None if the link can't or doesn't need to be converted
+    :return: the name of the service and the links to each frontend, None if the link can't or doesn't need
+             to be converted
     """
 
     try:
@@ -172,21 +219,79 @@ def convert_url(link: str) -> str | None:
         if not service:
             return None
 
-        settings: dict[str, str] = get_frontends().get(service, {})
-        if not settings.get("frontend"):
-            return None
-
-        frontend_url: URL | None = build_frontend_url(url, service, settings["frontend"])
+        settings: dict[str, str | list[str]] = get_frontends().get(service, {})
+        frontend_links: list[FrontendLink] = []
+        for frontend in frontend_list(settings.get("frontend")):
+            frontend_url: URL | None = build_frontend_url(url, service, frontend)
+            if frontend_url is None:
+                # the link doesn't point to any specific content, which doesn't depend on the frontend
+                return None
+            frontend_links.append(FrontendLink(frontend_name(frontend), frontend_base(frontend), frontend_url))
     except ValueError as err:
         logger.warning(f"Could not convert link {link}: {err}")
         return None
 
-    if frontend_url is None:
+    if not frontend_links:
         return None
 
-    service_name: str = html.escape(settings.get("service_name", service))
-    link_html: str = html.escape(str(frontend_url))
-    return f'Privacy-friendly {service_name} frontend: <a href="{link_html}">{link_html}</a>'
+    return str(settings.get("service_name", service)), frontend_links
+
+
+def format_frontend_links(frontend_links: list[FrontendLink]) -> str:
+    """
+    :param frontend_links: the links to the content on each frontend
+    :return: HTML linking each frontend's name
+    """
+
+    return " · ".join(f'<a href="{html.escape(str(link.url))}">{html.escape(link.name)}</a>' for link in frontend_links)
+
+
+def format_message(conversions: list[tuple[str, list[FrontendLink]]]) -> str:
+    """
+    :param conversions: service name and frontend links of each converted link
+    :return: HTML of the message listing the frontends, one line per link if there are several
+    """
+
+    if len(conversions) == 1:
+        return f"<b>Privacy-Friendly Frontends:</b> {format_frontend_links(conversions[0][1])}"
+
+    lines: list[str] = [f"{html.escape(service_name)}: {format_frontend_links(frontend_links)}" for service_name, frontend_links in conversions]
+    return "<br>\n".join(["<b>Privacy-Friendly Frontends:</b>", *lines])
+
+
+async def is_reachable(session: aiohttp.ClientSession, url: URL) -> bool:
+    """
+    Check whether a frontend answers. Only its start page is requested, so it doesn't learn which content was shared.
+    Bot checks and rate limits count as reachable, as people can still use the frontend in their browser.
+    :param session:
+    :param url: base url of the frontend
+    :return: True if the frontend answered without a server error
+    """
+
+    try:
+        async with session.get(url) as response:
+            return response.status < 500
+    except (TimeoutError, aiohttp.ClientError) as err:
+        logger.debug(f"Frontend {url} is not reachable: {type(err).__name__} {err}")
+        return False
+
+
+async def post_availability(client: AsyncClient, room_id: str, event_id: str, frontends: dict[str, URL]):
+    """
+    Check the availability of the frontends and react to the message linking them with "<frontend>: up" or "<frontend>: down"
+    :param client:
+    :param room_id:
+    :param event_id: the message linking the frontends
+    :param frontends: name and base url of each frontend
+    :return:
+    """
+
+    timeout: aiohttp.ClientTimeout = aiohttp.ClientTimeout(total=CHECK_TIMEOUT_SECONDS)
+    async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
+        results: list[bool] = await asyncio.gather(*[is_reachable(session, url) for url in frontends.values()])
+
+    for name, reachable in zip(frontends, results):
+        await plugin.send_reaction(client, room_id, event_id, f"{name}: {'up' if reachable else 'down'}")
 
 
 async def frontends_command(command: Command):
@@ -226,15 +331,26 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
     # strip body of replied-to text from the message
     message: str = "\n".join([line for line in event.body.split("\n") if not line.startswith("> ")])
 
-    links: list[str] = []
+    conversions: list[tuple[str, list[FrontendLink]]] = []
     for url in extractor.find_urls(message):
-        link: str | None = convert_url(url)
-        if link and link not in links:
-            links.append(link)
+        conversion: tuple[str, list[FrontendLink]] | None = convert_url(url)
+        if conversion and conversion not in conversions:
+            conversions.append(conversion)
 
-    if links:
-        # the links lead to the same content as the original message's, which clients may have previewed already
-        await plugin.send_notice(client, room_id, "<br>\n".join(links), markdown_convert=False, link_previews=False)
+    if not conversions:
+        return
+
+    # the links lead to the same content as the original message's, which clients may have previewed already
+    event_id: str | None = await plugin.send_notice(client, room_id, format_message(conversions), markdown_convert=False, link_previews=False)
+    if event_id is None:
+        return
+
+    # each frontend once, in the order they're linked
+    frontends: dict[str, URL] = {}
+    for _, frontend_links in conversions:
+        for link in frontend_links:
+            frontends.setdefault(link.name, link.base)
+    await post_availability(client, room_id, event_id, frontends)
 
 
 setup()

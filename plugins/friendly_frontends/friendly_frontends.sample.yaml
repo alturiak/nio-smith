@@ -4,22 +4,22 @@
 # Optional list of rooms to enable friendly_frontends on. Active on all rooms by default.
 # room_list: []
 
-# The frontend used for each service. Only list what you want to change, everything else keeps its default.
-# Public instances come and go. To replace a broken one, enter another hostname, see
-# https://github.com/libredirect/instances for a list. An empty frontend ("") disables a service.
+# The frontends used for each service: a hostname (or base url), or a list of up to three of them. Only list what you
+# want to change, everything else keeps its default. Public instances come and go. To replace a broken one, enter
+# another hostname, see https://github.com/libredirect/instances for a list. An empty frontend ("") disables a service.
 # frontends:
 #   twitter:
-#     frontend: "nitter.mie.foundation"  # alternatives: nitter.tiekoetter.com, nitter.catsarch.com
+#     frontend: ["nitter.mie.foundation", "nitter.net", "nitter.kareem.one"]
 #   youtube:
-#     frontend: "invidious.tiekoetter.com"  # alternatives: inv.nadeko.net, invidious.nerdvpn.de
+#     frontend: ["invidious.tiekoetter.com", "yt.chocolatemoo53.com", "yewtu.be"]
 #   instagram:
-#     frontend: "kg.meowing.de"  # Kittygram, alternative: kittygram.nadeko.net
+#     frontend: ["kittygram.nadeko.net", "kittygram.kareem.one", "kittygram.pussthecat.org"]  # Kittygram
 #   reddit:
-#     frontend: "redlib.zanity.net"  # alternative: redlib.nadeko.net
+#     frontend: ["redlib.zanity.net", "redlib.reallyaweso.me", "safereddit.com"]
 #   medium:
-#     frontend: "scribe.rawbit.ninja"
+#     frontend: ["scribe.rawbit.ninja", "scribe.r4fo.com"]
 #   imgur:
-#     frontend: "imgur.nerdvpn.de"  # alternative: rimgo.catsarch.com
+#     frontend: ["rimgo.bloat.cat", "imgur.artemislena.eu", "r.opnxng.com"]
 #   # no known working public instance for the following services, enter your own to enable them
 #   facebook:
 #     frontend: ""
