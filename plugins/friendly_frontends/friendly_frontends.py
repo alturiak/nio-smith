@@ -253,10 +253,10 @@ def format_message(conversions: list[tuple[str, list[FrontendLink]]]) -> str:
     """
 
     if len(conversions) == 1:
-        return f"<b>Privacy-Friendly Frontends:</b> {format_frontend_links(conversions[0][1])}"
+        return f"<b>view this post on privacy-friendly frontends:</b> {format_frontend_links(conversions[0][1])}"
 
     lines: list[str] = [f"{html.escape(service_name)}: {format_frontend_links(frontend_links)}" for service_name, frontend_links in conversions]
-    return "<br>\n".join(["<b>Privacy-Friendly Frontends:</b>", *lines])
+    return "<br>\n".join(["<b>view these posts on privacy-friendly frontends:</b>", *lines])
 
 
 async def is_reachable(session: aiohttp.ClientSession, url: URL) -> bool:

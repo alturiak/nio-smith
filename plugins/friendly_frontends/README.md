@@ -3,7 +3,7 @@ Plugin: friendly_frontends
 Once enabled in a room, posts links to the same content on up to three privacy-friendly frontends whenever a link to a
 supported service is detected, e.g.:
 
-> **Privacy-Friendly Frontends:** [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)
+> **view this post on privacy-friendly frontends:** [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)
 
 Common tracking parameters are removed. The bot doesn't contact the service. After posting the links, it checks whether
 each frontend is reachable and reacts to its message with `up: <frontend>` or `down: <frontend>`, or with a single
