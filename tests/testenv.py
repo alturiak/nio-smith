@@ -308,6 +308,8 @@ class Environment:
         # the rooms are created by each run, so the commands aren't restricted to any room. They still need power level
         # 100, which alice has as the creator of the rooms
         configure("manage_bot", {"manage_bot_rooms": []})
+        # alice's special item always reaches level 11, which links her with her name in upper case
+        configure("meter", {"special_items": [["it", "wimdy"], ["alice", "wimdy"]]})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port

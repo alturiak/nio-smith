@@ -169,6 +169,8 @@ The plugins' sample configurations are used as they are, except for:
 - `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't
   restricted to an admin room. They still need power level 100 (the default `manage_bot_power_level`), which alice has
   as the creator of the rooms.
+- `plugins/meter/meter.yaml`: `special_items: [["it", "wimdy"], ["alice", "wimdy"]]`, so that `meter alice wimdy`
+  always reaches level 11.
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
@@ -648,6 +650,15 @@ if the plugin logs more.
   `coolness-o-Meter ▐▓▓▓▓▒▒▒▒▒▒▌ 4/10 alice is sorta coolness`. `alice` is a link to her in the formatted version. One
   time in 1000 the level is 11: `COOLNESS-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN COOLNESS`.
 - Check: `coolness-o-Meter`, ignoring case.
+
+#### `meter with special item`
+
+`!meter alice wimdy`, a special item of the test configuration (`special_items`), with a target matching a user of the
+room.
+
+- Reply: `m.text` `WIMDY-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN WIMDY`. In the formatted version, `ALICE` links to
+  `https://matrix.to/#/@alice:localhost:8481`, with the user id unchanged.
+- Check: the plain text version as above, and the formatted version contains the link to `@alice:localhost:8481`.
 
 #### `oracle`
 

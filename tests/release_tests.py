@@ -587,6 +587,11 @@ async def run(args) -> bool:
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
         await expect("meter", alice, main, "meter alice coolness", r"(?i)coolness-o-Meter")
+        events = await alice.ask(main, f"{p}meter alice wimdy")
+        ok = text(events) == "WIMDY-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN WIMDY" and any(
+            f'href="https://matrix.to/#/{alice.user_id}">ALICE</a>' in (getattr(e, "formatted_body", None) or "") for e in events
+        )
+        check("meter with special item", ok, " ‖ ".join(getattr(e, "formatted_body", None) or text([e]) for e in events))
         await expect("oracle", alice, main, "oracle Wird es regnen?", r"Antwort")
         await expect("spruch", alice, main, "spruch", r".+")
         await expect("wissen", alice, main, "wissen", r"\(\d+/\d+\)")

@@ -28,8 +28,7 @@ This plugin allows configuration in `meter.yaml`:
 
 - `room_list`: Optional list of rooms to enable meter on. Active on all rooms by default.
 - `special_items`: Optional list of target and condition pairs that always trigger level 11, e.g.
-  `[["it", "wimdy"]]` for `meter it wimdy`. Target and condition have to match exactly, including case. Targets
-  matching a user of the room are replaced by a link to the user before the comparison, so they never match.
+  `[["it", "wimdy"]]` for `meter it wimdy`. Target and condition have to match exactly as typed, including case.
 
 ## External Requirements
 - none

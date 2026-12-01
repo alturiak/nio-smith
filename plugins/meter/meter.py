@@ -1,3 +1,5 @@
+from nio import RoomMember
+
 from core.plugin import Plugin
 import random
 
@@ -100,19 +102,25 @@ def display_level(level: int) -> str:
 async def meter(command):
 
     try:
-        # try to build a userlink, if possible
-        nick: str = await plugin.link_user(command.client, command.room.room_id, command.args[0])
+        target: str = command.args[0]
         condition: str = " ".join(command.args[1:])
 
         if not condition:
             raise IndexError
         else:
-            if (nick, condition) in special_items or random.randint(1, 1000) == 1000:
-                nick = nick.upper()
-                condition = condition.upper()
+            # special items are compared with the target as given, before it's replaced by a link to the matching user
+            if (target, condition) in special_items or random.randint(1, 1000) == 1000:
                 level: int = 11
             else:
                 level: int = random.randint(0, 10)
+
+            # link the matching user of the room, if there is one. Level 11 shouts the name, not the link's user id
+            user: RoomMember | None = await plugin.is_user_in_room(command.client, command.room.room_id, target)
+            name: str = user.display_name if user else target
+            if level == 11:
+                name = name.upper()
+                condition = condition.upper()
+            nick: str = f'<a href="https://matrix.to/#/{user.user_id}">{name}</a>' if user else name
             text: str = f"{condition.replace(' ', '-')}-o-Meter {build_gauge(level)} {display_level(level)} {nick} " f"{get_comment(level, nick, condition)}"
             await plugin.respond_message(command, text, delay=200)
 
