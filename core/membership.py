@@ -14,6 +14,7 @@ tasks, not directly from sync callbacks.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 from nio import AsyncClient, ErrorResponse, JoinResponse, JoinError, RoomLeaveResponse, Response
@@ -28,6 +29,21 @@ MAX_RETRY_SECONDS: float = 60
 
 # one queue per kind of request, joins and leaves are limited separately
 _queues: dict[str, asyncio.Lock] = {}
+# how long a kind of request counts as rate-limited after the homeserver has last refused one. Synapse's limit for messages
+# (rc_message, by default 10 in a row, then one every 5 seconds) takes about 50 seconds to recover completely
+RATELIMITED_SECONDS: float = 60
+# when the homeserver has last rate-limited a request, by its kind (time.monotonic())
+_last_limited: dict[str, float] = {}
+
+
+def is_ratelimited(kind: str) -> bool:
+    """
+    The homeserver doesn't tell how many requests are left, so this is only known once it has refused one
+    :param kind: which queue the requests belong to, see with_retries()
+    :return: True if the homeserver has rate-limited such a request within the last RATELIMITED_SECONDS
+    """
+
+    return kind in _last_limited and time.monotonic() - _last_limited[kind] < RATELIMITED_SECONDS
 
 
 async def with_retries(request: Callable[[], Awaitable[Response]], description: str, kind: str, max_retries: int = MAX_RETRIES) -> Response:
@@ -46,6 +62,7 @@ async def with_retries(request: Callable[[], Awaitable[Response]], description: 
         retries: int = 0
         while isinstance(response, ErrorResponse) and response.status_code == "M_LIMIT_EXCEEDED" and retries < max_retries:
             retries += 1
+            _last_limited[kind] = time.monotonic()
             wait: float = min(response.retry_after_ms / 1000 if response.retry_after_ms else DEFAULT_RETRY_SECONDS, MAX_RETRY_SECONDS)
             logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s (Retry: {retries}/{max_retries}).")
             await asyncio.sleep(wait)

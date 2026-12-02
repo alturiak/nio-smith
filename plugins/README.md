@@ -147,6 +147,9 @@ All of them accept `link_previews=False` to ask clients not to show previews of 
 ([MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095)). Clients that don't support it yet still show
 them.
 
+`is_ratelimited` tells whether the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out
+optional edits.
+
 #### Reactions
 - `send_reaction`: react to a specific event, returns the reaction's event_id
 

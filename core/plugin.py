@@ -11,7 +11,7 @@ import time
 
 import requests
 import yaml
-from core import roommap
+from core import membership, roommap
 from core.chat_functions import (
     send_text_to_room,
     send_reaction,
@@ -732,6 +732,15 @@ class Plugin:
             markdown_convert=markdown_convert,
             link_previews=link_previews,
         )
+
+    def is_ratelimited(self) -> bool:
+        """
+        Check whether the homeserver has recently rate-limited the bot's messages, e.g. to leave out optional edits: all further
+        messages of the bot, including those of other plugins, are delayed then
+        :return: True if a message, edit, reaction or redaction has been rate-limited within the last minute
+        """
+
+        return membership.is_ratelimited("send")
 
     async def replace_notice(
         self,
