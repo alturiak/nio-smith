@@ -38,9 +38,8 @@ from the repository:
 
 It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
 anything: Python 3.13 or later, matrix-nio with encryption, fuzzywuzzy (optional for the bot, but the tests check fuzzy
-matching), the requirements of the plugins checked by the tests
-(`coingecko`, `dates`, `federation_status`, `rss`, `wiki`, `xkcd_comic`), `openssl`, `localhost` resolving to `127.0.0.1`, the
-IPv6 loopback `::1` and free ports. If no prebuilt Synapse package is available for the system, pip builds it from
+matching), `openssl`, `localhost` resolving to `127.0.0.1`, the IPv6 loopback `::1` and free ports. The requirements of
+all plugins are installed by `setup` into the virtualenv it's run with, if any are missing, `start` only checks them. If no prebuilt Synapse package is available for the system, pip builds it from
 source, which needs a Rust toolchain.
 
 `setup` keeps existing accounts, rooms, plugin data and sessions, and can be run on an environment set up manually.
@@ -133,12 +132,13 @@ plus the bot's `store/`.
 
 ### Bot setup
 
-The bot's virtualenv needs `requirements.txt` and the requirements of the plugins the tests check:
+The bot's virtualenv needs `requirements.txt` and the requirements of all plugins, so that the tests cover as many as
+possible:
 
 ```shell
 cd ~/PycharmProjects/nio-smith
 .venv/bin/pip install -r requirements.txt
-for p in coingecko dates federation_status rss wiki xkcd_comic; do .venv/bin/pip install -r plugins/$p/requirements.txt; done
+for f in plugins/*/requirements.txt; do .venv/bin/pip install -r $f; done
 ```
 
 The tests run on a copy of the plugins directory, so that test data and configuration don't end up in the working
@@ -175,9 +175,11 @@ The plugins' sample configurations are used as they are, except for:
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run).
+- `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
+  (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
+  without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there.
 
-Other plugins needing API keys, accounts or room ids (`gamedetails`, `sonarr`, `songlinks`, `youtube`) aren't loaded
-then, which the tests don't need.
+`sonarr` needs a server and a room id, so it isn't loaded, which the tests don't need.
 
 Start the bot from the repository with the test configuration and plugins. `SSL_CERT_FILE` points `urllib`, which
 `xkcd_comic` uses, to certifi's CA certificates: Python's installers for macOS don't set up the system's.
@@ -204,7 +206,7 @@ cd ~/nio-smith-test
 The script logs in alice, carol and bob as encrypted clients (their stores and sessions are kept in `clients/`, so that
 repeated runs don't hit the homeserver's rate limit for logins), creates new rooms and runs the checks below in the
 order listed. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
-`<passed>/<total> passed` and the failed checks, and exits with 1 if a check failed. A run takes 5-6 minutes: the bot's
+`<passed>/<total> passed` and the failed checks, and exits with 1 if a check failed. A run takes about 11 minutes: the bot's
 answers are slowed down by the homeserver's rate limit for messages, and some checks wait for timers. Options
 (`--help`) allow other server names, ports and command prefixes.
 
@@ -213,7 +215,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `61/61 passed`.
+1. All checks print `PASS`, and the last line is `118/118 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -295,6 +297,10 @@ core.pluginloader [INFO]   Commands: echo
 core.pluginloader [INFO] Loaded plugin federation_status:
 core.pluginloader [INFO]   Commands: federation, federation_update
 core.pluginloader [INFO]   Timers:   federation_status.update_federation_status (0:05:00)
+core.pluginloader [INFO] Loaded plugin friendly_frontends:
+core.pluginloader [INFO]   Commands: friendly_frontends
+core.pluginloader [INFO] Loaded plugin gamedetails:
+core.pluginloader [INFO]   Commands: gd
 core.pluginloader [INFO] Loaded plugin help:
 core.pluginloader [INFO]   Commands: help
 core.pluginloader [INFO] Loaded plugin manage_bot:
@@ -315,8 +321,12 @@ core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
 core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_reaction_test, sample_react, sample_replace, sample_buttons, sample_add_command, sample_sleep, sample_user, sample_add_config, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_get_client, sample_markdown
+core.pluginloader [INFO] Loaded plugin songlinks:
+core.pluginloader [INFO]   Commands: songlinks
 core.pluginloader [INFO] Loaded plugin spruch:
 core.pluginloader [INFO]   Commands: spruch
+core.pluginloader [INFO] Loaded plugin translate:
+core.pluginloader [INFO]   Commands: translate
 core.pluginloader [INFO] Loaded plugin uptimerobot:
 core.pluginloader [INFO]   Commands: uptime, uptime_list, uptime_add, uptime_remove, uptime_downtime
 core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (0:01:00)
@@ -327,17 +337,21 @@ core.pluginloader [INFO]   Commands: wissen
 core.pluginloader [INFO] Loaded plugin xkcd_comic:
 core.pluginloader [INFO]   Commands: xkcd
 core.pluginloader [INFO]   Timers:   xkcd_comic.xkcd_check (1:00:00)
+core.pluginloader [INFO] Loaded plugin youtube:
+core.pluginloader [INFO]   Commands: youtube
 ```
 
-The other plugins are skipped, which is logged before these lines:
-- `gamedetails`, `sonarr` (missing configuration):
-  `core.plugin [WARNING] Required configuration item {item} for plugin {plugin} could not be found`, then
-  `core.pluginloader [ERROR] Error importing {plugin} due to missing configuration items. Skipping.` `sonarr` is
-  deprecated and logs `plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in a future release`
-  before that.
-- plugins whose requirements aren't installed (`friendly_frontends`, `songlinks`, `translate`, `youtube`):
-  `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
-  If they're installed, `songlinks` and `youtube` are skipped for missing configuration instead.
+`sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
+first:
+
+```
+plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in a future release
+core.plugin [WARNING] Required configuration item api_base for plugin sonarr could not be found
+core.pluginloader [ERROR] Error importing sonarr due to missing configuration items. Skipping.
+```
+
+A plugin whose requirements aren't installed would be skipped with
+`core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
 
 Before `Logged in as`, the bot logs that it drops a dynamic timer whose method the plugin doesn't define anymore:
 `core.plugin [WARNING] Dropping dynamic timer dates.removed_reminder_method of plugin dates: its method doesn't exist anymore`.
@@ -356,6 +370,7 @@ alice, as the creator, has an infinite power level and isn't listed in the power
 | `{reminders}`  | `reminders {time}`     | alice      | bot                    | yes       | 12      | the date reminders                       |
 | `{feeds}`      | `feeds {time}`         | alice      | bot                    | yes       | 12      | the feed's new items                     |
 | `{status}`     | `status {time}`        | alice      | bot                    | yes       | 12      | the status pages' outages and recoveries |
+| `{previews}`   | `previews {time}`      | alice      | bot                    | yes       | 12      | plugins reacting to messages             |
 | `{upgrade}`    | `upgrade {time}`       | alice      | bob, bot               | yes       | 11      | the room upgrade to version 12           |
 | `{group}`      | `carol group {time}`   | carol      | bot                    | yes       | 12      | unauthorised invite                      |
 | `{dm_carol}`   | none, direct chat      | carol      | bot                    | yes       | 12      | direct chat                              |
@@ -563,6 +578,8 @@ if the plugin logs more.
   `dates`: Stores dates and birthdays, posts reminders  
   `echo`: A very simple Echo plugin  
   `federation_status`: Keeps track of federation status with all homeservers in the bot's rooms  
+  `friendly_frontends`: Posts a link to a more (privacy) friendly frontend, if a link to a supported service is detected  
+  `gamedetails`: Displays details from various sources for a given game title  
   `help`: Provide helpful help  
   `manage_bot`: Provide functions to manage the bot from an admin-room  
   `meter`: Plugin to provide a simple, randomized !meter  
@@ -571,11 +588,15 @@ if the plugin logs more.
   `quote`: Store (more or less) funny quotes and access them randomly or by search term  
   `roll`: Plugin to provide a simple, randomized !roll of dice  
   `rss`: Subscribe to RSS and Atom feeds and post their new items  
+  `sample`: Just a simple sample.  
+  `songlinks`: Automatically fetches songlinks for music links  
   `spruch`: Plugin to provide a simple, randomized !spruch  
+  `translate`: Provide translations of all room-messages via Google Translate  
   `uptimerobot`: Monitor UptimeRobot status pages and post outages and recoveries  
   `wiki`: Lookup keywords in various online encyclopedias  
   `wissen`: Post a random or specific entry of the database of useless knowledge.  
   `xkcd_comic`: Fetch an xkcd-comic and post it to the room  
+  `youtube`: Watches for youtube links and posts video title, description, thumbnail and other various details  
   
   *nio-smith v0.0.12*
   ```
@@ -1117,6 +1138,37 @@ macOS (see [Bot setup](#bot-setup)).
 - Reply: the encrypted image and the same `m.text` as in plain.
 - Check: `<image|xkcd 353`, within 40s: the test users may not receive the encrypted image as an image event.
 
+#### `translate enabled`, `translate translates messages`, `translate disabled`
+
+alice in previews: `!translate de en`, `Guten Morgen, wie geht es dir heute?`, then `!translate`
+
+- Replies: `m.notice` each
+  ```
+  Unidirectional translations (['de']=>en) enabled.  
+  **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
+  ```
+  `Good morning, how are you today?`, the wording may change, and `Translations disabled`
+- Check: `^Unidirectional translations \(\['de'\]=>en\) enabled\.`, `(?i)good morning` within 30s,
+  `^Translations disabled$`
+
+This uses Google Translate. If it can't be reached, the bot answers the message with `Error in backend translation module.
+Translations disabled.`, and both following checks fail. Run the tests again.
+
+#### `youtube enabled`, `youtube disabled`, `songlinks enabled`, `songlinks disabled`
+
+alice in previews: `!youtube` twice, then `!songlinks` twice. Previews of links aren't checked, as they need API keys.
+
+- Replies: `m.notice` `Automatic youtube previews enabled.`, `Automatic youtube previews disabled.`,
+  `Automatic songlinks enabled.`, `Automatic songlinks disabled.`
+- Check: these replies
+
+#### `gd without title`
+
+`!gd`. Looking up games isn't checked, as it needs an account.
+
+- Reply: `m.notice` `Usage: gd <game title>`
+- Check: `^Usage: gd <game title>$`
+
 ### Buttons
 
 The `sample` plugin's message offering buttons: reactions of users with the same key as one of the bot's reactions call
@@ -1268,6 +1320,7 @@ alice in main: `!bot_rooms_list`, after the room upgrade.
   upgrade {time}	{replacement}	12	3	
   feeds {time}	{feeds}	12	2	alice (@alice:localhost:8481)
   status {time}	{status}	12	2	alice (@alice:localhost:8481)
+  previews {time}	{previews}	12	2	alice (@alice:localhost:8481)
   plain {time}	{plain}	12	2	alice (@alice:localhost:8481)
   reminders {time}	{reminders}	12	2	alice (@alice:localhost:8481)
   ```

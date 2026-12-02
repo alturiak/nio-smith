@@ -12,8 +12,9 @@ setup may be run again at any time: it only creates what's missing and re-applie
 rooms, plugin data and the test users' sessions. Its options (directory, ports, Synapse version) are saved in the
 environment, start and stop use them from there. Delete the directory to start over.
 
-Needs Linux or macOS, Python 3.13 or later, openssl and internet access (installing Synapse, some plugins query online
-services). setup and start check these first and list everything missing.
+Needs Linux or macOS, Python 3.13 or later, openssl and internet access (installing Synapse and the plugins' requirements,
+some plugins query online services). setup and start check these first and list everything missing, except for the
+plugins' requirements, which setup installs into the virtualenv it's run with.
 docs/TESTING.md describes the same setup step by step: keep both in line when changing one of them.
 """
 
@@ -48,18 +49,26 @@ SETTINGS_FILE = "testenv.json"
 USERS = {1: ["bot", "alice", "carol"], 2: ["bob"]}
 START_TIMEOUT = 90  # seconds
 
-# plugins checked by the release tests which need further packages: their requirements.txt and a module each provides
+# plugins which need further packages, listed in their requirements.txt, and the modules these provide
 PLUGIN_MODULES = {
-    "coingecko": "pycoingecko",
-    "dates": "dateparser",
-    "federation_status": "pytz",
-    "rss": "feedparser",
-    "wiki": "wikipedia",
-    "xkcd_comic": "xkcd",
+    "coingecko": ["pycoingecko"],
+    "dates": ["dateparser"],
+    "federation_status": ["pytz"],
+    "friendly_frontends": ["yarl", "urlextract"],
+    "gamedetails": ["requests", "howlongtobeatpy"],
+    "rss": ["feedparser"],
+    "songlinks": ["requests", "yarl", "urlextract"],
+    "sonarr": ["requests", "humanize", "dateutil"],
+    "translate": ["freetranslate"],
+    "wiki": ["wikipedia"],
+    "xkcd_comic": ["xkcd"],
+    "youtube": ["requests", "yarl", "urlextract", "humanize"],
 }
 
 # port of the UptimeRobot API served by release_tests.py
 UPTIMEROBOT_PORT = 8490
+# credentials of plugins which don't load without any. The tests don't use the services they're for
+DUMMY_CREDENTIAL = "release-tests"
 
 # plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
 # copied along with the code)
@@ -76,6 +85,15 @@ def log(message: str):
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(command, check=True, **kwargs)
+
+
+def missing_requirements() -> list[str]:
+    """
+    :return: names of the plugins whose requirements aren't installed
+    """
+
+    importlib.invalidate_caches()
+    return [plugin for plugin, modules in PLUGIN_MODULES.items() if any(importlib.util.find_spec(module) is None for module in modules)]
 
 
 def bot_environment() -> dict[str, str]:
@@ -138,6 +156,7 @@ class Environment:
         self.check_prerequisites(setup=True)
         os.makedirs(self.dir, exist_ok=True)
         self.save()
+        self.__install_plugin_requirements()
         self.__install_synapse()
         for i in (1, 2):
             self.__configure_homeserver(i)
@@ -155,6 +174,22 @@ class Environment:
             if started:
                 self.stop_homeservers()
         log(f"Test environment ready in {self.dir}. Start it with `{sys.argv[0]} start --dir {self.dir}`.")
+
+    @staticmethod
+    def __install_plugin_requirements():
+        """
+        Install the requirements of all plugins into the virtualenv running the bot, so that the tests cover them
+        """
+
+        missing: list[str] = missing_requirements()
+        if not missing:
+            return
+        log(f"Installing the requirements of the plugins {', '.join(missing)}")
+        files: list[str] = [argument for plugin in missing for argument in ("-r", os.path.join(REPO, "plugins", plugin, "requirements.txt"))]
+        try:
+            run([sys.executable, "-m", "pip", "install", "--quiet", *files])
+        except subprocess.CalledProcessError:
+            sys.exit("Installing the plugins' requirements failed, see pip's output above.")
 
     def __install_synapse(self):
         venv = os.path.join(self.dir, "synapse-venv")
@@ -297,11 +332,12 @@ class Environment:
         configuration files from the samples.
         """
 
-        def configure(plugin: str, settings: dict):
+        def configure(plugin: str, settings: dict, keep: bool = False):
+            # keep: don't replace settings which are configured already
             config_path = os.path.join(self.dir, "plugins", plugin, f"{plugin}.yaml")
             with open(config_path) as f:
                 config: dict = yaml.safe_load(f) or {}
-            config.update(settings)
+            config = {**settings, **config} if keep else {**config, **settings}
             with open(config_path, "w") as f:
                 yaml.safe_dump(config, f, sort_keys=False)
 
@@ -314,6 +350,10 @@ class Environment:
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}"})
+        # only checked as far as possible without an account, real credentials entered by hand are kept
+        configure("gamedetails", {"pcgw_username": DUMMY_CREDENTIAL, "pcgw_password": DUMMY_CREDENTIAL}, keep=True)
+        configure("songlinks", {"API-key": DUMMY_CREDENTIAL}, keep=True)
+        configure("youtube", {"api_key": DUMMY_CREDENTIAL}, keep=True)
 
     def sync_plugins(self):
         """
@@ -407,10 +447,10 @@ class Environment:
                 f"fuzzywuzzy is missing, which the tests' fuzzy command matching needs: install requirements.txt ({sys.executable} -m pip install fuzzywuzzy python-Levenshtein)."
             )
 
-        missing = [plugin for plugin, module in PLUGIN_MODULES.items() if importlib.util.find_spec(module) is None]
-        if missing:
-            files = " ".join(f"-r plugins/{plugin}/requirements.txt" for plugin in missing)
-            problems.append(f"Requirements of the plugins {', '.join(missing)} are missing: {sys.executable} -m pip install {files}")
+        # installed by the setup
+        missing: list[str] = missing_requirements()
+        if missing and not setup:
+            problems.append(f"Requirements of the plugins {', '.join(missing)} are missing: run `setup` again, which installs them.")
 
         if setup and not shutil.which("openssl"):
             problems.append("openssl is missing, it's needed to create the homeservers' certificates.")

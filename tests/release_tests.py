@@ -534,6 +534,7 @@ async def run(args) -> bool:
         reminders = await alice.create_room(f"reminders {stamp}", [bot])
         feeds = await alice.create_room(f"feeds {stamp}", [bot])
         status = await alice.create_room(f"status {stamp}", [bot])
+        previews = await alice.create_room(f"previews {stamp}", [bot])
         upgrade = await alice.create_room(f"upgrade {stamp}", [bob.user_id, bot], room_version="11")
         await bob.join(upgrade)
 
@@ -550,6 +551,7 @@ async def run(args) -> bool:
         await wait_for(lambda: alice.is_member(reminders, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(feeds, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(status, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await wait_for(lambda: alice.is_member(previews, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(upgrade, bot, "join"), wait=MEMBERSHIP_WAIT)
 
         # --- commands
@@ -731,6 +733,19 @@ async def run(args) -> bool:
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image", wait=40)
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<image|xkcd 353", wait=40)
+
+        # plugins reacting to messages, enabled one after another in a room of their own
+        await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
+        events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute?", wait=30)
+        check("translate translates messages", bool(re.search(r"(?i)good morning", text(events))), text(events))
+        await expect("translate disabled", alice, previews, "translate", r"^Translations disabled$", wait=30)
+
+        # these need accounts for more than that
+        await expect("youtube enabled", alice, previews, "youtube", r"^Automatic youtube previews enabled\.$")
+        await expect("youtube disabled", alice, previews, "youtube", r"^Automatic youtube previews disabled\.$")
+        await expect("songlinks enabled", alice, previews, "songlinks", r"^Automatic songlinks enabled\.$")
+        await expect("songlinks disabled", alice, previews, "songlinks", r"^Automatic songlinks disabled\.$")
+        await expect("gd without title", alice, main, "gd", r"^Usage: gd <game title>$")
 
         # --- buttons: the bot reacts to its own message, reactions of users with the same key call the button's method
         events = await expect("sample_buttons posts a message", alice, main, "sample_buttons", r"Click 🅰️")
