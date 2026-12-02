@@ -11,6 +11,8 @@ a coloured dot, uptime and status per monitor and the uptime of the last 30 days
 When a status page is added, its current outages are taken as known: only outages starting later are posted, and
 recoveries of all outages. Several outages and recoveries found by the same check are posted in one message.
 
+Monitors added to or removed from a status page are posted, too.
+
 A status page may have a daily downtime, e.g. for nightly backups: outages starting in it aren't posted, nor their
 recoveries. If a monitor is still down when the downtime ends, its outage is posted then.
 
@@ -114,6 +116,14 @@ followed by the overall status:
 
 The time an outage started includes the date if it isn't today. Several changes found by the same check are listed in
 one message.
+
+### Added and removed monitors
+Monitors added to or removed from the status page are posted the same way, also during its downtime. A removed monitor is
+posted once two checks in a row haven't found it:
+> **[Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
+> ➕ **Shop** added  
+> ➖ **Mail** removed  
+> *All systems Operational*
 
 ## Configuration
 `uptimerobot.yaml`, all items are optional:

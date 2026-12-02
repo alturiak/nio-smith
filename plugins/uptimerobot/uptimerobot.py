@@ -415,10 +415,10 @@ def compose_overview(key: str, title: str | None, monitors: list[Monitor], dashb
 
 def compose_changes(key: str, title: str | None, changes: list[str], monitors: list[Monitor]) -> str:
     """
-    A message about outages and recoveries of a status page's monitors
+    A message about outages and recoveries of a status page's monitors, and monitors added to or removed from it
     :param key: the status page's key
     :param title: its title
-    :param changes: a line per outage or recovery, HTML
+    :param changes: a line per change, HTML
     :param monitors: the status page's monitors, for its overall status
     :return: the message, HTML
     """
@@ -444,6 +444,14 @@ def recovery_line(name: str, down_since: float | None) -> str:
     if down_since:
         line += f" · down for {format_duration(time.time() - down_since)}"
     return line
+
+
+def added_line(name: str) -> str:
+    return f"➕ <b>{html.escape(name)}</b> added"
+
+
+def removed_line(name: str) -> str:
+    return f"➖ <b>{html.escape(name)}</b> removed"
 
 
 # --- downtimes
@@ -753,9 +761,9 @@ async def uptime(command: Command):
 
 async def check_dashboards(client: AsyncClient):
     """
-    Fetch the monitored status pages and post outages and recoveries to the rooms monitoring them. Each status page is
-    fetched once, also if several rooms monitor it. Outages starting in a status page's downtime are posted when it ends,
-    if they last that long, their recoveries only if the outage has been posted
+    Fetch the monitored status pages and post outages, recoveries and monitors added to or removed from them to the rooms
+    monitoring them. Each status page is fetched once, also if several rooms monitor it. Outages starting in a status
+    page's downtime are posted when it ends, if they last that long, their recoveries only if the outage has been posted
     :param client:
     :return:
     """
@@ -798,6 +806,8 @@ async def check_dashboards(client: AsyncClient):
         changes: list[str] = []
         for monitor_id, state in states.items():
             old: dict[str, Any] = previous.get(monitor_id) or {}
+            if monitor_id not in previous:
+                changes.append(added_line(state["name"]))
             if state["status"] == "danger" and not state["announced"] and not quiet:
                 if (key, monitor_id) not in details:
                     details[key, monitor_id] = await fetch_monitor(key, monitor_id)
@@ -811,11 +821,21 @@ async def check_dashboards(client: AsyncClient):
             elif state["status"] == "success" and old.get("status") == "danger" and old.get("announced"):
                 changes.append(recovery_line(state["name"], old.get("down_since")))
 
+        for monitor_id, old in previous.items():
+            if monitor_id in states:
+                continue
+            if old.get("missing"):
+                changes.append(removed_line(old.get("name") or monitor_id))
+            else:
+                # posted if the next check doesn't find it either: a monitor may be missing from a single response, e.g. if
+                # the list changes while its pages are read
+                states[monitor_id] = old | {"missing": True}
+
         if changes:
             message: str = compose_changes(key, dashboard.get("title"), changes, result)
             if not await plugin.send_notice(client, room_id, message, markdown_convert=False, link_previews=False):
                 # the states stay unchanged, so the changes are posted with the next check
-                dashboard["error"] = "the outages and recoveries couldn't be posted"
+                dashboard["error"] = "the latest changes couldn't be posted"
                 continue
         dashboard["monitors"] = states
 

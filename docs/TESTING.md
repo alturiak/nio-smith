@@ -224,7 +224,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `125/125 passed`.
+1. All checks print `PASS`, and the last line is `127/127 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -1522,6 +1522,20 @@ Posted in status by the timer `uptimerobot.check_dashboards`, within a minute af
 - Check: no message in status contains `Backup is Down`: Backup went down in Quiet Status's downtime, and the timer has
   checked it at least once.
 
+#### `uptimerobot posts added monitors`
+
+With the outages, the script adds the monitor Archive to Quiet Status. It's posted by the same check as Website's outage,
+also during the downtime. The script waits for it up to 15s.
+
+- Message: `m.notice`. The plain text version:
+  ```
+  Quiet Status
+  ➕ Archive added
+  ● Some systems down
+  ```
+- Check: a message in status matching `^Quiet Status\n➕ Archive added\n● Some systems down$`. The script then removes
+  Archive again.
+
 #### `uptime_downtime off`
 
 Right after the outage has been posted, so that the timer doesn't check the status pages in the meantime, the script
@@ -1558,6 +1572,18 @@ Posted by the same check as the recovery, as Backup is still down after its down
   ```
 - Check: a message in status matching
   `^Quiet Status\n● Backup is Down · 503 Service Unavailable · since [\d: -]+\n● All systems Down$`.
+
+#### `uptimerobot posts removed monitors`
+
+Posted by the second check in a row that doesn't find Archive. The script waits for it up to 150s.
+
+- Message: `m.notice`. The plain text version:
+  ```
+  Quiet Status
+  ➖ Archive removed
+  ● All systems Down
+  ```
+- Check: a message in status matching `^Quiet Status\n➖ Archive removed\n● All systems Down$`.
 
 #### `uptime_remove`
 

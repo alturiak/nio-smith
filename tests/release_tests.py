@@ -756,6 +756,8 @@ async def run(args) -> bool:
         # posted with the next check of the status pages, Backup's outage only after its downtime has been removed
         status_server.set_status("teststatus", "Website", "danger")
         status_server.set_status("quietstatus", "Backup", "danger")
+        # posted by the same check, also during the downtime
+        status_server.pages["quietstatus"]["monitors"].append({"id": 2002, "name": "Archive", "status": "success", "ratio": "100.000"})
         outage_started = time.monotonic()
 
         await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
@@ -939,6 +941,9 @@ async def run(args) -> bool:
         )
         check("uptimerobot posts outages", ok, status_messages())
         check("uptimerobot posts no outages during a downtime", not await status_posted(r"Backup is Down")(), status_messages())
+        added = await wait_for(status_posted(r"^Quiet Status\n➕ Archive added\n● Some systems down$"), wait=15)
+        check("uptimerobot posts added monitors", added, status_messages())
+        status_server.pages["quietstatus"]["monitors"].pop()
         # right after the timer has posted the outage, so that it doesn't check the status pages in the meantime
         status_server.set_status("teststatus", "Website", "success")
         await expect("uptime_downtime off", alice, status, "uptime_downtime 2 off", r"^Removed the downtime of Quiet Status, all outages will be posted\.$")
@@ -950,6 +955,9 @@ async def run(args) -> bool:
             status_posted(rf"^Quiet Status\n● Backup is Down · 503 Service Unavailable{since}\n● All systems Down$"), wait=1 if recovered else 90
         )
         check("uptimerobot posts outages lasting beyond a downtime", ok, status_messages())
+        # two checks in a row have to miss the monitor
+        removed = await wait_for(status_posted(r"^Quiet Status\n➖ Archive removed\n● All systems Down$"), wait=150)
+        check("uptimerobot posts removed monitors", removed, status_messages())
         await expect("uptime_remove", alice, status, "uptime_remove 2", r"^Stopped monitoring Quiet Status\.$")
         await expect("uptime_remove by url", alice, status, f"uptime_remove {base}/teststatus", r"^Stopped monitoring Test Status\.$")
         await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
