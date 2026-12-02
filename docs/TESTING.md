@@ -175,6 +175,15 @@ The plugins' sample configurations are used as they are, except for:
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run).
+- `plugins/friendly_frontends/friendly_frontends.yaml`: the script serves the frontends (`--frontends-port`, the port
+  has to be free while the tests run):
+  ```yaml
+  frontends:
+    twitter:
+      frontend: ["http://127.0.0.1:8491/fast", "http://127.0.0.1:8491/slow", "http://127.0.0.1:8491/hanging"]
+    reddit:
+      frontend: "http://127.0.0.1:8491/down"
+  ```
 - `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
   (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
   without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there.
@@ -215,7 +224,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `118/118 passed`.
+1. All checks print `PASS`, and the last line is `125/125 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -1137,6 +1146,49 @@ macOS (see [Bot setup](#bot-setup)).
 
 - Reply: the encrypted image and the same `m.text` as in plain.
 - Check: `<image|xkcd 353`, within 40s: the test users may not receive the encrypted image as an image event.
+
+#### `friendly_frontends enabled`, `friendly_frontends disabled`
+
+alice in previews: `!friendly_frontends`, before and after the following checks
+
+- Reply: `m.notice` `Friendly frontends enabled.`, then `Friendly frontends disabled.`
+- Check: these replies
+
+#### `friendly_frontends posts links with placeholders`
+
+alice in previews: `https://x.com/jack/status/20?s=20`
+
+- Reply: `m.notice`, without link previews, at once. The spaces in the latencies are no-break spaces, each is six
+  characters wide, the frontends' names are links to `{frontend}/jack/status/20`:
+  `🥷 127.0.0.1/fast xxx ms · 127.0.0.1/slow xxx ms · 127.0.0.1/hanging xxx ms`
+- Check: the first message is this one
+
+#### `friendly_frontends adds latencies and slow frontends`
+
+The script answers requests to `/fast` at once, to `/slow` after 2 seconds and to `/hanging` after 15 seconds.
+
+- The bot edits the message after a second:
+  `🥷 127.0.0.1/fast {n} ms · 127.0.0.1/slow  SLOW  · 127.0.0.1/hanging  SLOW `
+- Check: the second event is this edit of the first message
+
+#### `friendly_frontends shows hanging frontends as down`
+
+- The bot edits the message again after 10 seconds, `127.0.0.1/hanging` is ` DOWN ` now. `127.0.0.1/slow` has answered
+  in the meantime and stays ` SLOW `.
+- Check: the third event is this edit, there are no further ones
+
+#### `friendly_frontends shows server errors as down`
+
+alice in previews: `https://www.reddit.com/r/test/comments/abc/`. The script answers requests to `/down` with status 503.
+
+- Reply: the message with a placeholder, then a single edit:
+  `🥷 127.0.0.1/down  DOWN `
+- Check: the events after the first one are this edit only
+
+#### `friendly_frontends only requests start pages`
+
+- Check: the script has received one request each for `/fast`, `/slow`, `/hanging` and `/down`, none containing the path
+  of the posts
 
 #### `translate enabled`, `translate translates messages`, `translate disabled`
 

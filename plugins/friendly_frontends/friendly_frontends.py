@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import time
 from typing import NamedTuple
 
 import aiohttp
@@ -55,8 +56,16 @@ DEFAULT_FRONTENDS: dict[str, dict[str, str | list[str]]] = {
 
 # frontends linked per service, further configured ones are ignored
 MAX_FRONTENDS: int = 3
-# time to wait for a frontend's response when checking its availability
+# frontends taking longer to respond are shown as slow. Latencies are shown with three digits, so this can't be more than a
+# second.
+SLOW_SECONDS: int = 1
+# frontends not responding within this time are shown as down
 CHECK_TIMEOUT_SECONDS: int = 10
+# shown behind each frontend until its latency is measured. All latencies have the same width, so that the links don't move
+# when the message is edited.
+LATENCY_PLACEHOLDER: str = "xxx ms"
+LATENCY_SLOW: str = " SLOW "
+LATENCY_DOWN: str = " DOWN "
 USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://codeberg.org/alturiak/nio-smith)"
 
 IGNORED_SUBDOMAINS: list[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
@@ -237,77 +246,93 @@ def convert_url(link: str) -> tuple[str, list[FrontendLink]] | None:
     return str(settings.get("service_name", service)), frontend_links
 
 
-def format_frontend_links(frontend_links: list[FrontendLink]) -> str:
+def format_latency(latency: float | None) -> str:
+    """
+    :param latency: latency of a frontend in seconds, None if it's down
+    :return: the latency in milliseconds, or that the frontend is slow or down, as wide as LATENCY_PLACEHOLDER
+    """
+
+    if latency is None:
+        return LATENCY_DOWN
+    if latency >= SLOW_SECONDS:
+        return LATENCY_SLOW
+    # latencies just below a second would be rounded up to 1000 ms
+    return f"{min(round(latency * 1000), 999):3d} ms"
+
+
+def format_frontend_links(frontend_links: list[FrontendLink], latencies: dict[str, float | None]) -> str:
     """
     :param frontend_links: the links to the content on each frontend
-    :return: HTML linking each frontend's name
+    :param latencies: latency of each frontend by name (None if it's down), frontends not contained get a placeholder
+    :return: HTML linking each frontend's name, followed by its latency
     """
 
-    return " · ".join(f'<a href="{html.escape(str(link.url))}">{html.escape(link.name)}</a>' for link in frontend_links)
+    entries: list[str] = []
+    for link in frontend_links:
+        latency: str = format_latency(latencies[link.name]) if link.name in latencies else LATENCY_PLACEHOLDER
+        # clients may collapse regular spaces or break lines at them, which would change the width
+        latency = latency.replace(" ", "\N{NO-BREAK SPACE}")
+        entries.append(f'<a href="{html.escape(str(link.url))}">{html.escape(link.name)}</a> <code>{latency}</code>')
+    return " · ".join(entries)
 
 
-def format_message(conversions: list[tuple[str, list[FrontendLink]]]) -> str:
+def format_message(conversions: list[tuple[str, list[FrontendLink]]], latencies: dict[str, float | None]) -> str:
     """
     :param conversions: service name and frontend links of each converted link
+    :param latencies: latency of each frontend by name (None if it's down), empty if they aren't measured yet
     :return: HTML of the message listing the frontends, one line per link if there are several
     """
 
     if len(conversions) == 1:
-        return f"<b>view this post on privacy-friendly frontends:</b> {format_frontend_links(conversions[0][1])}"
+        return f"🥷 {format_frontend_links(conversions[0][1], latencies)}"
 
-    lines: list[str] = [f"{html.escape(service_name)}: {format_frontend_links(frontend_links)}" for service_name, frontend_links in conversions]
-    return "<br>\n".join(["<b>view these posts on privacy-friendly frontends:</b>", *lines])
+    lines: list[str] = [f"{html.escape(service_name)}: {format_frontend_links(links, latencies)}" for service_name, links in conversions]
+    return "<br>\n".join(["🥷", *lines])
 
 
-async def is_reachable(session: aiohttp.ClientSession, url: URL) -> bool:
+async def measure_latency(session: aiohttp.ClientSession, url: URL) -> float | None:
     """
-    Check whether a frontend answers. Only its start page is requested, so it doesn't learn which content was shared.
-    Bot checks and rate limits count as reachable, as people can still use the frontend in their browser.
+    Measure the time a frontend takes to answer, including the connection setup. Only its start page is requested, so it
+    doesn't learn which content was shared.
+    Bot checks and rate limits count as an answer, as people can still use the frontend in their browser.
     :param session:
     :param url: base url of the frontend
-    :return: True if the frontend answered without a server error
+    :return: latency in seconds, None if the frontend didn't answer or answered with a server error
     """
 
+    start: float = time.perf_counter()
     try:
         async with session.get(url) as response:
-            return response.status < 500
+            return time.perf_counter() - start if response.status < 500 else None
     except (TimeoutError, aiohttp.ClientError) as err:
         logger.debug(f"Frontend {url} is not reachable: {type(err).__name__} {err}")
-        return False
+        return None
 
 
-def status(reachable: bool) -> str:
+async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conversions: list[tuple[str, list[FrontendLink]]], frontends: dict[str, URL]):
     """
-    :param reachable: whether a frontend is reachable
-    :return: the status shown in the reactions
-    """
-
-    return "up" if reachable else "down"
-
-
-async def post_availability(client: AsyncClient, room_id: str, event_id: str, frontends: dict[str, URL]):
-    """
-    Check the availability of the frontends and react to the message linking them with "up: <frontend>" or
-    "down: <frontend>", the status first to keep it readable in clients cutting off long reactions. A single reaction
-    "all up" or "all down" is sent if all frontends have the same status.
+    Measure the latencies of all frontends at the same time and add them to the message linking them. It is edited after
+    SLOW_SECONDS at the latest, showing frontends that haven't responded yet as slow, and once more if any of these turn
+    out to be down.
     :param client:
     :param room_id:
     :param event_id: the message linking the frontends
+    :param conversions: service name and frontend links of each converted link
     :param frontends: name and base url of each frontend
     :return:
     """
 
     timeout: aiohttp.ClientTimeout = aiohttp.ClientTimeout(total=CHECK_TIMEOUT_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
-        results: list[bool] = await asyncio.gather(*[is_reachable(session, url) for url in frontends.values()])
-
-    # a single reaction if all frontends have the same status
-    if len(set(results)) == 1:
-        await plugin.send_reaction(client, room_id, event_id, f"all {status(results[0])}")
-        return
-
-    for name, reachable in zip(frontends, results):
-        await plugin.send_reaction(client, room_id, event_id, f"{status(reachable)}: {name}")
+        tasks: dict[str, asyncio.Task] = {name: asyncio.create_task(measure_latency(session, url)) for name, url in frontends.items()}
+        _, pending = await asyncio.wait(tasks.values(), timeout=SLOW_SECONDS)
+        # frontends that haven't responded yet take at least SLOW_SECONDS
+        latencies: dict[str, float | None] = {name: SLOW_SECONDS if task in pending else task.result() for name, task in tasks.items()}
+        await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
+        if pending:
+            latencies = {name: await task for name, task in tasks.items()}
+            # doesn't send an edit if nothing changed, i.e. all slow frontends responded
+            await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
 
 
 async def frontends_command(command: Command):
@@ -333,7 +358,8 @@ async def frontends_command(command: Command):
 
 async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessageText):
     """
-    Post links to privacy-friendly frontends for all links to supported services contained in a message
+    Post links to privacy-friendly frontends for all links to supported services contained in a message, then measure the
+    frontends' latencies and add them by editing the posted message
     :param client:
     :param room_id:
     :param event:
@@ -357,16 +383,14 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
         return
 
     # the links lead to the same content as the original message's, which clients may have previewed already
-    event_id: str | None = await plugin.send_notice(client, room_id, format_message(conversions), markdown_convert=False, link_previews=False)
+    # converted like the edit below, which always is, so that both have the same layout
+    event_id: str | None = await plugin.send_notice(client, room_id, format_message(conversions, {}), link_previews=False)
     if event_id is None:
         return
 
-    # each frontend once, in the order they're linked
-    frontends: dict[str, URL] = {}
-    for _, frontend_links in conversions:
-        for link in frontend_links:
-            frontends.setdefault(link.name, link.base)
-    await post_availability(client, room_id, event_id, frontends)
+    # each frontend once, even if it's linked several times
+    frontends: dict[str, URL] = {link.name: link.base for _, frontend_links in conversions for link in frontend_links}
+    await post_latencies(client, room_id, event_id, conversions, frontends)
 
 
 setup()

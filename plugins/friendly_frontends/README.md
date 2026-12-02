@@ -3,11 +3,13 @@ Plugin: friendly_frontends
 Once enabled in a room, posts links to the same content on up to three privacy-friendly frontends whenever a link to a
 supported service is detected, see [Automatic messages](#automatic-messages).
 
-Common tracking parameters are removed. The bot doesn't contact the service. After posting the links, it checks whether
-each frontend is reachable and reacts to its message with `up: <frontend>` or `down: <frontend>`, or with a single
-`all up` or `all down` if all frontends have the same status. Only the start page of
-each frontend is requested for that, so the frontends don't learn which content was shared. Frontends showing a bot
-check or rate limit count as up, only server errors (5xx), timeouts (10 seconds) and failed connections as down.
+Common tracking parameters are removed. The bot doesn't contact the service. The links are posted right away, with the
+placeholder `xxx ms` behind each frontend. The bot then measures the frontends' latencies and edits its message to show
+them. Frontends that haven't responded within a second are shown as `SLOW`, and if they still haven't after 10 seconds,
+the message is edited again to show them as `DOWN`. The latencies are as wide as the placeholder, so the links don't
+move. They are measured from the bot's host and include setting up the connection. Only the start page of each frontend
+is requested for that, so the frontends don't learn which content was shared. Frontends showing a bot check or rate
+limit count as up, server errors (5xx) and failed connections as down.
 
 ## Commands
 
@@ -24,15 +26,15 @@ Sent again, it answers `Friendly frontends disabled.`
 
 ### Frontend links
 Once enabled, a message containing e.g. `https://x.com/jack/status/20` is answered with:
-> **view this post on privacy-friendly frontends:** [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)
+> 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.net](https://nitter.net/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`
 
-The bot then reacts to its message with the frontends' availability, e.g. `up: nitter.mie.foundation`,
-`down: nitter.net` and `up: nitter.kareem.one`, or just `all up`.
+Once the latencies are measured, after a second at most, the message is edited (`SLOW` may become `DOWN` later):
+> 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) ` 20 ms` · [nitter.net](https://nitter.net/jack/status/20) `120 ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) ` SLOW `
 
-A message with links to several posts is answered with one line per link:
-> **view these posts on privacy-friendly frontends:**  
-> X (Twitter): [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) · [nitter.net](https://nitter.net/jack/status/20) · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20)  
-> YouTube: [invidious.tiekoetter.com](https://invidious.tiekoetter.com/watch?v=dQw4w9WgXcQ) · [yt.chocolatemoo53.com](https://yt.chocolatemoo53.com/watch?v=dQw4w9WgXcQ) · [yewtu.be](https://yewtu.be/watch?v=dQw4w9WgXcQ)
+A message with links to several posts is answered with one line per link, edited the same way:
+> 🥷  
+> X (Twitter): [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.net](https://nitter.net/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`  
+> YouTube: [invidious.tiekoetter.com](https://invidious.tiekoetter.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yt.chocolatemoo53.com](https://yt.chocolatemoo53.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yewtu.be](https://yewtu.be/watch?v=dQw4w9WgXcQ) `xxx ms`
 
 ## Supported services
 
@@ -60,6 +62,6 @@ Optional configuration in `friendly_frontends.yaml` (see `friendly_frontends.sam
   `new.` and `np.` don't have to be listed.
 
 ## External Requirements
-- [aiohttp](https://pypi.org/project/aiohttp/) for checking the frontends' availability (already required by the bot)
+- [aiohttp](https://pypi.org/project/aiohttp/) for measuring the frontends' latencies (already required by the bot)
 - [yarl](https://pypi.org/project/yarl/) for the `URL`-object
 - [urlextract](https://pypi.org/project/urlextract/) for extracting valid URLs from messages

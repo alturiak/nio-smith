@@ -67,6 +67,8 @@ PLUGIN_MODULES = {
 
 # port of the UptimeRobot API served by release_tests.py
 UPTIMEROBOT_PORT = 8490
+# port of the frontends served by release_tests.py
+FRONTENDS_PORT = 8491
 # credentials of plugins which don't load without any. The tests don't use the services they're for
 DUMMY_CREDENTIAL = "release-tests"
 
@@ -350,6 +352,10 @@ class Environment:
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}"})
+        # the tests serve the frontends, release_tests.py --frontends-port
+        frontends = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("fast", "slow", "hanging")]
+        down = f"http://127.0.0.1:{FRONTENDS_PORT}/down"
+        configure("friendly_frontends", {"frontends": {"twitter": {"frontend": frontends}, "reddit": {"frontend": down}}})
         # only checked as far as possible without an account, real credentials entered by hand are kept
         configure("gamedetails", {"pcgw_username": DUMMY_CREDENTIAL, "pcgw_password": DUMMY_CREDENTIAL}, keep=True)
         configure("songlinks", {"API-key": DUMMY_CREDENTIAL}, keep=True)

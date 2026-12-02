@@ -482,6 +482,40 @@ def room_tables(events: list) -> dict[str, list[list[str]]]:
     return tables
 
 
+# port of the frontends served by the script, testenv.py configures them as the friendly_frontends plugin's for X (Twitter)
+FRONTENDS_PORT = 8491
+
+
+class FrontendServer:
+    """Serves the frontends linked by the friendly_frontends plugin: a fast one, a slow one, one that doesn't respond and one that's down"""
+
+    def __init__(self, port: int):
+        self.port: int = port
+        # paths the bot requested
+        self.requested: list[str] = []
+        self.runner: web.AppRunner | None = None
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/{path:.*}", self.frontend)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", self.port).start()
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    async def frontend(self, request: web.Request) -> web.Response:
+        self.requested.append(request.path_qs)
+        if request.path.startswith("/slow"):
+            await asyncio.sleep(2)
+        elif request.path.startswith("/hanging"):
+            # longer than the plugin waits
+            await asyncio.sleep(15)
+        return web.Response(status=503 if request.path.startswith("/down") else 200, text="frontend")
+
+
 async def as_awaitable(value: bool) -> bool:
     return value
 
@@ -507,6 +541,8 @@ async def run(args) -> bool:
     await feed_server.start()
     status_server = StatusPageServer(args.uptimerobot_port)
     await status_server.start()
+    frontend_server = FrontendServer(args.frontends_port)
+    await frontend_server.start()
     run_start_ms = int(time.time() * 1000)
     for user in users:
         await user.start(user.name)
@@ -735,6 +771,29 @@ async def run(args) -> bool:
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<image|xkcd 353", wait=40)
 
         # plugins reacting to messages, enabled one after another in a room of their own
+        await expect("friendly_frontends enabled", alice, previews, "friendly_frontends", r"^Friendly frontends enabled\.$")
+        # the edits replace the placeholders after a second, and the hanging frontend's status after 10 seconds
+        events = await alice.ask(previews, "https://x.com/jack/status/20?s=20", wait=45, count=3)
+
+        def shows(index: int, *latencies: str) -> bool:
+            """Whether the message (index 0) or its edit shows these latencies behind the frontends"""
+            if len(events) <= index or isinstance(events[index], MegolmEvent):
+                return False
+            links = " · ".join(rf"127\.0\.0\.1/{name} {latency}" for name, latency in zip(("fast", "slow", "hanging"), latencies))
+            edits = events[index].source["content"].get("m.relates_to", {}).get("event_id")
+            return bool(re.fullmatch(rf"🥷 {links}", events[index].body)) and (index == 0 or edits == events[0].event_id)
+
+        placeholder, milliseconds, slow, down = "xxx\xa0ms", r"[\xa0\d]{2}\d\xa0ms", r"\xa0SLOW\xa0", r"\xa0DOWN\xa0"
+        check("friendly_frontends posts links with placeholders", shows(0, placeholder, placeholder, placeholder), text(events))
+        check("friendly_frontends adds latencies and slow frontends", shows(1, milliseconds, slow, slow), text(events))
+        check("friendly_frontends shows hanging frontends as down", len(events) == 3 and shows(2, milliseconds, slow, down), text(events))
+        events = await alice.ask(previews, "https://www.reddit.com/r/test/comments/abc/", wait=30, count=2)
+        ok = text(events[1:]) == "🥷 127.0.0.1/down \xa0DOWN\xa0"
+        check("friendly_frontends shows server errors as down", ok, text(events))
+        ok = sorted(frontend_server.requested) == ["/down", "/fast", "/hanging", "/slow"]
+        check("friendly_frontends only requests start pages", ok, ", ".join(frontend_server.requested))
+        await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
+
         await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
         events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute?", wait=30)
         check("translate translates messages", bool(re.search(r"(?i)good morning", text(events))), text(events))
@@ -904,6 +963,7 @@ async def run(args) -> bool:
             await user.stop()
         await feed_server.stop()
         await status_server.stop()
+        await frontend_server.stop()
 
     return check.summary()
 
@@ -918,6 +978,9 @@ def main():
     parser.add_argument("--hs2-name", default="localhost:8482", help="server name of hs2 (default: %(default)s)")
     parser.add_argument(
         "--uptimerobot-port", type=int, default=UPTIMEROBOT_PORT, help="port of the UptimeRobot API served for the uptimerobot plugin (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--frontends-port", type=int, default=FRONTENDS_PORT, help="port of the frontends served for the friendly_frontends plugin (default: %(default)s)"
     )
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
     args = parser.parse_args()
