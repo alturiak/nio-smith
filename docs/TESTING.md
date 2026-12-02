@@ -675,20 +675,25 @@ if the plugin logs more.
 
 `!meter alice coolness`
 
-- Reply: `m.text` `coolness-o-Meter ▐{gauge}▌ {level}/10 alice {comment}`, with a random level from 0 to 10, `{gauge}`
-  ten characters, `▓` for each level and `▒` for the rest, and `{comment}` depending on the level, e.g.
-  `coolness-o-Meter ▐▓▓▓▓▒▒▒▒▒▒▌ 4/10 alice is sorta coolness`. `alice` is a link to her in the formatted version. One
-  time in 1000 the level is 11: `COOLNESS-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN COOLNESS`.
-- Check: `coolness-o-Meter`, ignoring case.
+- Reply: `m.text` `coolness-o-Meter ▕░░░░░░░░░░▏ measuring alice…`, edited every half a second: up to four times with
+  the gauge filling up evenly, fewer for low levels, then with the result `coolness-o-Meter ▕{gauge}▏ {level}/10
+  {comment}`, with a random level from 0 to 10, `{gauge}` ten characters, `█` for each level and `░` for the rest, and
+  `{comment}` one of the level's comments (`COMMENTS` in `meter.py`), all containing `alice`, e.g. `coolness-o-Meter
+  ▕████░░░░░░▏ 4/10 alice is sorta coolness`. `alice` is a link to her in the result's formatted version. One time in
+  1000 the level is 11: `COOLNESS-o-Meter ▕██████████▏💥 11/10 ALICE FUCKEN COOLNESS`. If the homeserver has rate-limited
+  the bot's messages within the last minute, which is usual at this point, the edits before the result are left out, or
+  the result is posted right away.
+- Check: the message and its edits, `METER_PATTERN` in the script. The script waits up to 60s for the result.
 
 #### `meter with special item`
 
 `!meter alice wimdy`, a special item of the test configuration (`special_items`), with a target matching a user of the
 room.
 
-- Reply: `m.text` `WIMDY-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN WIMDY`. In the formatted version, `ALICE` links to
+- Reply: `m.text` `wimdy-o-Meter ▕░░░░░░░░░░▏ measuring alice…`, edited with 2, 4, 6 and 8 blocks, then to
+  `WIMDY-o-Meter ▕██████████▏💥 11/10 ALICE FUCKEN WIMDY`. In the result's formatted version, `ALICE` links to
   `https://matrix.to/#/@alice:localhost:8481`, with the user id unchanged.
-- Check: the plain text version as above, and the formatted version contains the link to `@alice:localhost:8481`.
+- Check: the result's plain text version as above, after none, some or all of the others (see [`meter`](#meter)), and the formatted version contains the link to `@alice:localhost:8481`.
 
 #### `oracle`
 

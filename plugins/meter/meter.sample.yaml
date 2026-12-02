@@ -3,6 +3,9 @@
 # Optional list of rooms to enable meter on. Active on all rooms by default.
 # room_list: []
 
+# Number of edits filling the gauge (default: 5), 0 posts the result right away
+# animation_steps: 5
+
 # Optional list of special targets that trigger level 11
 special_items:
   - [ "it", "wimdy" ]

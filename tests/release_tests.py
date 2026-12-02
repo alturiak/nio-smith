@@ -464,6 +464,13 @@ class StatusPageServer:
         return web.json_response({"status": "ok", "title": page["title"], "monitor": {"monitorId": monitor["id"], "name": monitor["name"], "logs": logs}})
 
 
+# the message and its edits: an empty gauge, partly filled ones, fewer for low levels, and the result. If the bot is
+# rate-limited, the animation is cut short or left out
+METER_PATTERN = (
+    r"^(coolness-o-Meter ▕░{10}▏ measuring alice… ‖ (coolness-o-Meter ▕█+░+▏ measuring alice… ‖ ){0,4})?"
+    r"(?i:coolness)-o-Meter ▕█*░*▏💥? \d+/10 .*(alice|ALICE)"
+)
+
 ROOM_LIST_HEADER = ["Name", "Room ID", "Version", "Members", "Other members"]
 
 
@@ -624,11 +631,26 @@ async def run(args) -> bool:
         check("pick with empty item and placeholder", ok, " | ".join(replies))
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
-        await expect("meter", alice, main, "meter alice coolness", r"(?i)coolness-o-Meter")
-        events = await alice.ask(main, f"{p}meter alice wimdy")
-        ok = text(events) == "WIMDY-o-Meter ▐▓▓▓▓▓▓▓▓▓▓▌▓ 11/10 ALICE FUCKEN WIMDY" and any(
-            f'href="https://matrix.to/#/{alice.user_id}">ALICE</a>' in (getattr(e, "formatted_body", None) or "") for e in events
-        )
+
+        async def measure(condition: str) -> list:
+            """Send meter alice <condition> and collect the message and its edits up to the result, their number depends on the level"""
+            start = len(alice.received)
+            await alice.ask(main, f"{p}meter alice {condition}")
+
+            def messages() -> list:
+                return [e for r, e in alice.received[start:] if r == main and isinstance(e, (RoomMessageText, RoomMessageNotice))]
+
+            await wait_for(lambda: as_awaitable("/10 " in text(messages())), wait=60)
+            return messages()
+
+        events = await measure("coolness")
+        check("meter", bool(re.search(METER_PATTERN, text(events))), text(events))
+        events = await measure("wimdy")
+        gauges = [f"wimdy-o-Meter ▕{'█' * filled}{'░' * (10 - filled)}▏ measuring alice…" for filled in (0, 2, 4, 6, 8)]
+        shown = [text([e]) for e in events]
+        # all gauges, or the first ones if the bot is rate-limited
+        ok = shown[-1:] == ["WIMDY-o-Meter ▕██████████▏💥 11/10 ALICE FUCKEN WIMDY"] and shown[:-1] == gauges[: len(shown) - 1]
+        ok = ok and any(f'href="https://matrix.to/#/{alice.user_id}">ALICE</a>' in (getattr(e, "formatted_body", None) or "") for e in events)
         check("meter with special item", ok, " ‖ ".join(getattr(e, "formatted_body", None) or text([e]) for e in events))
         await expect("oracle", alice, main, "oracle Wird es regnen?", r"Antwort")
         await expect("spruch", alice, main, "spruch", r".+")
