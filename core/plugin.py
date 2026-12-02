@@ -6,6 +6,8 @@ import shutil
 from typing import Any
 from collections.abc import Callable, Hashable
 import datetime
+import math
+import time
 
 import requests
 import yaml
@@ -191,61 +193,64 @@ class Plugin:
         room_id_list: list[str] | None = None,
         event_ids: list[str] | None = None,
         hook_type: str = "static",
+        expires_after: datetime.timedelta | None = None,
     ):
         """
-        Hook into events defined by event_type with `method`.
-        Will overwrite existing hooks with the same event_type and method.
+        Hook into events defined by event_type with `method`. If the method is hooked into event_type already, the given rooms
+        and event ids are added to the existing hook. A restriction the existing hook doesn't have isn't added, and an
+        existing one isn't lifted: remove the hook first for that, see del_hook()
         :param event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
         :param method: method to be called when an event is received
         :param room_id_list: optional list of room_ids the hook is active on
         :param event_ids: optional list of event-ids, the hook is applicable for, currently only useful for "m.reaction"-hooks
         :param hook_type: the optional type of the hook, currently "static" (default) or "dynamic"
+        :param expires_after: optional time after which the given event_ids are removed from the hook again, and the hook with
+                              the last of them. Only for dynamic hooks with event_ids. Adding an event id again replaces its
+                              expiration, without expires_after it doesn't expire anymore
         :return:
         """
 
-        if not self.has_hook(event_type, method, room_id_list=room_id_list):
-            # a hook doesn't already exist for the same event_type, method and room_id_list
+        if expires_after is not None and (not event_ids or hook_type != "dynamic"):
+            logger.warning(f"Plugin {self.name} tried to add an expiring hook for {event_type} that isn't dynamic or has no event ids, it won't expire.")
+            expires_after = None
 
-            if event_type not in self.hooks.keys():
-                # no hooks for event_type, add an event_type and hook
-                self.hooks[event_type] = [
-                    PluginHook(event_type, method, room_id_list=copy.deepcopy(room_id_list), event_ids=copy.deepcopy(event_ids), hook_type=hook_type)
-                ]
+        hooks: list[PluginHook] = self.hooks.setdefault(event_type, [])
+        hook: PluginHook | None = next((hook for hook in hooks if hook.method == method), None)
+        if hook is None:
+            # copies, as rooms and event ids may be added or removed later
+            hook = PluginHook(event_type, method, room_id_list=copy.deepcopy(room_id_list), event_ids=copy.deepcopy(event_ids), hook_type=hook_type)
+            hook.set_expiry(event_ids or [], expires_after)
+            hooks.append(hook)
 
-            else:
-                hook: PluginHook
-                for hook in self.hooks[event_type]:
-                    if hook.method == method:
-                        # hook exists for same event_type and method, adjust rooms if required
-                        if room_id_list:
-                            hook.room_id_list.extend(x for x in room_id_list if x not in hook.room_id_list)
-                        break
-                else:
-                    # no hook for the given method, append a new hook
-                    self.hooks[event_type].append(
-                        PluginHook(
-                            event_type,
-                            method,
-                            room_id_list=room_id_list,
-                            event_ids=event_ids,
-                            hook_type=hook_type,
-                        )
-                    )
+        else:
+            # without rooms or event ids, the hook is valid for all of them already
+            new_rooms: list[str] = [x for x in room_id_list or [] if x not in hook.room_id_list] if hook.room_id_list else []
+            new_event_ids: list[str] = [x for x in event_ids or [] if x not in hook.event_ids] if hook.event_ids else []
+            # an expiration of event ids the hook isn't restricted to has no meaning
+            expiry_changed: bool = hook.set_expiry(event_ids or [], expires_after) if hook.event_ids else False
+            if not new_rooms and not new_event_ids and not expiry_changed:
+                return
+            if new_rooms:
+                hook.room_id_list.extend(new_rooms)
+            if new_event_ids:
+                hook.event_ids.extend(new_event_ids)
 
-            if hook_type == "dynamic":
-                self._save_state()
-            logger.debug(f"Added hook for event {event_type}, method {method} to rooms {room_id_list}")
+        if hook_type == "dynamic":
+            self._save_state()
+        logger.debug(f"Added hook for event {event_type}, method {method} to rooms {room_id_list}")
 
     def _get_hooks(self):
 
         return self.hooks
 
-    def del_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None) -> bool:
+    def del_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None, event_ids: list[str] | None = None) -> bool:
         """
-        Remove an active hook for the given event_type and method and an optional list of rooms
+        Remove an active hook for the given event_type and method, or only some of its rooms or event ids. The hook is removed
+        completely with the last of them
         :param event_type: event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
         :param method: method to be called when an event is received
         :param room_id_list: list of room_ids to remove the hook from
+        :param event_ids: list of event-ids to remove from the hook, its rooms stay as they are then
         :return:    True, if hook for given event_type and method has been found and removed
                     False, otherwise
         """
@@ -260,7 +265,20 @@ class Plugin:
                 if hook.method == method:
                     # hook exists for same event_type and method, adjust rooms if required
                     if hook.hook_type == "dynamic":
-                        if not room_id_list or all(elem in room_id_list for elem in hook.room_id_list):
+                        if event_ids is not None:
+                            if not hook.event_ids:
+                                # hook is valid for all events, we can not remove specific ones
+                                logger.error(f"Plugin {self.name} tried to remove event ids from a hook for all events - this is not possible")
+                            elif remaining := [x for x in hook.event_ids if x not in event_ids]:
+                                hook_removed = len(remaining) < len(hook.event_ids)
+                                hook.event_ids = remaining
+                                hook.set_expiry(event_ids, None)
+                            else:
+                                # completely remove the hook, without event ids it would be valid for all events
+                                self.hooks[event_type].remove(hook)
+                                hook_removed = True
+
+                        elif not room_id_list or all(elem in room_id_list for elem in hook.room_id_list):
                             # completely remove the hook as no rooms have been supplied or all room_ids of the hook are to be removed
                             self.hooks[event_type].remove(hook)
                             hook_removed = True
@@ -287,13 +305,33 @@ class Plugin:
         else:
             return False
 
-    def has_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None) -> bool:
+    def _expire_hooks(self):
         """
-        Check a hook exists for a given event_type, method and ALL given room_ids
+        Remove expired event ids from the hooks, and hooks with their last event id: without any, they'd be valid for all events
+        :return:
+        """
+
+        changed: bool = False
+        for event_type, hooks in self.hooks.items():
+            for hook in list(hooks):
+                if expired := [event_id for event_id in hook.event_expiry or {} if hook.is_expired(event_id)]:
+                    changed = True
+                    hook.event_ids = [event_id for event_id in hook.event_ids if event_id not in expired]
+                    hook.set_expiry(expired, None)
+                    if not hook.event_ids:
+                        hooks.remove(hook)
+                    logger.debug(f"Removed expired event ids from hook for event {event_type}, method {hook.method}")
+        if changed:
+            self._save_state()
+
+    def has_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None, event_ids: list[str] | None = None) -> bool:
+        """
+        Check a hook exists for a given event_type, method and ALL given room_ids and event_ids
         :param event_type: event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
         :param method: method to be called when an event is received
-        :param room_id_list: list of room_ids to remove the hook from
-        :return:    True, if there are any timers for the given method
+        :param room_id_list: list of room_ids the hook has to be valid for
+        :param event_ids: list of event-ids the hook has to be valid for
+        :return:    True, if there is such a hook
                     False, otherwise
         """
 
@@ -303,7 +341,10 @@ class Plugin:
         if event_type in plugin_hooks.keys():
             for plugin_hook in plugin_hooks.get(event_type):
                 if plugin_hook.method == method:
-                    # found matching method, check rooms
+                    # found matching method, check event ids. Without any, the hook is valid for all events
+                    if event_ids and plugin_hook.event_ids and not all(elem in plugin_hook.event_ids for elem in event_ids):
+                        return False
+                    # check rooms
                     if not plugin_hook.room_id_list:
                         # hook is valid for all rooms, we don't need to check supplied rooms
                         return True
@@ -1346,6 +1387,9 @@ class PluginButton:
 
 
 class PluginHook:
+    # when event ids expire (timestamp), by event id. Hooks restored from the state of earlier versions don't have their own
+    event_expiry: dict[str, float] | None = None
+
     def __init__(
         self,
         event_type: str,
@@ -1367,3 +1411,27 @@ class PluginHook:
         self.room_id_list: list[str] = room_id_list
         self.event_ids: list[str] = event_ids
         self.hook_type: str = hook_type
+        self.event_expiry = {}
+
+    def set_expiry(self, event_ids: list[str], expires_after: datetime.timedelta | None) -> bool:
+        """
+        Set when event ids expire
+        :param event_ids: the event ids
+        :param expires_after: the time from now after which they expire, None if they don't
+        :return: True if this changed anything
+        """
+
+        expiry: dict[str, float] = {event_id: expires for event_id, expires in (self.event_expiry or {}).items() if event_id not in event_ids}
+        if expires_after is not None:
+            expiry |= {event_id: time.time() + expires_after.total_seconds() for event_id in event_ids}
+        changed: bool = expiry != (self.event_expiry or {})
+        self.event_expiry = expiry
+        return changed
+
+    def is_expired(self, event_id: str) -> bool:
+        """
+        :param event_id: one of the hook's event ids
+        :return: True if it has expired, even if it hasn't been removed from the hook yet
+        """
+
+        return time.time() >= (self.event_expiry or {}).get(event_id, math.inf)

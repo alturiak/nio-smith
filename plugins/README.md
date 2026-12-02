@@ -200,7 +200,14 @@ them.
         - "m.reaction": reactions to room messages
     - the method called when the event is encountered,
     - an optional list of rooms the hook is valid for
-- `del_hook`: remove a previously added hook (only if hook_type=="dynamic")
+    - an optional list of event ids the hook is valid for, e.g. to only receive reactions to specific messages
+    - an optional `expires_after` (`datetime.timedelta`) for the event ids of dynamic hooks: they're removed from the hook
+      after that time. Adding an event id again replaces its expiration
+    - adding a hook for the same event type and method again adds the rooms and event ids to the existing hook. A hook
+      without rooms (or event ids) is valid for all of them, and stays so
+- `del_hook`: remove a previously added hook (only if hook_type=="dynamic"), or only the given rooms (`room_id_list`) or
+  event ids (`event_ids`). The hook is removed with the last of them
+- `has_hook`: check if there is a hook for an event type and method, optionally for all given rooms and event ids
 
 ### Timers
 - `add_timer`: define

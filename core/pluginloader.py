@@ -387,10 +387,11 @@ class PluginLoader:
 
             for plugin_hook in plugin_hooks:
                 if (not plugin_hook.room_id_list or room.room_id in plugin_hook.room_id_list) and (
-                    not plugin_hook.event_ids or event.source["content"]["m.relates_to"]["event_id"] in plugin_hook.event_ids
+                    not plugin_hook.event_ids
+                    or ((event_id := event.source["content"]["m.relates_to"]["event_id"]) in plugin_hook.event_ids and not plugin_hook.is_expired(event_id))
                 ):
                     # plugin_hook is valid for room of the current event and
-                    # event relates to a specified event_id
+                    # event relates to a specified event_id, which hasn't expired
 
                     self.__start_task(
                         self.__run_locked(
@@ -447,6 +448,9 @@ class PluginLoader:
         if time() >= timestamp + 30:
 
             timer: Timer
+
+            for plugin in self.get_plugins().values():
+                plugin._expire_hooks()
 
             # check all timers for execution
             for timer in self.get_timers():
