@@ -9,6 +9,9 @@ from core.plugin import Plugin
 import logging
 import xkcd
 
+# how long a reaction to the notification about a new comic posts it
+REACTION_HOURS: int = 24
+
 logger = logging.getLogger(__name__)
 plugin = Plugin("xkcd_comic", "General", "Fetch an xkcd-comic and post it to the room")
 
@@ -158,7 +161,14 @@ async def xkcd_check(client):
                     await plugin.send_reaction(client, room_id, message_id, "👀")
                     message_ids.append(message_id)
                 if message_ids:
-                    plugin.add_hook("m.reaction", xkcd_react, room_list, message_ids, hook_type="dynamic")
+                    plugin.add_hook(
+                        "m.reaction",
+                        xkcd_react,
+                        room_list,
+                        message_ids,
+                        hook_type="dynamic",
+                        expires_after=datetime.timedelta(hours=REACTION_HOURS),
+                    )
 
             else:
                 for room_id in room_list:

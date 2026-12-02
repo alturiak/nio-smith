@@ -29,7 +29,8 @@ If `room_list` is configured, the bot checks for a new comic every hour. With `n
 a notification to each of the rooms and reacts to it with 👀:
 > New xkcd-Comic: [Python (353)](https://xkcd.com/353/). `!xkcd` or 👀 to display.
 
-Reacting with 👀 posts the comic as `xkcd` does. Without `notification_only`, the new comic is posted right away.
+Reacting with 👀 within 24 hours posts the comic as `xkcd` does. Without `notification_only`, the new comic is posted right
+away.
 
 ## Configuration
 `xkcd_comic.yaml`:
