@@ -1089,11 +1089,11 @@ carol in main: `!quote_del 1`
 
 #### `wiki`, `wd`
 
-`!wiki Matrix`, then `!wd Python`
+`!wiki Matrix (protocol)`, then `!wd Python`
 
 - Reply to each: `m.notice` `[{title}]({url}): {summary}`, the first three sentences of the article, which may change:
   ```
-  [The Matrix](https://en.wikipedia.org/wiki/The_Matrix): The Matrix is a 1999 science fiction–action film written and directed by the Wachowskis. ...
+  [Matrix (protocol)](https://en.wikipedia.org/wiki/Matrix_(protocol)): Matrix (sometimes stylized as [matrix] or [m] for short) is an open standard and communication protocol for real-time communication. ...
   ```
   ```
   [Python (Programmiersprache)](https://de.wikipedia.org/wiki/Python_(Programmiersprache)): Python ([ˈpʰaɪθn̩], [ˈpʰaɪθɑn], auf Deutsch auch [ˈpʰyːtɔn]) ist eine universell nutzbare, ...

@@ -728,7 +728,7 @@ async def run(args) -> bool:
         await expect("quote_del with too low power level", carol, main, "quote_del 1", r"Required power level")
 
         await expect("federation lists both servers", alice, main, "federation", rf"{re.escape(args.hs1_name)}.*{re.escape(args.hs2_name)}", wait=60)
-        await expect("wiki", alice, main, "wiki Matrix", r"en\.wikipedia\.org", wait=30)
+        await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
         await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image", wait=40)
