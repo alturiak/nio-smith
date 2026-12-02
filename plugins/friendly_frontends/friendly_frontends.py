@@ -1,12 +1,14 @@
 import asyncio
+import datetime
 import html
 import logging
+import math
 import time
 from typing import NamedTuple
 
 import aiohttp
 
-from nio import AsyncClient, RoomMessageText
+from nio import AsyncClient, ReactionEvent, RoomMessageText
 from urlextract import URLExtract
 from yarl import URL
 
@@ -56,8 +58,8 @@ DEFAULT_FRONTENDS: dict[str, dict[str, str | list[str]]] = {
 
 # frontends linked per service, further configured ones are ignored
 MAX_FRONTENDS: int = 3
-# frontends taking longer to respond are shown as slow. Latencies are shown with three digits, so this can't be more than a
-# second.
+# frontends taking longer to respond are shown as slow until they do. Latencies below are shown in milliseconds with three
+# digits, so this can't be more than a second.
 SLOW_SECONDS: int = 1
 # frontends not responding within this time are shown as down
 CHECK_TIMEOUT_SECONDS: int = 10
@@ -66,6 +68,10 @@ CHECK_TIMEOUT_SECONDS: int = 10
 LATENCY_PLACEHOLDER: str = "xxx ms"
 LATENCY_SLOW: str = " SLOW "
 LATENCY_DOWN: str = " DOWN "
+# how long reactions to the plugin's messages are answered with an explanation
+REACTION_HOURS: int = 6
+# linked in the explanation if no doc_url is configured
+DEFAULT_DOC_URL: str = "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md"
 USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://codeberg.org/alturiak/nio-smith)"
 
 IGNORED_SUBDOMAINS: list[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
@@ -248,14 +254,17 @@ def convert_url(link: str) -> tuple[str, list[FrontendLink]] | None:
 
 def format_latency(latency: float | None) -> str:
     """
-    :param latency: latency of a frontend in seconds, None if it's down
-    :return: the latency in milliseconds, or that the frontend is slow or down, as wide as LATENCY_PLACEHOLDER
+    :param latency: latency of a frontend in seconds, None if it's down, infinite if it hasn't responded yet
+    :return: the latency in milliseconds, or in seconds from SLOW_SECONDS, or that the frontend is slow or down, as wide as
+             LATENCY_PLACEHOLDER
     """
 
     if latency is None:
         return LATENCY_DOWN
-    if latency >= SLOW_SECONDS:
+    if latency == math.inf:
         return LATENCY_SLOW
+    if latency >= SLOW_SECONDS:
+        return f"{latency:4.1f} s"
     # latencies just below a second would be rounded up to 1000 ms
     return f"{min(round(latency * 1000), 999):3d} ms"
 
@@ -312,8 +321,8 @@ async def measure_latency(session: aiohttp.ClientSession, url: URL) -> float | N
 async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conversions: list[tuple[str, list[FrontendLink]]], frontends: dict[str, URL]):
     """
     Measure the latencies of all frontends at the same time and add them to the message linking them. It is edited after
-    SLOW_SECONDS at the latest, showing frontends that haven't responded yet as slow, and once more if any of these turn
-    out to be down.
+    SLOW_SECONDS at the latest, showing frontends that haven't responded yet as slow, and once more when all of these
+    have responded or turned out to be down.
     :param client:
     :param room_id:
     :param event_id: the message linking the frontends
@@ -326,13 +335,33 @@ async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conve
     async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
         tasks: dict[str, asyncio.Task] = {name: asyncio.create_task(measure_latency(session, url)) for name, url in frontends.items()}
         _, pending = await asyncio.wait(tasks.values(), timeout=SLOW_SECONDS)
-        # frontends that haven't responded yet take at least SLOW_SECONDS
-        latencies: dict[str, float | None] = {name: SLOW_SECONDS if task in pending else task.result() for name, task in tasks.items()}
+        latencies: dict[str, float | None] = {name: math.inf if task in pending else task.result() for name, task in tasks.items()}
         await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
         if pending:
             latencies = {name: await task for name, task in tasks.items()}
-            # doesn't send an edit if nothing changed, i.e. all slow frontends responded
             await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
+
+
+async def explain(client: AsyncClient, room_id: str, event: ReactionEvent):
+    """
+    Answer the first reaction to one of the plugin's messages with a brief explanation
+    :param client:
+    :param room_id:
+    :param event: the reaction
+    :return:
+    """
+
+    # reactions arriving at the same time have been started before the first one has been answered
+    if not plugin.del_hook("m.reaction", explain, event_ids=[event.reacts_to]):
+        return
+    doc_url: str = html.escape(plugin.doc_url or DEFAULT_DOC_URL)
+    await plugin.send_notice(
+        client,
+        room_id,
+        f'🥷 The same content on privacy-friendly frontends, with their response times. <a href="{doc_url}">More information</a>',
+        markdown_convert=False,
+        link_previews=False,
+    )
 
 
 async def frontends_command(command: Command):
@@ -387,6 +416,9 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
     event_id: str | None = await plugin.send_notice(client, room_id, format_message(conversions, {}), link_previews=False)
     if event_id is None:
         return
+
+    # before measuring the latencies, so that reactions in the meantime are answered, too
+    plugin.add_hook("m.reaction", explain, event_ids=[event_id], hook_type="dynamic", expires_after=datetime.timedelta(hours=REACTION_HOURS))
 
     # each frontend once, even if it's linked several times
     frontends: dict[str, URL] = {link.name: link.base for _, frontend_links in conversions for link in frontend_links}

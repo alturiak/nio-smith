@@ -224,7 +224,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `127/127 passed`.
+1. All checks print `PASS`, and the last line is `130/130 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -1171,10 +1171,10 @@ The script answers requests to `/fast` at once, to `/slow` after 2 seconds and t
   `🥷 127.0.0.1/fast {n} ms · 127.0.0.1/slow  SLOW  · 127.0.0.1/hanging  SLOW `
 - Check: the second event is this edit of the first message
 
-#### `friendly_frontends shows hanging frontends as down`
+#### `friendly_frontends replaces slow with the response time or down`
 
 - The bot edits the message again after 10 seconds, `127.0.0.1/hanging` is ` DOWN ` now. `127.0.0.1/slow` has answered
-  in the meantime and stays ` SLOW `.
+  in the meantime and shows its response time, e.g. ` 2.0 s`.
 - Check: the third event is this edit, there are no further ones
 
 #### `friendly_frontends shows server errors as down`
@@ -1189,6 +1189,15 @@ alice in previews: `https://www.reddit.com/r/test/comments/abc/`. The script ans
 
 - Check: the script has received one request each for `/fast`, `/slow`, `/hanging` and `/down`, none containing the path
   of the posts
+
+#### `friendly_frontends explains itself on a reaction`, `friendly_frontends explains each message once`, `friendly_frontends explains its other messages`
+
+alice reacts to the first message in previews with ❓, then with 👍, then to the second one with ❓. Both messages share a
+hook, from which the first one is removed when it's been explained.
+
+- Reply to the first reaction: `m.notice`, without link previews, `More information` links to the plugin's README:
+  `🥷 The same content on privacy-friendly frontends, with their response times. More information`
+- Check: this reply, then none within 6s, then a reply starting with `🥷 The same content`
 
 #### `translate enabled`, `translate translates messages`, `translate disabled`
 

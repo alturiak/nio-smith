@@ -774,7 +774,7 @@ async def run(args) -> bool:
 
         # plugins reacting to messages, enabled one after another in a room of their own
         await expect("friendly_frontends enabled", alice, previews, "friendly_frontends", r"^Friendly frontends enabled\.$")
-        # the edits replace the placeholders after a second, and the hanging frontend's status after 10 seconds
+        # the edits replace the placeholders after a second, and SLOW after 10 seconds, when the hanging frontend is down
         events = await alice.ask(previews, "https://x.com/jack/status/20?s=20", wait=45, count=3)
 
         def shows(index: int, *latencies: str) -> bool:
@@ -788,12 +788,26 @@ async def run(args) -> bool:
         placeholder, milliseconds, slow, down = "xxx\xa0ms", r"[\xa0\d]{2}\d\xa0ms", r"\xa0SLOW\xa0", r"\xa0DOWN\xa0"
         check("friendly_frontends posts links with placeholders", shows(0, placeholder, placeholder, placeholder), text(events))
         check("friendly_frontends adds latencies and slow frontends", shows(1, milliseconds, slow, slow), text(events))
-        check("friendly_frontends shows hanging frontends as down", len(events) == 3 and shows(2, milliseconds, slow, down), text(events))
+        check(
+            "friendly_frontends replaces slow with the response time or down",
+            len(events) == 3 and shows(2, milliseconds, r"\xa0[23]\.\d\xa0s", down),
+            text(events),
+        )
+        links_id = events[0].event_id if events else ""
         events = await alice.ask(previews, "https://www.reddit.com/r/test/comments/abc/", wait=30, count=2)
         ok = text(events[1:]) == "🥷 127.0.0.1/down \xa0DOWN\xa0"
         check("friendly_frontends shows server errors as down", ok, text(events))
+        second_links_id = events[0].event_id if events else ""
         ok = sorted(frontend_server.requested) == ["/down", "/fast", "/hanging", "/slow"]
         check("friendly_frontends only requests start pages", ok, ", ".join(frontend_server.requested))
+        events = await alice.react(previews, links_id, "❓")
+        ok = text(events) == "🥷 The same content on privacy-friendly frontends, with their response times. More information"
+        check("friendly_frontends explains itself on a reaction", ok, text(events))
+        events = await alice.react(previews, links_id, "👍", wait=6)
+        check("friendly_frontends explains each message once", not events, text(events))
+        # the hook is still there for the other message
+        events = await alice.react(previews, second_links_id, "❓")
+        check("friendly_frontends explains its other messages", text(events).startswith("🥷 The same content"), text(events))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
         await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")

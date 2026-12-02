@@ -5,11 +5,11 @@ supported service is detected, see [Automatic messages](#automatic-messages).
 
 Common tracking parameters are removed. The bot doesn't contact the service. The links are posted right away, with the
 placeholder `xxx ms` behind each frontend. The bot then measures the frontends' latencies and edits its message to show
-them. Frontends that haven't responded within a second are shown as `SLOW`, and if they still haven't after 10 seconds,
-the message is edited again to show them as `DOWN`. The latencies are as wide as the placeholder, so the links don't
-move. They are measured from the bot's host and include setting up the connection. Only the start page of each frontend
-is requested for that, so the frontends don't learn which content was shared. Frontends showing a bot check or rate
-limit count as up, server errors (5xx) and failed connections as down.
+them. Frontends that haven't responded within a second are shown as `SLOW`. Once all of them have responded, or 10
+seconds have passed, the message is edited again to show their response time in seconds, or `DOWN`. The latencies are as
+wide as the placeholder, so the links don't move. They are measured from the bot's host and include setting up the
+connection. Only the start page of each frontend is requested for that, so the frontends don't learn which content was
+shared. Frontends showing a bot check or rate limit count as up, server errors (5xx) and failed connections as down.
 
 ## Commands
 
@@ -28,13 +28,18 @@ Sent again, it answers `Friendly frontends disabled.`
 Once enabled, a message containing e.g. `https://x.com/jack/status/20` is answered with:
 > 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.net](https://nitter.net/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`
 
-Once the latencies are measured, after a second at most, the message is edited (`SLOW` may become `DOWN` later):
+Once the latencies are measured, after a second at most, the message is edited (`SLOW` becomes e.g. `1.2 s` or `DOWN` later):
 > 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) ` 20 ms` · [nitter.net](https://nitter.net/jack/status/20) `120 ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) ` SLOW `
 
 A message with links to several posts is answered with one line per link, edited the same way:
 > 🥷  
 > X (Twitter): [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.net](https://nitter.net/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`  
 > YouTube: [invidious.tiekoetter.com](https://invidious.tiekoetter.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yt.chocolatemoo53.com](https://yt.chocolatemoo53.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yewtu.be](https://yewtu.be/watch?v=dQw4w9WgXcQ) `xxx ms`
+
+### Explanation
+The first reaction to one of these messages is answered with a brief explanation, linking the configured `doc_url`, or
+this README by default. Reactions to messages older than 6 hours are ignored:
+> 🥷 The same content on privacy-friendly frontends, with their response times. [More information](https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md)
 
 ## Supported services
 
@@ -60,6 +65,7 @@ Optional configuration in `friendly_frontends.yaml` (see `friendly_frontends.sam
   service) and `service_name`. Only the settings that differ from the defaults have to be listed.
 - `allowed_domains`: Additional domains and the service they belong to. The prefixes `www.`, `m.`, `mobile.`, `old.`,
   `new.` and `np.` don't have to be listed.
+- `doc_url`: Link to the documentation, used in the explanation and by `help`
 
 ## External Requirements
 - [aiohttp](https://pypi.org/project/aiohttp/) for measuring the frontends' latencies (already required by the bot)
