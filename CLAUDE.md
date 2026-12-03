@@ -9,10 +9,31 @@
   `.git/info/exclude`. Follow the `CLAUDE.md` in their directory, and keep their code out of this repository.
 
 ## Examples
-- Examples in code and documentation (sample messages, names, quotes, test data) use references to these, or similarly
-  nerdy works of science fiction and fantasy: Avengers: Infinity War, Back to the Future, Ender's Game, Futurama,
-  The Hitchhiker's Guide to the Galaxy, The Legend of Zelda, The Lord of the Rings, Portal, Ready Player One,
-  Secret of Mana, Star Fox, Star Trek, Star Wars.
+- Examples in code and documentation (sample messages, names, quotes, test data) use iconic references to these, or
+  similarly nerdy works of fiction and fantasy:
+  - Alien
+  - Avatar
+  - Back to the Future
+  - Breaking Bad
+  - Die Hard
+  - Ender's Game
+  - Futurama
+  - Ghostbusters
+  - Half-Life
+  - The Hitchhiker's Guide to the Galaxy
+  - How I Met Your Mother
+  - The IT Crowd
+  - The Legend of Zelda
+  - The Lord of the Rings
+  - Mad Max
+  - Monty Python and the Holy Grail
+  - Mr. Robot
+  - Portal
+  - Ready Player One
+  - Secret of Mana
+  - The Sixth Sense
+  - Star Fox
+  - WarGames
 
 ## Testing
 - `tests/release_tests.py` tests the bot and its plugins against two local Synapse instances, `docs/TESTING.md`
