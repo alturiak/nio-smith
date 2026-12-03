@@ -3,6 +3,7 @@ import datetime
 import html
 import logging
 import math
+import re
 import time
 from typing import NamedTuple
 
@@ -63,6 +64,17 @@ MAX_FRONTENDS: int = 3
 SLOW_SECONDS: int = 1
 # frontends not responding within this time are shown as down
 CHECK_TIMEOUT_SECONDS: int = 10
+# Frontends that have been shut down may answer with a notice instead of an error. Only the title and the description of
+# their start page are searched for this, as its text may contain posts about something else being down.
+OFFLINE_NOTICE: re.Pattern = re.compile(
+    r"\b(?:is|are) (?:(?:now|currently|temporarily|permanently) )?(?:offline|down|unavailable|discontinued)\b"
+    r"|\b(?:has|have) (?:been )?(?:shut down|discontinued)\b"
+    r"|\bunder maintenance\b",
+    re.IGNORECASE,
+)
+PAGE_DESCRIPTION: re.Pattern = re.compile(r"""<title\b[^>]*>[^<]*|<meta\b[^>]*\bname=["']?description\b[^>]*>""", re.IGNORECASE)
+# how much of a start page is read at most to find its title and description
+MAX_HEAD_BYTES: int = 16384
 # shown behind each frontend until its latency is measured. All latencies have the same width, so that the links don't move
 # when the message is edited.
 LATENCY_PLACEHOLDER: str = "xxx ms"
@@ -299,6 +311,25 @@ def format_message(conversions: list[tuple[str, list[FrontendLink]]], latencies:
     return "<br>\n".join(["🥷", *lines])
 
 
+async def shows_offline_notice(response: aiohttp.ClientResponse) -> bool:
+    """
+    :param response: a frontend's response to the request of its start page, its body is read up to the end of the head
+    :return: True if the title or the description of the page says that the frontend is offline
+    """
+
+    if response.content_type != "text/html":
+        return False
+
+    head: bytes = b""
+    async for chunk in response.content.iter_any():
+        head += chunk
+        if b"</head" in head.lower() or len(head) >= MAX_HEAD_BYTES:
+            break
+
+    page: str = head[:MAX_HEAD_BYTES].decode("utf-8", errors="replace")
+    return any(OFFLINE_NOTICE.search(html.unescape(element)) for element in PAGE_DESCRIPTION.findall(page))
+
+
 async def measure_latency(session: aiohttp.ClientSession, url: URL) -> float | None:
     """
     Measure the time a frontend takes to answer, including the connection setup. Only its start page is requested, so it
@@ -306,13 +337,17 @@ async def measure_latency(session: aiohttp.ClientSession, url: URL) -> float | N
     Bot checks and rate limits count as an answer, as people can still use the frontend in their browser.
     :param session:
     :param url: base url of the frontend
-    :return: latency in seconds, None if the frontend didn't answer or answered with a server error
+    :return: latency in seconds, None if the frontend didn't answer, or answered with a server error or a notice that it's
+             offline
     """
 
     start: float = time.perf_counter()
     try:
         async with session.get(url) as response:
-            return time.perf_counter() - start if response.status < 500 else None
+            latency: float = time.perf_counter() - start
+            if response.status >= 500 or await shows_offline_notice(response):
+                return None
+            return latency
     except (TimeoutError, aiohttp.ClientError) as err:
         logger.debug(f"Frontend {url} is not reachable: {type(err).__name__} {err}")
         return None
