@@ -67,8 +67,8 @@ CHECK_TIMEOUT_SECONDS: int = 10
 # Frontends that have been shut down may answer with a notice instead of an error. Only the title and the description of
 # their start page are searched for this, as its text may contain posts about something else being down.
 OFFLINE_NOTICE: re.Pattern = re.compile(
-    r"\b(?:is|are) (?:(?:now|currently|temporarily|permanently) )?(?:offline|down|unavailable|discontinued)\b"
-    r"|\b(?:has|have) (?:been )?(?:shut down|discontinued)\b"
+    r"\b(?:is|are) (?:(?:now|currently|temporarily|permanently) )?(?:offline|down|unavailable|discontinued|suspended)\b"
+    r"|\b(?:has|have) (?:been )?(?:shut down|discontinued|suspended)\b"
     r"|\bunder maintenance\b",
     re.IGNORECASE,
 )
@@ -337,15 +337,15 @@ async def measure_latency(session: aiohttp.ClientSession, url: URL) -> float | N
     Bot checks and rate limits count as an answer, as people can still use the frontend in their browser.
     :param session:
     :param url: base url of the frontend
-    :return: latency in seconds, None if the frontend didn't answer, or answered with a server error or a notice that it's
-             offline
+    :return: latency in seconds, None if the frontend didn't answer, or answered with a server error, status 451 (unavailable for
+             legal reasons) or a notice that it's offline
     """
 
     start: float = time.perf_counter()
     try:
         async with session.get(url) as response:
             latency: float = time.perf_counter() - start
-            if response.status >= 500 or await shows_offline_notice(response):
+            if response.status >= 500 or response.status == 451 or await shows_offline_notice(response):
                 return None
             return latency
     except (TimeoutError, aiohttp.ClientError) as err:

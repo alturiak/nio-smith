@@ -494,7 +494,7 @@ FRONTENDS_PORT = 8491
 
 
 class FrontendServer:
-    """Serves the friendly_frontends plugin's frontends: a fast one, a slow one, one not responding, one that's down, one with an offline notice"""
+    """Serves the friendly_frontends plugin's frontends: a fast one, a slow one, one not responding, one that's down, one blocked, one with an offline notice"""
 
     def __init__(self, port: int):
         self.port: int = port
@@ -523,6 +523,8 @@ class FrontendServer:
         elif request.path.startswith("/offline"):
             page = '<html><head><title>frontend</title><meta name="description" content="frontend is offline." /></head></html>'
             return web.Response(text=page, content_type="text/html")
+        elif request.path.startswith("/blocked"):
+            return web.Response(status=451, text="frontend")
         return web.Response(status=503 if request.path.startswith("/down") else 200, text="frontend")
 
 
@@ -820,10 +822,10 @@ async def run(args) -> bool:
         )
         links_id = events[0].event_id if events else ""
         events = await alice.ask(previews, "https://www.reddit.com/r/test/comments/abc/", wait=30, count=2)
-        ok = text(events[1:]) == "🥷 127.0.0.1/down \xa0DOWN\xa0 · 127.0.0.1/offline \xa0DOWN\xa0"
-        check("friendly_frontends shows server errors and offline notices as down", ok, text(events))
+        ok = text(events[1:]) == "🥷 127.0.0.1/down \xa0DOWN\xa0 · 127.0.0.1/offline \xa0DOWN\xa0 · 127.0.0.1/blocked \xa0DOWN\xa0"
+        check("friendly_frontends shows server errors, offline notices and blocked frontends as down", ok, text(events))
         second_links_id = events[0].event_id if events else ""
-        ok = sorted(frontend_server.requested) == ["/down", "/fast", "/hanging", "/offline", "/slow"]
+        ok = sorted(frontend_server.requested) == ["/blocked", "/down", "/fast", "/hanging", "/offline", "/slow"]
         check("friendly_frontends only requests start pages", ok, ", ".join(frontend_server.requested))
         events = await alice.react(previews, links_id, "❓")
         ok = text(events) == "🥷 The same content on privacy-friendly frontends, with their response times. More information"

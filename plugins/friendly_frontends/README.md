@@ -9,9 +9,10 @@ them. Frontends that haven't responded within a second are shown as `SLOW`. Once
 seconds have passed, the message is edited again to show their response time in seconds, or `DOWN`. The latencies are as
 wide as the placeholder, so the links don't move. They are measured from the bot's host and include setting up the
 connection. Only the start page of each frontend is requested for that, so the frontends don't learn which content was
-shared. Frontends showing a bot check or rate limit count as up, server errors (5xx) and failed connections as down.
-Frontends whose start page says in its title or description that they are offline, e.g. "nitter.net is offline.", count
-as down, too. Notices only contained in the text of the page aren't detected.
+shared. Frontends showing a bot check or rate limit count as up, server errors (5xx), status 451
+(unavailable for legal reasons) and failed connections as down. Frontends whose start page says in its title or
+description that they are offline or suspended, e.g. "nitter.net is offline.", count as down, too. Notices only contained
+in the text of the page aren't detected.
 
 ## Commands
 

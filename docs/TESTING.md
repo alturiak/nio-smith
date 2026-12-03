@@ -182,7 +182,7 @@ The plugins' sample configurations are used as they are, except for:
     twitter:
       frontend: ["http://127.0.0.1:8491/fast", "http://127.0.0.1:8491/slow", "http://127.0.0.1:8491/hanging"]
     reddit:
-      frontend: ["http://127.0.0.1:8491/down", "http://127.0.0.1:8491/offline"]
+      frontend: ["http://127.0.0.1:8491/down", "http://127.0.0.1:8491/offline", "http://127.0.0.1:8491/blocked"]
   ```
 - `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
   (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
@@ -1182,19 +1182,20 @@ The script answers requests to `/fast` at once, to `/slow` after 2 seconds and t
   in the meantime and shows its response time, e.g. ` 2.0 s`.
 - Check: the third event is this edit, there are no further ones
 
-#### `friendly_frontends shows server errors and offline notices as down`
+#### `friendly_frontends shows server errors, offline notices and blocked frontends as down`
 
 alice in previews: `https://www.reddit.com/r/test/comments/abc/`. The script answers requests to `/down` with status 503,
-to `/offline` with status 200 and a page whose description is `frontend is offline.`
+to `/offline` with status 200 and a page whose description is `frontend is offline.`, to `/blocked` with
+status 451.
 
 - Reply: the message with placeholders, then a single edit:
-  `🥷 127.0.0.1/down  DOWN  · 127.0.0.1/offline  DOWN `
+  `🥷 127.0.0.1/down  DOWN  · 127.0.0.1/offline  DOWN  · 127.0.0.1/blocked  DOWN `
 - Check: the events after the first one are this edit only
 
 #### `friendly_frontends only requests start pages`
 
-- Check: the script has received one request each for `/fast`, `/slow`, `/hanging`, `/down` and `/offline`, none
-  containing the path of the posts
+- Check: the script has received one request each for `/fast`, `/slow`, `/hanging`, `/down`, `/offline` and `/blocked`,
+  none containing the path of the posts
 
 #### `friendly_frontends explains itself on a reaction`, `friendly_frontends explains each message once`, `friendly_frontends explains its other messages`
 

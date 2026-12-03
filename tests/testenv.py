@@ -354,7 +354,7 @@ class Environment:
         configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}"})
         # the tests serve the frontends, release_tests.py --frontends-port
         frontends = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("fast", "slow", "hanging")]
-        down = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("down", "offline")]
+        down = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("down", "offline", "blocked")]
         configure("friendly_frontends", {"frontends": {"twitter": {"frontend": frontends}, "reddit": {"frontend": down}}})
         # only checked as far as possible without an account, real credentials entered by hand are kept
         configure("gamedetails", {"pcgw_username": DUMMY_CREDENTIAL, "pcgw_password": DUMMY_CREDENTIAL}, keep=True)
