@@ -27,19 +27,19 @@ Post the status of the room's status pages, one message each, or of one of them,
 status page can be given by its url, too.
 
 Example: `uptime https://stats.uptimerobot.com/5pxvyX9TDZ`
-> **[Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
+> **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
 > ● All systems Operational  
-> ● **Website** · 99.500% · Operational  
+> ● **GLaDOS** · 99.500% · Operational  
 > ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮  
-> ● **API** · 100.000% · Operational  
+> ● **Turrets** · 100.000% · Operational  
 > ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮  
-> ● **Mail** · 100.000% · Paused  
+> ● **Cake dispenser** · 100.000% · Paused  
 > ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮  
 > *Up: 2 · Down: 0 · Paused: 1 · last 30 days*
 
 The dots, statuses, uptimes and bars are coloured like on UptimeRobot's status pages: up green, uptimes of 99-100% light
-green, 95-99% orange, down red, paused grey. A monitor that is down reads e.g. `● **Website** · 98.120% · Down for 12 min`.
-If the room monitors several status pages, their overviews are numbered (`1. Example Status`), and the footer shows
+green, 95-99% orange, down red, paused grey. A monitor that is down reads e.g. `● **GLaDOS** · 98.120% · Down for 12 min`.
+If the room monitors several status pages, their overviews are numbered (`1. Aperture Science Status`), and the footer shows
 their downtime (`outages aren't posted 05:15–05:30`) and the error of their last check, if it failed.
 
 Without status pages in the room, the bot answers
@@ -54,27 +54,27 @@ aren't fetched for this.
 
 Example: `uptime_list`
 > **Status pages of this room** (checked every minute)  
-> 1. [Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ) · 3 monitors  
-> 2. [Backup Status](https://stats.uptimerobot.com/AbCdEfGhIj) · 1 monitor · outages aren't posted 05:15–05:30 · ⚠️ no response within 20s
+> 1. [Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ) · 3 monitors  
+> 2. [Black Mesa Status](https://stats.uptimerobot.com/AbCdEfGhIj) · 1 monitor · outages aren't posted 05:15–05:30 · ⚠️ no response within 20s
 
 ### uptime_add (Power Level: 50)
 Usage: `uptime_add <url>`  
 Monitor a status page in this room, given by its url or key, and post its status.
 
 Example: `uptime_add https://stats.uptimerobot.com/5pxvyX9TDZ`
-> Monitoring **Example Status** (3 monitors). Outages and recoveries will be posted here.
+> Monitoring **Aperture Science Status** (3 monitors). Outages and recoveries will be posted here.
 >
-> **[Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
+> **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
 > ● All systems Operational  
-> ● **Website** · 99.500% · Operational  
+> ● **GLaDOS** · 99.500% · Operational  
 > ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮  
-> ● **API** · 100.000% · Operational  
+> ● **Turrets** · 100.000% · Operational  
 > ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮  
-> ● **Mail** · 100.000% · Paused  
+> ● **Cake dispenser** · 100.000% · Paused  
 > ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮  
 > *Up: 2 · Down: 0 · Paused: 1 · last 30 days*
 
-A status page the room monitors already is answered with `This room monitors Example Status already.`, an unknown one
+A status page the room monitors already is answered with `This room monitors Aperture Science Status already.`, an unknown one
 with `Could not add https://stats.uptimerobot.com/unknownkey: status page not found`, a room at `max_dashboards` with
 `This room monitors 10 status pages, the maximum. Remove one first.`
 
@@ -83,7 +83,7 @@ Usage: `uptime_remove <number or url>`
 Stop monitoring a status page, given by its number in `uptime_list` or its url.
 
 Example: `uptime_remove 1`
-> Stopped monitoring Example Status.
+> Stopped monitoring Aperture Science Status.
 
 A status page the room doesn't monitor is answered with `This room doesn't monitor 3.`
 
@@ -93,10 +93,10 @@ Set a status page's daily downtime, in the bot's time zone, or remove it with `o
 midnight, e.g. `23:30-01:00`. The status page may be left out if the room monitors only one.
 
 Example: `uptime_downtime 1 05:15-05:30`
-> Outages of Example Status starting between 05:15 and 05:30 won't be posted, unless they last beyond 05:30.
+> Outages of Aperture Science Status starting between 05:15 and 05:30 won't be posted, unless they last beyond 05:30.
 
 Example: `uptime_downtime 1 off`
-> Removed the downtime of Example Status, all outages will be posted.
+> Removed the downtime of Aperture Science Status, all outages will be posted.
 
 Invalid input is answered with the usage, e.g.
 `Usage: uptime_downtime [number or url] <HH:MM-HH:MM|off>, e.g. uptime_downtime 1 05:15-05:30`.
@@ -106,12 +106,12 @@ Invalid input is answered with the usage, e.g.
 ### Outages and recoveries
 With each check, outages and recoveries are posted to the rooms monitoring the status page, styled like the overview,
 followed by the overall status:
-> **[Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
-> ● **Website** is **Down** · 503 Service Unavailable · since 13:05  
+> **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
+> ● **GLaDOS** is **Down** · 503 Service Unavailable · since 13:05  
 > *Some systems down*
 
-> **[Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
-> ● **Website** is **Up** again · down for 12 min  
+> **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
+> ● **GLaDOS** is **Up** again · down for 12 min  
 > *All systems Operational*
 
 The time an outage started includes the date if it isn't today. Several changes found by the same check are listed in
@@ -120,9 +120,9 @@ one message.
 ### Added and removed monitors
 Monitors added to or removed from the status page are posted the same way, also during its downtime. A removed monitor is
 posted once two checks in a row haven't found it:
-> **[Example Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
-> ➕ **Shop** added  
-> ➖ **Mail** removed  
+> **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
+> ➕ **Companion Cube** added  
+> ➖ **Cake dispenser** removed  
 > *All systems Operational*
 
 ## Configuration
