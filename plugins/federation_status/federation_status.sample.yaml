@@ -12,7 +12,7 @@
 # Optional frequency in minutes to check servers having reached server_max_age (default: 5)
 # check_frequency: 5
 
-# Optional list of servers to ignore, for example: ["server1.com", "server2.com"]
+# Optional list of servers to ignore, for example: ["nostromo.example.net", "blackmesa.example.com"]
 # server_ignore_list: []
 
 # Optional url of federationtester-installation (https://github.com/matrix-org/matrix-federation-tester)

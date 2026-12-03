@@ -13,8 +13,8 @@ the otional `global` parameter, displays information about all homeservers known
 Example: `federation`
 > Federation status (this room only):  
 > **example.org online**. **Server**: Synapse (1.140.0). **Cert expiry**: 2027-02-14 11:02:33 (75 days, 14:21:07.512310). **Users**: 3.  
-> **matrix.example.com warning**. **Server**: Synapse (1.139.2). **Cert expiry**: 2026-12-05 08:00:00 (3 days, 11:18:34.105200). **Users**: 1.  
-> **old.example.net offline (last alive: 2026-11-30 21:15:02.123456)**. **Users**: 2.
+> **blackmesa.example.com warning**. **Server**: Synapse (1.139.2). **Cert expiry**: 2026-12-05 08:00:00 (3 days, 11:18:34.105200). **Users**: 1.  
+> **nostromo.example.net offline (last alive: 2026-11-30 21:15:02.123456)**. **Users**: 2.
 
 Server names are green if they're online, yellow if their certificate expires within `warn_cert_expiry` days, red if
 they're offline. Servers that have joined since the last check read `new.example.org: not checked yet.`
@@ -33,17 +33,17 @@ posted as described below.
 
 ### Servers going offline and coming back
 With `report_connectivity_changes`, the bot posts to each room when one of its servers goes offline:
-> Federation error: old.example.net offline.  
-> Isolated users: [carol](https://matrix.to/#/@carol:old.example.net), [dave](https://matrix.to/#/@dave:old.example.net).
+> Federation error: nostromo.example.net offline.  
+> Isolated users: [ripley](https://matrix.to/#/@ripley:nostromo.example.net), [dallas](https://matrix.to/#/@dallas:nostromo.example.net).
 
 and when it's back:
-> Federation recovery: old.example.net back online.  
-> Welcome back, [carol](https://matrix.to/#/@carol:old.example.net), [dave](https://matrix.to/#/@dave:old.example.net).
+> Federation recovery: nostromo.example.net back online.  
+> Welcome back, [ripley](https://matrix.to/#/@ripley:nostromo.example.net), [dallas](https://matrix.to/#/@dallas:nostromo.example.net).
 
 ### Expiring certificates
 When the certificate of one of a room's servers expires within `warn_cert_expiry` days:
-> Federation warning: matrix.example.com's certificate will expire on 2026-12-05 08:00:00 (in 3 days, 11:18:34.105200)  
-> [bob](https://matrix.to/#/@bob:matrix.example.com) will be isolated until the server's certificate has been renewed.
+> Federation warning: blackmesa.example.com's certificate will expire on 2026-12-05 08:00:00 (in 3 days, 11:18:34.105200)  
+> [freeman](https://matrix.to/#/@freeman:blackmesa.example.com) will be isolated until the server's certificate has been renewed.
 
 ## Configuration
 This plugin allows configuration in `federation_status.yaml`:
@@ -51,7 +51,7 @@ This plugin allows configuration in `federation_status.yaml`:
 - `warn_cert_expiry`: (future use) Optional warn time in days before a federating server's cert expires (default: 7)
 - `server_max_age`: Optional maximum age in minutes of a server's data in minutes before checking it again (default: 60)
 - `check_frequency`: Optional frequency in minutes to check servers having reached server_max_age (default: 5)
-- `server_ignore_list`: Optional list of servers to ignore, for example: ["server1.com", "server2.com"]
+- `server_ignore_list`: Optional list of servers to ignore, for example: ["nostromo.example.net", "blackmesa.example.com"]
 - `federation_tester_url`: Optional url of [federation-tester](https://github.com/matrix-org/matrix-federation-tester)
 - `report_connectivity_changes`: whether to post messages to rooms when servers go offline / come back online (default:
   False)
