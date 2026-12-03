@@ -29,7 +29,7 @@ COMMENTS: dict[int, list[str]] = {
     1: [
         "{nick} is just *barely* {condition}",
         "*One does not simply* become {condition}, {nick}",
-        "{condition}? {nick} keeps using that word. I do not think it *means what they think it means*",
+        "{nick} is barely {condition}. *'Tis but a scratch!*",
         "{nick} calls this {condition}? *I don't want to live on this planet anymore*",
     ],
     2: [
