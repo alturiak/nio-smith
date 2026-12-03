@@ -669,12 +669,12 @@ async def run(args) -> bool:
         await expect("cashup-p", alice, main, "cashup-p", r"alice.*bob|bob.*alice")
         await expect("cashup settles evenly", alice, main, "cashup", r"4\.00")
 
-        await expect("date_add", alice, main, 'date_add new_year "2030-01-01 00:00" "A new year"', r"Date new_year added.*<reaction ✅>", count=2)
-        await expect("date_list", alice, main, "date_list", r"new_year")
-        await expect("date_show", alice, main, "date_show new_year", r"new_year")
-        await expect("date_next", alice, main, "date_next", r"new_year")
+        await expect("date_add", alice, main, 'date_add towel_day "2030-05-25 00:00" "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2)
+        await expect("date_list", alice, main, "date_list", r"towel_day")
+        await expect("date_show", alice, main, "date_show towel_day", r"towel_day")
+        await expect("date_next", alice, main, "date_next", r"towel_day")
         events = await alice.ask(plain, f"{p}date_list", wait=8)
-        check("dates are room-specific", "new_year" not in text(events), text(events))
+        check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
         await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
 

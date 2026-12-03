@@ -207,9 +207,9 @@ async def reply_usage_message(command) -> str:
     return await plugin.respond_notice(
         command,
         "Usage: `date_add <name or username> <date in most common formats> [description]`  \n"
-        "Example: `date_add test tomorrow`  \n"
-        'Example: `date_add test "in 28 days" "28 days later"`  \n'
-        'Example: `date_add new_year 2021-01-01 "A new year"`  \n'
+        "Example: `date_add second_breakfast tomorrow`  \n"
+        'Example: `date_add flux_capacitor "in 88 days" "Great Scott!"`  \n'
+        'Example: `date_add towel_day 2030-05-25 "Don\'t forget your towel"`  \n'
         'Example: `date_add start_of_unixtime "01.01.1970 00:00:00" The dawn of time`  \n'
         "Dates consisting of multiple words must be enclosed in quotes.",
     )

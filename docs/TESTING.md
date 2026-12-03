@@ -781,10 +781,10 @@ uses the sender's display name, `alice`.
 
 #### `date_add`
 
-`!date_add new_year "2030-01-01 00:00" "A new year"`
+`!date_add towel_day "2030-05-25 00:00" "Don't forget your towel"`
 
-- Reply: `m.notice` `Date new_year added for 2030-01-01 00:00:00.` and reaction ✅.
-- Check: `Date new_year added.*<reaction ✅>`
+- Reply: `m.notice` `Date towel_day added for 2030-05-25 00:00:00.` and reaction ✅.
+- Check: `Date towel_day added.*<reaction ✅>`
 
 #### `date_list`
 
@@ -793,29 +793,29 @@ uses the sender's display name, `alice`.
 - Reply: `m.text`
   ```
   **All stored dates for this room**  
-  2030-01-01 00:00:00 - new_year - A new year  
+  2030-05-25 00:00:00 - towel_day - Don't forget your towel  
   ```
-- Check: `new_year`
+- Check: `towel_day`
 
 #### `date_show`, `date_next`
 
-`!date_show new_year`, then `!date_next`
+`!date_show towel_day`, then `!date_next`
 
 - Reply to each: `m.text`
   ```
-  **Name:** new_year  
-  **Date:** 2030-01-01 00:00:00  
+  **Name:** towel_day  
+  **Date:** 2030-05-25 00:00:00  
   **Type:** date  
-  **Description:** A new year  
+  **Description:** Don't forget your towel  
   ```
-- Check: `new_year`
+- Check: `towel_day`
 
 #### `dates are room-specific`
 
 `!date_list` in plain
 
 - Reply: reaction ❌ (no dates stored for plain).
-- Check: no `new_year` within 8s.
+- Check: no `towel_day` within 8s.
 
 #### `date_add relative`
 
