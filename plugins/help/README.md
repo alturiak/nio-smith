@@ -37,7 +37,7 @@ of the plugin's commands are restricted to other rooms, the list ends with
 `Note: This plugin exposes additional commands which are restricted to other rooms.`
 
 Example: a plugin that doesn't exist or isn't active in the room  
-`help doesnotexist`
+`help flux_capacitor`
 > Plugin not active (in this room), try `!help`
 
 ## External Requirements
