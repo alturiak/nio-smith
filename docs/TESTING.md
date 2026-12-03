@@ -309,7 +309,7 @@ core.pluginloader [INFO]   Timers:   federation_status.update_federation_status 
 core.pluginloader [INFO] Loaded plugin friendly_frontends:
 core.pluginloader [INFO]   Commands: friendly_frontends
 core.pluginloader [INFO] Loaded plugin gamedetails:
-core.pluginloader [INFO]   Commands: gd
+core.pluginloader [INFO]   Commands: gd, proton, deal
 core.pluginloader [INFO] Loaded plugin help:
 core.pluginloader [INFO]   Commands: help
 core.pluginloader [INFO] Loaded plugin manage_bot:
@@ -1236,12 +1236,12 @@ alice in previews: `!youtube` twice, then `!songlinks` twice. Previews of links 
   `Automatic songlinks enabled.`, `Automatic songlinks disabled.`
 - Check: these replies
 
-#### `gd without title`
+#### `gd without title`, `proton without title`, `deal without title`
 
-`!gd`. Looking up games isn't checked, as it needs an account.
+`!gd`, `!proton`, `!deal`. Looking up games isn't checked, as it needs an account.
 
-- Reply: `m.notice` `Usage: gd <game title>`
-- Check: `^Usage: gd <game title>$`
+- Replies: `m.notice` `Usage: gd <game title>`, `Usage: proton <game title>`, `Usage: deal <game title>`
+- Check: these replies
 
 ### Buttons
 

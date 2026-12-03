@@ -848,6 +848,8 @@ async def run(args) -> bool:
         await expect("songlinks enabled", alice, previews, "songlinks", r"^Automatic songlinks enabled\.$")
         await expect("songlinks disabled", alice, previews, "songlinks", r"^Automatic songlinks disabled\.$")
         await expect("gd without title", alice, main, "gd", r"^Usage: gd <game title>$")
+        await expect("proton without title", alice, main, "proton", r"^Usage: proton <game title>$")
+        await expect("deal without title", alice, main, "deal", r"^Usage: deal <game title>$")
 
         # --- buttons: the bot reacts to its own message, reactions of users with the same key call the button's method
         events = await expect("sample_buttons posts a message", alice, main, "sample_buttons", r"Click 🅰️")

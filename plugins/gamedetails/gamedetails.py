@@ -49,7 +49,9 @@ def setup():
     # use a bot password from Special:BotPasswords here ("<account>@<botname>"), see pcgw_login()
     plugin.add_config("pcgw_username", default_value=None, is_required=True)
     plugin.add_config("pcgw_password", default_value=None, is_required=True)
-    plugin.add_command("gd", gamedetails_command, "`gd <game title> - Displays details from various sources for a given game title")
+    plugin.add_command("gd", gamedetails_command, "`gd <game title>` - Displays details from various sources for a given game title")
+    plugin.add_command("proton", proton_command, "`proton <game title>` - Displays the Linux release and ProtonDB rating of a given game title")
+    plugin.add_command("deal", deal_command, "`deal <game title>` - Displays the prices, best current deal and all-time low of a given game title")
 
 
 proton_weight: dict[str, int] = {"platinum": 5, "gold": 4, "silver": 3, "bronze": 2, "borked": 1}
@@ -613,6 +615,44 @@ def deal_cell(game: Game) -> str:
     return f"{text(format_price(game.itad_deal_price, game.itad_currency), COLOR_DEAL)} {muted(detail)}"
 
 
+def heading_block(title: str, page_url: str | None) -> str:
+    """The game's title, linked to its PCGamingWiki page."""
+    heading = span(esc(title), COLOR_TITLE)
+    if page_url:
+        heading = f'<a href="{html.escape(page_url, quote=True)}">{heading}</a>'
+    return block(f"<b>🎮 {heading}</b>")
+
+
+def linux_cell(game: Game) -> str:
+    """Linux: native release date if PCGamingWiki lists one, otherwise "via Proton" unless ProtonDB rates it borked or not at all"""
+    tier = game.proton_rating.rating
+    if game.release_linux not in ("", "n/a"):
+        return text(game.release_linux)
+    if tier in proton_weight and tier != "borked":
+        return text("via Proton")
+    return text("n/a")
+
+
+def proton_cell(game: Game) -> str:
+    """ProtonDB tier as coloured text with its emoji."""
+    tier = game.proton_rating.rating
+    if tier in COLOR_PROTON_TIER:
+        return text(f"{proton_emoji[tier]}{tier.capitalize()}", COLOR_PROTON_TIER[tier])
+    if tier:
+        return text(tier.capitalize(), COLOR_PROTON_OTHER)
+    return text("n/a")
+
+
+def price_block(game: Game) -> str:
+    """Steam and GOG price, best current deal and all-time low."""
+    return block(
+        line("🎮", "Steam", text(format_price(game.steam_price, game.currency))),
+        line("🛍️", "GOG", text(format_price(game.gog_price, game.itad_currency))),
+        line("🏷️", "Best deal", deal_cell(game)),
+        line("📉", "All-time low", text(format_price(game.itad_historical_low, game.itad_currency), COLOR_LOW)),
+    )
+
+
 def build_game_message(game: Game, title: str, page_url: str | None) -> str:
     """
     Build the HTML for the game card: blocks of "<icon> <label>: <value>" lines with a bold caption, no table (Element X cannot show tables).
@@ -620,31 +660,11 @@ def build_game_message(game: Game, title: str, page_url: str | None) -> str:
     Only <p>, <br>, <b>, <a> and colored <span>s are used. Newlines in the source keep the plain-text fallback
     (body = tags stripped) in the same shape: lines under each other, a blank line between the blocks.
     """
-    # Linux: native release date if PCGamingWiki lists one, otherwise "via Proton" unless ProtonDB rates it borked or not at all
-    tier = game.proton_rating.rating
-    if game.release_linux not in ("", "n/a"):
-        linux = text(game.release_linux)
-    elif tier in proton_weight and tier != "borked":
-        linux = text("via Proton")
-    else:
-        linux = text("n/a")
-
-    if tier in COLOR_PROTON_TIER:
-        proton = text(f"{proton_emoji[tier]}{tier.capitalize()}", COLOR_PROTON_TIER[tier])
-    elif tier:
-        proton = text(tier.capitalize(), COLOR_PROTON_OTHER)
-    else:
-        proton = text("n/a")
-
     if game.steam_rating is not None:
         # rounded down: a full bar only for 100 %
         steam_rating = f"{text(f'{game.steam_rating} %')}{NBSP}{render_bar(game.steam_rating * BAR_WIDTH // 100, COLOR_RATING)}"
     else:
         steam_rating = text("n/a")
-
-    heading = span(esc(title), COLOR_TITLE)
-    if page_url:
-        heading = f'<a href="{html.escape(page_url, quote=True)}">{heading}</a>'
 
     playtimes = [("📖", "Story", game.hltb_main), ("🧭", "Extras", game.hltb_extra), ("💯", "100 %", game.hltb_completionist)]
     longest = max((hours for _, _, hours in playtimes if hours), default=0)  # the longest playtime fills the bar, the others are scaled to it
@@ -660,19 +680,122 @@ def build_game_message(game: Game, title: str, page_url: str | None) -> str:
         petdog = "not listed"
 
     blocks = [
-        block(f"<b>🎮 {heading}</b>"),
-        block(line("🪟", "Windows", text(game.release_windows)), line("🐧", "Linux", linux)),
-        block(
-            line("🎮", "Steam", text(format_price(game.steam_price, game.currency))),
-            line("🛍️", "GOG", text(format_price(game.gog_price, game.itad_currency))),
-            line("🏷️", "Best deal", deal_cell(game)),
-            line("📉", "All-time low", text(format_price(game.itad_historical_low, game.itad_currency), COLOR_LOW)),
-        ),
-        block(line("🐧", "ProtonDB", proton), line("⭐", "Steam reviews", steam_rating)),
+        heading_block(title, page_url),
+        block(line("🪟", "Windows", text(game.release_windows)), line("🐧", "Linux", linux_cell(game))),
+        price_block(game),
+        block(line("🐧", "ProtonDB", proton_cell(game)), line("⭐", "Steam reviews", steam_rating)),
         block(f"<b>⏱️{NBSP}HowLongToBeat</b>", *hltb_lines),
         block(line("🐕", "Pet the dog", petdog)),
     ]
     return "\n\n".join(blocks)
+
+
+def build_proton_message(game: Game, title: str, page_url: str | None) -> str:
+    """The title, the Linux release and the ProtonDB rating, as in the game card."""
+    return "\n\n".join([heading_block(title, page_url), block(line("🐧", "Linux", linux_cell(game)), line("🐧", "ProtonDB", proton_cell(game)))])
+
+
+def build_deal_message(game: Game, title: str, page_url: str | None) -> str:
+    """The title and the prices, as in the game card."""
+    return "\n\n".join([heading_block(title, page_url), price_block(game)])
+
+
+async def find_game(command: Command, name: str) -> tuple[str, str | None, dict[str, Any]] | None:
+    """
+    Look up the command's game title on PCGamingWiki and fetch its infobox. Answers the command if the title is missing,
+    isn't a page name or can't be looked up.
+    :param command: the command, its arguments are the title
+    :param name: the command's name, for the usage message
+    :return: the title, the url of its page and its infobox, or None if the command has been answered
+    """
+    if len(command.args) == 0:
+        await plugin.respond_notice(command, f"Usage: {name} <game title>")
+        return None
+    searchstring = " ".join(command.args)
+    # search for game title on pcgamingwiki.com
+    r = await asyncio.to_thread(
+        requests.get,
+        PCGW_API,
+        params={
+            "action": "opensearch",
+            "search": searchstring,
+            "redirects": "resolve",
+            "format": "json",
+        },
+        timeout=REQUEST_TIMEOUT,
+    )
+    if r.status_code != 200:
+        await plugin.respond_notice(command, f"Error searching pcgamingwiki for {searchstring}")
+        return None
+    data = r.json()
+    results = {page: {"description": desc, "url": url} for page, desc, url in zip(data[1], data[2], data[3])}
+    if searchstring not in results:
+        if results:
+            suggestions = "  \n * ".join(results.keys())
+            await plugin.respond_notice(command, f"No exact matches. Try one the following:  \n * {suggestions}")
+        else:
+            await plugin.respond_notice(command, f"No matches found.")
+        return None
+    # retrieve details from pcgamingwiki
+    infobox = await asyncio.to_thread(fetch_pcgw_infobox, searchstring)
+    if infobox is None:
+        await plugin.respond_notice(command, f"Error fetching details from pcgamingwiki for {searchstring}")
+        return None
+    return searchstring, results[searchstring].get("url"), infobox
+
+
+def steam_app_ids(infobox: dict[str, Any]) -> list[str]:
+    """The game's Steam app IDs: "Steam AppID" is a comma-separated list and may be missing/empty"""
+    return [s.strip() for s in (infobox.get("Steam AppID") or "").split(",") if s.strip().isdigit()]
+
+
+async def fetch_proton(game: Game, steam_ids: list[str]):
+    """
+    Fetch the ProtonDB ratings of the game's Steam app IDs and use the one with most reports, which is also used for
+    prices and reviews, or the first listed id if ProtonDB knows none of them
+    """
+    proton_games: dict[str, dict[str, Any]] = {}
+    for steam_id in steam_ids:
+        r = await asyncio.to_thread(requests.get, f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json", timeout=REQUEST_TIMEOUT)
+        if r.status_code == 200:
+            proton_games[steam_id] = r.json()
+
+    if proton_games:
+        best_entry = max(proton_games, key=lambda sid: proton_games[sid].get("total", 0))
+        game.steamid = int(best_entry)
+        summary = proton_games[best_entry]
+        game.proton_rating = ProtonRating(summary.get("tier", ""))
+        game.proton_trend = ProtonRating(summary.get("trendingTier", ""))
+    elif steam_ids:
+        game.steamid = int(steam_ids[0])
+
+
+async def fetch_prices(game: Game):
+    """Prices: Steam from its own store API (ITAD's Steam price as fallback), GOG, best deal and all-time low from ITAD"""
+    itad_data = None
+    if plugin.read_config("enable_itad") and game.steamid:
+        itad_data = await fetch_is_there_any_deal(game.steamid)
+
+    itad_prices = itad_prices_by_shop(itad_data)
+    steam_price = await asyncio.to_thread(fetch_steam_price, game.steamid) if game.steamid else None
+    if steam_price is None:
+        steam_price = itad_prices.get(ITAD_SHOP_STEAM)
+    if steam_price is not None:
+        game.steam_price, game.currency = steam_price
+    if ITAD_SHOP_GOG in itad_prices:
+        game.gog_price = itad_prices[ITAD_SHOP_GOG][0]
+    best_deal = itad_best_deal(itad_data)
+    if best_deal is not None:
+        game.itad_deal_price, game.itad_currency, game.itad_deal_store, game.itad_deal_cut = best_deal
+        game.itad_deal_active = game.itad_deal_cut > 0
+    history_low = itad_history_low(itad_data)
+    if history_low is not None:
+        game.itad_historical_low, game.itad_currency = history_low
+
+
+async def respond_card(command: Command, message: str):
+    # HTML, not Markdown: commonmark can't render tables (see build_game_message)
+    await plugin.respond_message(command, message, markdown_convert=False, link_previews=False)
 
 
 async def gamedetails_command(command: Command):
@@ -681,99 +804,60 @@ async def gamedetails_command(command: Command):
     :param command:
     :return:
     """
-    if len(command.args) == 0:
-        await plugin.respond_notice(command, "Usage: gd <game title>")
-    else:
-        game: Game = Game()
-        searchstring = " ".join(command.args)
-        # search for game title on pcgamingwiki.com
-        r = await asyncio.to_thread(
-            requests.get,
-            PCGW_API,
-            params={
-                "action": "opensearch",
-                "search": searchstring,
-                "redirects": "resolve",
-                "format": "json",
-            },
-            timeout=REQUEST_TIMEOUT,
-        )
-        if r.status_code == 200:
-            data = r.json()
-            results = {name: {"description": desc, "url": url} for name, desc, url in zip(data[1], data[2], data[3])}
-            del data, r
-            if searchstring in results.keys():
-                # retrieve details from pcgamingwiki
-                infobox = await asyncio.to_thread(fetch_pcgw_infobox, searchstring)
-                if infobox is not None:
-                    game.release_windows = format_release_date(infobox.get("Released Windows"))
-                    game.release_linux = format_release_date(infobox.get("Released Linux"))
-                    game.release_macos = format_release_date(infobox.get("Released Mac OS"))
-                    # "Steam AppID" is a comma-separated list and may be missing/empty
-                    steam_ids: list[str] = [s.strip() for s in (infobox.get("Steam AppID") or "").split(",") if s.strip().isdigit()]
+    found = await find_game(command, "gd")
+    if found is None:
+        return
+    title, page_url, infobox = found
+    game: Game = Game()
+    game.release_windows = format_release_date(infobox.get("Released Windows"))
+    game.release_linux = format_release_date(infobox.get("Released Linux"))
+    game.release_macos = format_release_date(infobox.get("Released Mac OS"))
+    steam_ids = steam_app_ids(infobox)
 
-                    hltb = await fetch_howlongtobeat(searchstring)
-                    if hltb is not None:
-                        game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb.main_story, hltb.main_extra, hltb.completionist
+    hltb = await fetch_howlongtobeat(title)
+    if hltb is not None:
+        game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb.main_story, hltb.main_extra, hltb.completionist
 
-                    game.petdog_text = await fetch_canyoupetthedog([int(s) for s in steam_ids])
+    game.petdog_text = await fetch_canyoupetthedog([int(s) for s in steam_ids])
+    await fetch_proton(game, steam_ids)
+    await fetch_prices(game)
+    if game.steamid:
+        game.steam_rating = await asyncio.to_thread(fetch_steam_rating, game.steamid)
 
-                    proton_games: dict[str, dict[str, Any]] = {}
-                    for steam_id in steam_ids:
-                        r = await asyncio.to_thread(requests.get, f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json", timeout=REQUEST_TIMEOUT)
-                        if r.status_code == 200:
-                            proton_games[steam_id] = r.json()
+    await respond_card(command, build_game_message(game, title, page_url))
 
-                    # find steamid with most reviews; fall back to the first listed id if ProtonDB knows none of them
-                    best_entry: str | None = None
-                    if proton_games:
-                        best_entry = max(proton_games, key=lambda sid: proton_games[sid].get("total", 0))
-                        game.steamid = int(best_entry)
-                    elif steam_ids:
-                        game.steamid = int(steam_ids[0])
 
-                    # fetch itad-data
-                    itad_data = None
-                    if plugin.read_config("enable_itad") and game.steamid:
-                        itad_data = await fetch_is_there_any_deal(game.steamid)
+async def proton_command(command: Command):
+    """
+    Display the Linux release and ProtonDB rating of a given game title
+    :param command:
+    :return:
+    """
+    found = await find_game(command, "proton")
+    if found is None:
+        return
+    title, page_url, infobox = found
+    game: Game = Game()
+    game.release_linux = format_release_date(infobox.get("Released Linux"))
+    await fetch_proton(game, steam_app_ids(infobox))
+    await respond_card(command, build_proton_message(game, title, page_url))
 
-                    if best_entry:
-                        summary = proton_games[best_entry]
-                        game.proton_rating = ProtonRating(summary.get("tier", ""))
-                        game.proton_trend = ProtonRating(summary.get("trendingTier", ""))
 
-                    # prices: Steam from its own store API (ITAD's Steam price as fallback), GOG from ITAD
-                    itad_prices = itad_prices_by_shop(itad_data)
-                    steam_price = await asyncio.to_thread(fetch_steam_price, game.steamid) if game.steamid else None
-                    if steam_price is None:
-                        steam_price = itad_prices.get(ITAD_SHOP_STEAM)
-                    if steam_price is not None:
-                        game.steam_price, game.currency = steam_price
-                    if ITAD_SHOP_GOG in itad_prices:
-                        game.gog_price = itad_prices[ITAD_SHOP_GOG][0]
-                    best_deal = itad_best_deal(itad_data)
-                    if best_deal is not None:
-                        game.itad_deal_price, game.itad_currency, game.itad_deal_store, game.itad_deal_cut = best_deal
-                        game.itad_deal_active = game.itad_deal_cut > 0
-                    history_low = itad_history_low(itad_data)
-                    if history_low is not None:
-                        game.itad_historical_low, game.itad_currency = history_low
-
-                    if game.steamid:
-                        game.steam_rating = await asyncio.to_thread(fetch_steam_rating, game.steamid)
-
-                    page_url = results[searchstring].get("url")
-                    # HTML, not Markdown: commonmark can't render tables (see build_game_message)
-                    await plugin.respond_message(command, build_game_message(game, searchstring, page_url), markdown_convert=False)
-                else:
-                    await plugin.respond_notice(command, f"Error fetching details from pcgamingwiki for {searchstring}")
-            elif results:
-                suggestions = "  \n * ".join(results.keys())
-                await plugin.respond_notice(command, f"No exact matches. Try one the following:  \n * {suggestions}")
-            else:
-                await plugin.respond_notice(command, f"No matches found.")
-        else:
-            await plugin.respond_notice(command, f"Error searching pcgamingwiki for {searchstring}")
+async def deal_command(command: Command):
+    """
+    Display the prices, best current deal and all-time low of a given game title
+    :param command:
+    :return:
+    """
+    found = await find_game(command, "deal")
+    if found is None:
+        return
+    title, page_url, infobox = found
+    game: Game = Game()
+    # the Steam app ID with the most ProtonDB reports, as for gd
+    await fetch_proton(game, steam_app_ids(infobox))
+    await fetch_prices(game)
+    await respond_card(command, build_deal_message(game, title, page_url))
 
 
 setup()

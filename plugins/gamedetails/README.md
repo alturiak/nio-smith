@@ -18,10 +18,10 @@ The title has to match a PCGamingWiki page name exactly. Otherwise the bot lists
  
 ## Example output
 
-`gd Example Game`
+`gd Anorak's Quest`
 
 ```
-🎮 Example Game
+🎮 Anorak's Quest
 
 🪟 Windows: 14.03.2024
 🐧 Linux: via Proton
@@ -39,10 +39,11 @@ The title has to match a PCGamingWiki page name exactly. Otherwise the bot lists
 🧭 Extras: ▰▰▰▰▰▰▱▱▱▱ 40 h
 💯 100 %: ▰▰▰▰▰▰▰▰▰▰ 71 h
 
-🐕 Pet the dog: You can pet the dog in Example Game.
+🐕 Pet the dog: You can pet the dog in Anorak's Quest.
 ```
 
-The title links to the game's PCGamingWiki page, values and bars are coloured.
+The title links to the game's PCGamingWiki page, clients are asked not to show a preview of it. Values and bars are
+coloured.
 
 `gd Portal`, a title that isn't a page name
 > No exact matches. Try one the following:  
@@ -54,7 +55,37 @@ The title links to the game's PCGamingWiki page, values and bars are coloured.
 > No matches found.
 
 If PCGamingWiki can't be searched, the bot answers `Error searching pcgamingwiki for xyzzyabcdefg`, if the game's
-details can't be fetched `Error fetching details from pcgamingwiki for Example Game`.
+details can't be fetched `Error fetching details from pcgamingwiki for Anorak's Quest`.
+
+### proton
+
+Usage: `proton <game title>`  
+Post the title, Linux release and ProtonDB rating of the given game title, as in the details of `gd`. Titles are looked
+up like for `gd`, with the same answers if they aren't page names or can't be found.
+
+`proton Anorak's Quest`
+```
+🎮 Anorak's Quest
+
+🐧 Linux: via Proton
+🐧 ProtonDB: 🥇Gold
+```
+
+### deal
+
+Usage: `deal <game title>`  
+Post the title and the prices of the given game title, as in the details of `gd`: Steam and GOG price, best current deal
+and all-time low. Without IsThereAnyDeal only the Steam price is filled. Titles are looked up like for `gd`.
+
+`deal Anorak's Quest`
+```
+🎮 Anorak's Quest
+
+🎮 Steam: 29,99 €
+🛍️ GOG: 29,99 €
+🏷️ Best deal: 14,99 € · Steam (-50 %)
+📉 All-time low: 11,99 €
+```
 
 ## Data details
 
