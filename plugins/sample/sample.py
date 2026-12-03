@@ -285,7 +285,7 @@ async def sample_replace(command):
     :return: -
     """
 
-    message_id: str = await plugin.respond_message(command, f'<font color="red">This is a test message</font>')
+    message_id: str = await plugin.respond_message(command, f'<font color="red">This was a triumph.</font>')
     await sleep(3)
 
     # this should actually edit the message ...
@@ -293,7 +293,7 @@ async def sample_replace(command):
         command.client,
         command.room.room_id,
         message_id,
-        f'<font color="green">This is an edited test message</font>',
+        f'<font color="green">This was a triumph. I\'m making a note here: huge success.</font>',
     )
     await sleep(3)
 
@@ -302,7 +302,7 @@ async def sample_replace(command):
         command.client,
         command.room.room_id,
         message_id,
-        f'<font color="green">This is an edited test message</font>',
+        f'<font color="green">This was a triumph. I\'m making a note here: huge success.</font>',
     )
 
 

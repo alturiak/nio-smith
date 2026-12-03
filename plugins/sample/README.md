@@ -14,15 +14,15 @@ A simple sample command, producing a simple sample output
 Usage: `sample_store <message to store>`  
 Store a message persistently
 
-Example: `sample_store hello world`
-> Message "hello world" stored successfully
+Example: `sample_store So long, and thanks for all the fish`
+> Message "So long, and thanks for all the fish" stored successfully
 
 Without a message, the bot answers `No message supplied`.
 
 ### sample_read
 Usage: `sample_read`  
 Read the stored message
-> Message: hello world
+> Message: So long, and thanks for all the fish
 
 ### sample_clear
 Usage: `sample_clear`  
@@ -35,10 +35,10 @@ If no message was stored: `Could not clear message as no message was stored`
 Usage: `sample_link_user <username>`  
 Given a displayname, try to produce a userlink
 
-Example: `sample_link_user alice`
-> Requested Displayname: alice, User Link: [alice](https://matrix.to/#/@alice:example.org)
+Example: `sample_link_user marty`
+> Requested Displayname: marty, User Link: [marty](https://matrix.to/#/@marty:example.org)
 
-An unknown name is answered with `No user found for alice`.
+An unknown name is answered with `No user found for marty`.
 
 ### sample_reaction_test
 Usage: `sample_reaction_test`  
@@ -61,7 +61,7 @@ Post a message offering two buttons: clicking 🅰️ posts who clicked it, 🅱
 > Click 🅰️ to say hello, 🅱️ to remove the buttons
 
 The bot reacts to its message with 🅰️ and 🅱️. Reacting with 🅰️ posts
-> Button 🅰️ clicked by @alice:example.org
+> Button 🅰️ clicked by @marty:example.org
 
 and the bot removes the reaction, if its power level allows, so the button can be clicked again. Reacting with 🅱️
 removes the bot's reactions and posts
@@ -70,10 +70,10 @@ removes the bot's reactions and posts
 ### sample_replace
 Usage: `sample_replace`  
 Post a message and edit it afterwards
-> This is a test message *(red)*
+> This was a triumph. *(red)*
 
 Three seconds later, the message is edited to
-> This is an edited test message *(green)*
+> This was a triumph. I'm making a note here: huge success. *(green)*
 
 ### sample_add_command
 Usage: `sample_add_command`  
@@ -127,7 +127,7 @@ Example: `sample_count_rooms_for_server matrix.org`
 Usage: `sample_link_users_per_server`  
 List all users in the room by their homeserver
 > Server: example.org  
-> [alice](https://matrix.to/#/@alice:example.org), [bot](https://matrix.to/#/@bot:example.org)  
+> [marty](https://matrix.to/#/@marty:example.org), [bot](https://matrix.to/#/@bot:example.org)  
 > Server: matrix.org  
 > [bob](https://matrix.to/#/@bob:matrix.org)
 
@@ -152,7 +152,7 @@ Post a message containing a markdown code block.
 ### sample_user
 Usage: `sample_user`  
 Respond with the mxid, displayname and power level of the user issuing the command
-> Command received from alice (@alice:example.org) with power level 100. Userlink: [alice](https://matrix.to/#/@alice:example.org)
+> Command received from marty (@marty:example.org) with power level 100. Userlink: [marty](https://matrix.to/#/@marty:example.org)
 
 ### sample_add_config
 Usage: `sample_add_config`  
