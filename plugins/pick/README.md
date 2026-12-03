@@ -10,21 +10,21 @@ Usage: `pick <list of items> [:<message to add to result>]`
 Pick an item from the list and respond with a random or the supplied message.  
 
 Example: simply pick between two options  
-`pick python, java`
-> Result: **python**
+`pick African, European`
+> Result: **European**
 
 Without a message, the result is one of `The computer simulation recommends **{pick}**.`, `Result: **{pick}**`,
 `The answer is **{pick}**.` and `Optimal choice: **{pick}**`, and one time in five one of the more absurd texts in
 `pick.py`, e.g.:
-> As God once put it: let there be **java**!
+> As God once put it: let there be **European**!
 
 Example: pick between two options and respond with the given message  
-`pick python, java: is the better programming language for my project`
-> **python** is the better programming language for my project
+`pick Ghostbusters, Die Hard: is the best christmas movie`
+> **Die Hard** is the best christmas movie
 
 Example: pick between two options and place the pick at a certain place in the response (`%s`, `%S` in upper case)  
-`pick , not: python is %s useful`
-> python is **not** useful
+`pick , not: the cake is %s a lie`
+> the cake is **not** a lie
 
 Example: pick a number from a range (`start..stop`, optionally with a step: `start..stop;step`)  
 `pick 1..6`

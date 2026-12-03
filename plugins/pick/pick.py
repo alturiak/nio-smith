@@ -64,6 +64,7 @@ async def pick(command):
             "The dark side clouds everything. Impossible to see the future is... But I'm sure %s is in it!",
             "I spent 90% of my money on women and %s. The rest I wasted.",
             "As God once put it: let there be %s!",
+            "Deep Thought has computed the answer, after seven and a half million years: %s.",
             #        "%u, today is your day, %s is waiting, so get on your way.",
             "I've got four words for you: I! LOVE! THIS! %S! YEEEEEEEEEEEAAAS!!!",
             "Remember, a Jedi's strength flows from the Force. But beware. Anger, fear, %s. The dark side they are.",
@@ -113,7 +114,7 @@ async def pick(command):
         msg = text
         # msg = msg.replace("%u", event.user)
         # msg = msg.replace("%c", str(event.channel))
-        # an empty item (e.g. in `, not: python is %s useful`) inserts nothing, markdown would show "****" otherwise
+        # an empty item (e.g. in `, not: the cake is %s a lie`) inserts nothing, markdown would show "****" otherwise
         msg = msg.replace("%S", f"**{chosen.upper()}**" if chosen else "")
         msg = msg.replace("%s", f"**{chosen}**" if chosen else "")
         msg = msg.replace("%N", chosen.upper())
