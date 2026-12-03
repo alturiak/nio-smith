@@ -70,7 +70,7 @@ def member_name(room: MatrixRoom, user_id: str) -> str:
     Describe a member by display name and user id
     :param room: the member's room
     :param user_id: the member's user id
-    :return: e.g. "Alice (@alice:example.org)", or just the user id if there's no display name, followed by "(invited)"
+    :return: e.g. "Marty (@marty:example.org)", or just the user id if there's no display name, followed by "(invited)"
     for invited members
     """
 
