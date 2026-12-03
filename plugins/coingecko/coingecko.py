@@ -11,6 +11,8 @@ plugin = Plugin("coingecko", "CryptoCurrency", "Get data from the Coingecko API"
 
 
 def setup():
+    logger.warning("The coingecko plugin is deprecated and will be removed in a future release")
+
     plugin.add_command(
         "cgprice",
         cgprice_command,

@@ -350,6 +350,10 @@ core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
 ```
 
+`cashup` and `coingecko` are deprecated and log a warning before their `Loaded plugin` line:
+`plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release`,
+`plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in a future release`.
+
 `sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
 first:
 

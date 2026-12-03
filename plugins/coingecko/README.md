@@ -1,5 +1,8 @@
 # Plugin: coingecko
 
+**Deprecated:** this plugin is no longer developed and will be removed in a future release. It keeps working until
+then, and logs a warning when it's loaded.
+
 Crypto Currency price related commands. Utilizes the free [CoinGeckoAPI](https://www.coingecko.com/en/api)
 
 ## Commands

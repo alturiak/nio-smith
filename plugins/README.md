@@ -1,8 +1,8 @@
 # Plugins
 ## Included Plugins
 Note: automatic loading of plugins can be configured by allow- and denylist in the bot's configuration.  
-- `cashup`: settle expenses among a group ([README.md](cashup/README.md)) (Contributed by [JimmyPesto](https://github.com/JimmyPesto/nio-smith))
-- `coingecko`: fetch market data for crypto currencies ([README.md](coingecko/README.md)) (Contributed by [Eulentier161](https://github.com/Eulentier161))
+- `cashup`: settle expenses among a group ([README.md](cashup/README.md)) (Contributed by [JimmyPesto](https://github.com/JimmyPesto/nio-smith)) **Deprecated**, will be removed in a future release.
+- `coingecko`: fetch market data for crypto currencies ([README.md](coingecko/README.md)) (Contributed by [Eulentier161](https://github.com/Eulentier161)) **Deprecated**, will be removed in a future release.
 - `dates`: stores dates and birthdays, posts reminders ([README.md](dates/README.md))
 - `echo`: echoes back text following the command. ([README.md](echo/README.md))
 - `federation_status`: Checks federation-status of all connected homeservers ([README.md](federation_status/README.md))

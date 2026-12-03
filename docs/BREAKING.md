@@ -6,6 +6,10 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### Plugins cashup and coingecko deprecated
+The `cashup` and `coingecko` plugins are deprecated and will be removed in a future release. They keep working until
+then, and log a warning when they're loaded.
+
 ### Plugin sonarr deprecated
 The `sonarr` plugin is deprecated and will be removed in a future release. It keeps working until then, and logs a
 warning when it's loaded.

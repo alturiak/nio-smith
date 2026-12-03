@@ -1,5 +1,8 @@
 Plugin: cashup
 ===
+**Deprecated:** this plugin is no longer developed and will be removed in a future release. It keeps working until
+then, and logs a warning when it's loaded.
+
 For a set of people who owe each other some money this plugin can settle expenses among this group.
 
 Optionally it can be specified how much percentage of the over all expenses should be paid by each person.
