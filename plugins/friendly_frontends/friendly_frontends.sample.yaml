@@ -9,7 +9,7 @@
 # another hostname, see https://github.com/libredirect/instances for a list. An empty frontend ("") disables a service.
 # frontends:
 #   twitter:
-#     frontend: ["nitter.mie.foundation", "nitter.net", "nitter.kareem.one"]
+#     frontend: ["nitter.mie.foundation", "nitter.tiekoetter.is", "nitter.kareem.one"]
 #   youtube:
 #     frontend: ["invidious.tiekoetter.com", "yt.chocolatemoo53.com", "yewtu.be"]
 #   instagram:

@@ -28,14 +28,14 @@ Sent again, it answers `Friendly frontends disabled.`
 
 ### Frontend links
 Once enabled, a message containing e.g. `https://x.com/jack/status/20` is answered with:
-> 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.net](https://nitter.net/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`
+> 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.tiekoetter.is](https://nitter.tiekoetter.is/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`
 
 Once the latencies are measured, after a second at most, the message is edited (`SLOW` becomes e.g. `1.2 s` or `DOWN` later):
-> 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) ` 20 ms` · [nitter.net](https://nitter.net/jack/status/20) `120 ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) ` SLOW `
+> 🥷 [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) ` 20 ms` · [nitter.tiekoetter.is](https://nitter.tiekoetter.is/jack/status/20) `120 ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) ` SLOW `
 
 A message with links to several posts is answered with one line per link, edited the same way:
 > 🥷  
-> X (Twitter): [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.net](https://nitter.net/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`  
+> X (Twitter): [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms` · [nitter.tiekoetter.is](https://nitter.tiekoetter.is/jack/status/20) `xxx ms` · [nitter.kareem.one](https://nitter.kareem.one/jack/status/20) `xxx ms`  
 > YouTube: [invidious.tiekoetter.com](https://invidious.tiekoetter.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yt.chocolatemoo53.com](https://yt.chocolatemoo53.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yewtu.be](https://yewtu.be/watch?v=dQw4w9WgXcQ) `xxx ms`
 
 ### Explanation
@@ -47,7 +47,7 @@ this README by default. Reactions to messages older than 6 hours are ignored:
 
 | Service     | Default frontends                                                         | Software                                               |
 |-------------|---------------------------------------------------------------------------|--------------------------------------------------------|
-| X (Twitter) | `nitter.mie.foundation`, `nitter.net`, `nitter.kareem.one`                | [Nitter](https://github.com/zedeus/nitter)             |
+| X (Twitter) | `nitter.mie.foundation`, `nitter.tiekoetter.is`, `nitter.kareem.one`      | [Nitter](https://github.com/zedeus/nitter)             |
 | YouTube     | `invidious.tiekoetter.com`, `yt.chocolatemoo53.com`, `yewtu.be`           | [Invidious](https://invidious.io/)                     |
 | Instagram   | `kittygram.nadeko.net`, `kittygram.kareem.one`, `kittygram.pussthecat.org` | [Kittygram](https://codeberg.org/irelephant/kittygram) |
 | Reddit      | `redlib.zanity.net`, `redlib.reallyaweso.me`, `safereddit.com`            | [Redlib](https://github.com/redlib-org/redlib)         |

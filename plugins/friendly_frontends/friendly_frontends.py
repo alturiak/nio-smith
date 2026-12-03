@@ -46,7 +46,7 @@ DEFAULT_DOMAINS: dict[str, str] = {
 # come and go, override them in friendly_frontends.yaml if they stop working.
 # An empty frontend disables the service: there is no known working public instance for it.
 DEFAULT_FRONTENDS: dict[str, dict[str, str | list[str]]] = {
-    "twitter": {"service_name": "X (Twitter)", "frontend": ["nitter.mie.foundation", "nitter.net", "nitter.kareem.one"]},
+    "twitter": {"service_name": "X (Twitter)", "frontend": ["nitter.mie.foundation", "nitter.tiekoetter.is", "nitter.kareem.one"]},
     "youtube": {"service_name": "YouTube", "frontend": ["invidious.tiekoetter.com", "yt.chocolatemoo53.com", "yewtu.be"]},
     "instagram": {"service_name": "Instagram", "frontend": ["kittygram.nadeko.net", "kittygram.kareem.one", "kittygram.pussthecat.org"]},
     "reddit": {"service_name": "Reddit", "frontend": ["redlib.zanity.net", "redlib.reallyaweso.me", "safereddit.com"]},
