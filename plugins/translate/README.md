@@ -36,8 +36,8 @@ An unknown language code is answered with `Invalid language specified.`, `transl
 While translations are active, each message in one of the source languages is answered with its translation, e.g. with
 `translate bi de en`:
 
-`Wie wird das Wetter morgen?`
-> How will the weather be tomorrow?
+`Wo ist mein Handtuch?`
+> Where is my towel?
 
 Special characters are removed before translating. If the translation service fails, the bot disables the translations
 and posts:
