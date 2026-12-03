@@ -426,7 +426,7 @@ async def rss_add(command: Command):
     """
 
     if not command.args or not urlsplit(command.args[0]).scheme:
-        await plugin.respond_notice(command, "Usage: `rss_add <url> [label]`, e.g. `rss_add https://example.org/feed.xml Example`")
+        await plugin.respond_notice(command, "Usage: `rss_add <url> [label]`, e.g. `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`")
         return
 
     url: str = command.args[0]
