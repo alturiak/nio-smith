@@ -1197,14 +1197,16 @@ status 451.
 - Check: the script has received one request each for `/fast`, `/slow`, `/hanging`, `/down`, `/offline` and `/blocked`,
   none containing the path of the posts
 
-#### `friendly_frontends explains itself on a reaction`, `friendly_frontends explains each message once`, `friendly_frontends explains its other messages`
+#### `friendly_frontends ignores reactions after a new message`, `friendly_frontends explains itself on a reaction`, `friendly_frontends explains each message once`
 
-alice reacts to the first message in previews with ❓, then with 👍, then to the second one with ❓. Both messages share a
-hook, from which the first one is removed when it's been explained.
+alice reacts to the first message in previews with ❓, then to the second one with ❓, then with 👍. The plugin's hook
+for reactions expires for a message with the first message posted to the room after it, for the first one with
+alice's second link. The hook is removed for the second message when it's been explained.
 
-- Reply to the first reaction: `m.notice`, without link previews, `More information` links to the plugin's README:
+- Reply to the reaction to the second message: `m.notice`, without link previews, `More information` links to the
+  plugin's README:
   `🥷 The same content on privacy-friendly frontends, with their response times. More information`
-- Check: this reply, then none within 6s, then a reply starting with `🥷 The same content`
+- Check: no reply within 6s, then this reply, then none within 6s
 
 #### `translate enabled`, `translate translates messages`, `translate disabled`
 

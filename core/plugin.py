@@ -194,6 +194,7 @@ class Plugin:
         event_ids: list[str] | None = None,
         hook_type: str = "static",
         expires_after: datetime.timedelta | None = None,
+        expires_after_messages: int | None = None,
     ):
         """
         Hook into events defined by event_type with `method`. If the method is hooked into event_type already, the given rooms
@@ -207,19 +208,26 @@ class Plugin:
         :param expires_after: optional time after which the given event_ids are removed from the hook again, and the hook with
                               the last of them. Only for dynamic hooks with event_ids. Adding an event id again replaces its
                               expiration, without expires_after it doesn't expire anymore
+        :param expires_after_messages: optional number of new messages or notices posted to the rooms in room_id_list, by anyone
+                                       including the bot, after which the given event_ids are removed from the hook again, like
+                                       with expires_after. Edits and the given events themselves don't count. Only for dynamic
+                                       hooks with event_ids and room_id_list, combinable with expires_after: whichever comes first
         :return:
         """
 
-        if expires_after is not None and (not event_ids or hook_type != "dynamic"):
+        if (expires_after is not None or expires_after_messages is not None) and (not event_ids or hook_type != "dynamic"):
             logger.warning(f"Plugin {self.name} tried to add an expiring hook for {event_type} that isn't dynamic or has no event ids, it won't expire.")
-            expires_after = None
+            expires_after = expires_after_messages = None
+        if expires_after_messages is not None and not room_id_list:
+            logger.warning(f"Plugin {self.name} tried to add a hook for {event_type} expiring after messages without rooms to count them in, it won't expire by messages.")
+            expires_after_messages = None
 
         hooks: list[PluginHook] = self.hooks.setdefault(event_type, [])
         hook: PluginHook | None = next((hook for hook in hooks if hook.method == method), None)
         if hook is None:
             # copies, as rooms and event ids may be added or removed later
             hook = PluginHook(event_type, method, room_id_list=copy.deepcopy(room_id_list), event_ids=copy.deepcopy(event_ids), hook_type=hook_type)
-            hook.set_expiry(event_ids or [], expires_after)
+            hook.set_expiry(event_ids or [], expires_after, expires_after_messages, room_id_list)
             hooks.append(hook)
 
         else:
@@ -227,7 +235,7 @@ class Plugin:
             new_rooms: list[str] = [x for x in room_id_list or [] if x not in hook.room_id_list] if hook.room_id_list else []
             new_event_ids: list[str] = [x for x in event_ids or [] if x not in hook.event_ids] if hook.event_ids else []
             # an expiration of event ids the hook isn't restricted to has no meaning
-            expiry_changed: bool = hook.set_expiry(event_ids or [], expires_after) if hook.event_ids else False
+            expiry_changed: bool = hook.set_expiry(event_ids or [], expires_after, expires_after_messages, room_id_list) if hook.event_ids else False
             if not new_rooms and not new_event_ids and not expiry_changed:
                 return
             if new_rooms:
@@ -272,7 +280,7 @@ class Plugin:
                             elif remaining := [x for x in hook.event_ids if x not in event_ids]:
                                 hook_removed = len(remaining) < len(hook.event_ids)
                                 hook.event_ids = remaining
-                                hook.set_expiry(event_ids, None)
+                                hook.set_expiry(event_ids)
                             else:
                                 # completely remove the hook, without event ids it would be valid for all events
                                 self.hooks[event_type].remove(hook)
@@ -305,23 +313,40 @@ class Plugin:
         else:
             return False
 
-    def _expire_hooks(self):
+    def _expire_hooks(self) -> bool:
         """
         Remove expired event ids from the hooks, and hooks with their last event id: without any, they'd be valid for all events
-        :return:
+        :return: True if anything has been removed, and the state saved
         """
 
         changed: bool = False
         for event_type, hooks in self.hooks.items():
             for hook in list(hooks):
-                if expired := [event_id for event_id in hook.event_expiry or {} if hook.is_expired(event_id)]:
+                expiring: set[str] = set(hook.event_expiry or {}) | set(hook.event_messages or {})
+                if expired := [event_id for event_id in expiring if hook.is_expired(event_id)]:
                     changed = True
                     hook.event_ids = [event_id for event_id in hook.event_ids if event_id not in expired]
-                    hook.set_expiry(expired, None)
+                    hook.set_expiry(expired)
                     if not hook.event_ids:
                         hooks.remove(hook)
                     logger.debug(f"Removed expired event ids from hook for event {event_type}, method {hook.method}")
         if changed:
+            self._save_state()
+        return changed
+
+    def _count_message(self, room_id: str, event_id: str):
+        """
+        Count a new message or notice towards the hooks expiring after a number of messages, and remove the expired event ids
+        :param room_id: the room the message has been posted to
+        :param event_id: the message's event id
+        :return:
+        """
+
+        changed: bool = False
+        for hooks in self.hooks.values():
+            for hook in hooks:
+                changed = hook.count_message(room_id, event_id) or changed
+        if changed and not self._expire_hooks():
             self._save_state()
 
     def has_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None, event_ids: list[str] | None = None) -> bool:
@@ -1398,6 +1423,9 @@ class PluginButton:
 class PluginHook:
     # when event ids expire (timestamp), by event id. Hooks restored from the state of earlier versions don't have their own
     event_expiry: dict[str, float] | None = None
+    # how many more messages event ids expire after, and the rooms the messages are counted in, by event id. Hooks restored
+    # from the state of earlier versions don't have their own
+    event_messages: dict[str, tuple[list[str], int]] | None = None
 
     def __init__(
         self,
@@ -1421,20 +1449,51 @@ class PluginHook:
         self.event_ids: list[str] = event_ids
         self.hook_type: str = hook_type
         self.event_expiry = {}
+        self.event_messages = {}
 
-    def set_expiry(self, event_ids: list[str], expires_after: datetime.timedelta | None) -> bool:
+    def set_expiry(
+        self,
+        event_ids: list[str],
+        expires_after: datetime.timedelta | None = None,
+        expires_after_messages: int | None = None,
+        room_ids: list[str] | None = None,
+    ) -> bool:
         """
-        Set when event ids expire
+        Set when event ids expire, replacing their earlier expiration. Without expires_after and expires_after_messages, they
+        don't expire anymore
         :param event_ids: the event ids
         :param expires_after: the time from now after which they expire, None if they don't
+        :param expires_after_messages: the number of new messages in room_ids after which they expire, None if they don't
+        :param room_ids: the rooms the messages are counted in
         :return: True if this changed anything
         """
 
         expiry: dict[str, float] = {event_id: expires for event_id, expires in (self.event_expiry or {}).items() if event_id not in event_ids}
         if expires_after is not None:
             expiry |= {event_id: time.time() + expires_after.total_seconds() for event_id in event_ids}
-        changed: bool = expiry != (self.event_expiry or {})
+        messages: dict[str, tuple[list[str], int]] = {
+            event_id: remaining for event_id, remaining in (self.event_messages or {}).items() if event_id not in event_ids
+        }
+        if expires_after_messages is not None and room_ids:
+            messages |= {event_id: (list(room_ids), expires_after_messages) for event_id in event_ids}
+        changed: bool = expiry != (self.event_expiry or {}) or messages != (self.event_messages or {})
         self.event_expiry = expiry
+        self.event_messages = messages
+        return changed
+
+    def count_message(self, room_id: str, event_id: str) -> bool:
+        """
+        Count a new message towards the event ids expiring after a number of messages in its room
+        :param room_id: the room the message has been posted to
+        :param event_id: the message's event id, which doesn't count towards its own expiration
+        :return: True if this changed anything
+        """
+
+        changed: bool = False
+        for hooked_id, (room_ids, remaining) in list((self.event_messages or {}).items()):
+            if hooked_id != event_id and room_id in room_ids and remaining > 0:
+                self.event_messages[hooked_id] = (room_ids, remaining - 1)
+                changed = True
         return changed
 
     def is_expired(self, event_id: str) -> bool:
@@ -1443,4 +1502,6 @@ class PluginHook:
         :return: True if it has expired, even if it hasn't been removed from the hook yet
         """
 
+        if (self.event_messages or {}).get(event_id, ([], 1))[1] <= 0:
+            return True
         return time.time() >= (self.event_expiry or {}).get(event_id, math.inf)

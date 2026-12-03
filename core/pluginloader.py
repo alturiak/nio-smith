@@ -1,7 +1,7 @@
 import asyncio
 import copy
 
-from nio import UnknownEvent, RoomMessageText, AsyncClient, ReactionEvent
+from nio import UnknownEvent, RoomMessageText, RoomMessageNotice, AsyncClient, ReactionEvent
 
 from core.chat_functions import redact_event, send_text_to_room
 from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
@@ -369,6 +369,20 @@ class PluginLoader:
                     return 2
             else:
                 return 1
+
+    def count_message(self, room_id: str, event: RoomMessageText | RoomMessageNotice):
+        """
+        Count a new message or notice towards the plugins' hooks expiring after a number of messages, see Plugin.add_hook().
+        Edits don't count
+        :param room_id: the room the message has been posted to
+        :param event: the message or notice, by anyone including the bot
+        :return:
+        """
+
+        if event.source.get("content", {}).get("m.relates_to", {}).get("rel_type") == "m.replace":
+            return
+        for plugin in self.get_plugins().values():
+            plugin._count_message(room_id, event.event_id)
 
     async def run_hooks(self, client, event_type: str, room, event: UnknownEvent | RoomMessageText):
         """

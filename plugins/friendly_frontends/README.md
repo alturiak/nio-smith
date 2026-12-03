@@ -41,7 +41,7 @@ A message with links to several posts is answered with one line per link, edited
 
 ### Explanation
 The first reaction to one of these messages is answered with a brief explanation, linking the configured `doc_url`, or
-this README by default. Reactions to messages older than 6 hours are ignored:
+this README by default. Reactions to messages after which another message has been posted to the room are ignored:
 > 🥷 The same content on privacy-friendly frontends, with their response times. [More information](https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md)
 
 ## Supported services

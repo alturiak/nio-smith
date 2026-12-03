@@ -827,14 +827,14 @@ async def run(args) -> bool:
         second_links_id = events[0].event_id if events else ""
         ok = sorted(frontend_server.requested) == ["/blocked", "/down", "/fast", "/hanging", "/offline", "/slow"]
         check("friendly_frontends only requests start pages", ok, ", ".join(frontend_server.requested))
-        events = await alice.react(previews, links_id, "❓")
+        # the hook has expired for the first message with the messages posted after it
+        events = await alice.react(previews, links_id, "❓", wait=6)
+        check("friendly_frontends ignores reactions after a new message", not events, text(events))
+        events = await alice.react(previews, second_links_id, "❓")
         ok = text(events) == "🥷 The same content on privacy-friendly frontends, with their response times. More information"
         check("friendly_frontends explains itself on a reaction", ok, text(events))
-        events = await alice.react(previews, links_id, "👍", wait=6)
+        events = await alice.react(previews, second_links_id, "👍", wait=6)
         check("friendly_frontends explains each message once", not events, text(events))
-        # the hook is still there for the other message
-        events = await alice.react(previews, second_links_id, "❓")
-        check("friendly_frontends explains its other messages", text(events).startswith("🥷 The same content"), text(events))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
         await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")

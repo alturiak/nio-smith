@@ -1,5 +1,4 @@
 import asyncio
-import datetime
 import html
 import logging
 import math
@@ -80,8 +79,8 @@ MAX_HEAD_BYTES: int = 16384
 LATENCY_PLACEHOLDER: str = "xxx ms"
 LATENCY_SLOW: str = " SLOW "
 LATENCY_DOWN: str = " DOWN "
-# how long reactions to the plugin's messages are answered with an explanation
-REACTION_HOURS: int = 6
+# reactions to the plugin's messages are answered with an explanation until this many messages have been posted after them
+REACTION_MESSAGES: int = 1
 # linked in the explanation if no doc_url is configured
 DEFAULT_DOC_URL: str = "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md"
 USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://codeberg.org/alturiak/nio-smith)"
@@ -453,7 +452,7 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
         return
 
     # before measuring the latencies, so that reactions in the meantime are answered, too
-    plugin.add_hook("m.reaction", explain, event_ids=[event_id], hook_type="dynamic", expires_after=datetime.timedelta(hours=REACTION_HOURS))
+    plugin.add_hook("m.reaction", explain, room_id_list=[room_id], event_ids=[event_id], hook_type="dynamic", expires_after_messages=REACTION_MESSAGES)
 
     # each frontend once, even if it's linked several times
     frontends: dict[str, URL] = {link.name: link.base for _, frontend_links in conversions for link in frontend_links}

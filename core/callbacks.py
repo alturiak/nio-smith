@@ -37,8 +37,9 @@ class Callbacks:
         logger.debug(f"{kind} in {room.room_id} ({room.display_name}) from {event.sender}: {event.body}")
 
     async def notice(self, room: MatrixRoom, event: RoomMessageNotice):
-        """Callback for notices, which are only logged: commands and hooks are only run for messages"""
+        """Callback for notices, which are only logged and counted for expiring hooks: commands and hooks are only run for messages"""
         self.__log_message(room, event)
+        self.plugin_loader.count_message(room.room_id, event)
 
     async def message(self, room: MatrixRoom, event: RoomMessageText):
         """Callback for when a message event is received
@@ -52,6 +53,8 @@ class Callbacks:
         # Extract the message text
         msg: str = event.body
         self.__log_message(room, event)
+        # before running the hooks, so that a message doesn't count towards the expiration of hooks it adds itself
+        self.plugin_loader.count_message(room.room_id, event)
 
         # Ignore messages from ourselves, ignore edits
         if event.sender == self.client.user or msg.startswith("* "):
