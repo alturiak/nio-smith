@@ -9,15 +9,15 @@ Usage: `wiki [LANG] <keyword>`
 Lookup `keyword` on wikipedia in a given language. Defaults to `en`. Posts the article's title, linking to it, and the
 first three sentences of its summary.
 
-Example: lookup "Matrix" on the French wikipedia  
-`wiki fr Matrix`
-> [Matrice (mathématiques)](https://fr.wikipedia.org/wiki/Matrice_(math%C3%A9matiques)): En mathématiques, les matrices sont des tableaux d'éléments (nombres, caractères) qui servent à interpréter en termes calculatoires, et donc opérationnels, les résultats théoriques de l'algèbre linéaire et même de l'algèbre bilinéaire. …
+Example: lookup "Retour vers le futur" on the French wikipedia  
+`wiki fr Retour vers le futur`
+> [Retour vers le futur](https://fr.wikipedia.org/wiki/Retour_vers_le_futur): Retour vers le futur (Back to the Future) est un film de science-fiction américain réalisé par Robert Zemeckis qui est sorti en 1985. L'intrigue du film relate les aventures de Marty McFly (Michael J. Fox), un adolescent qui voyage dans le passé à bord d'une machine à voyager dans le temps fabriquée par son ami le docteur Emmett Brown (Christopher Lloyd) à partir d'une voiture DeLorean DMC-12. …
 
 Example: an unknown language falls back to `default_lang`, after a warning  
-`wiki xx Matrix`
+`wiki xx Mad Max`
 > Warning: invalid language specified, defaulting to en.
 
-> [The Matrix](https://en.wikipedia.org/wiki/The_Matrix): The Matrix is a 1999 science fiction–action film written and directed by the Wachowskis. …
+> [Mad Max](https://en.wikipedia.org/wiki/Mad_Max): Mad Max is an Australian media franchise created by George Miller and Byron Kennedy. It centres on a series of post-apocalyptic and dystopian action films. …
 
 Example: an ambiguous keyword  
 `wiki Mercury`
@@ -34,15 +34,15 @@ If wikipedia can't be reached, the bot answers `Error: Error connecting to wikip
 Usage: `w <keyword>`  
 Lookup `keyword` on en.wikipedia.org. Alias for `wiki en <keyword>`.
 
-Example: `w Matrix`
-> [The Matrix](https://en.wikipedia.org/wiki/The_Matrix): The Matrix is a 1999 science fiction–action film written and directed by the Wachowskis. …
+Example: `w Mad Max`
+> [Mad Max](https://en.wikipedia.org/wiki/Mad_Max): Mad Max is an Australian media franchise created by George Miller and Byron Kennedy. It centres on a series of post-apocalyptic and dystopian action films. …
 
 ### wd
 Usage: `wd <keyword>`  
 Lookup `keyword` on de.wikipedia.org. Alias for `wiki de <keyword>`.
 
-Example: `wd Python`
-> [Python (Programmiersprache)](https://de.wikipedia.org/wiki/Python_(Programmiersprache)): Python ([ˈpʰaɪθn̩], [ˈpʰaɪθɑn], auf Deutsch auch [ˈpʰyːtɔn]) ist eine universell nutzbare, üblicherweise interpretierte, höhere Programmiersprache. …
+Example: `wd Per Anhalter durch die Galaxis`
+> [Per Anhalter durch die Galaxis](https://de.wikipedia.org/wiki/Per_Anhalter_durch_die_Galaxis): Per Anhalter durch die Galaxis, Originaltitel The Hitchhiker’s Guide to the Galaxy, auch Per Anhalter ins All, abgekürzt HHGTTG, HHGG oder H2G2, ist das bekannteste Werk des britischen Schriftstellers Douglas Adams. …
 
 ## Configuration
 Sensible defaults can be provided in `wiki.yaml`:  
