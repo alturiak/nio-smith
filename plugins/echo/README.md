@@ -8,8 +8,8 @@ Echoes back the text after the command, primarily used as an alive-check of the 
 Usage: `echo <text>`  
 Make the bot respond with the given text.
 
-Example: `echo this is a test`
-> this is a test
+Example: `echo Have you tried turning it off and on again?`
+> Have you tried turning it off and on again?
 
 ## External Requirements
 - none
