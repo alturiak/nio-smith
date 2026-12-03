@@ -9,19 +9,19 @@ Crypto Currency price related commands. Utilizes the free [CoinGeckoAPI](https:/
 
 ### cgprice
 
-Usage: `cgprice <coin> [<versus_currency>]`  
+Usage: `!cgprice <coin> [<versus_currency>]`  
 Fetches the latest price data for `<coin>` in `<versus_currency>` (defaults to `eur` if not specified in config or command)
 
 Example: the price of bitcoin in the default currency  
-`cgprice bitcoin`
+`!cgprice bitcoin`
 > 1 bitcoin = 82345 eur
 
 Example: the price of ethereum in US dollars  
-`cgprice eth usd`
+`!cgprice eth usd`
 > 1 eth = 3012.45 usd
 
 Example: an unknown coin  
-`cgprice notacoin`
+`!cgprice notacoin`
 > Coin 'notacoin' not found. [List of supported coins](https://api.coingecko.com/api/v3/coins/list). Use `symbol` if its the only option without spaces
 
 An unknown currency is answered with
@@ -29,10 +29,10 @@ An unknown currency is answered with
 
 ### cgdetails
 
-Usage: `cgdetails <coin>`  
+Usage: `!cgdetails <coin>`  
 Fetches latest price in eur, usd and satoshi for `<coin>` aswell as price and market cap change over the last 24h
 
-Example: `cgdetails bitcoin`
+Example: `!cgdetails bitcoin`
 > **[Bitcoin](http://www.bitcoin.org)**  
 > btc | rank#1
 >

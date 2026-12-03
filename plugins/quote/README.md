@@ -8,10 +8,10 @@ prevent this.
 ## Commands
 ### quote
 Post quotes, either randomly, by id, or by search string  
-Usage: `quote [id|search string [match]]`  
+Usage: `!quote [id|search string [match]]`  
 
 Example: post a random quote:  
-`quote`
+`!quote`
 > **Quote 17**:  
 > &lt;Moss&gt; I came here to drink milk and kick ass.  
 > &lt;Moss&gt; And I've just finished my milk.
@@ -20,7 +20,7 @@ The bot reacts to the quote with the reactions it has received when posted befor
 bot has posted are stored with the quote.
 
 Example: post quote 1:  
-`quote 1`
+`!quote 1`
 > **Quote 1**:  
 > &lt;Moss&gt; I came here to drink milk and kick ass.  
 > &lt;Moss&gt; And I've just finished my milk.
@@ -28,7 +28,7 @@ Example: post quote 1:
 With nickname linking enabled (`quote_links`), nicknames matching users of the room are linked to them.
 
 Example: post one of the quotes containing the word "milk", displaying the number of matching quotes:  
-`quote milk`
+`!quote milk`
 > **Quote 1**:  
 > &lt;Moss&gt; I came here to drink milk and kick ass.  
 > &lt;Moss&gt; And I've just finished my milk.  
@@ -39,7 +39,7 @@ If nothing matches, the bot answers `No quote found matching ['test']`, an unkno
 any quotes `Error: no quotes stored`.
 
 Example: post the second quote containing the word "milk":  
-`quote milk 2`
+`!quote milk 2`
 > **Quote 42**:  
 > &lt;Roy&gt; Did you drink my milk?  
 > \* Moss looks at the empty carton  
@@ -51,20 +51,20 @@ Actions (`* nick text`) are shown as `\* Moss looks at the empty carton`, annota
 
 ### quote_add
 Add a quote, using either matrix- or irc-style formatting.  
-Usage: `quote_add <text of the quote>`
+Usage: `!quote_add <text of the quote>`
 
 Example: add a quote using irc-style (all in one line, use ` | ` for line breaks):
-`quote_add <Moss> I came here to drink milk and kick ass. | <Moss> And I've just finished my milk.`
+`!quote_add <Moss> I came here to drink milk and kick ass. | <Moss> And I've just finished my milk.`
 
 Example: add a quote using matrix-style (separate lines, but all in one message, allows for c&p'ing from matrix 
 clients):  
-`quote_add Moss`  
+`!quote_add Moss`  
 `I came here to drink milk and kick ass.`  
 `Moss`  
 `And I've just finished my milk.`  
 
 Example: add a quote using matrix-style with annotations:  
-`quote_add [Moss and Roy in the basement of Reynholm Industries]`  
+`!quote_add [Moss and Roy in the basement of Reynholm Industries]`  
 `Moss`    
 `I came here to drink milk and kick ass.`    
 `Moss`  
@@ -77,19 +77,19 @@ Without text, the bot answers `Usage: quote_add <quote_text>`.
 
 ### quote_del (Power Level: 50)
 Delete (hide) a quote by id. The quote can be restored by `quote_restore`.  
-Usage: `quote_del 1`
+Usage: `!quote_del 1`
 > Quote 1 deleted
 
 An unknown id is answered with `Quote 1 not found`.
 
 ### quote_restore (Power Level: 50)
 Restore (unhide) a quote by id deleted by `quote_del`.  
-Usage: `quote_restore 1`
+Usage: `!quote_restore 1`
 > Quote 1 restored
 
 ### quote_links (Power Level: 100)
 Toggle automatic nickname linking. Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `quote_links`
+Usage: `!quote_links`
 > Nick linking: True
 
 ### quote_links_fuzzy (Power Level: 100)
@@ -97,17 +97,17 @@ Toggle fuzzy matching for nickname linking. If enabled, nicknames are also linke
 only exact (case-insensitive) matches are linked. Only takes effect while nickname linking is enabled (see
 `quote_links`).  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `quote_links_fuzzy`
+Usage: `!quote_links_fuzzy`
 > Fuzzy matching for nick linking: True
 
 ### quote_replace (Power Level: 50)
 Replace a specific quote with the supplied text - destructive, can not be reverted.  
 See `quote_add` for accepted quote formats.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `quote_replace <quote-id> <text of the quote>`
+Usage: `!quote_replace <quote-id> <text of the quote>`
 
 Example:
-`quote_replace 1 [Moss and Roy in the basement of Reynholm Industries]`  
+`!quote_replace 1 [Moss and Roy in the basement of Reynholm Industries]`  
 `Moss`    
 `I came here to drink milk and kick ass.`    
 `Moss`  
@@ -128,12 +128,12 @@ By default, the bot will add an `<new_nick> as <old_nick>`-annotation to the quo
 lost (in case it is relevant to the content of the quote). This can be skipped with the `-s`-Switch.  
 The added annotation can also be removed from the affected quotes by editing them afterwards.
 
-Usage: `quote_replace_nick [-s] <old_nick> <new_nick>`  
+Usage: `!quote_replace_nick [-s] <old_nick> <new_nick>`  
 (`-s` switch skips adding an annotation)
 
 Example:
 
-`quote_replace_nick Moss-away Moss`
+`!quote_replace_nick Moss-away Moss`
 > **67** occurrences of **'Moss-away'** replaced by **Moss** in **46** quotes.
 
 The message can be expanded to list the affected quotes (`Affected quotes: 3, 7, 12, …`).
@@ -143,9 +143,9 @@ The message can be expanded to list the affected quotes (`Affected quotes: 3, 7,
 Remove all annotations from a specific quote - destructive, can not be reverted.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
 This creates a backup of the plugin's data before removing the annotations.  
-Usage: `quote_del_annotations <id>`
+Usage: `!quote_del_annotations <id>`
 
-Example: `quote_del_annotations 1`  
+Example: `!quote_del_annotations 1`  
 The bot answers with the quote without its annotations, which can be expanded to show the old version (`**Old:**`),
 like `quote_replace`.
 
@@ -154,16 +154,16 @@ like `quote_replace`.
 Upgrade all Quotes to the most recent version, only needed if there is a change in storing quotes. There will be a
 warning on startup, should this be required in the future. Only usable on configured rooms, if `manage_quote_rooms` is
 set.  
-Usage: `quote_upgrade`
+Usage: `!quote_upgrade`
 > Success: upgraded 0 of 120 Quotes to Version 2
 
 ### quote_stats
 
 Display various stats about the currently stored quotes  
-Usage: `quote_stats [full]`
+Usage: `!quote_stats [full]`
 
 Example: Display short quote stats:  
-`quote_stats`  
+`!quote_stats`  
 > **Total Quotes:** 120  
 > **Highest ID:** 123  
 > **Shortest Quote:** 15 (22 chars)  
@@ -181,7 +181,7 @@ Example: Display short quote stats:
 Participants of fewer than 10 quotes are listed with the quotes' ids.
 
 Example: Display full quote stats:  
-`quote_stats full`  
+`!quote_stats full`  
 The same stats, headed `**Most Participated** (Expand message for full stats):`, the message can be expanded to list all
 participants.
 

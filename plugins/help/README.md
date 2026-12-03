@@ -5,12 +5,12 @@ Automatically gather all allowed commands in a room and present them as a help m
 ## Commands
 
 ### help
-Usage: `help [name of a plugin]`  
+Usage: `!help [name of a plugin]`  
 Display all plugins valid for the room and their description, and the bot's version. If supplied with a plugin-name, display all commands 
 of the plugin and their respective help texts. Commands are shown with the bot's command prefix (`command_prefix`).
 
 Example: display the general help menu consisting of all plugins valid for the room  
-`help`
+`!help`
 > **Available Plugins in this room**  
 > use `!help <pluginname>` to get detailed help
 >
@@ -22,7 +22,7 @@ Example: display the general help menu consisting of all plugins valid for the r
 > *nio-smith v0.0.12*
 
 Example: display all commands of the plugin `dates` and their help texts, with the required power level if it isn't 0  
-`help dates`
+`!help dates`
 > **Plugin dates**
 >
 > `!date`: Display the details of the next upcoming date or a specific date  
@@ -37,7 +37,7 @@ of the plugin's commands are restricted to other rooms, the list ends with
 `Note: This plugin exposes additional commands which are restricted to other rooms.`
 
 Example: a plugin that doesn't exist or isn't active in the room  
-`help flux_capacitor`
+`!help flux_capacitor`
 > Plugin not active (in this room), try `!help`
 
 ## External Requirements

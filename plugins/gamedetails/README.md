@@ -12,13 +12,13 @@ Posts details from:
  
 ### gd
  
-Usage: `gd <game title>`  
+Usage: `!gd <game title>`  
 Search for and post details of the given game title.  
 The title has to match a PCGamingWiki page name exactly. Otherwise the bot lists the closest page names to pick from.
  
 ## Example output
 
-`gd Anorak's Quest`
+`!gd Anorak's Quest`
 
 ```
 🎮 Anorak's Quest
@@ -45,13 +45,13 @@ The title has to match a PCGamingWiki page name exactly. Otherwise the bot lists
 The title links to the game's PCGamingWiki page, clients are asked not to show a preview of it. Values and bars are
 coloured.
 
-`gd Portal`, a title that isn't a page name
+`!gd Portal`, a title that isn't a page name
 > No exact matches. Try one the following:  
 > * Portal 2
 > * Portal Stories: Mel
 > * Portal Knights
 
-`gd xyzzyabcdefg`
+`!gd xyzzyabcdefg`
 > No matches found.
 
 If PCGamingWiki can't be searched, the bot answers `Error searching pcgamingwiki for xyzzyabcdefg`, if the game's
@@ -59,11 +59,11 @@ details can't be fetched `Error fetching details from pcgamingwiki for Anorak's 
 
 ### proton
 
-Usage: `proton <game title>`  
+Usage: `!proton <game title>`  
 Post the title, Linux release and ProtonDB rating of the given game title, as in the details of `gd`. Titles are looked
 up like for `gd`, with the same answers if they aren't page names or can't be found.
 
-`proton Anorak's Quest`
+`!proton Anorak's Quest`
 ```
 🎮 Anorak's Quest
 
@@ -73,11 +73,11 @@ up like for `gd`, with the same answers if they aren't page names or can't be fo
 
 ### deal
 
-Usage: `deal <game title>`  
+Usage: `!deal <game title>`  
 Post the title and the prices of the given game title, as in the details of `gd`: Steam and GOG price, best current deal
 and all-time low. Without IsThereAnyDeal only the Steam price is filled. Titles are looked up like for `gd`.
 
-`deal Anorak's Quest`
+`!deal Anorak's Quest`
 ```
 🎮 Anorak's Quest
 

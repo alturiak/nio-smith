@@ -5,43 +5,43 @@ Lookup keywords in various online encyclopedias.
 ## Commands
 
 ### wiki
-Usage: `wiki [LANG] <keyword>`  
+Usage: `!wiki [LANG] <keyword>`  
 Lookup `keyword` on wikipedia in a given language. Defaults to `en`. Posts the article's title, linking to it, and the
 first three sentences of its summary.
 
 Example: lookup "Retour vers le futur" on the French wikipedia  
-`wiki fr Retour vers le futur`
+`!wiki fr Retour vers le futur`
 > [Retour vers le futur](https://fr.wikipedia.org/wiki/Retour_vers_le_futur): Retour vers le futur (Back to the Future) est un film de science-fiction américain réalisé par Robert Zemeckis qui est sorti en 1985. L'intrigue du film relate les aventures de Marty McFly (Michael J. Fox), un adolescent qui voyage dans le passé à bord d'une machine à voyager dans le temps fabriquée par son ami le docteur Emmett Brown (Christopher Lloyd) à partir d'une voiture DeLorean DMC-12. …
 
 Example: an unknown language falls back to `default_lang`, after a warning  
-`wiki xx Mad Max`
+`!wiki xx Mad Max`
 > Warning: invalid language specified, defaulting to en.
 
 > [Mad Max](https://en.wikipedia.org/wiki/Mad_Max): Mad Max is an Australian media franchise created by George Miller and Byron Kennedy. It centres on a series of post-apocalyptic and dystopian action films. …
 
 Example: an ambiguous keyword  
-`wiki Mercury`
+`!wiki Mercury`
 > Error: Disambiguation. You may want to try Mercury (planet) | Mercury (element) | Mercury (mythology) | …
 
 Example: a keyword without an article  
-`wiki xyzzyabcdefg`
+`!wiki xyzzyabcdefg`
 > Error: No article found.
 
 If wikipedia can't be reached, the bot answers `Error: Error connecting to wikipedia.`, if it answers with an error,
 `Error: Invalid response from wikipedia, try again later.`
 
 ### w
-Usage: `w <keyword>`  
+Usage: `!w <keyword>`  
 Lookup `keyword` on en.wikipedia.org. Alias for `wiki en <keyword>`.
 
-Example: `w Mad Max`
+Example: `!w Mad Max`
 > [Mad Max](https://en.wikipedia.org/wiki/Mad_Max): Mad Max is an Australian media franchise created by George Miller and Byron Kennedy. It centres on a series of post-apocalyptic and dystopian action films. …
 
 ### wd
-Usage: `wd <keyword>`  
+Usage: `!wd <keyword>`  
 Lookup `keyword` on de.wikipedia.org. Alias for `wiki de <keyword>`.
 
-Example: `wd Per Anhalter durch die Galaxis`
+Example: `!wd Per Anhalter durch die Galaxis`
 > [Per Anhalter durch die Galaxis](https://de.wikipedia.org/wiki/Per_Anhalter_durch_die_Galaxis): Per Anhalter durch die Galaxis, Originaltitel The Hitchhiker’s Guide to the Galaxy, auch Per Anhalter ins All, abgekürzt HHGTTG, HHGG oder H2G2, ist das bekannteste Werk des britischen Schriftstellers Douglas Adams. …
 
 ## Configuration

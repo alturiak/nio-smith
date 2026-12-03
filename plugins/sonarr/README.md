@@ -11,10 +11,10 @@ Optionally posts changes to tracked series, e.g. information about a new season 
 ## Commands
 
 ### series
-Usage: `series`  
+Usage: `!series`  
 Display a list of all tracked series.
 
-Example: `series`
+Example: `!series`
 > | **Title**                                              | **Seasons** | **Episodes on Disk** | **Size**  | **Status** | **Rating** |
 > |--------------------------------------------------------|-------------|----------------------|-----------|------------|------------|
 > | [The Expanse](https://www.imdb.com/title/tt3230854)    | 6           | 62                   | 152.3 GiB | ended      | 8.5        |
@@ -23,7 +23,7 @@ Example: `series`
 The titles link to the series on IMDb. If sonarr can't be reached, the bot answers `Error retrieving series.`
 
 ### episodes
-Usage: `episodes`  
+Usage: `!episodes`  
 Recreate the weekly posting with the current status of tracked episodes, see [Episodes of the week](#episodes-of-the-week).
 If sonarr can't be reached, the bot answers `Error retrieving episodes.`
 

@@ -5,13 +5,13 @@ Various commands to manage the bot interactively.
 ## Commands
 
 ### bot_rooms_list
-Usage: `bot_rooms_list`  
+Usage: `!bot_rooms_list`  
 Display tables of all rooms the bot is in, with their name, room_id, room version and member count, sorted by member
 count, the largest rooms first. Direct chats are posted as a separate table after the group rooms. Unnamed rooms
 without an alias with the bot and at most one other member are considered direct chats. For rooms with up to two
 members, the members other than the bot are listed by display name and user id.
 
-Example: `bot_rooms_list`
+Example: `!bot_rooms_list`
 > **Group rooms** (3)
 >
 > | Name       | Room ID                                     | Version | Members | Other members              |
@@ -29,13 +29,13 @@ Example: `bot_rooms_list`
 Invited members are marked `(invited)`.
 
 ### bot_rooms_cleanup
-Usage: `bot_rooms_cleanup`  
+Usage: `!bot_rooms_cleanup`  
 Make the bot leave all rooms in which it is the only member, and display a table of the rooms and whether they could be
 left.  
 **Warning**: This might permanently render invite-only rooms inaccessible, as nobody is left within the room to invite 
 anyone.
 
-Example: `bot_rooms_cleanup`
+Example: `!bot_rooms_cleanup`
 > | Name             | Room ID                         | Result                       |
 > |------------------|---------------------------------|------------------------------|
 > | Aperture Science | !aBcDeFgHiJkLmNoPqR:example.org | left                         |
@@ -44,22 +44,22 @@ Example: `bot_rooms_cleanup`
 If the bot isn't alone in any room, it answers `No rooms to leave.`
 
 ### bot_leave_room
-Usage: `bot_leave_room <room_id>`  
+Usage: `!bot_leave_room <room_id>`  
 Make the bot leave a specific room
 
-Example: `bot_leave_room !aBcDeFgHiJkLmNoPqR:example.org`
+Example: `!bot_leave_room !aBcDeFgHiJkLmNoPqR:example.org`
 > Left room Aperture Science (!aBcDeFgHiJkLmNoPqR:example.org)
 
 If the bot isn't in the room, it answers `Error: I'm not in room !aBcDeFgHiJkLmNoPqR:example.org`, if leaving fails
 `Error: could not leave Aperture Science (!aBcDeFgHiJkLmNoPqR:example.org), see the log`.
 
 ### room_migrate
-Usage: `room_migrate <old_room_id> <new_room_id>`  
+Usage: `!room_migrate <old_room_id> <new_room_id>`  
 Move the bot's settings (room restrictions, enabled features and plugin data) from one room to another, e.g. if a room has
 been replaced without an upgrade or an upgrade has been refused. The bot joins the new room if necessary. It is **not**
 verified that the rooms belong together. The result is posted to the new room.
 
-Example: `room_migrate !aBcDeFgHiJkLmNoPqR:example.org !Xq3mT0bHk2ZtE9vLpR7aYcJ1sWnD4fGuB6iO8eK5hM`
+Example: `!room_migrate !aBcDeFgHiJkLmNoPqR:example.org !Xq3mT0bHk2ZtE9vLpR7aYcJ1sWnD4fGuB6iO8eK5hM`
 > Moving settings from !aBcDeFgHiJkLmNoPqR:example.org to !Xq3mT0bHk2ZtE9vLpR7aYcJ1sWnD4fGuB6iO8eK5hM, the result will be posted there.
 
 In the new room:

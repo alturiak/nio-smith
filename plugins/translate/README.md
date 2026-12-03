@@ -7,23 +7,23 @@ Provide translations of all room-messages via Google Translate (using
 ## Commands
 
 ### translate
-Usage: `translate [[bi] source_lang... dest_lang]`  
+Usage: `!translate [[bi] source_lang... dest_lang]`  
 Toggle translation of all following messages in the room via Google Translate.  
 
 Example: Enable translation using default values (or disable active translation):  
-`translate`
+`!translate`
 > Unidirectional translations (['any']=>en) enabled.  
 > **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
 
 Sent again while translations are active, it answers `Translations disabled`.
 
 Example: Bidirectional translation between german and english:  
-`translate bi de en`
+`!translate bi de en`
 > Bidirectional translations (de<=>en) enabled.  
 > **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
 
 Example: Unidirectional translation from german and english to japanese:  
-`translate de en ja`
+`!translate de en ja`
 > Unidirectional translations (['de', 'en']=>ja) enabled.  
 > **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
 
@@ -34,7 +34,7 @@ An unknown language code is answered with `Invalid language specified.`, `transl
 
 ### Translations
 While translations are active, each message in one of the source languages is answered with its translation, e.g. with
-`translate bi de en`:
+`!translate bi de en`:
 
 `Wo ist mein Handtuch?`
 > Where is my towel?

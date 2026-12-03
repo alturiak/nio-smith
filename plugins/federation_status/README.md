@@ -6,11 +6,11 @@ It will also post warnings to rooms if a homeserver's certificate is about to ex
 ## Commands
 
 ### federation_status
-Usage: `federation [global]`  
+Usage: `!federation [global]`  
 Display the current federation status and certificate expiry date of all homeservers in the room. When called with 
 the otional `global` parameter, displays information about all homeservers known to the bot.
 
-Example: `federation`
+Example: `!federation`
 > Federation status (this room only):  
 > **example.org online**. **Server**: Synapse (1.140.0). **Cert expiry**: 2027-02-14 11:02:33 (75 days, 14:21:07.512310). **Users**: 3.  
 > **blackmesa.example.com warning**. **Server**: Synapse (1.139.2). **Cert expiry**: 2026-12-05 08:00:00 (3 days, 11:18:34.105200). **Users**: 1.  
@@ -20,12 +20,12 @@ Server names are green if they're online, yellow if their certificate expires wi
 they're offline. Servers that have joined since the last check read `new.example.org: not checked yet.`
 
 Example: all homeservers known to the bot  
-`federation global`
+`!federation global`
 > Federation status (all known rooms):  
 > …
 
 ### federation_update
-Usage: `federation_update`  
+Usage: `!federation_update`  
 Check all homeservers now, instead of waiting for their data to reach `server_max_age`. There's no reply, changes are
 posted as described below.
 

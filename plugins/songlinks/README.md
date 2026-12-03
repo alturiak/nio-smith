@@ -8,10 +8,10 @@ This plugin currently uses https://musiclink.one/ which requires a free account 
 
 ### songlinks
 
-Usage: `songlinks` (Power Level: 50)  
+Usage: `!songlinks` (Power Level: 50)  
 Enable/disable automatic songlinks
 
-Example: `songlinks`
+Example: `!songlinks`
 > Automatic songlinks enabled.
 
 Sent again, it answers `Automatic songlinks disabled.`

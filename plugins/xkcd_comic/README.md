@@ -7,11 +7,11 @@ if a new comic is available.
 ## Commands
 
 ### xkcd
-Usage: `xkcd [id]`  
+Usage: `!xkcd [id]`  
 Post the most recent xkcd-comic. If id is given, post the specified one.
 
 Example: post comic 353  
-`xkcd 353`
+`!xkcd 353`
 > *(the comic as image)*
 
 > xkcd 353:  Python  

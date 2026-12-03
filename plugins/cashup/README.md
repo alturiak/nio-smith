@@ -13,10 +13,10 @@ This plugin is maintained by [JimmyPesto](https://github.com/JimmyPesto/nio-smit
 ## Commands
 
 ### cashup
-Usage: `cashup`   
+Usage: `!cashup`   
 Settle all recorded expenses among the previously registered group
 
-Example: `cashup`
+Example: `!cashup`
 > **Result of group cashup**:  
 > bob owes alice 4.00€
 
@@ -24,38 +24,38 @@ The expenses are reset afterwards. If nobody owes anything, the bot answers `No 
 group `No cashup possible because there was no group registered for this room.`
 
 ### cashup-add-expense or cashup-ae
-Usage: `cashup-add-expense <user-name> <expense-value>[€/$]` or `cashup-ae <user-name> <expense-value>[€/$]` [optional]   
+Usage: `!cashup-add-expense <user-name> <expense-value>[€/$]` or `!cashup-ae <user-name> <expense-value>[€/$]` [optional]   
 Adds a new expense for the given user-name. If a users display name was registered before, this user can add expenses for himself without specifying a `<user-name>`.
 
 Examples:
-* `cashup-add-expense AnyName 10€` adds 10 expense for a user registered as `AnyName` 
-* `cashup-add-expense AnyName 10` adds 10 expense for a user registered as `AnyName` 
-* `cashup-add-expense 10€` adds 10 expense for a user registered with his matrix display name  
+* `!cashup-add-expense AnyName 10€` adds 10 expense for a user registered as `AnyName` 
+* `!cashup-add-expense AnyName 10` adds 10 expense for a user registered as `AnyName` 
+* `!cashup-add-expense 10€` adds 10 expense for a user registered with his matrix display name  
 
-Example: `cashup-ae alice 10€`
+Example: `!cashup-ae alice 10€`
 > Successfully added 10.00€ expense for alice!
 
 Example: a name that isn't registered, or no value  
-`cashup-ae carol 5`
+`!cashup-ae carol 5`
 > You need to provide a previously registered user-name and expense value:  
 > `cashup-add-expense <user-name> <expense-value>[€/$/etc.] [comment]` [optional]
 
 ### cashup-register
-Usage: `cashup-register <user-name1> [<user1-percentage>]; <user-name2> [<user2-percentage>]; [...]` [optional]  
+Usage: `!cashup-register <user-name1> [<user1-percentage>]; <user-name2> [<user2-percentage>]; [...]` [optional]  
 Initializes all group members for sharing expenses. You need to register at least two users separated by a ";" sign. If there is already a group registered for this room, a regular `cashup` will be done before overwriting the old entries in the database. It is recommended to register users based on their display name so useres can add expenses for them selfes without having to write their name.
 
 Examples:  
-* `cashup-register A; B;` A and B split expenses evenly
-* `cashup-register A 0.2; B 0.8;` A pays 20%, B pays 80%
+* `!cashup-register A; B;` A and B split expenses evenly
+* `!cashup-register A 0.2; B 0.8;` A pays 20%, B pays 80%
 
-Example: `cashup-register alice; bob;`
+Example: `!cashup-register alice; bob;`
 > Successfully registered a new group:
 
 > **Group**: splits_evenly: True,  
 > alice spend 0.00€  
 > bob spend 0.00€
 
-Example: `cashup-register alice 0.2; bob 0.8;`
+Example: `!cashup-register alice 0.2; bob 0.8;`
 > Successfully registered a new group:
 
 > **Group**: splits_evenly: False,  
@@ -72,10 +72,10 @@ and posts the result of `cashup`. Percentages not adding up to 1 are answered wi
 > `cashup-register A 0.2; B 0.8;` A pays 20%, B pays 80% or `cashup-register A; B;` to split expenses evenly
 
 ### cashup-print or cashup-p
-Usage: `cashup-print` or `cashup-p`  
+Usage: `!cashup-print` or `!cashup-p`  
 Prints the current room state (for debuging).
 
-Example: `cashup-p`
+Example: `!cashup-p`
 > **Group**: splits_evenly: True,  
 > alice spend 12.00€  
 > bob spend 4.00€

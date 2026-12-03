@@ -6,11 +6,11 @@ Ported from Hydralisk/Pyrate. Original author: [Dingo](https://matrix.to/#/@ding
 ## Commands
 
 ### pick
-Usage: `pick <list of items> [:<message to add to result>]`  
+Usage: `!pick <list of items> [:<message to add to result>]`  
 Pick an item from the list and respond with a random or the supplied message.  
 
 Example: simply pick between two options  
-`pick African, European`
+`!pick African, European`
 > Result: **European**
 
 Without a message, the result is one of `The computer simulation recommends **{pick}**.`, `Result: **{pick}**`,
@@ -19,15 +19,15 @@ Without a message, the result is one of `The computer simulation recommends **{p
 > As God once put it: let there be **European**!
 
 Example: pick between two options and respond with the given message  
-`pick Ghostbusters, Die Hard: is the best christmas movie`
+`!pick Ghostbusters, Die Hard: is the best christmas movie`
 > **Die Hard** is the best christmas movie
 
 Example: pick between two options and place the pick at a certain place in the response (`%s`, `%S` in upper case)  
-`pick , not: the cake is %s a lie`
+`!pick , not: the cake is %s a lie`
 > the cake is **not** a lie
 
 Example: pick a number from a range (`start..stop`, optionally with a step: `start..stop;step`)  
-`pick 1..6`
+`!pick 1..6`
 > The answer is **4**.
 
 ## Configuration

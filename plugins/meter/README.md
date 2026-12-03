@@ -5,11 +5,11 @@ Plugin to provide a simple, randomized meter
 ## Commands
 
 ### meter
-Usage: `meter <target> <condition>`  
+Usage: `!meter <target> <condition>`  
 Make the bot respond with a meter from 0 to 10, gauging the target's condition-ness.
 
 Example: measure Marvin's depression  
-`meter Marvin depressed`
+`!meter Marvin depressed`
 > depressed-o-Meter `▕███████░░░▏` 7/10 Marvin is **fairly** depressed
 
 The gauge fills up first: the bot posts an empty one (`depressed-o-Meter ▕░░░░░░░░░░▏ measuring Marvin…`) and edits the
@@ -29,7 +29,7 @@ and one time in 1000 (or always for `special_items`) the level is 11:
 > DEPRESSED-o-Meter `▕██████████▏`💥 11/10 MARVIN FUCKEN DEPRESSED
 
 Example: without a condition  
-`meter Marvin`
+`!meter Marvin`
 > Usage: `meter <target> <condition>`
 
 ## Configuration

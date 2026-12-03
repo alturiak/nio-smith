@@ -17,10 +17,10 @@ in the text of the page aren't detected.
 ## Commands
 
 ### friendly_frontends
-Usage: `friendly_frontends` (Power Level: 50)  
+Usage: `!friendly_frontends` (Power Level: 50)  
 Enable/disable the frontend links for the current room. Disabled by default.
 
-Example: `friendly_frontends`
+Example: `!friendly_frontends`
 > Friendly frontends enabled.
 
 Sent again, it answers `Friendly frontends disabled.`

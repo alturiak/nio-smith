@@ -5,10 +5,10 @@ Echoes back the text after the command, primarily used as an alive-check of the 
 ## Commands
 
 ### echo
-Usage: `echo <text>`  
+Usage: `!echo <text>`  
 Make the bot respond with the given text.
 
-Example: `echo Have you tried turning it off and on again?`
+Example: `!echo Have you tried turning it off and on again?`
 > Have you tried turning it off and on again?
 
 ## External Requirements

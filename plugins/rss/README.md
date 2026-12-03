@@ -18,11 +18,11 @@ changed (`ETag`, `Last-Modified`). Subscriptions move to the replacement of an u
 ## Commands
 
 ### rss_add (Power Level: 50)
-Usage: `rss_add <url> [label]`  
+Usage: `!rss_add <url> [label]`  
 Subscribe the room to a feed, optionally with a label shown instead of the feed's title, and post its most recent
 item.
 
-Example: `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`
+Example: `!rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`
 > Subscribed to **[Black Mesa blog](https://blackmesa.example.org/)** (10 items). New items will be posted here.
 >
 > The most recent item:
@@ -32,7 +32,7 @@ Example: `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`
 > *Dr. Isaac Kleiner · 2026-12-01 09:30*
 
 Example: errors  
-`rss_add https://example.org/page`
+`!rss_add https://example.org/page`
 > Could not subscribe to https://example.org/page: not an RSS or Atom feed
 
 Other errors are reported the same way, e.g. `only http and https urls are supported`. A feed the room is subscribed to
@@ -40,20 +40,20 @@ already is answered with `This room is subscribed to Black Mesa blog already.`, 
 `This room is subscribed to 20 feeds, the maximum. Remove one first.`
 
 ### rss_remove (Power Level: 50)
-Usage: `rss_remove <url or number>`  
+Usage: `!rss_remove <url or number>`  
 Unsubscribe the room from a feed, given by its url or its number in `rss_list`.
 
-Example: `rss_remove 1`
+Example: `!rss_remove 1`
 > Unsubscribed from Black Mesa blog.
 
 A feed the room isn't subscribed to is answered with `This room isn't subscribed to 3.`
 
 ### rss_check (Power Level: 50)
-Usage: `rss_check`  
+Usage: `!rss_check`  
 Check the room's feeds now instead of waiting for the next check, post their new items and report how many there were,
 and which feeds couldn't be checked.
 
-Example: `rss_check`  
+Example: `!rss_check`  
 The new items are posted as described in [New items](#new-items), then the result:
 > Checked 2 feeds: 3 new items.  
 > ⚠️ Aperture Science blog: HTTP status 503
@@ -62,10 +62,10 @@ Without new items, it reads `Checked 2 feeds: no new items.`, without feeds
 ``This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.``
 
 ### rss_list
-Usage: `rss_list`  
+Usage: `!rss_list`  
 List the room's feeds, numbered, with a warning for feeds that couldn't be checked the last time.
 
-Example: `rss_list`
+Example: `!rss_list`
 > **Feeds of this room** (checked every 5 minutes)  
 > 1. [Black Mesa blog](https://blackmesa.example.org/): https://blackmesa.example.org/feed.xml  
 > 2. [Aperture Science blog](https://aperture.example.org/): https://aperture.example.org/atom.xml ⚠️ HTTP status 503

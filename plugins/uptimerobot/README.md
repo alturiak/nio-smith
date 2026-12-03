@@ -22,11 +22,11 @@ an upgraded room.
 ## Commands
 
 ### uptime
-Usage: `uptime [number or url]`  
+Usage: `!uptime [number or url]`  
 Post the status of the room's status pages, one message each, or of one of them, given by its number or url. Any other
 status page can be given by its url, too.
 
-Example: `uptime https://stats.uptimerobot.com/5pxvyX9TDZ`
+Example: `!uptime https://stats.uptimerobot.com/5pxvyX9TDZ`
 > **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
 > ● All systems Operational  
 > ● **GLaDOS** · 99.500% · Operational  
@@ -47,21 +47,21 @@ Without status pages in the room, the bot answers
 `https://example.org/abcdef is not a status page on https://stats.uptimerobot.com.`
 
 ### uptime_list
-Usage: `uptime_list`  
+Usage: `!uptime_list`  
 List the status pages this room monitors, numbered for `uptime_remove` and `uptime_downtime`, with their number of
 monitors, their downtimes and a warning for status pages that couldn't be checked the last time. The status pages
 aren't fetched for this.
 
-Example: `uptime_list`
+Example: `!uptime_list`
 > **Status pages of this room** (checked every minute)  
 > 1. [Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ) · 3 monitors  
 > 2. [Black Mesa Status](https://stats.uptimerobot.com/AbCdEfGhIj) · 1 monitor · outages aren't posted 05:15–05:30 · ⚠️ no response within 20s
 
 ### uptime_add (Power Level: 50)
-Usage: `uptime_add <url>`  
+Usage: `!uptime_add <url>`  
 Monitor a status page in this room, given by its url or key, and post its status.
 
-Example: `uptime_add https://stats.uptimerobot.com/5pxvyX9TDZ`
+Example: `!uptime_add https://stats.uptimerobot.com/5pxvyX9TDZ`
 > Monitoring **Aperture Science Status** (3 monitors). Outages and recoveries will be posted here.
 >
 > **[Aperture Science Status](https://stats.uptimerobot.com/5pxvyX9TDZ)**  
@@ -79,23 +79,23 @@ with `Could not add https://stats.uptimerobot.com/unknownkey: status page not fo
 `This room monitors 10 status pages, the maximum. Remove one first.`
 
 ### uptime_remove (Power Level: 50)
-Usage: `uptime_remove <number or url>`  
+Usage: `!uptime_remove <number or url>`  
 Stop monitoring a status page, given by its number in `uptime_list` or its url.
 
-Example: `uptime_remove 1`
+Example: `!uptime_remove 1`
 > Stopped monitoring Aperture Science Status.
 
 A status page the room doesn't monitor is answered with `This room doesn't monitor 3.`
 
 ### uptime_downtime (Power Level: 50)
-Usage: `uptime_downtime [number or url] <HH:MM-HH:MM|off>`  
+Usage: `!uptime_downtime [number or url] <HH:MM-HH:MM|off>`  
 Set a status page's daily downtime, in the bot's time zone, or remove it with `off`. A downtime may extend past
 midnight, e.g. `23:30-01:00`. The status page may be left out if the room monitors only one.
 
-Example: `uptime_downtime 1 05:15-05:30`
+Example: `!uptime_downtime 1 05:15-05:30`
 > Outages of Aperture Science Status starting between 05:15 and 05:30 won't be posted, unless they last beyond 05:30.
 
-Example: `uptime_downtime 1 off`
+Example: `!uptime_downtime 1 off`
 > Removed the downtime of Aperture Science Status, all outages will be posted.
 
 Invalid input is answered with the usage, e.g.

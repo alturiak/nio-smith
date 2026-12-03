@@ -6,22 +6,22 @@ Ported from Hydralisk/Pyrate. Original author: [Dingo](https://matrix.to/#/@ding
 ## Commands
 ### roll
 Roll some dice.
-Usage: `roll <number of dice>d<sides of dice>`  
+Usage: `!roll <number of dice>d<sides of dice>`  
 
 Example: roll one six-sided dice  
-`roll 1d6`
+`!roll 1d6`
 > **Result:** 4
 
 Example: roll two six-sided dice and add 3 (`-` subtracts)  
-`roll 2d6+3`
+`!roll 2d6+3`
 > **Result:** 12  (3 + 6)
 
 Example: roll three eight-sided dice  
-`roll 3d8`
+`!roll 3d8`
 > **Result:** 13  (5 + 4 + 4)
 
 Example: invalid input  
-`roll abc`
+`!roll abc`
 > Malformed argument! Use 1d6, 3d10 etc.
 
 ## Configuration

@@ -8,10 +8,10 @@ If dislikes are enabled, the sample size
 
 ### youtube
 
-Usage: `youtube`  
+Usage: `!youtube`  
 Enable/disable automatic youtube link preview
 
-Example: `youtube`
+Example: `!youtube`
 > Automatic youtube previews enabled.
 
 Sent again, it answers `Automatic youtube previews disabled.`
