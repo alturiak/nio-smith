@@ -219,7 +219,9 @@ class Plugin:
             logger.warning(f"Plugin {self.name} tried to add an expiring hook for {event_type} that isn't dynamic or has no event ids, it won't expire.")
             expires_after = expires_after_messages = None
         if expires_after_messages is not None and not room_id_list:
-            logger.warning(f"Plugin {self.name} tried to add a hook for {event_type} expiring after messages without rooms to count them in, it won't expire by messages.")
+            logger.warning(
+                f"Plugin {self.name} tried to add a hook for {event_type} expiring after messages without rooms to count them in, it won't expire by messages."
+            )
             expires_after_messages = None
 
         hooks: list[PluginHook] = self.hooks.setdefault(event_type, [])

@@ -671,7 +671,9 @@ async def run(args) -> bool:
         await expect("cashup-p", alice, main, "cashup-p", r"alice.*bob|bob.*alice")
         await expect("cashup settles evenly", alice, main, "cashup", r"4\.00")
 
-        await expect("date_add", alice, main, 'date_add towel_day "2030-05-25 00:00" "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2)
+        await expect(
+            "date_add", alice, main, 'date_add towel_day "2030-05-25 00:00" "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2
+        )
         await expect("date_list", alice, main, "date_list", r"towel_day")
         await expect("date_show", alice, main, "date_show towel_day", r"towel_day")
         await expect("date_next", alice, main, "date_next", r"towel_day")
