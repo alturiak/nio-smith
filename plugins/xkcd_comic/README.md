@@ -12,14 +12,13 @@ Post the most recent xkcd-comic. If id is given, post the specified one.
 
 Example: post comic 353  
 `!xkcd 353`
-> *(the comic as image)*
-
+> *(the comic as image, with the caption)*  
 > xkcd 353:  Python  
 > I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
 > Explanation: https://explainxkcd.com/353
 
-With `url_only`, or if the image can't be fetched, no image is posted and `xkcd 353` links to the comic
-(`[xkcd 353](https://xkcd.com/353/)`). If the comic can't be fetched at all, the bot answers `Error fetching comic.`,
+The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With `url_only`, or
+if the image can't be fetched, no image is posted and `xkcd 353` links to the comic (`[xkcd 353](https://xkcd.com/353/)`). If the comic can't be fetched at all, the bot answers `Error fetching comic.`,
 an invalid id with ``Too many arguments or malformed id - Usage: `xkcd [id]` ``.
 
 ## Automatic messages

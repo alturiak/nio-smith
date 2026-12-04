@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import os
 
 from PIL import Image
 from nio import AsyncClient, UnknownEvent
@@ -62,6 +63,21 @@ async def get_comic(comic_id: int | None = None) -> xkcd.Comic | None:
         return None
 
 
+async def fetch_comic_image(comic: xkcd.Comic) -> Image.Image | None:
+    """
+    Fetch the double resolution image of a comic, or the normal one if there's none, as for older comics
+    :param comic: the xkcd.Comic Object
+    :return:    Image-Object if successfully retrieved,
+                None otherwise
+    """
+
+    root, extension = os.path.splitext(comic.imageLink)
+    image: Image.Image | None = await plugin.fetch_image_from_url(f"{root}_2x{extension}")
+    if image is None:
+        image = await plugin.fetch_image_from_url(comic.imageLink)
+    return image
+
+
 async def post_xkcd(client: AsyncClient, room_id: str, comic: xkcd.Comic):
     """
     Post an xkcd-comic to a room
@@ -72,11 +88,10 @@ async def post_xkcd(client: AsyncClient, room_id: str, comic: xkcd.Comic):
     """
 
     if plugin.read_config("url_only") == False:
-        image: Image.Image = await plugin.fetch_image_from_url(comic.imageLink)
+        image: Image.Image | None = await fetch_comic_image(comic)
         if image is not None:
-            await plugin.send_image(client, room_id, image)
             # the comic is shown already, a preview of the explanation would only take up space
-            await plugin.send_message(client, room_id, await format_message(comic), link_previews=False)
+            await plugin.send_image(client, room_id, image, caption=await format_message(comic), link_previews=False)
         else:
             # error retrieving the actual image, fall back to posting the url
             await plugin.send_message(client, room_id, await format_message(comic, link_comic=True))

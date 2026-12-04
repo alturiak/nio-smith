@@ -903,17 +903,19 @@ class Plugin:
 
         return isinstance(await redact_event(client, room_id, event_id, reason), RoomRedactResponse)
 
-    async def send_image(self, client: AsyncClient, room_id: str, image: Image.Image):
+    async def send_image(self, client: AsyncClient, room_id: str, image: Image.Image, caption: str = "", link_previews: bool = True) -> str | None:
         """
         Posts an image to the given room
         :param client:
         :param room_id:
         :param image:
-        :return:
+        :param caption: optional caption shown with the image, in markdown
+        :param link_previews: optional flag if clients may show previews of links in the caption, defaults to True
+        :return: the event_id of the sent image or None in case of an error
         """
 
         if image is not None:
-            event_response: RoomSendResponse | RoomSendError = await send_image(client, room_id, image)
+            event_response: RoomSendResponse | RoomSendError | None = await send_image(client, room_id, image, caption=caption, link_previews=link_previews)
 
             if isinstance(event_response, RoomSendResponse):
                 return event_response.event_id

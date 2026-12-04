@@ -323,14 +323,16 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
         return None
 
 
-async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> str | None:
+async def send_image(client: AsyncClient, room_id: str, image: Image.Image, caption: str = "", link_previews: bool = True) -> RoomSendResponse | RoomSendError | None:
     """
     Uploads the given Image-Object to the matrix-server and sends a new message including the image.
     :param client:
     :param room_id:
     :param image:
-    :return:     (str) the event-id of the new room-event
-                None if sending image or message failed
+    :param caption: (str) optional caption shown with the image, in markdown
+    :param link_previews: (bool) Whether clients may show previews of links in the caption. Defaults to true.
+    :return:    the homeserver's response to sending the event,
+                None if saving or uploading the image failed
     """
 
     # without encryption, the image would be uploaded unencrypted before room_send() refuses to send the event
@@ -366,7 +368,7 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> s
 
     if isinstance(resp, UploadResponse):
         content = {
-            "body": os.path.basename(temp_filename),  # descriptive title
+            "body": os.path.basename(temp_filename),
             "info": {
                 "size": file_stat.st_size,
                 "mimetype": mime_type,
@@ -377,6 +379,18 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image) -> s
             "msgtype": "m.image",
             "url": resp.content_uri,
         }
+        if caption:
+            # a body differing from the filename is the caption (Matrix 1.10)
+            content.update(
+                {
+                    "filename": os.path.basename(temp_filename),
+                    "body": strip_tags(caption),
+                    "format": "org.matrix.custom.html",
+                    "formatted_body": commonmark.commonmark(caption),
+                }
+            )
+            if not link_previews:
+                content.update(NO_LINK_PREVIEWS)
 
         try:
             return await room_send(client, room_id, message_type="m.room.message", content=content)

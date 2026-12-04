@@ -1138,13 +1138,14 @@ If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to
 
 `!xkcd 353` in plain
 
-- Reply: an `m.image` with body `{32 hex digits}.png`, the comic, then `m.text`:
+- Reply: an `m.image` of the comic, with filename `{32 hex digits}.png` and the caption:
   ```
   xkcd 353:  Python  
   I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
   Explanation: https://explainxkcd.com/353
   ```
-- Check: `<image`, within 40s.
+  The comic is in normal resolution, as there's no double resolution image (`python_2x.png`) of it.
+- Check: `<image xkcd 353:  Python`, within 40s.
 
 If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, e.g. if `SSL_CERT_FILE` isn't set on
 macOS (see [Bot setup](#bot-setup)).
@@ -1153,8 +1154,8 @@ macOS (see [Bot setup](#bot-setup)).
 
 `!xkcd 353` in main
 
-- Reply: the encrypted image and the same `m.text` as in plain.
-- Check: `<image|xkcd 353`, within 40s: the test users may not receive the encrypted image as an image event.
+- Reply: the encrypted image with the same caption as in plain.
+- Check: `xkcd 353:  Python`, within 40s: the test users may not receive the encrypted image as an image event.
 
 #### `friendly_frontends enabled`, `friendly_frontends disabled`
 

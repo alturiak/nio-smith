@@ -796,8 +796,8 @@ async def run(args) -> bool:
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
         await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
-        await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image", wait=40)
-        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<image|xkcd 353", wait=40)
+        await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353:  Python", wait=40)
+        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"xkcd 353:  Python", wait=40)
 
         # plugins reacting to messages, enabled one after another in a room of their own
         await expect("friendly_frontends enabled", alice, previews, "friendly_frontends", r"^Friendly frontends enabled\.$")
