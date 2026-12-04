@@ -34,6 +34,7 @@ from nio import (
     RoomMessageImage,
     RoomMessageNotice,
     RoomMessageText,
+    RoomSendResponse,
     WhoamiResponse,
 )
 from aiohttp import ClientSession, web
@@ -180,15 +181,27 @@ class User:
             self.__task.cancel()
         await self.client.close()
 
-    async def send(self, room_id: str, text: str) -> str:
-        response = await self.client.room_send(room_id, "m.room.message", {"msgtype": "m.text", "body": text}, ignore_unverified_devices=True)
+    async def send(self, room_id: str, text: str, content: dict | None = None, encrypt: bool = True) -> str:
+        """
+        :param content: the message's content, instead of a text message with the text
+        :param encrypt: False to send it unencrypted even to an encrypted room, which nio's room_send() doesn't
+        """
+
+        content = content or {"msgtype": "m.text", "body": text}
+        if not encrypt:
+            path: str = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/m.room.message/{time.time_ns()}"
+            response = await self.client._send(RoomSendResponse, "PUT", path, json.dumps(content), (room_id,))
+        else:
+            response = await self.client.room_send(room_id, "m.room.message", content, ignore_unverified_devices=True)
         return getattr(response, "event_id", "")
 
-    async def ask(self, room_id: str, text: str, wait: float = 15, count: int = 1) -> list:
+    async def ask(self, room_id: str, text: str, wait: float = 15, count: int = 1, content: dict | None = None, encrypt: bool = True) -> list:
         """
         Send a message and collect what the bot sends to the room in response: messages sent after it and reactions to it
         :param count: number of events to wait for, further ones arriving within QUIET_SECONDS are included
         :param wait: maximum time to wait for count events
+        :param content: the message's content, instead of a text message with the text
+        :param encrypt: False to send it unencrypted even to an encrypted room
         """
 
         if self.remote or room_id in User.remote_asked:
@@ -199,7 +212,7 @@ class User:
             User.remote_asked.discard(room_id)
         start = len(self.received)
         sent_ms = int(time.time() * 1000) - CLOCK_MARGIN_MS
-        event_id = await self.send(room_id, text)
+        event_id = await self.send(room_id, text, content, encrypt)
 
         def collect() -> list:
             events = []
@@ -246,6 +259,21 @@ class User:
         devices: dict = keys.get("device_keys", {}).get(user_id, {})
         return [device_id for device_id, device in devices.items() if self_signing_id not in device.get("signatures", {}).get(user_id, {})]
 
+    async def send_reaction(self, room_id: str, content: dict):
+        """
+        Send a reaction encrypted in encrypted rooms, as clients like Element do: matrix-nio's room_send() sends reactions
+        unencrypted, which the bot ignores in encrypted rooms
+        """
+
+        room: MatrixRoom | None = self.client.rooms.get(room_id)
+        if room is None or not room.encrypted:
+            return await self.client.room_send(room_id, "m.reaction", content, ignore_unverified_devices=True)
+        if self.client.olm.should_share_group_session(room_id):
+            await self.client.share_group_session(room_id, ignore_unverified_devices=True)
+        event_type, encrypted = self.client.encrypt(room_id, "m.reaction", content)
+        path: str = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/{event_type}/{time.time_ns()}"
+        return await self.client._send(RoomSendResponse, "PUT", path, json.dumps(encrypted), (room_id,))
+
     async def react(self, room_id: str, event_id: str, key: str, wait: float = 15, count: int = 1) -> list:
         """
         React to an event, e.g. click a button, and collect the messages the bot sends to the room afterwards
@@ -255,7 +283,7 @@ class User:
 
         start = len(self.received)
         content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": event_id, "key": key}}
-        response = await self.client.room_send(room_id, "m.reaction", content, ignore_unverified_devices=True)
+        response = await self.send_reaction(room_id, content)
         # to check whether the bot removes the click
         self.last_reaction = getattr(response, "event_id", "")
 
@@ -640,6 +668,7 @@ async def run(args) -> bool:
         dm_carol = await carol.create_room("", [bot], is_direct=True)
         dm_bob = await bob.create_room("", [bot], is_direct=True)
         dm_multi = await carol.create_room("", [bot, alice.user_id], is_direct=True)
+        dm_unsigned = await alice_unsigned.create_room("", [bot], is_direct=True)
 
         check("direct chat by non-botmaster: bot joins", await wait_for(lambda: carol.is_member(dm_carol, bot, "join"), wait=MEMBERSHIP_WAIT))
         check("direct chat from other server: bot joins", await wait_for(lambda: bob.is_member(dm_bob, bot, "join"), wait=MEMBERSHIP_WAIT))
@@ -651,6 +680,7 @@ async def run(args) -> bool:
         await wait_for(lambda: alice.is_member(status, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(previews, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(upgrade, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await wait_for(lambda: alice_unsigned.is_member(dm_unsigned, bot, "join"), wait=MEMBERSHIP_WAIT)
 
         # --- commands
         unsigned_start: int = len(alice_unsigned.received)
@@ -666,11 +696,24 @@ async def run(args) -> bool:
         check("bot's encrypted to-device messages contain its device keys", ok, str([payload.get("type") for payload in alice.olm_payloads]))
         events = await alice_unsigned.ask(main, f"{p}echo unsigned", wait=10)
         check("command from a device that isn't cross-signed ignored in encrypted room", not events, text(events))
+        events = await alice.ask(main, f"{p}echo plaintext", wait=10, encrypt=False)
+        check("unencrypted command in encrypted room ignored", not events, text(events))
         await expect("echo in encrypted room from other server", bob, main, "echo hello bob", r"hello bob", wait=FEDERATION_WAIT)
         await expect("echo in unencrypted room", alice, plain, "echo plain", r"plain")
         await expect(
             "command from a device that isn't cross-signed answered in unencrypted room", alice_unsigned, plain, "echo unsigned plain", r"unsigned plain"
         )
+        request: dict = {
+            "msgtype": "m.key.verification.request",
+            "body": "alice-unsigned is requesting to verify your key, but your client does not support in-chat key verification.",
+            "to": bot,
+            "from_device": alice_unsigned.client.device_id,
+            "methods": ["m.sas.v1"],
+        }
+        events = await alice_unsigned.ask(dm_unsigned, "", wait=20, content=request)
+        notices = [e for e in events if isinstance(e, RoomMessageNotice) and not getattr(e, "decrypted", False)]
+        ok = any(e.body.startswith("I can't answer your verification request") for e in notices)
+        check("verification from a device that isn't cross-signed: user told unencrypted", ok, text(events))
         await expect("echo in direct chat", carol, dm_carol, "echo dm", r"dm")
         await expect("echo in direct chat from other server", bob, dm_bob, "echo dm bob", r"dm bob", wait=FEDERATION_WAIT)
         await expect("fuzzy matching", alice, main, "ehco fuzzy", r"fuzzy")
@@ -1099,7 +1142,10 @@ async def run(args) -> bool:
         await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
         await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
 
-        undecryptable = [e for u in users for r, e in u.received if isinstance(e, MegolmEvent) and e.server_timestamp >= run_start_ms]
+        # alice-unsigned doesn't get the room keys (MSC4153)
+        undecryptable = [
+            e for u in users if u is not alice_unsigned for r, e in u.received if isinstance(e, MegolmEvent) and e.server_timestamp >= run_start_ms
+        ]
         check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
 
     finally:

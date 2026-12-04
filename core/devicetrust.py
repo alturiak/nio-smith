@@ -119,6 +119,17 @@ class DeviceTrust:
         keys: DeviceKeys | None = self.__devices.get(device.user_id, {}).get(device.id)
         return keys is not None and keys.cross_signed and keys.ed25519 == device.ed25519 and keys.curve25519 == device.curve25519
 
+    async def device_is_cross_signed(self, device: OlmDevice) -> bool:
+        """
+        :param device: a device as matrix-nio knows it, whose keys are queried if they aren't known yet
+        :return: True if the device is cross-signed by its owner
+        """
+
+        await self.refresh([device.user_id])
+        if device.id not in self.__devices.get(device.user_id, {}):
+            await self.refresh([device.user_id], force=True)
+        return self.is_cross_signed(device)
+
     async def on_sync(self, response: SyncResponse):
         """
         Mark the users whose devices or cross-signing keys have changed, and query those sharing encrypted rooms with the
@@ -127,8 +138,8 @@ class DeviceTrust:
         :return:
         """
 
-        self.__stale.update(response.device_lists.changed)
-        for user_id in response.device_lists.left:
+        self.__stale.update(response.device_list.changed)
+        for user_id in response.device_list.left:
             self.__devices.pop(user_id, None)
             self.__stale.discard(user_id)
         if self.__stale:
@@ -177,11 +188,20 @@ class DeviceTrust:
         """
         :param room: the room the event was sent in
         :param event: a decrypted or unencrypted event
-        :return: False if the event was sent encrypted from a device that isn't cross-signed by its sender
+        :return: False if the event was sent to an encrypted room unencrypted, or from a device that isn't cross-signed by its
+                 sender
         """
 
         if not getattr(event, "decrypted", False):
-            return True
+            if not room.encrypted:
+                return True
+            # sent unencrypted to an encrypted room, which doesn't tell from which device
+            if (event.sender, "") not in self.__ignored:
+                self.__ignored.add((event.sender, ""))
+                logger.info(
+                    f"Ignoring unencrypted events in encrypted rooms like {room.room_id} from {event.sender}, as their device can't be checked (MSC4153)."
+                )
+            return False
         sender_key: str | None = getattr(event, "sender_key", None)
         if not sender_key:
             return False

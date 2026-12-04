@@ -9,12 +9,14 @@ client shows. Accordingly, the bot always confirms the match from its side.
 
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
 
 import vodozemac
 from nio import AsyncClient, Event, MatrixRoom, RoomMessageUnknown, RoomSendResponse, ToDeviceMessage, UnknownEvent, UnknownToDeviceEvent, KeyVerificationStart
 from nio.api import Api
 from nio.crypto import OlmDevice, Sas
+from urllib.parse import quote
 
 from core.chat_functions import room_send, send_text_to_room
 from core.crosssigning import CrossSigning, sha256_base64
@@ -32,6 +34,12 @@ REQUEST_MAX_AGE_MS = 10 * 60 * 1000
 REQUEST_MAX_FUTURE_MS = 5 * 60 * 1000
 # a verification is given up when nothing happens for this long
 FLOW_TIMEOUT = 10 * 60  # seconds
+# sent unencrypted to devices requesting verification which can't read the bot's encrypted answers (MSC4153)
+UNREADABLE_NOTICE = (
+    "I can't answer your verification request: this session isn't verified with your other sessions, so it can't read my "
+    "encrypted messages. Please verify this session first, with another session or your recovery key, then verify me again. "
+    "This message isn't encrypted, as your session couldn't read it otherwise."
+)
 # matrix-nio's list of emoji, with the names of the specification that clients show
 EMOJI: list[tuple] = [(symbol, {"Wrench": "Spanner", "Thumbs up": "Thumbs Up", "Airplane": "Aeroplane"}.get(name, name)) for symbol, name in Sas.emoji]
 
@@ -59,6 +67,8 @@ class Verifier:
     def __init__(self, client: AsyncClient, cross_signing: CrossSigning):
         self.client = client
         self.cross_signing = cross_signing
+        # set if devices that aren't cross-signed are excluded (core.devicetrust)
+        self.device_trust = None
         self.__flows: dict[str, Flow] = {}
 
     async def room_event(self, room: MatrixRoom, event: Event):
@@ -170,6 +180,14 @@ class Verifier:
             logger.warning(f"Refusing verification by {event.sender}, the keys of their device {content.get('from_device')} are unknown.")
             await self.__send(room.room_id, "cancel", event.event_id, {"code": "m.key_mismatch", "reason": "Unknown device"})
             return
+        if self.device_trust and room.encrypted and not await self.device_trust.device_is_cross_signed(device):
+            # the verification goes on, in case the device is cross-signed in the meantime
+            logger.warning(
+                f"The device {device.device_id} {event.sender} requested verification with in {room.room_id} isn't cross-signed by them, so it "
+                f"doesn't get the keys to read the bot's answers in the encrypted room (MSC4153), and the verification won't finish. They have "
+                f"to verify this session with their other ones or their recovery key first."
+            )
+            await self.__send_unencrypted_notice(room.room_id, UNREADABLE_NOTICE)
 
         flow = Flow(flow_id=event.event_id, room_id=room.room_id, user_id=event.sender, device=device)
         self.__flows[flow.flow_id] = flow
@@ -333,6 +351,20 @@ class Verifier:
         logger.warning(f"Cancelling the verification by {flow.user_id}: {reason}")
         self.__flows.pop(flow.flow_id, None)
         await self.__send(flow.room_id, "cancel", flow.flow_id, {"code": code, "reason": reason})
+
+    async def __send_unencrypted_notice(self, room_id: str, message: str):
+        """
+        Send a notice without encrypting it, even in an encrypted room, for devices which can't read the bot's encrypted
+        messages. matrix-nio encrypts everything it sends to an encrypted room, so it's sent without it.
+        :param room_id:
+        :param message: plain text
+        :return:
+        """
+
+        path: str = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/m.room.message/{uuid.uuid4()}"
+        status, response = await self.cross_signing.request("PUT", path, {"msgtype": "m.notice", "body": message})
+        if status != 200:
+            logger.warning(f"Could not send an unencrypted notice to {room_id}: {status} {response}")
 
     async def __send(self, room_id: str, step: str, flow_id: str, content: dict) -> bool:
         """

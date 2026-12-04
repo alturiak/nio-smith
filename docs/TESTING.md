@@ -221,7 +221,8 @@ The script logs in alice, carol and bob as encrypted clients (their stores and s
 repeated runs don't hit the homeserver's rate limit for logins), and a second device of alice, `alice-unsigned`. alice,
 bob and carol set up cross-signing with the bot's own implementation (`core/crosssigning.py`), as the bot excludes
 devices that aren't cross-signed by their owner. `alice-unsigned` doesn't, for the checks of this. Then the script
-creates new rooms and runs the checks below in the order listed. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
+creates new rooms and runs the checks below in the order listed. The users send reactions encrypted in encrypted rooms, as
+clients like Element do: matrix-nio sends them unencrypted, which the bot ignores there. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
 `<passed>/<total> passed` and the failed checks, and exits with 1 if a check failed. A run takes about 11 minutes: the bot's
 answers are slowed down by the homeserver's rate limit for messages, and some checks wait for timers. Options
 (`--help`) allow other server names, ports and command prefixes.
@@ -231,7 +232,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `144/144 passed`.
+1. All checks print `PASS`, and the last line is `148/148 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -384,19 +385,20 @@ drops it at every start. Without this line, a timer of a removed method would be
 Each run creates these rooms, named with the time the run started. Synapse creates rooms of version 12 by default:
 alice, as the creator, has an infinite power level and isn't listed in the power levels.
 
-| Room           | Name                   | Created by | Invited                | Encrypted | Version | Used for                                 |
-|----------------|------------------------|------------|------------------------|-----------|---------|------------------------------------------|
-| `{main}`       | `main {time}`          | alice      | bob, carol, bot        | yes       | 12      | most commands; bob, bot: power level 50  |
-| `{plain}`      | `plain {time}`         | alice      | bot                    | no        | 12      | unencrypted messages, room-specific data |
-| `{reminders}`  | `reminders {time}`     | alice      | bot                    | yes       | 12      | the date reminders                       |
-| `{feeds}`      | `feeds {time}`         | alice      | bot                    | yes       | 12      | the feed's new items                     |
-| `{status}`     | `status {time}`        | alice      | bot                    | yes       | 12      | the status pages' outages and recoveries |
-| `{previews}`   | `previews {time}`      | alice      | bot                    | yes       | 12      | plugins reacting to messages             |
-| `{upgrade}`    | `upgrade {time}`       | alice      | bob, bot               | yes       | 11      | the room upgrade to version 12           |
-| `{group}`      | `carol group {time}`   | carol      | bot                    | yes       | 12      | unauthorised invite                      |
-| `{dm_carol}`   | none, direct chat      | carol      | bot                    | yes       | 12      | direct chat                              |
-| `{dm_bob}`     | none, direct chat      | bob        | bot                    | yes       | 12      | direct chat from the other server        |
-| `{dm_multi}`   | none, direct chat      | carol      | bot, alice             | yes       | 12      | "direct chat" with several invitees      |
+| Room            | Name                 | Created by     | Invited         | Encrypted | Version | Used for                                    |
+|-----------------|----------------------|----------------|-----------------|-----------|---------|---------------------------------------------|
+| `{main}`        | `main {time}`        | alice          | bob, carol, bot | yes       | 12      | most commands; bob, bot: power level 50     |
+| `{plain}`       | `plain {time}`       | alice          | bot             | no        | 12      | unencrypted messages, room-specific data    |
+| `{reminders}`   | `reminders {time}`   | alice          | bot             | yes       | 12      | the date reminders                          |
+| `{feeds}`       | `feeds {time}`       | alice          | bot             | yes       | 12      | the feed's new items                        |
+| `{status}`      | `status {time}`      | alice          | bot             | yes       | 12      | the status pages' outages and recoveries    |
+| `{previews}`    | `previews {time}`    | alice          | bot             | yes       | 12      | plugins reacting to messages                |
+| `{upgrade}`     | `upgrade {time}`     | alice          | bob, bot        | yes       | 11      | the room upgrade to version 12              |
+| `{group}`       | `carol group {time}` | carol          | bot             | yes       | 12      | unauthorised invite                         |
+| `{dm_carol}`    | none, direct chat    | carol          | bot             | yes       | 12      | direct chat                                 |
+| `{dm_bob}`      | none, direct chat    | bob            | bot             | yes       | 12      | direct chat from the other server           |
+| `{dm_multi}`    | none, direct chat    | carol          | bot, alice      | yes       | 12      | "direct chat" with several invitees         |
+| `{dm_unsigned}` | none, direct chat    | alice-unsigned | bot             | yes       | 12      | verification from a device not cross-signed |
 
 bob and carol join the rooms they're invited to. Room ids of version 12 rooms have no server name
 (`!ST8F91p_kD_RGs5jHVLCYgx6CyHFUP7kCVRjYQZT2S0`), those of version 11 have one (`!kocLTZPHogTKLsLryb:localhost:8481`).
@@ -542,12 +544,37 @@ The room key the bot sends to alice's device with `echo in encrypted room`
   `core.devicetrust [INFO] Ignoring events in encrypted rooms like {main} from device {device} of @alice:localhost:8481, as it isn't cross-signed by its owner (MSC4153). ...`
 - Check: no reply within 10s.
 
+#### `unencrypted command in encrypted room ignored`
+
+alice sends `!echo plaintext` unencrypted to main, through the API instead of nio's `room_send()`, which would encrypt
+it. An unencrypted event doesn't tell which device sent it, so the bot ignores it like one from a device that isn't
+cross-signed.
+
+- Log, once per user and start of the bot:
+  `core.devicetrust [INFO] Ignoring unencrypted events in encrypted rooms like {main} from @alice:localhost:8481, as their device can't be checked (MSC4153).`
+- Check: no reply within 10s.
+
 #### `command from a device that isn't cross-signed answered in unencrypted room`
 
 `alice-unsigned` in plain: `!echo unsigned plain`
 
 - Reply: `m.text` `unsigned plain`
 - Check: this reply
+
+#### `verification from a device that isn't cross-signed: user told unencrypted`
+
+`alice-unsigned` in dm_unsigned: a verification request (`m.key.verification.request` to the bot, emoji only), as
+clients send it. As the device can't read the bot's encrypted answers, the bot warns and tells the user unencrypted.
+
+- Log:
+  ```
+  core.verification [INFO] @alice:localhost:8481 requested verification in {dm_unsigned}
+  core.verification [WARNING] The device {device} @alice:localhost:8481 requested verification with in {dm_unsigned} isn't cross-signed by them, ...
+  ```
+- Reply: an unencrypted `m.notice`
+  `I can't answer your verification request: this session isn't verified with your other sessions, ...`, and the
+  encrypted `m.key.verification.ready`, which `alice-unsigned` can't decrypt. The verification expires after 10 minutes.
+- Check: the unencrypted notice
 
 `fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
 `core.fuzzy [INFO] fuzzywuzzy is not installed, fuzzy matching of commands and display names is disabled. …` on start
@@ -1761,3 +1788,4 @@ alice in status: `!uptime_list`
 #### `all of the bot's messages could be decrypted`
 
 - Check: none of the events the bot sent to alice, bob and carol during the run is undecryptable (`MegolmEvent`).
+  `alice-unsigned` isn't checked, as it doesn't get the room keys.

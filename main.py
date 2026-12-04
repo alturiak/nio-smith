@@ -156,6 +156,7 @@ async def main():
         if config.exclude_insecure_devices:
             device_trust = DeviceTrust(client, cross_signing)
             callbacks.device_trust = device_trust
+            verifier.device_trust = device_trust
             client.add_response_callback(device_trust.on_sync, SyncResponse)
 
     # Keep trying to reconnect on failure (with some time in-between)

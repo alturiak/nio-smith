@@ -8,12 +8,15 @@ Breaking changes on the `master` branch that haven't been released yet.
 
 ### Devices that aren't cross-signed are excluded in encrypted rooms
 In encrypted rooms, the bot no longer shares its room keys with devices that aren't cross-signed by their owner, and
-ignores commands, messages and reactions sent from them ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)),
-like Element does. This affects users whose client doesn't support cross-signing, or who haven't verified a new session
-with their other ones, as well as other bots and bridges without cross-signing: they can't read the bot's messages in
-encrypted rooms anymore, and the bot logs `Ignoring events in encrypted rooms ... from device ...` once per device.
-Unencrypted rooms aren't affected. To include these devices again, set `exclude_insecure_devices: false` in the
-`matrix` section of `config.yaml`.
+ignores commands, messages and reactions sent from them, as well as those sent unencrypted to encrypted rooms (e.g.
+reactions from clients based on matrix-nio, which doesn't encrypt them)
+([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)), like Element does. This affects users whose
+client doesn't support cross-signing, or who haven't verified a new session with their other ones, as well as other bots
+and bridges without cross-signing: they can't read the bot's messages in encrypted rooms anymore, and the bot logs
+`Ignoring events in encrypted rooms ... from device ...` once per device. Verifying the bot in an encrypted direct chat
+only works from a cross-signed device, as others can't read the bot's answers: the bot logs a warning about such
+requests and tells the user in an unencrypted notice to verify their session first. Unencrypted rooms aren't affected.
+To include these devices again, set `exclude_insecure_devices: false` in the `matrix` section of `config.yaml`.
 
 ### Plugin xkcd_comic renamed to xkcd
 The plugin `xkcd_comic` is now called `xkcd`, its command `xkcd` stays the same. Its configuration and data aren't moved
