@@ -299,7 +299,9 @@ def text(events: list) -> str:
             texts.append("<undecryptable>")
         elif isinstance(e, ReactionEvent):
             texts.append(f"<reaction {e.key}>")
-        elif isinstance(e, (RoomMessageImage, RoomEncryptedImage)):
+        elif isinstance(e, RoomEncryptedImage):
+            texts.append(f"<encrypted image {e.body}>")
+        elif isinstance(e, RoomMessageImage):
             texts.append(f"<image {e.body}>")
         else:
             texts.append(e.body)
@@ -797,7 +799,7 @@ async def run(args) -> bool:
         await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353: Python", wait=40)
-        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"xkcd 353: Python", wait=40)
+        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<encrypted image xkcd 353: Python", wait=40)
         await expect("xkcd not found", alice, main, "xkcd 99999", r"^There's no comic 99999, the latest is \d+\.$", wait=30)
         await expect("xkcd random", alice, plain, "xkcd random", r"xkcd \d+: ", wait=40)
         await expect("xkcd search", alice, plain, "xkcd python environment", r"<image xkcd 1987: Python Environment", wait=40)

@@ -18,6 +18,8 @@ from nio import (
     RoomGetEventResponse,
     RoomGetEventError,
     UploadResponse,
+    UploadError,
+    MatrixRoom,
     AsyncClient,
     RoomSendError,
     MegolmEvent,
@@ -356,18 +358,28 @@ async def send_image(
 
     width, height = image.size  # image.size returns (width,height) tuple
 
-    # first do an upload of image, then send URI of upload to room
+    # first do an upload of image, then send URI of upload to room. In an encrypted room, the image is uploaded encrypted, the
+    # event carries the key to decrypt it: the homeserver must not see the image the event itself is encrypted for. A room
+    # the bot hasn't synced yet may be encrypted.
+    room: MatrixRoom | None = client.rooms.get(room_id)
+    encrypt: bool = room is None or room.encrypted
     file_stat = await aiofiles.os.stat(temp_filename)
     image_hash = await asyncio.to_thread(blurhash.encode, image, x_components=4, y_components=3)
 
+    resp: UploadResponse | UploadError | None = None
+    decryption_keys: dict | None = None
     try:
         async with aiofiles.open(temp_filename, "r+b") as f:
-            resp, maybe_keys = await client.upload(
+            resp, decryption_keys = await client.upload(
                 f,
                 content_type=mime_type,
                 filename=os.path.basename(temp_filename),
+                encrypt=encrypt,
                 filesize=file_stat.st_size,
             )
+    except OSError as err:
+        logger.warning(f"Failed to upload image file {temp_filename}: {err}")
+    try:
         os.remove(temp_filename)
     except OSError:
         logger.warning(f"Failed to remove temporary image file {temp_filename}")
@@ -383,8 +395,11 @@ async def send_image(
                 "xyz.amorgan.blurhash": image_hash,
             },
             "msgtype": "m.image",
-            "url": resp.content_uri,
         }
+        if encrypt:
+            content["file"] = {"url": resp.content_uri, **decryption_keys}
+        else:
+            content["url"] = resp.content_uri
         if caption:
             # a body differing from the filename is the caption (Matrix 1.10)
             content.update(
@@ -399,8 +414,10 @@ async def send_image(
                 content.update(NO_LINK_PREVIEWS)
 
         try:
-            return await room_send(client, room_id, message_type="m.room.message", content=content)
-        except Exception:
+            return await room_send(client, room_id, message_type="m.room.message", content=content, ignore_unverified_devices=True)
+        except Exception as err:
+            logger.warning(f"Failed to send an image to {room_id}: {err}")
             return None
     else:
+        logger.warning(f"Failed to upload an image for {room_id}: {resp}")
         return None

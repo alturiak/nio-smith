@@ -243,7 +243,8 @@ next command, is counted for that one. Run the tests again before treating a sin
   multi-line bodies, lines ending in a Markdown line break end in two spaces, included in the blocks below.
 - A reaction is the bot reacting to the command's message, e.g. ✅ or ❌.
 - *Check* is the condition the script tests, a regular expression searched in the bodies of the bot's events in reply
-  (reactions as `<reaction ✅>`, images as `<image {name}>`, events joined by ` ‖ `).
+  (reactions as `<reaction ✅>`, images as `<image {body}>` or, uploaded encrypted, `<encrypted image {body}>`, events
+  joined by ` ‖ `).
 
 ### Log lines allowed anywhere
 
@@ -1156,8 +1157,9 @@ If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, 
 
 `!xkcd 353` in main
 
-- Reply: the encrypted image with the same caption as in plain.
-- Check: `xkcd 353: Python`, within 40s: the test users may not receive the encrypted image as an image event.
+- Reply: the same as in plain, but the image is uploaded encrypted: the `m.image` has a `file` with the keys to decrypt
+  it instead of a `url`.
+- Check: `<encrypted image xkcd 353: Python`, within 40s.
 
 #### `xkcd not found`
 
