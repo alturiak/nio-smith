@@ -18,6 +18,12 @@ with it, as git leaves these untracked files in `plugins/xkcd_comic/`. To keep t
 
 The plugin no longer needs the Python package `xkcd`, which can be uninstalled.
 
+### Plugin xkcd: room_list replaced by the command xkcd_auto
+Moderators (power level 50) turn posting new comics to a room on or off with `xkcd_auto` now, instead of admins listing
+the rooms as `room_list` in `xkcd.yaml`. The rooms of `room_list` are moved to the plugin's data the first time they're
+needed, and the bot logs a warning about it. Afterwards, `room_list` is ignored and can be removed. Move the plugin's
+configuration as described above first, otherwise its `room_list` isn't found.
+
 ### Plugins cashup and coingecko deprecated
 The `cashup` and `coingecko` plugins are deprecated and will be removed in a future release. They keep working until
 then, and log a warning when they're loaded.

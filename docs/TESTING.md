@@ -345,7 +345,7 @@ core.pluginloader [INFO]   Commands: w, wd, wiki
 core.pluginloader [INFO] Loaded plugin wissen:
 core.pluginloader [INFO]   Commands: wissen
 core.pluginloader [INFO] Loaded plugin xkcd:
-core.pluginloader [INFO]   Commands: xkcd
+core.pluginloader [INFO]   Commands: xkcd, xkcd_auto
 core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (1:00:00)
 core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
@@ -1202,6 +1202,22 @@ If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, 
 
 - Reply: `m.notice` `No comic found for "zyzzyva".`
 - Check: `^No comic found for "zyzzyva"\.$`, within 30s.
+
+#### `xkcd_auto with too low power level`
+
+carol (power level 0) in main: `!xkcd_auto` (`xkcd_auto` needs power level 50)
+
+- Reply: `m.notice` `Required power level for command xkcd_auto not met`
+- Check: this reply
+
+#### `xkcd_auto on`, `xkcd_auto off`
+
+bob (hs2, power level 50) in main: `!xkcd_auto`, then alice
+
+- Reply: `m.notice` `New comics will be announced in this room.` (`notification_only` is on by default), then
+  `New comics won't be posted to this room anymore.`
+- Check: these replies. The hourly check for new comics, which would announce the current comic within the hour, isn't
+  tested: posting comics is checked with `xkcd` already.
 
 #### `friendly_frontends enabled`, `friendly_frontends disabled`
 

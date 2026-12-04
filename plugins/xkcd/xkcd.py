@@ -43,9 +43,12 @@ def setup():
 
     plugin.add_config("url_only", is_required=True, default_value=False)
     plugin.add_config("notification_only", is_required=True, default_value=True)
+    # replaced by xkcd_auto, only read once to move its rooms to the plugin's data
     plugin.add_config("room_list", is_required=False, default_value=[])
     plugin.add_command("xkcd", xkcd_command, "Post the most recent, a specific or a random xkcd-comic, or search them by title")
+    plugin.add_command("xkcd_auto", xkcd_auto_command, "Turn posting new xkcd-comics to this room on or off", power_level=50)
     plugin.add_timer(xkcd_check, datetime.timedelta(hours=1))
+    plugin.add_room_upgrade_handler(migrate_room)
 
 
 @dataclass
@@ -280,14 +283,74 @@ async def xkcd_react(client: AsyncClient, room_id: str, event: ReactionEvent):
         plugin.del_hook("m.reaction", xkcd_react, [room_id])
 
 
+async def read_rooms() -> list[str]:
+    """
+    Read the rooms new comics are posted to. They used to be configured as room_list, which is moved to the plugin's data
+    the first time.
+    :return: the rooms' ids
+    """
+
+    rooms: list[str] | None = await plugin.read_data("rooms")
+    if rooms is None:
+        rooms = plugin.read_config("room_list") or []
+        if rooms:
+            await plugin.store_data("rooms", rooms)
+            logger.warning(f"Moved the rooms of room_list to the plugin's data, remove room_list from {plugin.config_items_filename}, use xkcd_auto instead")
+    return rooms
+
+
+async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
+    """
+    Post new comics to the replacement of an upgraded room
+    :param client:
+    :param old_room_id: the replaced room
+    :param new_room_id: its replacement
+    :return:
+    """
+
+    rooms: list[str] = await read_rooms()
+    if old_room_id in rooms:
+        rooms.remove(old_room_id)
+        if new_room_id not in rooms:
+            rooms.append(new_room_id)
+        await plugin.store_data("rooms", rooms)
+    return []
+
+
+async def xkcd_auto_command(command: Command):
+    """
+    Turn posting new comics to the current room on or off
+    :param command:
+    :return:
+    """
+
+    if command.args:
+        await plugin.respond_notice(command, f"Usage: `{plugin.command_prefix}xkcd_auto`")
+        return
+
+    room_id: str = command.room.room_id
+    rooms: list[str] = await read_rooms()
+    if room_id in rooms:
+        rooms.remove(room_id)
+        await plugin.store_data("rooms", rooms)
+        await plugin.respond_notice(command, "New comics won't be posted to this room anymore.")
+    else:
+        rooms.append(room_id)
+        await plugin.store_data("rooms", rooms)
+        if plugin.read_config("notification_only") == True:
+            await plugin.respond_notice(command, "New comics will be announced in this room.")
+        else:
+            await plugin.respond_notice(command, "New comics will be posted to this room.")
+
+
 async def xkcd_check(client):
     """
-    Check for a new xkcd comic and post a message about its availability if room_list is specified.
+    Check for a new xkcd comic and post it, or a message about its availability, to the rooms it has been turned on for
     :param client:
     :return:
     """
 
-    room_list: list[str] = plugin.read_config("room_list")
+    room_list: list[str] = await read_rooms()
     if room_list:
         known_recent: int = await plugin.read_data("known_recent") or 0
 
@@ -307,8 +370,9 @@ async def xkcd_check(client):
                         # the comic is only shown when asked for
                         link_previews=False,
                     )
-                    await plugin.send_reaction(client, room_id, message_id, REACTION_KEY)
-                    message_ids.append(message_id)
+                    if message_id is not None:
+                        await plugin.send_reaction(client, room_id, message_id, REACTION_KEY)
+                        message_ids.append(message_id)
                 if message_ids:
                     plugin.add_hook(
                         "m.reaction",

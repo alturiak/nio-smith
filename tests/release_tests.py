@@ -807,6 +807,9 @@ async def run(args) -> bool:
         await expect("xkcd search", alice, plain, "xkcd python environment", r"<image xkcd 1987: Python Environment", wait=40)
         await expect("xkcd search several", alice, main, "xkcd the", r"^\d+ comics found, post one with \S+xkcd <id>:\n(\d+: .+\n){10}and \d+ more$", wait=30)
         await expect("xkcd search not found", alice, main, "xkcd zyzzyva", r'^No comic found for "zyzzyva"\.$', wait=30)
+        await expect("xkcd_auto with too low power level", carol, main, "xkcd_auto", r"Required power level for command xkcd_auto not met")
+        await expect("xkcd_auto on", bob, main, "xkcd_auto", r"^New comics will be announced in this room\.$")
+        await expect("xkcd_auto off", alice, main, "xkcd_auto", r"^New comics won't be posted to this room anymore\.$")
 
         # plugins reacting to messages, enabled one after another in a room of their own
         await expect("friendly_frontends enabled", alice, previews, "friendly_frontends", r"^Friendly frontends enabled\.$")

@@ -1,8 +1,7 @@
 Plugin: xkcd
 ===
 Post an xkcd-comic as image or url: the most recent by default, a specific or a random one, or search them by title.  
-If `room_list` is configured, the plugin will check for new comics every hour and post a notification to each room, 
-if a new comic is available.  
+In rooms where moderators have turned it on, new comics are announced or posted automatically.  
 
 ## Commands
 
@@ -39,15 +38,25 @@ posted, if several match, the bot lists the newest ten:
 
 If no title matches, the bot answers `No comic found for "zyzzyva".`
 
+### xkcd_auto
+Usage: `!xkcd_auto` (Power Level: 50)  
+Turn posting new comics to the current room on or off. Off by default.
+
+Example: `!xkcd_auto`
+> New comics will be announced in this room.
+
+Without `notification_only`, it answers `New comics will be posted to this room.`, sent again
+`New comics won't be posted to this room anymore.`
+
 ## Automatic messages
 
 ### New comics
-If `room_list` is configured, the bot checks for a new comic every hour. With `notification_only` (the default), it posts
+The bot checks for a new comic every hour, if it has been turned on for any room with `xkcd_auto`. With `notification_only` (the default), it posts
 a notification to each of the rooms and reacts to it with 👀:
 > New xkcd-Comic: [Python (353)](https://xkcd.com/353/). `!xkcd` or 👀 to display.
 
-Reacting with 👀 within 24 hours posts the comic as `xkcd` does, other reactions are ignored. Without `notification_only`, the new comic is posted right
-away.
+Reacting with 👀 within 24 hours posts the comic as `xkcd` does, other reactions are ignored. Without `notification_only`,
+the new comic is posted right away.
 
 ## Configuration
 `xkcd.yaml`:
@@ -55,7 +64,8 @@ away.
   (default: False). Otherwise, and in notifications, clients are asked not to show link previews.
 - `notification_only`: if true, posts a notification about a newly released comic, instead of directly posting it 
   (default: True)
-- `room_list`: List of rooms to post a notification about a new xkcd-comic to
+- `room_list`: replaced by `xkcd_auto`. Its rooms are moved to the plugin's data the first time they're needed, e.g. by
+  the hourly check for new comics, then it's ignored and can be removed.
 
 ## External Requirements
 - [requests](https://pypi.org/project/requests/) to query xkcd's [JSON API](https://xkcd.com/json.html)
