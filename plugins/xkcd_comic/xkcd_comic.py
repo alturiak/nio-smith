@@ -70,15 +70,14 @@ class ComicNotFound(Exception):
 
 async def format_message(comic: Comic) -> str:
     """
-    Format a message posting the comic's number linked to the comic, its title, the alt-text as a spoiler, as it's the
-    punchline usually, and a link to the explanation
+    Format a message posting the comic's number linked to the comic, its title, the alt-text and a link to the explanation
     :param comic: the Comic
     :return: the message in html
     """
 
     return (
         f'<a href="{comic.link}">xkcd {comic.number}</a>: {html.escape(comic.title)}<br>\n'
-        f"<span data-mx-spoiler>{html.escape(comic.alt_text)}</span><br>\n"
+        f"{html.escape(comic.alt_text)}<br>\n"
         f'<a href="{comic.explanation}">Explanation</a>'
     )
 

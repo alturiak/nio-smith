@@ -14,12 +14,11 @@ Example: post comic 353
 `!xkcd 353`
 > *(the comic as image, with the caption)*  
 > [xkcd 353](https://xkcd.com/353/): Python  
-> *(spoiler)* I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
+> I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
 > [Explanation](https://explainxkcd.com/353)
 
-The alt text, which is shown when hovering over the comic on xkcd.com, is hidden as a spoiler, as it's the punchline
-usually. The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With
-`url_only`, if the image can't be fetched, or for interactive comics without an image, the caption is posted on its own.
+The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With `url_only`, if
+the image can't be fetched, or for interactive comics without an image, the caption is posted on its own.
 If there's no such comic, the bot answers `There's no comic 9000, the latest is 3332.`, if the comic can't be fetched
 at all `Error fetching comic.`.
 

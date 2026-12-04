@@ -1145,9 +1145,8 @@ If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to
   I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.
   Explanation
   ```
-  `xkcd 353` links to the comic, `Explanation` to https://explainxkcd.com/353, and the alt text is a spoiler
-  (`<span data-mx-spoiler>`) in the `formatted_body`. The comic is in normal resolution, as there's no double resolution
-  image (`python_2x.png`) of it.
+  `xkcd 353` links to the comic, `Explanation` to https://explainxkcd.com/353. The comic is in normal resolution, as
+  there's no double resolution image (`python_2x.png`) of it.
 - Check: `<image xkcd 353: Python`, within 40s.
 
 If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, and the bot logs
