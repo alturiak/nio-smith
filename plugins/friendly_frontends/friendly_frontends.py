@@ -45,13 +45,25 @@ DEFAULT_DOMAINS: dict[str, str] = {
 # The frontends used for each service, a hostname (or base url) or a list of up to MAX_FRONTENDS of them. Public instances
 # come and go, override them in friendly_frontends.yaml if they stop working.
 # An empty frontend disables the service: there is no known working public instance for it.
+# The marker is text each page of the frontends' software contains, e.g. its name. Frontends answering with a page
+# without it, e.g. a tarpit for bots serving generated text, count as down. An empty marker turns this check off.
 DEFAULT_FRONTENDS: dict[str, dict[str, str | list[str]]] = {
-    "twitter": {"service_name": "X (Twitter)", "frontend": ["nitter.mie.foundation", "nitter.tiekoetter.is", "nitter.kareem.one"]},
-    "youtube": {"service_name": "YouTube", "frontend": ["invidious.tiekoetter.com", "yt.chocolatemoo53.com", "yewtu.be"]},
-    "instagram": {"service_name": "Instagram", "frontend": ["kittygram.nadeko.net", "kittygram.kareem.one", "kittygram.pussthecat.org"]},
-    "reddit": {"service_name": "Reddit", "frontend": ["redlib.zanity.net", "redlib.reallyaweso.me", "safereddit.com"]},
-    "medium": {"service_name": "Medium", "frontend": ["scribe.rawbit.ninja", "scribe.r4fo.com"]},
-    "imgur": {"service_name": "Imgur", "frontend": ["rimgo.bloat.cat", "imgur.artemislena.eu", "r.opnxng.com"]},
+    # Nitter
+    "twitter": {"service_name": "X (Twitter)", "frontend": ["nitter.tiekoetter.is", "nitter.click", "nitter.mie.foundation"], "marker": "Nitter"},
+    # Invidious
+    "youtube": {"service_name": "YouTube", "frontend": ["invidious.tiekoetter.com", "yewtu.be", "inv.nadeko.net"], "marker": "Invidious"},
+    # Kittygram
+    "instagram": {
+        "service_name": "Instagram",
+        "frontend": ["kg.meowing.de", "kittygram.pussthecat.org", "kittygram.nadeko.net"],
+        "marker": "Kittygram",
+    },
+    # Redlib
+    "reddit": {"service_name": "Reddit", "frontend": ["redlib.hbubli.cc", "redlib.zanity.net", "redlib.utilibre.org"], "marker": "Redlib"},
+    # Scribe, whose pages don't contain its name, but use Turbolinks
+    "medium": {"service_name": "Medium", "frontend": ["scribe.rawbit.ninja", "scribe.r4fo.com"], "marker": "turbolinks"},
+    # rimgo
+    "imgur": {"service_name": "Imgur", "frontend": ["rimgo.aketawi.space", "anaimg.starbeamrainbowlabs.com", "r.opnxng.com"], "marker": "rimgo"},
     "facebook": {"service_name": "Facebook", "frontend": ""},
     "linkedin": {"service_name": "LinkedIn", "frontend": ""},
     "tiktok": {"service_name": "TikTok", "frontend": ""},
@@ -78,7 +90,14 @@ MAX_HEAD_BYTES: int = 16384
 # Frontends that can't show the shared content may answer with an error page, e.g. redlib's "Reddit blocked this request
 # (403 Forbidden)". Its markup is searched for, as the title of a page showing the content is the content's own.
 ERROR_PAGE: re.Pattern = re.compile(r"""<div\b[^>]*\bid=["']?error\b""", re.IGNORECASE)
-# how much of a content page is read at most to find an error
+# Bot checks answer instead of the frontend, which people can still use in their browser, so they don't count as down even
+# without the frontend's marker. Searched in the page's title.
+BOT_CHECK: re.Pattern = re.compile(
+    r"\bnot a (?:ro)?bot\b|\bprove you(?:'|’)?re (?:a )?human\b|\b(?:verifying|checking) (?:your )?browser\b|\bjust a moment\b",
+    re.IGNORECASE,
+)
+PAGE_TITLE: re.Pattern = re.compile(r"<title\b[^>]*>([^<]*)", re.IGNORECASE)
+# how much of a content page is read at most to find an error or the frontend's marker
 MAX_PAGE_BYTES: int = 65536
 # answers to the request of the content meaning that the frontend doesn't have it
 MISSING_STATUSES: list[int] = [404, 410]
@@ -107,6 +126,7 @@ class FrontendLink(NamedTuple):
     name: str  # the name the frontend is shown with
     base: URL  # base url of the frontend
     url: URL  # link to the content on the frontend
+    marker: str = ""  # text each page of the frontend contains, empty if it isn't checked
 
 
 def setup():
@@ -260,7 +280,8 @@ def convert_url(link: str) -> tuple[str, list[FrontendLink]] | None:
             if frontend_url is None:
                 # the link doesn't point to any specific content, which doesn't depend on the frontend
                 return None
-            frontend_links.append(FrontendLink(frontend_name(frontend), frontend_base(frontend), frontend_url))
+            marker: str = str(settings.get("marker") or "")
+            frontend_links.append(FrontendLink(frontend_name(frontend), frontend_base(frontend), frontend_url, marker))
     except ValueError as err:
         logger.warning(f"Could not convert link {link}: {err}")
         return None
@@ -347,14 +368,23 @@ async def shows_offline_notice(response: aiohttp.ClientResponse) -> bool:
     return page is not None and any(OFFLINE_NOTICE.search(html.unescape(element)) for element in PAGE_DESCRIPTION.findall(page))
 
 
-async def shows_error_page(response: aiohttp.ClientResponse) -> bool:
+async def shows_error_page(response: aiohttp.ClientResponse, marker: str) -> bool:
     """
     :param response: a frontend's response to the request of the shared content, its body is read up to an error
-    :return: True if the page is an error page instead of the content
+    :param marker: text the frontend's pages contain, not checked if it's empty
+    :return: True if the page is an error page instead of the content, or a successful answer without the marker, unless
+             it's a bot check
     """
 
     page: str | None = await read_page(response, MAX_PAGE_BYTES, ERROR_PAGE)
-    return page is not None and ERROR_PAGE.search(page) is not None
+    if page is None:
+        return False
+    if ERROR_PAGE.search(page):
+        return True
+    if not marker or response.status >= 300 or marker in page:
+        return False
+    title: re.Match | None = PAGE_TITLE.search(page)
+    return not (title and BOT_CHECK.search(html.unescape(title.group(1))))
 
 
 def is_down(response: aiohttp.ClientResponse) -> bool:
@@ -384,22 +414,24 @@ async def start_page_up(session: aiohttp.ClientSession, url: URL) -> bool:
         return False
 
 
-async def measure_latency(session: aiohttp.ClientSession, url: URL, start_page: Awaitable[bool]) -> float | None:
+async def measure_latency(session: aiohttp.ClientSession, link: FrontendLink, start_page: Awaitable[bool]) -> float | None:
     """
     Measure the time a frontend takes to answer the request of the shared content, including the connection setup.
     :param session:
-    :param url: the link to the content on the frontend
+    :param link: the link to the content on the frontend
     :param start_page: whether the frontend's start page is up, checked at the same time
-    :return: latency in seconds, None if the frontend didn't answer, or answered with an error, an error page, or the
-             content missing, or if its start page isn't up
+    :return: latency in seconds, None if the frontend didn't answer, or answered with an error, an error page, the
+             content missing or a page without the frontend's marker, or if its start page isn't up
     """
+
+    url: URL = link.url
 
     start: float = time.perf_counter()
     latency: float | None = None
     try:
         async with session.get(url) as response:
             latency = time.perf_counter() - start
-            if is_down(response) or response.status in MISSING_STATUSES or await shows_error_page(response):
+            if is_down(response) or response.status in MISSING_STATUSES or await shows_error_page(response, link.marker):
                 latency = None
     except (TimeoutError, aiohttp.ClientError) as err:
         logger.debug(f"Frontend {url.origin()} is not reachable: {type(err).__name__} {err}")
@@ -424,9 +456,7 @@ async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conve
     async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
         bases: dict[str, URL] = {str(link.base): link.base for link in links.values()}
         start_pages: dict[str, asyncio.Task] = {key: asyncio.create_task(start_page_up(session, base)) for key, base in bases.items()}
-        tasks: dict[str, asyncio.Task] = {
-            url: asyncio.create_task(measure_latency(session, link.url, start_pages[str(link.base)])) for url, link in links.items()
-        }
+        tasks: dict[str, asyncio.Task] = {url: asyncio.create_task(measure_latency(session, link, start_pages[str(link.base)])) for url, link in links.items()}
         _, pending = await asyncio.wait(tasks.values(), timeout=SLOW_SECONDS)
         latencies: dict[str, float | None] = {url: math.inf if task in pending else task.result() for url, task in tasks.items()}
         await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)

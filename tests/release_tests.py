@@ -498,7 +498,8 @@ FRONTENDS_PORT = 8491
 class FrontendServer:
     """
     Serves the friendly_frontends plugin's frontends: a fast one, a slow one, one not responding, one that's down, one blocked, one with an
-    offline notice, one showing an error page instead of the content and one without the content
+    offline notice, one showing an error page instead of the content, one without the content, a tarpit for bots and one showing a
+    bot check
     """
 
     def __init__(self, port: int):
@@ -538,6 +539,13 @@ class FrontendServer:
             return web.Response(status=403, text=page, content_type="text/html")
         elif request.path.startswith("/missing/"):
             return web.Response(status=404, text="frontend")
+        elif request.path.startswith("/tarpit/"):
+            # generated text instead of the frontend's page, without its marker
+            page = "<html><head><title>Mostly harmless</title></head><body>Time is an illusion. Lunchtime doubly so.</body></html>"
+            return web.Response(text=page, content_type="text/html")
+        elif request.path.startswith("/botcheck/"):
+            page = "<html><head><title>Making sure you&#39;re not a bot!</title></head><body>Anubis</body></html>"
+            return web.Response(text=page, content_type="text/html")
         return web.Response(status=503 if request.path.startswith("/down") else 200, text="frontend")
 
 
@@ -859,10 +867,18 @@ async def run(args) -> bool:
         events = await alice.ask(previews, "https://www.youtube.com/watch?v=WarGames", wait=30, count=2)
         ok = text(events[1:]) == "🥷 127.0.0.1/error \xa0DOWN\xa0 · 127.0.0.1/missing \xa0DOWN\xa0"
         check("friendly_frontends shows error pages and missing content as down", ok, text(events))
-        tweet, post, video = "/jack/status/20", "/r/test/comments/abc/", "/watch?v=WarGames"
+        events = await alice.ask(previews, "https://www.instagram.com/p/HAL9000/", wait=30, count=2)
+        ok = bool(re.fullmatch(r"🥷 127\.0\.0\.1/tarpit \xa0DOWN\xa0 · 127\.0\.0\.1/botcheck [\xa0\d]{2}\d\xa0ms", text(events[1:])))
+        check("friendly_frontends shows pages without the marker as down, but not bot checks", ok, text(events))
+        tweet, post, video, photo = "/jack/status/20", "/r/test/comments/abc/", "/watch?v=WarGames", "/p/HAL9000/"
         expected = [
             f"/{name}{path}"
-            for names, content in ((("fast", "slow", "hanging"), tweet), (("down", "offline", "blocked"), post), (("error", "missing"), video))
+            for names, content in (
+                (("fast", "slow", "hanging"), tweet),
+                (("down", "offline", "blocked"), post),
+                (("error", "missing"), video),
+                (("tarpit", "botcheck"), photo),
+            )
             for name in names
             for path in ("", content)
         ]

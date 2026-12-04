@@ -356,9 +356,17 @@ class Environment:
         frontends = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("fast", "slow", "hanging")]
         down = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("down", "offline", "blocked")]
         without_content = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("error", "missing")]
+        unmarked = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("tarpit", "botcheck")]
         configure(
             "friendly_frontends",
-            {"frontends": {"twitter": {"frontend": frontends}, "reddit": {"frontend": down}, "youtube": {"frontend": without_content}}},
+            {
+                "frontends": {
+                    "twitter": {"frontend": frontends},
+                    "reddit": {"frontend": down},
+                    "youtube": {"frontend": without_content},
+                    "instagram": {"frontend": unmarked, "marker": "Kittygram"},
+                }
+            },
         )
         # only checked as far as possible without an account, real credentials entered by hand are kept
         configure("gamedetails", {"pcgw_username": DUMMY_CREDENTIAL, "pcgw_password": DUMMY_CREDENTIAL}, keep=True)

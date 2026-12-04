@@ -185,6 +185,9 @@ The plugins' sample configurations are used as they are, except for:
       frontend: ["http://127.0.0.1:8491/down", "http://127.0.0.1:8491/offline", "http://127.0.0.1:8491/blocked"]
     youtube:
       frontend: ["http://127.0.0.1:8491/error", "http://127.0.0.1:8491/missing"]
+    instagram:
+      frontend: ["http://127.0.0.1:8491/tarpit", "http://127.0.0.1:8491/botcheck"]
+      marker: "Kittygram"
   ```
 - `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
   (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
@@ -1282,11 +1285,21 @@ paths, with status 403 and a page like redlib's error page (`<div id="error">`),
 - Reply: the message with placeholders, then a single edit: `🥷 127.0.0.1/error  DOWN  · 127.0.0.1/missing  DOWN `
 - Check: the events after the first one are this edit only
 
+#### `friendly_frontends shows pages without the marker as down, but not bot checks`
+
+alice in previews: `https://www.instagram.com/p/HAL9000/`. The script answers requests to the content below `/tarpit` with
+a page of generated text, below `/botcheck` with a page titled like Anubis' bot check, `Making sure you're not a bot!`,
+both with status 200 and without the marker `Kittygram`. The other frontends' plain text answers aren't checked for it.
+
+- Reply: the message with placeholders, then a single edit: `🥷 127.0.0.1/tarpit  DOWN  · 127.0.0.1/botcheck {n} ms`
+- Check: the events after the first one are this edit only
+
 #### `friendly_frontends requests the start pages and the shared content`
 
 - Check: the script has received one request each for the start pages `/fast`, `/slow`, `/hanging`, `/down`,
-  `/offline`, `/blocked`, `/error` and `/missing`, and for the content on them: `/jack/status/20` (without the tracking
-  parameter `s`) on the first three, `/r/test/comments/abc/` on the next three, `/watch?v=WarGames` on the last two.
+  `/offline`, `/blocked`, `/error`, `/missing`, `/tarpit` and `/botcheck`, and for the content on them:
+  `/jack/status/20` (without the tracking parameter `s`) on the first three, `/r/test/comments/abc/` on the next three,
+  `/watch?v=WarGames` on `/error` and `/missing`, `/p/HAL9000/` on `/tarpit` and `/botcheck`.
 
 #### `translate enabled`, `translate translates messages`, `translate disabled`
 

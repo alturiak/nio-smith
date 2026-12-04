@@ -7,19 +7,21 @@
 # The frontends used for each service: a hostname (or base url), or a list of up to three of them. Only list what you
 # want to change, everything else keeps its default. Public instances come and go. To replace a broken one, enter
 # another hostname, see https://github.com/libredirect/instances for a list. An empty frontend ("") disables a service.
+# The frontends' pages have to contain the marker, text of their software, e.g. "Redlib" for reddit, otherwise they're
+# shown as down. Set another one for frontends running other software than the default one, or "" to turn this off.
 # frontends:
 #   twitter:
-#     frontend: ["nitter.mie.foundation", "nitter.tiekoetter.is", "nitter.kareem.one"]
+#     frontend: ["nitter.tiekoetter.is", "nitter.click", "nitter.mie.foundation"]
 #   youtube:
-#     frontend: ["invidious.tiekoetter.com", "yt.chocolatemoo53.com", "yewtu.be"]
+#     frontend: ["invidious.tiekoetter.com", "yewtu.be", "inv.nadeko.net"]
 #   instagram:
-#     frontend: ["kittygram.nadeko.net", "kittygram.kareem.one", "kittygram.pussthecat.org"]  # Kittygram
+#     frontend: ["kg.meowing.de", "kittygram.pussthecat.org", "kittygram.nadeko.net"]  # Kittygram
 #   reddit:
-#     frontend: ["redlib.zanity.net", "redlib.reallyaweso.me", "safereddit.com"]
+#     frontend: ["redlib.hbubli.cc", "redlib.zanity.net", "redlib.utilibre.org"]
 #   medium:
 #     frontend: ["scribe.rawbit.ninja", "scribe.r4fo.com"]
 #   imgur:
-#     frontend: ["rimgo.bloat.cat", "imgur.artemislena.eu", "r.opnxng.com"]
+#     frontend: ["rimgo.aketawi.space", "anaimg.starbeamrainbowlabs.com", "r.opnxng.com"]
 #   # no known working public instance for the following services, enter your own to enable them
 #   facebook:
 #     frontend: ""
