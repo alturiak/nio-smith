@@ -340,15 +340,18 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image, capt
         logger.warning(f"Not sending an image to {room_id}: the room is encrypted or unknown, and encryption is disabled (matrix.enable_encryption)")
         return None
 
-    # temporarily save the image to a file
-    temp_filename: str = f"{uuid.uuid4().hex}.png"
+    # temporarily save the image to a file, keeping the format of a fetched JPEG to avoid making it larger or worse
+    if image.format == "JPEG":
+        extension, mime_type, save_options = "jpg", "image/jpeg", {"format": "JPEG", "quality": "keep"}
+    else:
+        extension, mime_type, save_options = "png", "image/png", {"format": "PNG"}
+    temp_filename: str = f"{uuid.uuid4().hex}.{extension}"
     try:
-        image.save(temp_filename, "PNG")
-    except OSError:
+        image.save(temp_filename, **save_options)
+    except (OSError, ValueError):
         return None
 
     width, height = image.size  # image.size returns (width,height) tuple
-    mime_type: str = "image/png"
 
     # first do an upload of image, then send URI of upload to room
     file_stat = await aiofiles.os.stat(temp_filename)

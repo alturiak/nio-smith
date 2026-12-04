@@ -1271,6 +1271,7 @@ class Plugin:
 
         try:
             response = await asyncio.to_thread(requests.get, url, timeout=30)
+            response.raise_for_status()
             image_bytes = io.BytesIO(response.content)
             return Image.open(image_bytes)
         except Exception:
