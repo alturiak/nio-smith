@@ -1,0 +1,603 @@
+"""
+Generates docs/MSCs.md: the accepted Matrix Spec Change Proposals (MSCs), whether they're relevant for the bot, whether
+it supports them and where they're implemented, sorted by relevance, support and number.
+
+The accepted MSCs are fetched from GitHub (merged pull requests labelled "proposal" in matrix-org/matrix-spec-proposals),
+their classification is kept below. To add newly accepted MSCs, run the script: those not reviewed yet are listed and shown
+with relevance "?" in the table. Classify them in CLASSIFICATION (relevance, support, note; leaving them out means "only
+concerns homeservers etc."), add supported ones to IMPLEMENTED_IN, the commits implementing them in nio-smith to COMMITS,
+add them to REVIEWED, and run it again.
+
+    python3 tools/msc_table.py           # write docs/MSCs.md
+    python3 tools/msc_table.py --check   # only list MSCs not reviewed yet, exit with 1 if there are any
+
+Uses the GitHub API without authentication (10 searches a minute), which is enough for the 3 requests it makes.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+REPOSITORY: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUTPUT: str = os.path.join(REPOSITORY, "docs", "MSCs.md")
+SEARCH_URL: str = "https://api.github.com/search/issues?q=repo:matrix-org/matrix-spec-proposals+is:pr+is:merged+label:proposal&per_page=100&page={page}"
+PROPOSAL_URL: str = "https://github.com/matrix-org/matrix-spec-proposals/pull/{number}"
+COMMIT_URL: str = "https://codeberg.org/alturiak/nio-smith/commit/{commit}"
+
+H, M, L, N = "high", "medium", "low", "none"
+Y, P, X, D = "✔", "◐", "❌", "–"
+UNREVIEWED: str = "?"
+RELEVANCE_ORDER: dict[str, int] = {UNREVIEWED: -1, H: 0, M: 1, L: 2, N: 3}
+SUPPORT_ORDER: dict[str, int] = {Y: 0, P: 1, X: 2, D: 3, "": 4}
+
+# MSC: (relevance, support, note); every reviewed MSC not listed only concerns homeservers, identity servers, application
+# services, federation or the spec process: (none, –)
+CLASSIFICATION: dict[int, tuple[str, str, str]] = {
+    # encryption and verification
+    1756: (H, Y, "the bot's cross-signing keys, `core/crosssigning.py`"),
+    1717: (H, Y, "emoji verification, `core/verification.py`"),
+    2241: (H, Y, "verification in direct chats only"),
+    2366: (H, Y, ""),
+    2630: (H, Y, ""),
+    3783: (H, Y, "`hkdf-hmac-sha256.v2`"),
+    3122: (H, Y, "verifications started without a request are refused"),
+    4153: (H, Y, "on by default, `matrix.exclude_insecure_devices`"),
+    4147: (H, Y, "added to matrix-nio's Olm machine"),
+    1719: (H, Y, "matrix-nio"),
+    3700: (H, P, "matrix-nio still sends the sender key and needs it to decrypt"),
+    4381: (H, X, "matrix-nio can't decrypt messages without the plaintext sender key"),
+    2732: (H, X, "matrix-nio: a bot offline for long can run out of one-time keys"),
+    2399: (M, X, "matrix-nio neither sends nor understands withheld notices"),
+    1946: (M, X, "needed for key backup and recovery, see README"),
+    2472: (M, X, ""),
+    2874: (M, X, ""),
+    2526: (M, X, "no key backup"),
+    4287: (L, X, "no key backup"),
+    4268: (L, X, "the bot can't read messages from before it joined"),
+    1544: (L, X, "emoji only"),
+    # messages and relations
+    2674: (H, Y, ""),
+    2677: (H, Y, "the bot reacts, plugins use reactions as buttons"),
+    3267: (H, Y, "verification events"),
+    2530: (H, Y, "images with captions"),
+    2676: (H, Y, "the bot edits its messages with a fallback, recognizes edits by their relation and doesn't run commands from them"),
+    4041: (H, P, "the bot waits as long as `retry_after_ms` says, matrix-nio doesn't read the `Retry-After` header"),
+    2781: (M, Y, "the bot doesn't send replies, commands in replies work with and without fallback"),
+    3676: (M, Y, ""),
+    2801: (M, Y, "HTML from users isn't rendered or executed"),
+    4095: (M, Y, "`m.url_previews: []` to suppress link previews"),
+    3266: (M, Y, "checking invites to direct chats, `core/roomsummary.py`"),
+    3952: (M, Y, "users linked in a message are mentioned, the room only if a plugin asks for it (`mention_room`)"),
+    4210: (M, Y, "the bot's messages always carry `m.mentions`"),
+    3440: (M, X, "commands in threads are answered in the main timeline"),
+    # room versions and room handling
+    4289: (H, Y, "power levels of room creators, `core/powerlevels.py`"),
+    4291: (H, Y, "room ids without server names, also for room upgrades"),
+    4304: (H, Y, ""),
+    4156: (L, Y, "joins upgraded rooms with `via`"),
+    4213: (L, Y, ""),
+    4126: (L, Y, "matrix-nio sends the access token in a header"),
+    4127: (L, Y, ""),
+    3916: (L, Y, "matrix-nio downloads media from the authenticated endpoints, the bot only uploads"),
+    1767: (L, X, ""),
+    2010: (L, X, ""),
+    2557: (L, X, ""),
+    2191: (L, X, ""),
+    2545: (L, X, ""),
+    3381: (L, X, ""),
+    3765: (L, X, ""),
+    2285: (L, X, "the bot sends no read receipts"),
+    2244: (L, X, ""),
+    2246: (L, X, ""),
+    4230: (L, X, ""),
+    3030: (L, X, ""),
+    2403: (L, X, "the bot neither knocks nor handles knocks"),
+    4140: (L, X, ""),
+    4354: (L, X, ""),
+    4115: (L, X, ""),
+    4133: (L, X, ""),
+    4175: (L, X, "e.g. for the dates plugin"),
+    4151: (L, X, "no reporting, e.g. for moderation plugins"),
+    4260: (L, X, ""),
+    4277: (L, X, ""),
+    2414: (L, X, ""),
+    2313: (L, X, "no moderation policies"),
+    3784: (L, X, ""),
+    3823: (L, X, "suspension and locking of the bot's account aren't detected"),
+    3939: (L, X, ""),
+    2666: (L, X, ""),
+    # Matrix 2.0: authentication and sync
+    3861: (H, X, "password login only, which homeservers using OAuth 2.0 don't offer"),
+    2964: (H, X, ""),
+    2965: (H, X, ""),
+    2966: (H, X, ""),
+    2967: (H, X, ""),
+    4341: (H, X, "the login suited for bots without a browser"),
+    2918: (M, X, "matrix-nio"),
+    3824: (M, X, ""),
+    4191: (L, X, ""),
+    4254: (L, X, ""),
+    4312: (M, X, "the bot's cross-signing keys are uploaded with its password"),
+    4186: (M, X, "matrix-nio uses `/sync`, which is still supported"),
+    4508: (M, X, ""),
+    4538: (M, X, ""),
+    4543: (M, X, ""),
+    4548: (M, X, ""),
+    4551: (M, X, ""),
+    4222: (M, X, "matrix-nio"),
+}
+
+# where supported MSCs are implemented: in nio-smith itself, as matrix-nio doesn't cover them, in matrix-nio, or both
+NS, NIO, BOTH = "nio-smith", "matrix-nio", "both"
+IMPLEMENTED_IN: dict[int, str] = {
+    1756: NS,
+    1717: NS,
+    2241: NS,
+    2366: NS,
+    2630: NS,
+    3783: NS,
+    3122: NS,
+    4153: NS,
+    4147: NS,
+    1719: NIO,
+    3700: NIO,
+    4126: NIO,
+    4127: NIO,
+    3916: NIO,
+    2674: BOTH,
+    2677: BOTH,
+    3267: NS,
+    2530: NS,
+    2676: NS,
+    4041: BOTH,
+    2781: NS,
+    3676: NS,
+    2801: NS,
+    4095: NS,
+    3266: NS,
+    3952: NS,
+    4210: NS,
+    4289: NS,
+    4291: BOTH,
+    4304: BOTH,
+    4156: NS,
+    4213: NS,
+}
+IMPLEMENTATION_NOTES: dict[int, str] = {
+    2677: "matrix-nio sends reactions unencrypted, nio-smith encrypts them in encrypted rooms",
+    4291: "matrix-nio handles the room ids, nio-smith joins upgraded rooms through their server",
+    4304: "matrix-nio doesn't know the power levels of room creators yet, `core/powerlevels.py`",
+    4041: "matrix-nio reads `retry_after_ms`, nio-smith waits and tries again",
+}
+# commits implementing the MSCs in nio-smith
+COMMITS: dict[int, list[str]] = {
+    1717: ["a3f5933"],
+    2241: ["a3f5933"],
+    2366: ["a3f5933"],
+    2630: ["a3f5933"],
+    3783: ["a3f5933"],
+    3122: ["a3f5933"],
+    3267: ["a3f5933"],
+    1756: ["a3f5933", "48111b0"],
+    4153: ["bb4b324", "87d0f37"],
+    4147: ["bb4b324"],
+    2530: ["c93f55f", "8bc7974"],
+    2674: ["74e1c40", "fab4efa"],
+    2677: ["74e1c40", "7e9163f", "0d7b981"],
+    2676: ["fab4efa", "226bb6c", "9518a03"],
+    3952: ["9518a03"],
+    4210: ["9518a03"],
+    2781: ["c96e3d0"],
+    3676: ["c96e3d0"],
+    4095: ["2d9a0b1"],
+    3266: ["ecc2aa8"],
+    4041: ["87d1be9", "9dba604"],
+    4289: ["cfe5f8e"],
+    4291: ["cf364f5", "3bda703"],
+    4304: ["cf364f5", "cfe5f8e", "3bda703"],
+    4156: ["cf364f5"],
+    4213: ["cf364f5"],
+}
+
+# superseded by later MSCs, left out: earlier default room versions, the current one is MSC4239
+SUPERSEDED: set[int] = {2334, 2788, 3589, 3904}
+EXCLUDED_LABELS: set[str] = {"obsolete", "rejected", "abandoned"}
+
+# accepted MSCs that have been reviewed for the classification above
+REVIEWED: set[int] = {
+    1544,
+    1659,
+    1692,
+    1693,
+    1704,
+    1708,
+    1711,
+    1717,
+    1719,
+    1721,
+    1730,
+    1753,
+    1756,
+    1759,
+    1767,
+    1772,
+    1779,
+    1794,
+    1802,
+    1804,
+    1813,
+    1819,
+    1831,
+    1866,
+    1884,
+    1915,
+    1929,
+    1930,
+    1946,
+    1954,
+    1957,
+    1960,
+    1961,
+    1983,
+    2002,
+    2010,
+    2033,
+    2076,
+    2077,
+    2078,
+    2134,
+    2140,
+    2174,
+    2175,
+    2176,
+    2181,
+    2184,
+    2191,
+    2197,
+    2209,
+    2229,
+    2230,
+    2240,
+    2241,
+    2244,
+    2246,
+    2249,
+    2263,
+    2264,
+    2265,
+    2284,
+    2285,
+    2290,
+    2312,
+    2313,
+    2320,
+    2324,
+    2334,
+    2366,
+    2367,
+    2399,
+    2403,
+    2409,
+    2414,
+    2422,
+    2432,
+    2451,
+    2454,
+    2457,
+    2472,
+    2526,
+    2530,
+    2540,
+    2545,
+    2557,
+    2582,
+    2604,
+    2610,
+    2611,
+    2630,
+    2659,
+    2663,
+    2666,
+    2674,
+    2675,
+    2676,
+    2677,
+    2689,
+    2701,
+    2702,
+    2705,
+    2713,
+    2732,
+    2746,
+    2758,
+    2765,
+    2774,
+    2778,
+    2781,
+    2788,
+    2801,
+    2832,
+    2844,
+    2858,
+    2867,
+    2870,
+    2874,
+    2918,
+    2946,
+    2964,
+    2965,
+    2966,
+    2967,
+    2998,
+    3030,
+    3061,
+    3069,
+    3077,
+    3083,
+    3122,
+    3173,
+    3226,
+    3231,
+    3266,
+    3267,
+    3283,
+    3288,
+    3289,
+    3291,
+    3316,
+    3375,
+    3381,
+    3383,
+    3419,
+    3440,
+    3442,
+    3550,
+    3567,
+    3582,
+    3589,
+    3604,
+    3666,
+    3667,
+    3676,
+    3700,
+    3706,
+    3715,
+    3743,
+    3758,
+    3765,
+    3771,
+    3773,
+    3783,
+    3784,
+    3786,
+    3787,
+    3816,
+    3818,
+    3820,
+    3821,
+    3823,
+    3824,
+    3827,
+    3828,
+    3844,
+    3856,
+    3860,
+    3861,
+    3873,
+    3882,
+    3904,
+    3905,
+    3916,
+    3923,
+    3925,
+    3930,
+    3938,
+    3939,
+    3943,
+    3952,
+    3958,
+    3966,
+    3967,
+    3970,
+    3980,
+    3981,
+    3987,
+    3989,
+    4009,
+    4010,
+    4025,
+    4026,
+    4040,
+    4041,
+    4077,
+    4095,
+    4115,
+    4126,
+    4127,
+    4132,
+    4133,
+    4138,
+    4140,
+    4142,
+    4143,
+    4147,
+    4151,
+    4153,
+    4156,
+    4159,
+    4163,
+    4169,
+    4170,
+    4175,
+    4178,
+    4183,
+    4186,
+    4189,
+    4190,
+    4191,
+    4195,
+    4196,
+    4210,
+    4213,
+    4222,
+    4225,
+    4230,
+    4239,
+    4254,
+    4260,
+    4267,
+    4268,
+    4277,
+    4278,
+    4284,
+    4287,
+    4289,
+    4291,
+    4297,
+    4304,
+    4307,
+    4311,
+    4312,
+    4313,
+    4319,
+    4323,
+    4326,
+    4335,
+    4341,
+    4354,
+    4356,
+    4376,
+    4380,
+    4381,
+    4388,
+    4402,
+    4409,
+    4423,
+    4436,
+    4437,
+    4452,
+    4458,
+    4492,
+    4508,
+    4538,
+    4543,
+    4548,
+    4551,
+    4576,
+}
+
+INTRODUCTION: str = """# Matrix Spec Change Proposals (MSCs)
+
+The accepted [MSCs](https://github.com/matrix-org/matrix-spec-proposals) as of {date}, whether they're relevant for
+a bot like nio-smith and whether it supports them. Accepted MSCs are those merged into the proposals repository, most of
+them are part of the specification already. Left out: MSCs marked obsolete or rejected, and the earlier default room
+versions, superseded by MSC4239. Generated by `tools/msc_table.py`, which also lists newly accepted MSCs to review.
+
+- **Relevant for a bot**
+  - high: affects what the bot does in rooms, its encryption, or whether it can log in at all
+  - medium: a feature users or admins of the bot would notice
+  - low: rarely needed by a bot, or only by some plugins
+  - none: only concerns homeservers, federation, identity servers, application services, calls, widgets or the spec
+    process, nothing for a bot to implement
+  - ?: not reviewed yet
+- **Supported**: ✔ yes, ◐ partly, ❌ no, – nothing to support. Support through matrix-nio counts.
+- **Implemented in**, for supported MSCs: matrix-nio, nio-smith where matrix-nio doesn't cover them, or both
+
+Sorted by relevance, then by support, then by number.
+
+## Implemented in nio-smith
+
+matrix-nio doesn't cover these MSCs, or not completely, so nio-smith implements them itself. Some of them rely on
+matrix-nio's internals (see [STRUCTURE.md](STRUCTURE.md)), which have to be checked before upgrading matrix-nio. The
+commits implementing them follow each MSC.
+
+"""
+
+
+def fetch_accepted() -> list[dict]:
+    """
+    :return: the merged proposals: number, title and labels
+    """
+
+    proposals: dict[int, dict] = {}
+    for page in range(1, 11):
+        request = urllib.request.Request(SEARCH_URL.format(page=page), headers={"User-Agent": "nio-smith msc_table", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            items: list[dict] = json.load(response).get("items", [])
+        for item in items:
+            proposals[item["number"]] = {"number": item["number"], "title": item["title"], "labels": {label["name"] for label in item["labels"]}}
+        if len(items) < 100:
+            break
+    return sorted(proposals.values(), key=lambda proposal: proposal["number"])
+
+
+def title_of(proposal: dict) -> str:
+    title: str = re.sub(r"^\s*(MSC[\s:-]*\d+[\s:-]*|Proposal:?\s*)", "", proposal["title"], flags=re.I).strip(" :-") or proposal["title"]
+    return (title[0].upper() + title[1:]).replace("|", "\\|")
+
+
+def commit_links(number: int) -> str:
+    links: list[str] = []
+    for commit in COMMITS.get(number, []):
+        full: str = subprocess.run(["git", "-C", REPOSITORY, "rev-parse", commit], capture_output=True, text=True, check=True).stdout.strip()
+        links.append(f"[{commit}]({COMMIT_URL.format(commit=full)})")
+    return ", ".join(links)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate docs/MSCs.md")
+    parser.add_argument("--check", action="store_true", help="only list accepted MSCs not reviewed yet")
+    args = parser.parse_args()
+
+    proposals: list[dict] = [p for p in fetch_accepted() if p["number"] not in SUPERSEDED and not EXCLUDED_LABELS & p["labels"]]
+    unreviewed: list[dict] = [p for p in proposals if p["number"] not in REVIEWED]
+    for proposal in unreviewed:
+        print(f"not reviewed yet: MSC{proposal['number']} {title_of(proposal)} {PROPOSAL_URL.format(number=proposal['number'])}", file=sys.stderr)
+    if args.check:
+        sys.exit(1 if unreviewed else 0)
+
+    numbers: set[int] = {p["number"] for p in proposals}
+    missing: list[int] = [number for number in CLASSIFICATION if number not in numbers]
+    if missing:
+        sys.exit(f"classified, but not accepted (anymore?): {missing}")
+
+    rows: list[tuple] = []
+    for proposal in proposals:
+        number: int = proposal["number"]
+        if number in REVIEWED:
+            relevance, support, note = CLASSIFICATION.get(number, (N, D, ""))
+        else:
+            relevance, support, note = UNREVIEWED, "", ""
+        implemented_in: str = IMPLEMENTED_IN.get(number, "") if support in (Y, P) else ""
+        if support in (Y, P) and not implemented_in:
+            sys.exit(f"MSC{number} is supported, but IMPLEMENTED_IN doesn't say where")
+        note = "; ".join(part for part in (note, IMPLEMENTATION_NOTES.get(number, "")) if part and part != implemented_in)
+        rows.append((RELEVANCE_ORDER[relevance], SUPPORT_ORDER[support], number, title_of(proposal), relevance, support, implemented_in, note))
+    rows.sort()
+
+    local: list[str] = []
+    for row in sorted((row for row in rows if row[6] in (NS, BOTH)), key=lambda row: row[2]):
+        number, title, implemented_in = row[2], row[3], row[6]
+        entry: str = f"- [MSC{number}]({PROPOSAL_URL.format(number=number)}): {title}" + (" (with matrix-nio)" if implemented_in == BOTH else "")
+        local.append(entry + (f": {commit_links(number)}" if number in COMMITS else ""))
+
+    table: list[str] = [
+        "| MSC | Title | Relevant for a bot | Supported | Implemented in | Notes |",
+        "|-----|-------|--------------------|-----------|----------------|-------|",
+    ]
+    for _, _, number, title, relevance, support, implemented_in, note in rows:
+        table.append(f"| [MSC{number}]({PROPOSAL_URL.format(number=number)}) | {title} | {relevance} | {support} | {implemented_in} | {note} |")
+
+    with open(OUTPUT, "w") as output:
+        output.write(INTRODUCTION.format(date=datetime.date.today().isoformat()))
+        output.write("\n".join(local) + "\n\n## All accepted MSCs\n\n" + "\n".join(table) + "\n")
+    print(f"{OUTPUT}: {len(rows)} MSCs, {len(unreviewed)} not reviewed yet")
+
+
+if __name__ == "__main__":
+    main()

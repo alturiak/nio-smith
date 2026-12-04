@@ -143,3 +143,8 @@ so the emoji are also posted in its replacement.
 #### `core/timer.py`
 Timers are used to by plugins to call recurring methods. 
 
+
+#### `tools/msc_table.py`
+Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of
+accepted MSCs on GitHub and the classification kept in the script. Lists newly accepted MSCs that haven't been reviewed
+yet.
