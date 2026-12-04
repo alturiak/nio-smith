@@ -13,54 +13,70 @@ It's based on the lovely [nio-template](https://github.com/anoadragon453/nio-tem
 
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
-## Plugins
-See [plugins/README.md](plugins/README.md) for further details on plugin capabilities.
-
 ## Features
-- ✔ dynamic plugin-loading (on startup), just place your plugin in the `plugins`-directory
-- ✔ transparent end-to-end encryption (E2EE)
-- ✔ cross-signing: users can verify the bot by comparing emoji in a direct chat with it
-- ✔ configurable command-prefix
-- ✔ fuzzy command matching (for the autocorrect-victims among us)
-- ✔ silently ignores unknown commands to avoid clashes with other bots using the same command prefix
-- ✔ dynamic population of `help`-command with plugins valid for the respective room
-- ✔ autojoin channels on invite (can be restricted to specified accounts, direct chats are always accepted)
-- ✔ follow room upgrades, moving room-specific settings to the new room
-- ✔ resilience against temporary homeserver-outages (e.g. during restarts)
-- ✔ resilience against exceptions caused by plugins
-- ✔ simple rate-limiting to avoid losing events to homeserver-side ratelimiting
-- ❌ dynamic plugin-loading (at runtime)
-- ❌ user-management
+All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md).
 
-## AI-Use in development
-After nearly abandoning the project, I recently picked it up again, making good use of Claude Code. So, as a heads-up,
-in case that doesn't fit your expectations: release v0.0.10 is the last one without significant AI contributions.
-
-## Matrix 2.0 roadmap
-[Matrix 2.0](https://matrix.org/blog/2024/10/29/matrix-2.0-is-here/) mostly concerns clients: Simplified Sliding Sync
-and MatrixRTC (calls) aren't needed by the bot, and its media requests already use authenticated media. These parts
-are relevant (all accepted MSCs and their support: [docs/MSCs.md](docs/MSCs.md)):
-
-### Next-generation authentication (OAuth via matrix-authentication-service)
-- ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer
-- ❌ OAuth login (e.g. the device authorization grant for clients without a browser), not supported by matrix-nio
-- ❌ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)): servers using matrix-authentication-service
-  require approving it in a browser ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)), the bot
-  can only confirm it with its password. Creating the first keys of an account isn't affected.
-
-### Invisible crypto
-Clients are moving towards warning about or ignoring devices that aren't cross-signed by their owner.
-- ✔ the bot's device is cross-signed, users can verify the bot by comparing emoji
-- ✔ devices that aren't cross-signed by their owner are excluded in encrypted rooms: they don't get the bot's room keys,
-  and their messages are ignored ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)). Can be
-  turned off with `exclude_insecure_devices: false`.
-- ✔ the bot's device keys are included in its encrypted to-device messages
+### Encryption and trust
+- ✔ end-to-end encryption (E2EE) out of the box, transparent to plugins
+- ✔ the bot's device is cross-signed: users can verify the bot like any other user, by comparing emoji in a direct chat,
+  without the bot needing a recovery key
+- ✔ invisible crypto on by default, as clients are moving towards warning about or ignoring devices that aren't
+  cross-signed by their owner: such devices get no room keys in encrypted rooms and their messages are ignored
+  ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)). Can be turned off with
+  `exclude_insecure_devices: false`.
+- ✔ the bot's device keys go with its encrypted to-device messages
   ([MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147))
 - ❌ key backup and recovery: if the store directory is lost, the bot can't decrypt earlier messages anymore, and its
   cross-signing keys are replaced
 
-matrix-nio doesn't implement these parts of Matrix 2.0. They're built in the bot itself, relying on some of
-matrix-nio's internals, or would require moving to a library based on matrix-rust-sdk.
+### Login
+- ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer (see
+  [Compatibility](#compatibility))
+- ❌ OAuth login, Matrix 2.0's next-generation authentication (e.g. the device authorization grant for clients without a
+  browser), not supported by matrix-nio
+- ❌ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)): servers using
+  matrix-authentication-service require approving it in a browser
+  ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)), the bot can only confirm it with its
+  password. Creating the first keys of an account isn't affected.
+
+### Commands
+- ✔ configurable command prefix
+- ✔ fuzzy command matching, for the autocorrect victims among us
+- ✔ unknown commands are ignored silently, so the bot doesn't clash with other bots using the same prefix
+- ✔ `help` lists the commands of the plugins available in the room it's asked in
+
+### Behaviour in rooms
+- ✔ joins rooms on invite, optionally only from specified accounts, direct chats are always accepted
+- ✔ follows room upgrades, moving room-specific settings to the new room
+- ✔ only users linked in a message are mentioned
+  ([MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)), the whole room only when a plugin asks for
+  it: a nick in a quote doesn't notify anyone
+- ✔ edits according to the spec: the bot edits its messages only if their content changed, and doesn't run commands from
+  edited messages
+- ✔ waits as long as the homeserver asks when it's rate-limited, to avoid losing messages
+
+### For plugin developers
+- ✔ plugins are loaded on startup: place a plugin in the `plugins` directory
+- ❌ loading plugins at runtime
+- ✔ plugins can be developed in their own git repositories inside `plugins/`
+- ✔ reactions as buttons, with hooks that expire after a number of new messages
+- ✔ timers that survive restarts, and hooks that plugins can add, remove and expire at runtime
+- ✔ exceptions in plugins don't take down the bot
+
+### Running the bot
+- ✔ lightweight: one `config.yaml` and a store directory, no database, web interface or container needed
+- ✔ survives temporary homeserver outages, e.g. during restarts
+- ✔ follows Debian stable: never needs a newer Python or newer system libraries than Debian stable ships
+- ✔ tested before each release against two federated homeservers, with a public list of all accepted MSCs and how far
+  the bot supports them ([docs/MSCs.md](docs/MSCs.md))
+- ❌ user management
+
+## Plugins
+See [plugins/README.md](plugins/README.md) for further details on plugin capabilities.
+
+## AI-Use in development
+After nearly abandoning the project, I recently picked it up again, making good use of Claude Code. So, as a heads-up,
+in case that doesn't fit your expectations: release v0.0.10 is the last one without significant AI contributions.
 
 ## Setup
 [docs/SETUP.md](docs/SETUP.md) contains a short guide on getting you started with the bot.
@@ -92,6 +108,27 @@ packages. Optional dependencies, e.g. those of single plugins, may require newer
   commands have to be spelled correctly and nicks have to match display names exactly, except for case.
 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.
+
+## Compatibility
+The bot logs in with the user name and password of its account (`m.login.password`). OAuth login isn't supported (see
+[Login](#login)), so the homeserver has to offer password login:
+- the homeserver lists `m.login.password` among its login flows: check with
+  `curl https://<homeserver>/_matrix/client/v3/login`
+- the bot's account has a password on the homeserver: accounts created through single sign-on (SSO) often have none
+- if the homeserver only allows logging in through SSO, or Synapse's `password_config.enabled` is set to
+  `only_for_reauth`, the bot can't log in
+
+Homeservers offering password login, unless their admins have turned it off:
+- [Synapse](https://github.com/element-hq/synapse), also with password providers such as LDAP
+- Synapse with [matrix-authentication-service](https://github.com/element-hq/matrix-authentication-service), through
+  its compatibility layer for older clients, if passwords are enabled in its configuration (`passwords.enabled`).
+  Replacing the bot's existing cross-signing keys needs approving in a browser there, see above.
+- [Dendrite](https://github.com/element-hq/dendrite)
+- [Conduit](https://conduit.rs) and its forks, e.g. [continuwuity](https://continuwuity.org) and
+  [Tuwunel](https://github.com/matrix-construct/tuwunel)
+
+matrix.org uses matrix-authentication-service and offers password login. Other hosted homeservers, e.g. those run by
+Element Matrix Services (EMS), depend on their configuration: they work if they offer password login as described above.
 
 ## Breaking changes
 Please see [docs/BREAKING.md](docs/BREAKING.md) for a list of breaking changes.
