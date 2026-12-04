@@ -3,7 +3,7 @@ import datetime
 import os
 
 from PIL import Image
-from nio import AsyncClient, UnknownEvent
+from nio import AsyncClient, ReactionEvent
 
 from core.bot_commands import Command
 from core.plugin import Plugin
@@ -12,6 +12,8 @@ import xkcd
 
 # how long a reaction to the notification about a new comic posts it
 REACTION_HOURS: int = 24
+# the reaction to the notification about a new comic posting it
+REACTION_KEY: str = "👀"
 
 logger = logging.getLogger(__name__)
 plugin = Plugin("xkcd_comic", "General", "Fetch an xkcd-comic and post it to the room")
@@ -119,7 +121,7 @@ async def xkcd_command(command: Command):
         comic = await get_comic(command.args[0])
 
     else:
-        await plugin.respond_notice(command, "Too many arguments or malformed id - Usage: `xkcd [id]`")
+        await plugin.respond_notice(command, f"Too many arguments or malformed id - Usage: `{plugin.command_prefix}xkcd [id]`")
         return
 
     if comic is None:
@@ -128,16 +130,16 @@ async def xkcd_command(command: Command):
         await post_xkcd(command.client, command.room.room_id, comic)
 
 
-async def xkcd_react(client: AsyncClient, room_id: str, event: UnknownEvent):
+async def xkcd_react(client: AsyncClient, room_id: str, event: ReactionEvent):
     """
-    Triggered by a 👀-reaction to an xkcd_check message, posts the most recent xkcd-Comic
+    Triggered by a reaction to an xkcd_check message, posts the most recent xkcd-Comic if it's a 👀-reaction
     :param client:
     :param room_id: (str) the room-id, the reaction has been received on
-    :param event: the event of the reaction (not used)
+    :param event: the event of the reaction
     :return:
     """
 
-    if plugin.has_hook("m.reaction", xkcd_react, [room_id]):
+    if event.key == REACTION_KEY and plugin.has_hook("m.reaction", xkcd_react, [room_id]):
         comic: xkcd.Comic = await get_comic()
         if comic is not None:
             await post_xkcd(client, room_id, comic)
@@ -169,11 +171,11 @@ async def xkcd_check(client):
                     message_id: str | None = await plugin.send_notice(
                         client,
                         room_id,
-                        f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `!xkcd` or 👀 to display.",
+                        f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `{plugin.command_prefix}xkcd` or {REACTION_KEY} to display.",
                         # the comic is only shown when asked for
                         link_previews=False,
                     )
-                    await plugin.send_reaction(client, room_id, message_id, "👀")
+                    await plugin.send_reaction(client, room_id, message_id, REACTION_KEY)
                     message_ids.append(message_id)
                 if message_ids:
                     plugin.add_hook(

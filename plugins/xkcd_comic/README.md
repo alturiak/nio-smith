@@ -19,7 +19,7 @@ Example: post comic 353
 
 The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With `url_only`, or
 if the image can't be fetched, no image is posted and `xkcd 353` links to the comic (`[xkcd 353](https://xkcd.com/353/)`). If the comic can't be fetched at all, the bot answers `Error fetching comic.`,
-an invalid id with ``Too many arguments or malformed id - Usage: `xkcd [id]` ``.
+an invalid id with ``Too many arguments or malformed id - Usage: `!xkcd [id]` ``.
 
 ## Automatic messages
 
@@ -28,7 +28,7 @@ If `room_list` is configured, the bot checks for a new comic every hour. With `n
 a notification to each of the rooms and reacts to it with 👀:
 > New xkcd-Comic: [Python (353)](https://xkcd.com/353/). `!xkcd` or 👀 to display.
 
-Reacting with 👀 within 24 hours posts the comic as `xkcd` does. Without `notification_only`, the new comic is posted right
+Reacting with 👀 within 24 hours posts the comic as `xkcd` does, other reactions are ignored. Without `notification_only`, the new comic is posted right
 away.
 
 ## Configuration
