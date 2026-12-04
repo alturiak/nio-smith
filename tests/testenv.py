@@ -61,7 +61,7 @@ PLUGIN_MODULES = {
     "sonarr": ["requests", "humanize", "dateutil"],
     "translate": ["freetranslate"],
     "wiki": ["wikipedia"],
-    "xkcd_comic": ["xkcd"],
+    "xkcd_comic": ["requests"],
     "youtube": ["requests", "yarl", "urlextract", "humanize"],
 }
 
@@ -100,7 +100,7 @@ def missing_requirements() -> list[str]:
 
 def bot_environment() -> dict[str, str]:
     """
-    The bot's environment: plugins using urllib (e.g. xkcd_comic) rely on the system's CA certificates, which Python's
+    The bot's environment: plugins using aiohttp (e.g. rss) rely on the system's CA certificates, which Python's
     installers for macOS don't set up. Use certifi's, which requests uses anyway.
     """
 

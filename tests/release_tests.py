@@ -798,6 +798,7 @@ async def run(args) -> bool:
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353:  Python", wait=40)
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"xkcd 353:  Python", wait=40)
+        await expect("xkcd not found", alice, main, "xkcd 99999", r"^There's no comic 99999, the latest is \d+\.$", wait=30)
 
         # plugins reacting to messages, enabled one after another in a room of their own
         await expect("friendly_frontends enabled", alice, previews, "friendly_frontends", r"^Friendly frontends enabled\.$")

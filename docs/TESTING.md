@@ -190,8 +190,8 @@ The plugins' sample configurations are used as they are, except for:
 
 `sonarr` needs a server and a room id, so it isn't loaded, which the tests don't need.
 
-Start the bot from the repository with the test configuration and plugins. `SSL_CERT_FILE` points `urllib`, which
-`xkcd_comic` uses, to certifi's CA certificates: Python's installers for macOS don't set up the system's.
+Start the bot from the repository with the test configuration and plugins. `SSL_CERT_FILE` points `aiohttp`, which
+e.g. `rss` uses, to certifi's CA certificates: Python's installers for macOS don't set up the system's.
 
 ```shell
 cd ~/nio-smith-test
@@ -1147,8 +1147,8 @@ If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to
   The comic is in normal resolution, as there's no double resolution image (`python_2x.png`) of it.
 - Check: `<image xkcd 353:  Python`, within 40s.
 
-If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, e.g. if `SSL_CERT_FILE` isn't set on
-macOS (see [Bot setup](#bot-setup)).
+If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, and the bot logs
+`plugins.xkcd_comic.xkcd_comic [WARNING] Unable to get xkcd-Comic 353: {error}`.
 
 #### `xkcd in encrypted room`
 
@@ -1156,6 +1156,13 @@ macOS (see [Bot setup](#bot-setup)).
 
 - Reply: the encrypted image with the same caption as in plain.
 - Check: `xkcd 353:  Python`, within 40s: the test users may not receive the encrypted image as an image event.
+
+#### `xkcd not found`
+
+`!xkcd 99999`
+
+- Reply: `m.notice` `There's no comic 99999, the latest is {number}.`
+- Check: `^There's no comic 99999, the latest is \d+\.$`, within 30s.
 
 #### `friendly_frontends enabled`, `friendly_frontends disabled`
 

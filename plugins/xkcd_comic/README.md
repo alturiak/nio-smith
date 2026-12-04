@@ -18,8 +18,9 @@ Example: post comic 353
 > Explanation: https://explainxkcd.com/353
 
 The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With `url_only`, or
-if the image can't be fetched, no image is posted and `xkcd 353` links to the comic (`[xkcd 353](https://xkcd.com/353/)`). If the comic can't be fetched at all, the bot answers `Error fetching comic.`,
-an invalid id with ``Too many arguments or malformed id - Usage: `!xkcd [id]` ``.
+if the image can't be fetched, no image is posted and `xkcd 353` links to the comic (`[xkcd 353](https://xkcd.com/353/)`).
+If there's no such comic, the bot answers `There's no comic 9000, the latest is 3332.`, if the comic can't be fetched
+at all `Error fetching comic.`, an invalid id with ``Too many arguments or malformed id - Usage: `!xkcd [id]` ``.
 
 ## Automatic messages
 
@@ -40,4 +41,4 @@ away.
 - `room_list`: List of rooms to post a notification about a new xkcd-comic to
 
 ## External Requirements
-- [xkcd](https://pypi.org/project/xkcd/)
+- [requests](https://pypi.org/project/requests/) to query xkcd's [JSON API](https://xkcd.com/json.html)

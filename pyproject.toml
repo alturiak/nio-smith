@@ -34,7 +34,6 @@ urlextract = ">=1.9.0"
 vodozemac = ">=0.9.0.post2"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
 wikipedia = ">=1.4.0"
-xkcd = ">=2.4.2"
 yarl = ">=1.9.4"
 howlongtobeatpy = ">=1.0.24"
 # minimum versions of indirect dependencies with fixed security issues
