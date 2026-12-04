@@ -323,13 +323,16 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
         return None
 
 
-async def send_image(client: AsyncClient, room_id: str, image: Image.Image, caption: str = "", link_previews: bool = True) -> RoomSendResponse | RoomSendError | None:
+async def send_image(
+    client: AsyncClient, room_id: str, image: Image.Image, caption: str = "", markdown_convert: bool = True, link_previews: bool = True
+) -> RoomSendResponse | RoomSendError | None:
     """
     Uploads the given Image-Object to the matrix-server and sends a new message including the image.
     :param client:
     :param room_id:
     :param image:
     :param caption: (str) optional caption shown with the image, in markdown
+    :param markdown_convert: (bool) Whether to convert the caption from markdown, or if it's html already. Defaults to true.
     :param link_previews: (bool) Whether clients may show previews of links in the caption. Defaults to true.
     :return:    the homeserver's response to sending the event,
                 None if saving or uploading the image failed
@@ -389,7 +392,7 @@ async def send_image(client: AsyncClient, room_id: str, image: Image.Image, capt
                     "filename": os.path.basename(temp_filename),
                     "body": strip_tags(caption),
                     "format": "org.matrix.custom.html",
-                    "formatted_body": commonmark.commonmark(caption),
+                    "formatted_body": commonmark.commonmark(caption) if markdown_convert else caption,
                 }
             )
             if not link_previews:

@@ -1,26 +1,44 @@
 Plugin: xkcd_comic
 ===
-Post an xkcd-comic as image or url. Use the most recent by default, or a specific one if an ID is given.  
+Post an xkcd-comic as image or url: the most recent by default, a specific or a random one, or search them by title.  
 If `room_list` is configured, the plugin will check for new comics every hour and post a notification to each room, 
 if a new comic is available.  
 
 ## Commands
 
 ### xkcd
-Usage: `!xkcd [id]`  
-Post the most recent xkcd-comic. If id is given, post the specified one.
+Usage: `!xkcd [id|random|search terms]`  
+Post the most recent xkcd-comic, the one with the given id, a random one, or search the comics' titles.
 
 Example: post comic 353  
 `!xkcd 353`
 > *(the comic as image, with the caption)*  
-> xkcd 353:  Python  
-> I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
-> Explanation: https://explainxkcd.com/353
+> [xkcd 353](https://xkcd.com/353/): Python  
+> *(spoiler)* I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
+> [Explanation](https://explainxkcd.com/353)
 
-The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With `url_only`, or
-if the image can't be fetched, no image is posted and `xkcd 353` links to the comic (`[xkcd 353](https://xkcd.com/353/)`).
+The alt text, which is shown when hovering over the comic on xkcd.com, is hidden as a spoiler, as it's the punchline
+usually. The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With
+`url_only`, if the image can't be fetched, or for interactive comics without an image, the caption is posted on its own.
 If there's no such comic, the bot answers `There's no comic 9000, the latest is 3332.`, if the comic can't be fetched
-at all `Error fetching comic.`, an invalid id with ``Too many arguments or malformed id - Usage: `!xkcd [id]` ``.
+at all `Error fetching comic.`.
+
+Example: search the comics' titles  
+`!xkcd python environment`  
+Every search term has to begin a word of the title. If one comic matches, or one is titled exactly as searched, it's
+posted, if several match, the bot lists the newest ten:  
+`!xkcd python`
+> *(comic 353)*
+
+`!xkcd space`
+> 13 comics found, post one with `!xkcd <id>`:  
+> 3310: Rejected Space Mission Profiles  
+> 2863: Space Typography  
+> 2705: Spacetime Soccer  
+> ...  
+> and 3 more
+
+If no title matches, the bot answers `No comic found for "zyzzyva".`
 
 ## Automatic messages
 

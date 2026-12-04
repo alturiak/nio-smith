@@ -1140,12 +1140,14 @@ If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to
 
 - Reply: an `m.image` of the comic, with filename `{32 hex digits}.png` and the caption:
   ```
-  xkcd 353:  Python  
-  I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.  
-  Explanation: https://explainxkcd.com/353
+  xkcd 353: Python
+  I wrote 20 short programs in Python yesterday.  It was wonderful.  Perl, I'm leaving you.
+  Explanation
   ```
-  The comic is in normal resolution, as there's no double resolution image (`python_2x.png`) of it.
-- Check: `<image xkcd 353:  Python`, within 40s.
+  `xkcd 353` links to the comic, `Explanation` to https://explainxkcd.com/353, and the alt text is a spoiler
+  (`<span data-mx-spoiler>`) in the `formatted_body`. The comic is in normal resolution, as there's no double resolution
+  image (`python_2x.png`) of it.
+- Check: `<image xkcd 353: Python`, within 40s.
 
 If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, and the bot logs
 `plugins.xkcd_comic.xkcd_comic [WARNING] Unable to get xkcd-Comic 353: {error}`.
@@ -1155,7 +1157,7 @@ If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, 
 `!xkcd 353` in main
 
 - Reply: the encrypted image with the same caption as in plain.
-- Check: `xkcd 353:  Python`, within 40s: the test users may not receive the encrypted image as an image event.
+- Check: `xkcd 353: Python`, within 40s: the test users may not receive the encrypted image as an image event.
 
 #### `xkcd not found`
 
@@ -1163,6 +1165,42 @@ If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, 
 
 - Reply: `m.notice` `There's no comic 99999, the latest is {number}.`
 - Check: `^There's no comic 99999, the latest is \d+\.$`, within 30s.
+
+#### `xkcd random`
+
+`!xkcd random` in plain
+
+- Reply: a random comic, as an `m.image` with the caption like `!xkcd 353`, or as `m.text` with the same text for an
+  interactive comic without an image.
+- Check: `xkcd \d+: `, within 40s.
+
+#### `xkcd search`
+
+`!xkcd python environment` in plain
+
+- Reply: the only comic with both words in its title, `m.image` with the caption `xkcd 1987: Python Environment` and
+  so on.
+- Check: `<image xkcd 1987: Python Environment`, within 40s.
+
+#### `xkcd search several`
+
+`!xkcd the`
+
+- Reply: `m.notice`, the number of comics with a word beginning with "the" in their title and the ten newest of them:
+  ```
+  134 comics found, post one with !xkcd <id>:
+  3271: The Princess and the Pea
+  ...
+  and 124 more
+  ```
+- Check: `^\d+ comics found, post one with \S+xkcd <id>:\n(\d+: .+\n){10}and \d+ more$`, within 30s.
+
+#### `xkcd search not found`
+
+`!xkcd zyzzyva`
+
+- Reply: `m.notice` `No comic found for "zyzzyva".`
+- Check: `^No comic found for "zyzzyva"\.$`, within 30s.
 
 #### `friendly_frontends enabled`, `friendly_frontends disabled`
 

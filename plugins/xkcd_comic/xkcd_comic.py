@@ -1,7 +1,11 @@
 import asyncio
 import datetime
+import html
 import logging
 import os
+import random
+import re
+import time
 from dataclasses import dataclass
 
 import requests
@@ -19,6 +23,13 @@ REACTION_KEY: str = "👀"
 # the current comic, or one by its number
 LATEST_URL: str = "https://xkcd.com/info.0.json"
 COMIC_URL: str = "https://xkcd.com/{number}/info.0.json"
+# all comics' numbers and titles, to search them
+ARCHIVE_URL: str = "https://xkcd.com/archive/"
+ARCHIVE_ENTRY: re.Pattern = re.compile(r'<a href="/(\d+)/"[^>]*>([^<]*)</a>')
+# how long the archive is kept before it's fetched again
+ARCHIVE_SECONDS: int = 3600
+# how many matching comics a search lists
+SEARCH_RESULTS: int = 10
 
 logger = logging.getLogger(__name__)
 plugin = Plugin("xkcd_comic", "General", "Fetch an xkcd-comic and post it to the room")
@@ -33,7 +44,7 @@ def setup():
     plugin.add_config("url_only", is_required=True, default_value=False)
     plugin.add_config("notification_only", is_required=True, default_value=True)
     plugin.add_config("room_list", is_required=False, default_value=[])
-    plugin.add_command("xkcd", xkcd_command, "Post the most recent or a specific xkcd-comic")
+    plugin.add_command("xkcd", xkcd_command, "Post the most recent, a specific or a random xkcd-comic, or search them by title")
     plugin.add_timer(xkcd_check, datetime.timedelta(hours=1))
 
 
@@ -57,20 +68,19 @@ class ComicNotFound(Exception):
     """There's no comic with the requested number"""
 
 
-async def format_message(comic: Comic, link_comic: bool = False) -> str:
+async def format_message(comic: Comic) -> str:
     """
-    Format a message posting xkcd Comic number, title, alt-text and link to the explanation
+    Format a message posting the comic's number linked to the comic, its title, the alt-text as a spoiler, as it's the
+    punchline usually, and a link to the explanation
     :param comic: the Comic
-    :param link_comic: whether to include the link to the comic in the message
-    :return:
+    :return: the message in html
     """
 
-    message: str = f"xkcd {comic.number}:  {comic.title}  \n{comic.alt_text}  \nExplanation: {comic.explanation}"
-
-    if link_comic:
-        message = message.replace(f"xkcd {comic.number}", f"[xkcd {comic.number}]({comic.link})", 1)
-
-    return message
+    return (
+        f'<a href="{comic.link}">xkcd {comic.number}</a>: {html.escape(comic.title)}<br>\n'
+        f"<span data-mx-spoiler>{html.escape(comic.alt_text)}</span><br>\n"
+        f'<a href="{comic.explanation}">Explanation</a>'
+    )
 
 
 async def get_comic(number: int | None = None) -> Comic | None:
@@ -97,6 +107,67 @@ async def get_comic(number: int | None = None) -> Comic | None:
         return None
 
 
+async def get_random_comic() -> Comic | None:
+    """
+    Retrieve a random xkcd-Comic
+    :return:    Comic if successfully retrieved,
+                None otherwise
+    """
+
+    latest: Comic | None = await get_comic()
+    if latest is None:
+        return None
+    # there's no comic 404
+    number: int = random.choice([number for number in range(1, latest.number + 1) if number != 404])
+    try:
+        return await get_comic(number)
+    except ComicNotFound:
+        return None
+
+
+# numbers and titles of all comics, newest first, and when they've been fetched
+archive: list[tuple[int, str]] = []
+archive_time: float = 0
+
+
+async def get_archive() -> list[tuple[int, str]]:
+    """
+    Retrieve the numbers and titles of all comics from xkcd's archive, or the ones fetched during the last hour
+    :return: the comics' numbers and titles, newest first, an empty list if they can't be retrieved
+    """
+
+    global archive, archive_time
+    if archive and time.monotonic() - archive_time < ARCHIVE_SECONDS:
+        return archive
+    try:
+        response: requests.Response = await asyncio.to_thread(requests.get, ARCHIVE_URL, timeout=30)
+        response.raise_for_status()
+        archive = [(int(number), html.unescape(title)) for number, title in ARCHIVE_ENTRY.findall(response.text)]
+        archive_time = time.monotonic()
+    except Exception as err:
+        logger.warning(f"Unable to get the xkcd-archive: {err}")
+    return archive
+
+
+async def search_comics(terms: list[str]) -> list[tuple[int, str]] | None:
+    """
+    Search the comics' titles
+    :param terms: the words to search for, a word of the title has to begin with each of them
+    :return:    the numbers and titles of the matching comics, newest first, only the comic if one is titled exactly so,
+                None if the archive can't be retrieved
+    """
+
+    comics: list[tuple[int, str]] = await get_archive()
+    if not comics:
+        return None
+    query: str = " ".join(terms).casefold()
+    exact: list[tuple[int, str]] = [comic for comic in comics if comic[1].casefold() == query]
+    if exact:
+        return exact[:1]
+    patterns: list[re.Pattern] = [re.compile(rf"\b{re.escape(term)}", re.IGNORECASE) for term in terms]
+    return [comic for comic in comics if all(pattern.search(comic[1]) for pattern in patterns)]
+
+
 async def fetch_comic_image(comic: Comic) -> Image.Image | None:
     """
     Fetch the double resolution image of a comic, or the normal one if there's none, as for older comics
@@ -121,18 +192,19 @@ async def post_xkcd(client: AsyncClient, room_id: str, comic: Comic):
     :return:
     """
 
+    message: str = await format_message(comic)
     if plugin.read_config("url_only") == False:
         image: Image.Image | None = await fetch_comic_image(comic)
         if image is not None:
-            # the comic is shown already, a preview of the explanation would only take up space
-            await plugin.send_image(client, room_id, image, caption=await format_message(comic), link_previews=False)
+            # the comic is shown already, a preview of the links would only take up space
+            await plugin.send_image(client, room_id, image, caption=message, markdown_convert=False, link_previews=False)
         else:
-            # error retrieving the actual image, fall back to posting the url
-            await plugin.send_message(client, room_id, await format_message(comic, link_comic=True))
+            # error retrieving the actual image or interactive comic without one, the link to the comic is all there is
+            await plugin.send_message(client, room_id, message, markdown_convert=False)
 
     else:
         # relies on clients' link previews to show the comic
-        await plugin.send_message(client, room_id, await format_message(comic, link_comic=True))
+        await plugin.send_message(client, room_id, message, markdown_convert=False)
 
 
 async def xkcd_command(command: Command):
@@ -160,9 +232,32 @@ async def xkcd_command(command: Command):
                 await plugin.respond_notice(command, f"There's no comic {command.args[0]}.")
             return
 
+    elif len(command.args) == 1 and command.args[0].casefold() == "random":
+        comic = await get_random_comic()
+
     else:
-        await plugin.respond_notice(command, f"Too many arguments or malformed id - Usage: `{plugin.command_prefix}xkcd [id]`")
-        return
+        # search the comics' titles
+        results: list[tuple[int, str]] | None = await search_comics(command.args)
+        if results is None:
+            await plugin.respond_notice(command, "Error searching comics.")
+            return
+        elif not results:
+            await plugin.respond_notice(command, f"No comic found for &quot;{html.escape(' '.join(command.args))}&quot;.", markdown_convert=False)
+            return
+        elif len(results) > 1:
+            lines: list[str] = [f"{number}: {html.escape(title)}" for number, title in results[:SEARCH_RESULTS]]
+            if len(results) > SEARCH_RESULTS:
+                lines.append(f"and {len(results) - SEARCH_RESULTS} more")
+            await plugin.respond_notice(
+                command,
+                f"{len(results)} comics found, post one with <code>{plugin.command_prefix}xkcd &lt;id&gt;</code>:<br>\n" + "<br>\n".join(lines),
+                markdown_convert=False,
+            )
+            return
+        try:
+            comic = await get_comic(results[0][0])
+        except ComicNotFound:
+            comic = None
 
     if comic is None:
         await plugin.respond_notice(command, "Error fetching comic.")

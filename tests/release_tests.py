@@ -796,9 +796,13 @@ async def run(args) -> bool:
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
         await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
-        await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353:  Python", wait=40)
-        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"xkcd 353:  Python", wait=40)
+        await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353: Python", wait=40)
+        await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"xkcd 353: Python", wait=40)
         await expect("xkcd not found", alice, main, "xkcd 99999", r"^There's no comic 99999, the latest is \d+\.$", wait=30)
+        await expect("xkcd random", alice, plain, "xkcd random", r"xkcd \d+: ", wait=40)
+        await expect("xkcd search", alice, plain, "xkcd python environment", r"<image xkcd 1987: Python Environment", wait=40)
+        await expect("xkcd search several", alice, main, "xkcd the", r"^\d+ comics found, post one with \S+xkcd <id>:\n(\d+: .+\n){10}and \d+ more$", wait=30)
+        await expect("xkcd search not found", alice, main, "xkcd zyzzyva", r'^No comic found for "zyzzyva"\.$', wait=30)
 
         # plugins reacting to messages, enabled one after another in a room of their own
         await expect("friendly_frontends enabled", alice, previews, "friendly_frontends", r"^Friendly frontends enabled\.$")
