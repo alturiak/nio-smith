@@ -66,7 +66,7 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     3267: (H, Y, "verification events"),
     2530: (H, Y, "images with captions"),
     2676: (H, Y, "the bot edits its messages with a fallback, recognizes edits by their relation and doesn't run commands from them"),
-    4041: (H, P, "the bot waits as long as `retry_after_ms` says, matrix-nio doesn't read the `Retry-After` header"),
+    4041: (H, Y, "the bot waits as long as the `Retry-After` header says, otherwise `retry_after_ms`"),
     2781: (M, Y, "the bot doesn't send replies, commands in replies work with and without fallback"),
     3676: (M, Y, ""),
     2801: (M, Y, "HTML from users isn't rendered or executed"),
@@ -172,7 +172,7 @@ IMPLEMENTATION_NOTES: dict[int, str] = {
     2677: "matrix-nio sends reactions unencrypted, nio-smith encrypts them in encrypted rooms",
     4291: "matrix-nio handles the room ids, nio-smith joins upgraded rooms through their server",
     4304: "matrix-nio doesn't know the power levels of room creators yet, `core/powerlevels.py`",
-    4041: "matrix-nio reads `retry_after_ms`, nio-smith waits and tries again",
+    4041: "matrix-nio reads `retry_after_ms`, nio-smith the header, `core/membership.py`",
 }
 # commits implementing the MSCs in nio-smith
 COMMITS: dict[int, list[str]] = {

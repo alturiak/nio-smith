@@ -259,18 +259,19 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 The homeserver rate-limits the bot's messages and reactions (Synapse: 10 in a row, then one every 5 seconds), so after
 the first few checks most replies are delayed by a few seconds. The bot sends one event after another and waits as
-asked:
+asked, as long as the `Retry-After` header says (MSC4041; Synapse rounds it up to whole seconds), shown in parentheses
+(`retry_after_ms` or `default` would mean the header is missing):
 
 ```
-core.membership [WARNING] Ratelimit hit trying to send m.room.message to {room}, trying again in {n.n}s (Retry: {n}/10).
-core.membership [WARNING] Ratelimit hit trying to send m.reaction to {room}, trying again in {n.n}s (Retry: {n}/10).
+core.membership [WARNING] Ratelimit hit trying to send m.room.message to {room}, trying again in {n.n}s (Retry-After, retry: {n}/10).
+core.membership [WARNING] Ratelimit hit trying to send m.reaction to {room}, trying again in {n.n}s (Retry-After, retry: {n}/10).
 ```
 
 Joins and leaves are rate-limited too, usually from the second run in a row on:
 
 ```
-core.membership [WARNING] Ratelimit hit trying to join {room}, trying again in {n.n}s (Retry: {n}/5).
-core.membership [WARNING] Ratelimit hit trying to leave {room}, trying again in {n.n}s (Retry: {n}/5).
+core.membership [WARNING] Ratelimit hit trying to join {room}, trying again in {n.n}s (Retry-After, retry: {n}/5).
+core.membership [WARNING] Ratelimit hit trying to leave {room}, trying again in {n.n}s (Retry-After, retry: {n}/5).
 ```
 
 With `logging.level: DEBUG`, every message and notice in the bot's rooms is logged as it arrives, including the bot's

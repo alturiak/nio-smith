@@ -68,13 +68,13 @@ commits implementing them follow each MSC.
 | [MSC3122](https://github.com/matrix-org/matrix-spec-proposals/pull/3122) | Deprecate starting verifications without requesting first | high | ✔ | nio-smith | verifications started without a request are refused |
 | [MSC3267](https://github.com/matrix-org/matrix-spec-proposals/pull/3267) | Reference relations | high | ✔ | nio-smith | verification events |
 | [MSC3783](https://github.com/matrix-org/matrix-spec-proposals/pull/3783) | Fixed base64 for SAS verification | high | ✔ | nio-smith | `hkdf-hmac-sha256.v2` |
+| [MSC4041](https://github.com/matrix-org/matrix-spec-proposals/pull/4041) | Http header Retry-After for http code 429 | high | ✔ | both | the bot waits as long as the `Retry-After` header says, otherwise `retry_after_ms`; matrix-nio reads `retry_after_ms`, nio-smith the header, `core/membership.py` |
 | [MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147) | Including device keys with Olm-encrypted events | high | ✔ | nio-smith | added to matrix-nio's Olm machine |
 | [MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153) | Exclude non-cross-signed devices | high | ✔ | nio-smith | on by default, `matrix.exclude_insecure_devices` |
 | [MSC4289](https://github.com/matrix-org/matrix-spec-proposals/pull/4289) | Explicitly privilege room creators | high | ✔ | nio-smith | power levels of room creators, `core/powerlevels.py` |
 | [MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291) | Room IDs as hashes of the create event | high | ✔ | both | room ids without server names, also for room upgrades; matrix-nio handles the room ids, nio-smith joins upgraded rooms through their server |
 | [MSC4304](https://github.com/matrix-org/matrix-spec-proposals/pull/4304) | Room Version 12 | high | ✔ | both | matrix-nio doesn't know the power levels of room creators yet, `core/powerlevels.py` |
 | [MSC3700](https://github.com/matrix-org/matrix-spec-proposals/pull/3700) | Deprecate plaintext sender key | high | ◐ | matrix-nio | matrix-nio still sends the sender key and needs it to decrypt |
-| [MSC4041](https://github.com/matrix-org/matrix-spec-proposals/pull/4041) | Http header Retry-After for http code 429 | high | ◐ | both | the bot waits as long as `retry_after_ms` says, matrix-nio doesn't read the `Retry-After` header; matrix-nio reads `retry_after_ms`, nio-smith waits and tries again |
 | [MSC2732](https://github.com/matrix-org/matrix-spec-proposals/pull/2732) | Olm fallback keys | high | ❌ |  | matrix-nio: a bot offline for long can run out of one-time keys |
 | [MSC2964](https://github.com/matrix-org/matrix-spec-proposals/pull/2964) | Usage of OAuth 2.0 authorization code grant and refresh token grant | high | ❌ |  |  |
 | [MSC2965](https://github.com/matrix-org/matrix-spec-proposals/pull/2965) | OAuth 2.0 Authorization Server Metadata discovery | high | ❌ |  |  |

@@ -10,9 +10,14 @@ Requests of the same kind are sent one after another: retrying them all at the s
 the next one, only one of them would succeed each time, using up the retries of the others. The retries wait as long as
 the homeserver asks, so with several requests queued this may take a while: call these functions from background
 tasks, not directly from sync callbacks.
+
+How long to wait is taken from the response's `Retry-After` header (MSC4041), which matrix-nio doesn't read, otherwise
+from `retry_after_ms` in its body, which MSC4041 deprecates.
 """
 
 import asyncio
+import datetime
+import email.utils
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -34,6 +39,36 @@ _queues: dict[str, asyncio.Lock] = {}
 RATELIMITED_SECONDS: float = 60
 # when the homeserver has last rate-limited a request, by its kind (time.monotonic())
 _last_limited: dict[str, float] = {}
+
+
+def retry_after(response: ErrorResponse) -> tuple[float, str]:
+    """
+    How long the homeserver asks to wait before trying a rate-limited request again
+    :param response: the rate-limited response
+    :return: the seconds to wait, at most MAX_RETRY_SECONDS, and where they come from: "Retry-After", "retry_after_ms" or
+             "default"
+    """
+
+    seconds: float | None = None
+    source: str = "default"
+    header: str | None = response.transport_response.headers.get("Retry-After") if response.transport_response is not None else None
+    if header:
+        # seconds, or an HTTP date (RFC 9110)
+        try:
+            seconds = float(header)
+        except ValueError:
+            try:
+                seconds = (email.utils.parsedate_to_datetime(header) - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+            except (TypeError, ValueError):
+                seconds = None
+        if seconds is not None:
+            source = "Retry-After"
+    if seconds is None and response.retry_after_ms:
+        seconds = response.retry_after_ms / 1000
+        source = "retry_after_ms"
+    if seconds is None:
+        seconds = DEFAULT_RETRY_SECONDS
+    return min(max(seconds, 0), MAX_RETRY_SECONDS), source
 
 
 def is_ratelimited(kind: str) -> bool:
@@ -63,8 +98,8 @@ async def with_retries(request: Callable[[], Awaitable[Response]], description: 
         while isinstance(response, ErrorResponse) and response.status_code == "M_LIMIT_EXCEEDED" and retries < max_retries:
             retries += 1
             _last_limited[kind] = time.monotonic()
-            wait: float = min(response.retry_after_ms / 1000 if response.retry_after_ms else DEFAULT_RETRY_SECONDS, MAX_RETRY_SECONDS)
-            logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s (Retry: {retries}/{max_retries}).")
+            wait, source = retry_after(response)
+            logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s ({source}, retry: {retries}/{max_retries}).")
             await asyncio.sleep(wait)
             response = await request()
         return response
