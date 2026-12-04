@@ -232,7 +232,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `148/148 passed`.
+1. All checks print `PASS`, and the last line is `149/149 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -854,6 +854,12 @@ uses the sender's display name, `alice`.
 
 - Reply: `m.notice` `Date towel_day added for 2030-05-25 00:00:00.` and reaction ✅.
 - Check: `Date towel_day added.*<reaction ✅>`
+
+#### `bot's reactions encrypted in encrypted room`
+
+The bot encrypts its reactions in encrypted rooms, as clients like Element do: matrix-nio would send them unencrypted.
+
+- Check: the bot's ✅ reactions alice received in main so far were all encrypted.
 
 #### `date_list`
 

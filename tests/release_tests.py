@@ -780,6 +780,9 @@ async def run(args) -> bool:
         await expect(
             "date_add", alice, main, 'date_add towel_day "2030-05-25 00:00" "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2
         )
+        reactions = [e for r, e in alice.received if r == main and isinstance(e, ReactionEvent) and e.sender == bot and e.key == "✅"]
+        ok = bool(reactions) and all(getattr(e, "decrypted", False) for e in reactions)
+        check("bot's reactions encrypted in encrypted room", ok, f"{sum(getattr(e, 'decrypted', False) for e in reactions)}/{len(reactions)} encrypted")
         await expect("date_list", alice, main, "date_list", r"towel_day")
         await expect("date_show", alice, main, "date_show towel_day", r"towel_day")
         await expect("date_next", alice, main, "date_next", r"towel_day")

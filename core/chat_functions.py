@@ -27,7 +27,7 @@ from nio import (
     RoomRedactResponse,
     ErrorResponse,
 )
-from nio.api import RelationshipType
+from nio.api import Api, RelationshipType
 import commonmark
 
 from core import blurhash
@@ -99,6 +99,32 @@ def cannot_encrypt(client: AsyncClient, room_id: str) -> bool:
     return room is None or room.encrypted
 
 
+async def send_encrypted_reaction(
+    client: AsyncClient, room: MatrixRoom, content: dict, tx_id: str, ignore_unverified_devices: bool
+) -> RoomSendResponse | RoomSendError:
+    """
+    Send a reaction encrypted, as clients like Element do and expect: matrix-nio's room_send() sends reactions unencrypted
+    even to encrypted rooms. Prepares the room key like room_send() does, relying on matrix-nio internals.
+    :param room: an encrypted room
+    :param tx_id: the transaction id
+    :return:
+    """
+
+    if not room.members_synced:
+        await client.joined_members(room.room_id)
+        if client.should_query_keys:
+            await client.keys_query()
+    if client.olm.should_share_group_session(room.room_id):
+        sharing: asyncio.Event | None = client.sharing_session.get(room.room_id)
+        if sharing is not None:
+            await sharing.wait()
+        else:
+            await client.share_group_session(room.room_id, ignore_unverified_devices=ignore_unverified_devices)
+    event_type, encrypted = client.encrypt(room.room_id, "m.reaction", content)
+    method, path, data = Api.room_send(client.access_token, room.room_id, event_type, encrypted, tx_id)
+    return await client._send(RoomSendResponse, method, path, data, (room.room_id,))
+
+
 async def room_send(
     client: AsyncClient, room_id: str, message_type: str, content: dict, tx_id: str | None = None, ignore_unverified_devices: bool = False
 ) -> RoomSendResponse | RoomSendError:
@@ -125,6 +151,9 @@ async def room_send(
     description: str = f"send {message_type} to {room_id}"
 
     def send() -> Awaitable[RoomSendResponse | RoomSendError]:
+        room: MatrixRoom | None = client.rooms.get(room_id)
+        if message_type == "m.reaction" and client.olm and room is not None and room.encrypted:
+            return send_encrypted_reaction(client, room, content, tx_id, ignore_unverified_devices)
         return client.room_send(room_id, message_type, content, tx_id, ignore_unverified_devices)
 
     send_retries: int = 0
