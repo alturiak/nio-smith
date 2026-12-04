@@ -22,7 +22,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `uptimerobot`: Monitor UptimeRobot status pages, post outages and recoveries and an overview of their status. ([README.md](uptimerobot/README.md))
 - `wiki`: Lookup keywords in various online encyclopedias. ([README.md](wiki/README.md))
 - `wissen`: Post a random or specific entry of the database of useless knowledge. (german, sorry) ([README.md](wissen/README.md))
-- `xkcd_comic`: Post an xkcd-comic as image or url. ([README.md](xkcd_comic/README.md))
+- `xkcd`: Post an xkcd-comic as image or url. ([README.md](xkcd/README.md))
 
 ## Included plugins' 3rd party requirements
 Each plugin lists them in its `requirements.txt`. Plugins whose requirements aren't installed are skipped on start.
@@ -53,8 +53,8 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
   - [freetranslate](https://pypi.org/project/freetranslate/) to provide language detection and translation
 - `wiki`:
   - [wikipedia](https://pypi.org/project/wikipedia/) to interact with wikipedia
-- `xkcd_comic`:
-  - [xkcd](https://pypi.org/project/xkcd/) to retrieve xkcd-comics
+- `xkcd`:
+  - [requests](https://pypi.org/project/requests/) to query xkcd's JSON API
 - `youtube`:
   - [requests](https://pypi.org/project/requests/) to query YouTube's API
   - [humanize](https://pypi.org/project/humanize/)

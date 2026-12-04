@@ -32,7 +32,7 @@ ARCHIVE_SECONDS: int = 3600
 SEARCH_RESULTS: int = 10
 
 logger = logging.getLogger(__name__)
-plugin = Plugin("xkcd_comic", "General", "Fetch an xkcd-comic and post it to the room")
+plugin = Plugin("xkcd", "General", "Fetch an xkcd-comic and post it to the room")
 
 
 def setup():
@@ -216,7 +216,7 @@ async def xkcd_command(command: Command):
     comic: Comic | None
 
     if len(command.args) == 0:
-        # post most recent xkcd_comic
+        # post most recent comic
         comic = await get_comic()
 
     elif len(command.args) == 1 and command.args[0].isdigit():

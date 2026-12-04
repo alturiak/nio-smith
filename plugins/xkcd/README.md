@@ -1,4 +1,4 @@
-Plugin: xkcd_comic
+Plugin: xkcd
 ===
 Post an xkcd-comic as image or url: the most recent by default, a specific or a random one, or search them by title.  
 If `room_list` is configured, the plugin will check for new comics every hour and post a notification to each room, 
@@ -50,7 +50,7 @@ Reacting with 👀 within 24 hours posts the comic as `xkcd` does, other reactio
 away.
 
 ## Configuration
-`xkcd_comic.yaml`:
+`xkcd.yaml`:
 - `url_only`: if true, do not post an actual image but the url instead (make use of clients' url-preview features) 
   (default: False). Otherwise, and in notifications, clients are asked not to show link previews.
 - `notification_only`: if true, posts a notification about a newly released comic, instead of directly posting it 

@@ -61,7 +61,7 @@ PLUGIN_MODULES = {
     "sonarr": ["requests", "humanize", "dateutil"],
     "translate": ["freetranslate"],
     "wiki": ["wikipedia"],
-    "xkcd_comic": ["requests"],
+    "xkcd": ["requests"],
     "youtube": ["requests", "yarl", "urlextract", "humanize"],
 }
 

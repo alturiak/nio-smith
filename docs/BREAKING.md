@@ -6,6 +6,18 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### Plugin xkcd_comic renamed to xkcd
+The plugin `xkcd_comic` is now called `xkcd`, its command `xkcd` stays the same. Its configuration and data aren't moved
+with it, as git leaves these untracked files in `plugins/xkcd_comic/`. To keep them:
+- move `plugins/xkcd_comic/xkcd_comic.yaml` to `plugins/xkcd/xkcd.yaml`
+- move `plugins/xkcd_comic/xkcd_comic.json` to `plugins/xkcd/xkcd.json`, which holds the number of the most recent comic
+  known. Without it, the bot posts a notification about the current comic once.
+- delete `plugins/xkcd_comic/` with the rest of its files, otherwise the bot logs a warning about it on every start
+- replace `xkcd_comic` by `xkcd` in the `allowlist` or `denylist` in the `plugins` section of `config.yaml`, if it's
+  listed there
+
+The plugin no longer needs the Python package `xkcd`, which can be uninstalled.
+
 ### Plugins cashup and coingecko deprecated
 The `cashup` and `coingecko` plugins are deprecated and will be removed in a future release. They keep working until
 then, and log a warning when they're loaded.

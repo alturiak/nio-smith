@@ -344,9 +344,9 @@ core.pluginloader [INFO] Loaded plugin wiki:
 core.pluginloader [INFO]   Commands: w, wd, wiki
 core.pluginloader [INFO] Loaded plugin wissen:
 core.pluginloader [INFO]   Commands: wissen
-core.pluginloader [INFO] Loaded plugin xkcd_comic:
+core.pluginloader [INFO] Loaded plugin xkcd:
 core.pluginloader [INFO]   Commands: xkcd
-core.pluginloader [INFO]   Timers:   xkcd_comic.xkcd_check (1:00:00)
+core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (1:00:00)
 core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
 ```
@@ -609,7 +609,7 @@ if the plugin logs more.
   `uptimerobot`: Monitor UptimeRobot status pages and post outages and recoveries  
   `wiki`: Lookup keywords in various online encyclopedias  
   `wissen`: Post a random or specific entry of the database of useless knowledge.  
-  `xkcd_comic`: Fetch an xkcd-comic and post it to the room  
+  `xkcd`: Fetch an xkcd-comic and post it to the room  
   `youtube`: Watches for youtube links and posts video title, description, thumbnail and other various details  
   
   *nio-smith v0.0.12*
@@ -1150,7 +1150,7 @@ If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to
 - Check: `<image xkcd 353: Python`, within 40s.
 
 If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, and the bot logs
-`plugins.xkcd_comic.xkcd_comic [WARNING] Unable to get xkcd-Comic 353: {error}`.
+`plugins.xkcd.xkcd [WARNING] Unable to get xkcd-Comic 353: {error}`.
 
 #### `xkcd in encrypted room`
 
