@@ -4,6 +4,7 @@ import logging
 import math
 import re
 import time
+from collections.abc import Awaitable
 from typing import NamedTuple
 
 import aiohttp
@@ -74,6 +75,13 @@ OFFLINE_NOTICE: re.Pattern = re.compile(
 PAGE_DESCRIPTION: re.Pattern = re.compile(r"""<title\b[^>]*>[^<]*|<meta\b[^>]*\bname=["']?description\b[^>]*>""", re.IGNORECASE)
 # how much of a start page is read at most to find its title and description
 MAX_HEAD_BYTES: int = 16384
+# Frontends that can't show the shared content may answer with an error page, e.g. redlib's "Reddit blocked this request
+# (403 Forbidden)". Its markup is searched for, as the title of a page showing the content is the content's own.
+ERROR_PAGE: re.Pattern = re.compile(r"""<div\b[^>]*\bid=["']?error\b""", re.IGNORECASE)
+# how much of a content page is read at most to find an error
+MAX_PAGE_BYTES: int = 65536
+# answers to the request of the content meaning that the frontend doesn't have it
+MISSING_STATUSES: list[int] = [404, 410]
 # shown behind each frontend until its latency is measured. All latencies have the same width, so that the links don't move
 # when the message is edited.
 LATENCY_PLACEHOLDER: str = "xxx ms"
@@ -283,13 +291,13 @@ def format_latency(latency: float | None) -> str:
 def format_frontend_links(frontend_links: list[FrontendLink], latencies: dict[str, float | None]) -> str:
     """
     :param frontend_links: the links to the content on each frontend
-    :param latencies: latency of each frontend by name (None if it's down), frontends not contained get a placeholder
+    :param latencies: latency of each link by its url (None if it's down), links not contained get a placeholder
     :return: HTML linking each frontend's name, followed by its latency
     """
 
     entries: list[str] = []
     for link in frontend_links:
-        latency: str = format_latency(latencies[link.name]) if link.name in latencies else LATENCY_PLACEHOLDER
+        latency: str = format_latency(latencies[str(link.url)]) if str(link.url) in latencies else LATENCY_PLACEHOLDER
         # clients may collapse regular spaces or break lines at them, which would change the width
         latency = latency.replace(" ", "\N{NO-BREAK SPACE}")
         entries.append(f'<a href="{html.escape(str(link.url))}">{html.escape(link.name)}</a> <code>{latency}</code>')
@@ -299,7 +307,7 @@ def format_frontend_links(frontend_links: list[FrontendLink], latencies: dict[st
 def format_message(conversions: list[tuple[str, list[FrontendLink]]], latencies: dict[str, float | None]) -> str:
     """
     :param conversions: service name and frontend links of each converted link
-    :param latencies: latency of each frontend by name (None if it's down), empty if they aren't measured yet
+    :param latencies: latency of each link by its url (None if it's down), empty if they aren't measured yet
     :return: HTML of the message listing the frontends, one line per link if there are several
     """
 
@@ -310,69 +318,120 @@ def format_message(conversions: list[tuple[str, list[FrontendLink]]], latencies:
     return "<br>\n".join(["🥷", *lines])
 
 
+async def read_page(response: aiohttp.ClientResponse, max_bytes: int, done: re.Pattern) -> str | None:
+    """
+    :param response: a frontend's response
+    :param max_bytes: how much of the page is read at most
+    :param done: the page is read until this is found
+    :return: the beginning of the page, None if it isn't html
+    """
+
+    if response.content_type != "text/html":
+        return None
+
+    page: bytes = b""
+    async for chunk in response.content.iter_any():
+        page += chunk
+        if len(page) >= max_bytes or done.search(page.decode("utf-8", errors="replace")):
+            break
+    return page[:max_bytes].decode("utf-8", errors="replace")
+
+
 async def shows_offline_notice(response: aiohttp.ClientResponse) -> bool:
     """
     :param response: a frontend's response to the request of its start page, its body is read up to the end of the head
     :return: True if the title or the description of the page says that the frontend is offline
     """
 
-    if response.content_type != "text/html":
-        return False
-
-    head: bytes = b""
-    async for chunk in response.content.iter_any():
-        head += chunk
-        if b"</head" in head.lower() or len(head) >= MAX_HEAD_BYTES:
-            break
-
-    page: str = head[:MAX_HEAD_BYTES].decode("utf-8", errors="replace")
-    return any(OFFLINE_NOTICE.search(html.unescape(element)) for element in PAGE_DESCRIPTION.findall(page))
+    page: str | None = await read_page(response, MAX_HEAD_BYTES, re.compile(r"</head", re.IGNORECASE))
+    return page is not None and any(OFFLINE_NOTICE.search(html.unescape(element)) for element in PAGE_DESCRIPTION.findall(page))
 
 
-async def measure_latency(session: aiohttp.ClientSession, url: URL) -> float | None:
+async def shows_error_page(response: aiohttp.ClientResponse) -> bool:
     """
-    Measure the time a frontend takes to answer, including the connection setup. Only its start page is requested, so it
-    doesn't learn which content was shared.
-    Bot checks and rate limits count as an answer, as people can still use the frontend in their browser.
+    :param response: a frontend's response to the request of the shared content, its body is read up to an error
+    :return: True if the page is an error page instead of the content
+    """
+
+    page: str | None = await read_page(response, MAX_PAGE_BYTES, ERROR_PAGE)
+    return page is not None and ERROR_PAGE.search(page) is not None
+
+
+def is_down(response: aiohttp.ClientResponse) -> bool:
+    """
+    Bot checks and rate limits don't count as down, as people can still use the frontend in their browser.
+    :param response: a frontend's response
+    :return: True for server errors and status 451 (unavailable for legal reasons)
+    """
+
+    return response.status >= 500 or response.status == 451
+
+
+async def start_page_up(session: aiohttp.ClientSession, url: URL) -> bool:
+    """
+    Check that a frontend's start page doesn't say that it's offline. Only the title and description of the start page
+    are searched for this, as a page showing the shared content has the content's own.
     :param session:
     :param url: base url of the frontend
-    :return: latency in seconds, None if the frontend didn't answer, or answered with a server error, status 451 (unavailable for
-             legal reasons) or a notice that it's offline
+    :return: False if the frontend didn't answer, or answered with an error or a notice that it's offline
+    """
+
+    try:
+        async with session.get(url) as response:
+            return not is_down(response) and not await shows_offline_notice(response)
+    except (TimeoutError, aiohttp.ClientError) as err:
+        logger.debug(f"Frontend {url} is not reachable: {type(err).__name__} {err}")
+        return False
+
+
+async def measure_latency(session: aiohttp.ClientSession, url: URL, start_page: Awaitable[bool]) -> float | None:
+    """
+    Measure the time a frontend takes to answer the request of the shared content, including the connection setup.
+    :param session:
+    :param url: the link to the content on the frontend
+    :param start_page: whether the frontend's start page is up, checked at the same time
+    :return: latency in seconds, None if the frontend didn't answer, or answered with an error, an error page, or the
+             content missing, or if its start page isn't up
     """
 
     start: float = time.perf_counter()
+    latency: float | None = None
     try:
         async with session.get(url) as response:
-            latency: float = time.perf_counter() - start
-            if response.status >= 500 or response.status == 451 or await shows_offline_notice(response):
-                return None
-            return latency
+            latency = time.perf_counter() - start
+            if is_down(response) or response.status in MISSING_STATUSES or await shows_error_page(response):
+                latency = None
     except (TimeoutError, aiohttp.ClientError) as err:
-        logger.debug(f"Frontend {url} is not reachable: {type(err).__name__} {err}")
-        return None
+        logger.debug(f"Frontend {url.origin()} is not reachable: {type(err).__name__} {err}")
+    return latency if await start_page else None
 
 
-async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conversions: list[tuple[str, list[FrontendLink]]], frontends: dict[str, URL]):
+async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conversions: list[tuple[str, list[FrontendLink]]]):
     """
-    Measure the latencies of all frontends at the same time and add them to the message linking them. It is edited after
+    Measure the latencies of all links at the same time and add them to the message linking them. It is edited after
     SLOW_SECONDS at the latest, showing frontends that haven't responded yet as slow, and once more when all of these
     have responded or turned out to be down.
     :param client:
     :param room_id:
     :param event_id: the message linking the frontends
     :param conversions: service name and frontend links of each converted link
-    :param frontends: name and base url of each frontend
     :return:
     """
 
+    # each link once, even if it's posted several times, and each frontend's start page once
+    links: dict[str, FrontendLink] = {str(link.url): link for _, frontend_links in conversions for link in frontend_links}
     timeout: aiohttp.ClientTimeout = aiohttp.ClientTimeout(total=CHECK_TIMEOUT_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
-        tasks: dict[str, asyncio.Task] = {name: asyncio.create_task(measure_latency(session, url)) for name, url in frontends.items()}
+        bases: dict[str, URL] = {str(link.base): link.base for link in links.values()}
+        start_pages: dict[str, asyncio.Task] = {key: asyncio.create_task(start_page_up(session, base)) for key, base in bases.items()}
+        tasks: dict[str, asyncio.Task] = {
+            url: asyncio.create_task(measure_latency(session, link.url, start_pages[str(link.base)])) for url, link in links.items()
+        }
         _, pending = await asyncio.wait(tasks.values(), timeout=SLOW_SECONDS)
-        latencies: dict[str, float | None] = {name: math.inf if task in pending else task.result() for name, task in tasks.items()}
+        latencies: dict[str, float | None] = {url: math.inf if task in pending else task.result() for url, task in tasks.items()}
         await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
         if pending:
-            latencies = {name: await task for name, task in tasks.items()}
+            latencies = {url: await task for url, task in tasks.items()}
             await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
 
 
@@ -454,9 +513,7 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
     # before measuring the latencies, so that reactions in the meantime are answered, too
     plugin.add_hook("m.reaction", explain, room_id_list=[room_id], event_ids=[event_id], hook_type="dynamic", expires_after_messages=REACTION_MESSAGES)
 
-    # each frontend once, even if it's linked several times
-    frontends: dict[str, URL] = {link.name: link.base for _, frontend_links in conversions for link in frontend_links}
-    await post_latencies(client, room_id, event_id, conversions, frontends)
+    await post_latencies(client, room_id, event_id, conversions)
 
 
 setup()

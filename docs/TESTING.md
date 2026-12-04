@@ -183,6 +183,8 @@ The plugins' sample configurations are used as they are, except for:
       frontend: ["http://127.0.0.1:8491/fast", "http://127.0.0.1:8491/slow", "http://127.0.0.1:8491/hanging"]
     reddit:
       frontend: ["http://127.0.0.1:8491/down", "http://127.0.0.1:8491/offline", "http://127.0.0.1:8491/blocked"]
+    youtube:
+      frontend: ["http://127.0.0.1:8491/error", "http://127.0.0.1:8491/missing"]
   ```
 - `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
   (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
@@ -1237,7 +1239,8 @@ alice in previews: `https://x.com/jack/status/20?s=20`
 
 #### `friendly_frontends adds latencies and slow frontends`
 
-The script answers requests to `/fast` at once, to `/slow` after 2 seconds and to `/hanging` after 15 seconds.
+The script answers requests to `/fast` at once, to `/slow` after 2 seconds and to `/hanging` after 15 seconds, the same
+for the content below these paths, which the bot measures.
 
 - The bot edits the message after a second:
   `🥷 127.0.0.1/fast {n} ms · 127.0.0.1/slow  SLOW  · 127.0.0.1/hanging  SLOW `
@@ -1259,11 +1262,6 @@ status 451.
   `🥷 127.0.0.1/down  DOWN  · 127.0.0.1/offline  DOWN  · 127.0.0.1/blocked  DOWN `
 - Check: the events after the first one are this edit only
 
-#### `friendly_frontends only requests start pages`
-
-- Check: the script has received one request each for `/fast`, `/slow`, `/hanging`, `/down`, `/offline` and `/blocked`,
-  none containing the path of the posts
-
 #### `friendly_frontends ignores reactions after a new message`, `friendly_frontends explains itself on a reaction`, `friendly_frontends explains each message once`
 
 alice reacts to the first message in previews with ❓, then to the second one with ❓, then with 👍. The plugin's hook
@@ -1274,6 +1272,21 @@ alice's second link. The hook is removed for the second message when it's been e
   plugin's README:
   `🥷 The same content on privacy-friendly frontends, with their response times. More information`
 - Check: no reply within 6s, then this reply, then none within 6s
+
+#### `friendly_frontends shows error pages and missing content as down`
+
+alice in previews: `https://www.youtube.com/watch?v=WarGames`. The script
+answers requests to the start pages `/error` and `/missing` with status 200, and to the content on them, below these
+paths, with status 403 and a page like redlib's error page (`<div id="error">`), and with status 404.
+
+- Reply: the message with placeholders, then a single edit: `🥷 127.0.0.1/error  DOWN  · 127.0.0.1/missing  DOWN `
+- Check: the events after the first one are this edit only
+
+#### `friendly_frontends requests the start pages and the shared content`
+
+- Check: the script has received one request each for the start pages `/fast`, `/slow`, `/hanging`, `/down`,
+  `/offline`, `/blocked`, `/error` and `/missing`, and for the content on them: `/jack/status/20` (without the tracking
+  parameter `s`) on the first three, `/r/test/comments/abc/` on the next three, `/watch?v=WarGames` on the last two.
 
 #### `translate enabled`, `translate translates messages`, `translate disabled`
 

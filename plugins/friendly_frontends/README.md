@@ -7,12 +7,14 @@ Common tracking parameters are removed. The bot doesn't contact the service. The
 placeholder `xxx ms` behind each frontend. The bot then measures the frontends' latencies and edits its message to show
 them. Frontends that haven't responded within a second are shown as `SLOW`. Once all of them have responded, or 10
 seconds have passed, the message is edited again to show their response time in seconds, or `DOWN`. The latencies are as
-wide as the placeholder, so the links don't move. They are measured from the bot's host and include setting up the
-connection. Only the start page of each frontend is requested for that, so the frontends don't learn which content was
-shared. Frontends showing a bot check or rate limit count as up, server errors (5xx), status 451
-(unavailable for legal reasons) and failed connections as down. Frontends whose start page says in its title or
-description that they are offline or suspended, e.g. "nitter.net is offline.", count as down, too. Notices only contained
-in the text of the page aren't detected.
+wide as the placeholder, so the links don't move. They are measured from the bot's host, as the time it takes to answer
+the request of the linked content, including setting up the connection. So the frontends learn which content was shared
+in the room, from the bot's host. Frontends showing a bot check or rate limit count as up, server errors (5xx), status 451
+(unavailable for legal reasons) and failed connections as down. So do frontends that can't show the content: answering
+with status 404 or 410, or with an error page like redlib's "Reddit blocked this request (403 Forbidden)". The start page
+of each frontend is requested at the same time, those saying in their title or description that they are offline or
+suspended, e.g. "nitter.net is offline.", count as down, too. Notices only contained in the text of the page aren't
+detected.
 
 ## Commands
 

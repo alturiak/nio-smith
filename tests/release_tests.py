@@ -496,7 +496,10 @@ FRONTENDS_PORT = 8491
 
 
 class FrontendServer:
-    """Serves the friendly_frontends plugin's frontends: a fast one, a slow one, one not responding, one that's down, one blocked, one with an offline notice"""
+    """
+    Serves the friendly_frontends plugin's frontends: a fast one, a slow one, one not responding, one that's down, one blocked, one with an
+    offline notice, one showing an error page instead of the content and one without the content
+    """
 
     def __init__(self, port: int):
         self.port: int = port
@@ -527,6 +530,14 @@ class FrontendServer:
             return web.Response(text=page, content_type="text/html")
         elif request.path.startswith("/blocked"):
             return web.Response(status=451, text="frontend")
+        elif request.path.startswith("/error/"):
+            # like redlib's error page, the status isn't one meaning that the content is missing
+            page = (
+                '<html><head><title>Error: Reddit blocked this request (403 Forbidden)</title></head><body><div id="error"><h1>Error</h1></div></body></html>'
+            )
+            return web.Response(status=403, text=page, content_type="text/html")
+        elif request.path.startswith("/missing/"):
+            return web.Response(status=404, text="frontend")
         return web.Response(status=503 if request.path.startswith("/down") else 200, text="frontend")
 
 
@@ -837,8 +848,6 @@ async def run(args) -> bool:
         ok = text(events[1:]) == "🥷 127.0.0.1/down \xa0DOWN\xa0 · 127.0.0.1/offline \xa0DOWN\xa0 · 127.0.0.1/blocked \xa0DOWN\xa0"
         check("friendly_frontends shows server errors, offline notices and blocked frontends as down", ok, text(events))
         second_links_id = events[0].event_id if events else ""
-        ok = sorted(frontend_server.requested) == ["/blocked", "/down", "/fast", "/hanging", "/offline", "/slow"]
-        check("friendly_frontends only requests start pages", ok, ", ".join(frontend_server.requested))
         # the hook has expired for the first message with the messages posted after it
         events = await alice.react(previews, links_id, "❓", wait=6)
         check("friendly_frontends ignores reactions after a new message", not events, text(events))
@@ -847,6 +856,18 @@ async def run(args) -> bool:
         check("friendly_frontends explains itself on a reaction", ok, text(events))
         events = await alice.react(previews, second_links_id, "👍", wait=6)
         check("friendly_frontends explains each message once", not events, text(events))
+        events = await alice.ask(previews, "https://www.youtube.com/watch?v=WarGames", wait=30, count=2)
+        ok = text(events[1:]) == "🥷 127.0.0.1/error \xa0DOWN\xa0 · 127.0.0.1/missing \xa0DOWN\xa0"
+        check("friendly_frontends shows error pages and missing content as down", ok, text(events))
+        tweet, post, video = "/jack/status/20", "/r/test/comments/abc/", "/watch?v=WarGames"
+        expected = [
+            f"/{name}{path}"
+            for names, content in ((("fast", "slow", "hanging"), tweet), (("down", "offline", "blocked"), post), (("error", "missing"), video))
+            for name in names
+            for path in ("", content)
+        ]
+        ok = sorted(frontend_server.requested) == sorted(expected)
+        check("friendly_frontends requests the start pages and the shared content", ok, ", ".join(frontend_server.requested))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
         await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
