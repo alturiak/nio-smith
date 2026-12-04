@@ -34,6 +34,29 @@ def sha256_base64(data: str) -> str:
     return encode_base64(sha256(data.encode()).digest())
 
 
+def unsigned_part(json_object: dict) -> str:
+    """The canonical json signed in a signed json object: without its signatures and unsigned data"""
+    return Api.to_canonical_json({key: value for key, value in json_object.items() if key not in ["signatures", "unsigned"]})
+
+
+def verify_signature(public_key: str, json_object: dict, signature: str | None) -> bool:
+    """
+    :param public_key: the ed25519 key, unpadded base64
+    :param json_object: the signed json object
+    :param signature: its signature by the key
+    :return: True if the signature is valid
+    """
+
+    if not signature:
+        return False
+    try:
+        key = eddsa.import_public_key(decode_base64(public_key))
+        eddsa.new(key, "rfc8032").verify(unsigned_part(json_object).encode(), decode_base64(signature))
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
 class SigningKey:
     """An ed25519 key pair, saved as its seed"""
 
@@ -51,8 +74,7 @@ class SigningKey:
 
     def sign(self, json_object: dict) -> str:
         """Sign a json object, without its signatures and unsigned data"""
-        signed = {key: value for key, value in json_object.items() if key not in ["signatures", "unsigned"]}
-        return encode_base64(eddsa.new(self.__key, "rfc8032").sign(Api.to_canonical_json(signed).encode()))
+        return encode_base64(eddsa.new(self.__key, "rfc8032").sign(unsigned_part(json_object).encode()))
 
 
 class CrossSigning:
@@ -70,6 +92,8 @@ class CrossSigning:
         self.__keys: dict[str, SigningKey] = {}
         # public master key, once it's on the server and signs the bot's device
         self.master_key: str | None = None
+        # the bot's device keys as on the server, signed by its device and its self-signing key, once they are
+        self.device_keys: dict | None = None
 
     async def setup(self) -> bool:
         """
@@ -112,7 +136,48 @@ class CrossSigning:
             logger.info(f"Signed the bot's device {self.client.device_id} with its self-signing key")
 
         self.master_key = self.__keys["master"].public_key
+        device_keys: dict = {key: value for key, value in device.items() if key != "unsigned"}
+        device_keys["signatures"] = {user_id: {**device.get("signatures", {}).get(user_id, {}), self_signing.key_id: self_signing.sign(device)}}
+        self.device_keys = device_keys
         return True
+
+    def send_device_keys(self):
+        """
+        Include the bot's device keys in its encrypted to-device messages, e.g. room keys, so that their recipients know
+        that the device is cross-signed even if they haven't queried its keys yet (MSC4147). matrix-nio builds the
+        message in its Olm machine's _olm_encrypt(), which is replaced by a copy adding them. Check it before upgrading
+        matrix-nio. Applied to the client's current Olm machine, so again after it's replaced by a new login.
+        :return:
+        """
+
+        olm = self.client.olm
+        if olm is None or getattr(olm, "_sends_device_keys", False):
+            return
+
+        def olm_encrypt(session, recipient_device, message_type, content):
+            payload: dict = {
+                "sender": olm.user_id,
+                "sender_device": olm.device_id,
+                "keys": {"ed25519": olm.account.identity_keys["ed25519"]},
+                "recipient": recipient_device.user_id,
+                "recipient_keys": {"ed25519": recipient_device.ed25519},
+                "type": message_type,
+                "content": content,
+            }
+            if self.device_keys:
+                payload["sender_device_keys"] = self.device_keys
+
+            olm_message = session.encrypt(Api.to_json(payload))
+            olm.store.save_session(recipient_device.curve25519, session)
+            olm_type, ciphertext = olm_message.to_parts()
+            return {
+                "algorithm": olm._olm_algorithm,
+                "sender_key": olm.account.identity_keys["curve25519"],
+                "ciphertext": {recipient_device.curve25519: {"type": olm_type, "body": encode_base64(ciphertext)}},
+            }
+
+        olm._olm_encrypt = olm_encrypt
+        olm._sends_device_keys = True
 
     async def __may_replace_keys(self) -> bool:
         """

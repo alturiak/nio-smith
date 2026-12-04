@@ -218,8 +218,10 @@ cd ~/nio-smith-test
 ```
 
 The script logs in alice, carol and bob as encrypted clients (their stores and sessions are kept in `clients/`, so that
-repeated runs don't hit the homeserver's rate limit for logins), creates new rooms and runs the checks below in the
-order listed. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
+repeated runs don't hit the homeserver's rate limit for logins), and a second device of alice, `alice-unsigned`. alice,
+bob and carol set up cross-signing with the bot's own implementation (`core/crosssigning.py`), as the bot excludes
+devices that aren't cross-signed by their owner. `alice-unsigned` doesn't, for the checks of this. Then the script
+creates new rooms and runs the checks below in the order listed. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
 `<passed>/<total> passed` and the failed checks, and exits with 1 if a check failed. A run takes about 11 minutes: the bot's
 answers are slowed down by the homeserver's rate limit for messages, and some checks wait for timers. Options
 (`--help`) allow other server names, ports and command prefixes.
@@ -229,7 +231,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `130/130 passed`.
+1. All checks print `PASS`, and the last line is `144/144 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -515,6 +517,37 @@ core.pluginloader [DEBUG] Running Command {command line without the prefix} with
 | `fuzzy matching`                          | alice   | main       | `!ehco fuzzy`                   | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
 
 Check: the reply's body contains the text. Replies over federation may take up to 25s.
+
+#### `bot's messages unreadable on a device that isn't cross-signed`
+
+The bot doesn't share the room key of main with `alice-unsigned`
+([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)), which receives the reply to
+`echo in encrypted room`, too.
+
+- Check: within 10s, `alice-unsigned` receives the reply, and can't decrypt it.
+
+#### `bot's encrypted to-device messages contain its device keys`
+
+The room key the bot sends to alice's device with `echo in encrypted room`
+([MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147)).
+
+- Check: one of the bot's decrypted to-device payloads alice received contains `sender_device_keys`, the bot's device
+  keys with at least two signatures: by the device and by its self-signing key.
+
+#### `command from a device that isn't cross-signed ignored in encrypted room`
+
+`alice-unsigned` in main: `!echo unsigned`
+
+- Log, once per device and start of the bot:
+  `core.devicetrust [INFO] Ignoring events in encrypted rooms like {main} from device {device} of @alice:localhost:8481, as it isn't cross-signed by its owner (MSC4153). ...`
+- Check: no reply within 10s.
+
+#### `command from a device that isn't cross-signed answered in unencrypted room`
+
+`alice-unsigned` in plain: `!echo unsigned plain`
+
+- Reply: `m.text` `unsigned plain`
+- Check: this reply
 
 `fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
 `core.fuzzy [INFO] fuzzywuzzy is not installed, fuzzy matching of commands and display names is disabled. …` on start

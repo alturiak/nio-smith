@@ -72,7 +72,15 @@ Otherwise the bot can't function.
 
 Creates the bot's cross-signing keys, uploads them and signs the bot's device with them, which matrix-nio doesn't
 support. The private keys are kept in `<store_filepath>/cross_signing.json`. If the account already has cross-signing
-keys the bot doesn't have, they're only replaced if `matrix.replace_cross_signing_keys` is set.
+keys the bot doesn't have, they're only replaced if `matrix.replace_cross_signing_keys` is set. Its encrypted to-device
+messages carry its signed device keys (MSC4147), added to matrix-nio's Olm machine.
+
+#### `core/devicetrust.py`
+
+Excludes devices that aren't cross-signed by their owner (MSC4153), unless `matrix.exclude_insecure_devices` is false:
+queries the users' cross-signing keys, which matrix-nio doesn't know, checks the signatures, makes matrix-nio skip these
+devices when sharing room keys and lets the callbacks ignore messages and reactions sent from them in encrypted rooms.
+Both nio patches rely on matrix-nio internals: check them before upgrading matrix-nio.
 
 #### `core/devicestore.py`
 

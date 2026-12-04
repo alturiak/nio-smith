@@ -51,14 +51,16 @@ are relevant:
 ### Invisible crypto
 Clients are moving towards warning about or ignoring devices that aren't cross-signed by their owner.
 - ✔ the bot's device is cross-signed, users can verify the bot by comparing emoji
-- ❌ room keys are shared with all devices, including those not cross-signed by their owner
-- ❌ the bot's device keys aren't included in its encrypted to-device messages
+- ✔ devices that aren't cross-signed by their owner are excluded in encrypted rooms: they don't get the bot's room keys,
+  and their messages are ignored ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)). Can be
+  turned off with `exclude_insecure_devices: false`.
+- ✔ the bot's device keys are included in its encrypted to-device messages
   ([MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147))
 - ❌ key backup and recovery: if the store directory is lost, the bot can't decrypt earlier messages anymore, and its
   cross-signing keys are replaced
 
-matrix-nio doesn't implement these parts of Matrix 2.0. Each of them has to be built in the bot itself, like
-cross-signing and verification, or requires moving to a library based on matrix-rust-sdk.
+matrix-nio doesn't implement these parts of Matrix 2.0. They're built in the bot itself, relying on some of
+matrix-nio's internals, or would require moving to a library based on matrix-rust-sdk.
 
 ## Setup
 [docs/SETUP.md](docs/SETUP.md) contains a short guide on getting you started with the bot.

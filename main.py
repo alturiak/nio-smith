@@ -29,6 +29,7 @@ from core import niofixes
 from core.crosssigning import CrossSigning
 from core.verification import Verifier
 from core.devicestore import DisplayNameStore
+from core.devicetrust import DeviceTrust
 from core.roomcache import RoomCache
 from core.roomupgrade import RoomUpgrader
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
@@ -145,12 +146,17 @@ async def main():
     client.add_response_callback(room_upgrader.on_sync, SyncResponse)
 
     cross_signing: CrossSigning | None = None
+    device_trust: DeviceTrust | None = None
     if config.enable_encryption:
         # lets users verify the bot in direct chats
         cross_signing = CrossSigning(client, config.store_filepath, config.user_password, replace_keys=config.replace_cross_signing_keys)
         verifier = Verifier(client, cross_signing)
         client.add_event_callback(verifier.room_event, (RoomMessageUnknown, UnknownEvent))
         client.add_to_device_callback(verifier.to_device_event, (UnknownToDeviceEvent, KeyVerificationStart))
+        if config.exclude_insecure_devices:
+            device_trust = DeviceTrust(client, cross_signing)
+            callbacks.device_trust = device_trust
+            client.add_response_callback(device_trust.on_sync, SyncResponse)
 
     # Keep trying to reconnect on failure (with some time in-between)
     error_retries: int = 0
@@ -201,6 +207,9 @@ async def main():
             if cross_signing:
                 # needs the device keys on the server
                 await cross_signing.setup()
+                cross_signing.send_device_keys()
+            if device_trust:
+                device_trust.attach()
 
             # restored encrypted rooms need their members' device keys refreshed (nio only does this for rooms in a sync response)
             room_cache.track_users()

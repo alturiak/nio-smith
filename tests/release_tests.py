@@ -42,6 +42,7 @@ from email.utils import formatdate
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core.crosssigning import CrossSigning  # noqa: E402
 from core.version import VERSION  # noqa: E402
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
@@ -81,8 +82,14 @@ class User:
     # rooms in which the last command came from a user on another server than the bot's
     remote_asked: set[str] = set()
 
-    def __init__(self, name: str, user_id: str, homeserver: str, bot: str, store_dir: str):
+    def __init__(self, name: str, user_id: str, homeserver: str, bot: str, store_dir: str, cross_signed: bool = True):
+        """
+        :param cross_signed: whether the user's device is cross-signed, as by clients supporting it. The bot excludes devices
+                             that aren't (MSC4153).
+        """
+
         self.name = name
+        self.cross_signed: bool = cross_signed
         self.user_id = user_id
         self.bot = bot
         self.remote: bool = user_id.split(":", 1)[1] != bot.split(":", 1)[1]
@@ -95,6 +102,8 @@ class User:
         self.__store_path = store_path
         # (room_id, event) of everything the bot sent
         self.received: list[tuple[str, object]] = []
+        # decrypted payloads of the bot's encrypted to-device messages, e.g. room keys
+        self.olm_payloads: list[dict] = []
         self.__task: asyncio.Task | None = None
         self.client: AsyncClient = self.__new_client()
 
@@ -120,8 +129,26 @@ class User:
                 json.dump({"user_id": self.user_id, "device_id": response.device_id, "access_token": response.access_token}, f)
         if self.client.should_upload_keys:
             await self.client.keys_upload()
+        if self.cross_signed:
+            # with the bot's own implementation. Keys of an earlier run, whose private keys are lost, are replaced
+            if not await CrossSigning(self.client, self.__store_path, password, replace_keys=True).setup():
+                raise RuntimeError(f"Setting up cross-signing for {self.user_id} failed")
+        self.__record_olm_payloads()
         await self.client.sync(timeout=3000, full_state=True)
         self.__task = asyncio.create_task(self.client.sync_forever(timeout=3000))
+
+    def __record_olm_payloads(self):
+        """Keep the payloads of the bot's encrypted to-device messages, which matrix-nio doesn't pass on"""
+
+        olm = self.client.olm
+        handle_olm_event = olm._handle_olm_event
+
+        def record(sender: str, sender_key: str, payload: dict):
+            if sender == self.bot:
+                self.olm_payloads.append(payload)
+            return handle_olm_event(sender, sender_key, payload)
+
+        olm._handle_olm_event = record
 
     async def __restore_session(self) -> bool:
         """
@@ -569,7 +596,9 @@ async def run(args) -> bool:
     alice = User("alice", f"@alice:{args.hs1_name}", args.hs1, bot, args.store_dir)
     carol = User("carol", f"@carol:{args.hs1_name}", args.hs1, bot, args.store_dir)
     bob = User("bob", f"@bob:{args.hs2_name}", args.hs2, bot, args.store_dir)
-    users = (alice, bob, carol)
+    # another device of alice, which isn't cross-signed. Started after alice's, so that her keys exist already
+    alice_unsigned = User("alice-unsigned", alice.user_id, args.hs1, bot, args.store_dir, cross_signed=False)
+    users = (alice, bob, carol, alice_unsigned)
     feed_server = FeedServer()
     await feed_server.start()
     status_server = StatusPageServer(args.uptimerobot_port)
@@ -578,7 +607,7 @@ async def run(args) -> bool:
     await frontend_server.start()
     run_start_ms = int(time.time() * 1000)
     for user in users:
-        await user.start(user.name)
+        await user.start(user.name.split("-")[0])
 
     async def expect(name: str, user: User, room: str, command: str, pattern: str, wait: float = 15, count: int = 1) -> list:
         events = await user.ask(room, f"{p}{command}", wait=wait, count=count)
@@ -624,9 +653,24 @@ async def run(args) -> bool:
         await wait_for(lambda: alice.is_member(upgrade, bot, "join"), wait=MEMBERSHIP_WAIT)
 
         # --- commands
+        unsigned_start: int = len(alice_unsigned.received)
         await expect("echo in encrypted room", alice, main, "echo hello alice", r"hello alice")
+        # MSC4153: the bot doesn't share the room key with alice's device that isn't cross-signed
+        ok = await wait_for(lambda: as_awaitable(any(r == main for r, _ in alice_unsigned.received[unsigned_start:])), wait=10)
+        seen = [e for r, e in alice_unsigned.received[unsigned_start:] if r == main]
+        ok = ok and all(isinstance(e, MegolmEvent) for e in seen)
+        check("bot's messages unreadable on a device that isn't cross-signed", ok, text(seen))
+        # MSC4147: the room key sent to alice's device carries the bot's cross-signed device keys
+        device_keys: list[dict] = [payload["sender_device_keys"] for payload in alice.olm_payloads if "sender_device_keys" in payload]
+        ok = any(keys.get("user_id") == bot and len(keys.get("signatures", {}).get(bot, {})) >= 2 for keys in device_keys)
+        check("bot's encrypted to-device messages contain its device keys", ok, str([payload.get("type") for payload in alice.olm_payloads]))
+        events = await alice_unsigned.ask(main, f"{p}echo unsigned", wait=10)
+        check("command from a device that isn't cross-signed ignored in encrypted room", not events, text(events))
         await expect("echo in encrypted room from other server", bob, main, "echo hello bob", r"hello bob", wait=FEDERATION_WAIT)
         await expect("echo in unencrypted room", alice, plain, "echo plain", r"plain")
+        await expect(
+            "command from a device that isn't cross-signed answered in unencrypted room", alice_unsigned, plain, "echo unsigned plain", r"unsigned plain"
+        )
         await expect("echo in direct chat", carol, dm_carol, "echo dm", r"dm")
         await expect("echo in direct chat from other server", bob, dm_bob, "echo dm bob", r"dm bob", wait=FEDERATION_WAIT)
         await expect("fuzzy matching", alice, main, "ehco fuzzy", r"fuzzy")

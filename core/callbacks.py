@@ -27,6 +27,8 @@ class Callbacks:
         self.config = config
         self.command_prefix = config.command_prefix
         self.plugin_loader: PluginLoader = plugin_loader
+        # set if devices that aren't cross-signed are excluded (core.devicetrust)
+        self.device_trust = None
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
 
@@ -58,6 +60,8 @@ class Callbacks:
 
         # Ignore messages from ourselves, ignore edits
         if event.sender == self.client.user or msg.startswith("* "):
+            return
+        if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
             return
 
         # check if the whole message contains a line with a command
@@ -95,6 +99,8 @@ class Callbacks:
 
         # Ignore reactions from ourselves
         if event.sender == self.client.user:
+            return
+        if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
             return
 
         await self.plugin_loader.run_hooks(self.client, "m.reaction", room, event)
