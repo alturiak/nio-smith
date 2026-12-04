@@ -346,6 +346,18 @@ class User:
         return response.room_id
 
 
+def shown(e, key: str = "body") -> str | None:
+    """
+    The body or formatted_body of a message as clients show it: an edit (MSC2676) shows its new content, not the fallback
+    starting with "* "
+    """
+
+    content: dict = e.source.get("content", {})
+    if (content.get("m.relates_to") or {}).get("rel_type") == "m.replace" and isinstance(content.get("m.new_content"), dict):
+        return content["m.new_content"].get(key)
+    return content.get(key)
+
+
 def text(events: list) -> str:
     """Readable summary of events sent by the bot"""
     texts = []
@@ -359,7 +371,7 @@ def text(events: list) -> str:
         elif isinstance(e, RoomMessageImage):
             texts.append(f"<image {e.body}>")
         else:
-            texts.append(e.body)
+            texts.append(shown(e))
     return " ‖ ".join(texts)
 
 
@@ -700,6 +712,10 @@ async def run(args) -> bool:
         check("unencrypted command in encrypted room ignored", not events, text(events))
         await expect("echo in encrypted room from other server", bob, main, "echo hello bob", r"hello bob", wait=FEDERATION_WAIT)
         await expect("echo in unencrypted room", alice, plain, "echo plain", r"plain")
+        events = await alice.ask(plain, f"{p}echo @room, I am the Gatekeeper")
+        echoed = [e for e in events if isinstance(e, RoomMessageText)]
+        ok = bool(echoed) and echoed[0].source["content"].get("m.mentions") == {}
+        check("bot doesn't mention the room unintentionally", ok, str([e.source["content"].get("m.mentions") for e in echoed]))
         await expect(
             "command from a device that isn't cross-signed answered in unencrypted room", alice_unsigned, plain, "echo unsigned plain", r"unsigned plain"
         )
@@ -722,8 +738,17 @@ async def run(args) -> bool:
         await expect("several commands in one message", alice, main, f"echo one\n\n{p}echo two", r"one.*two|two.*one", count=2)
         events = await alice.ask(main, f"{p}doesnotexist", wait=6)
         check("unknown command ignored", not events, text(events))
-        events = await alice.ask(main, f"* {p}echo edit", wait=6)
+        original = await alice.send(main, "Roads? Where we're going, we don't need roads.")
+        edit = {
+            "msgtype": "m.text",
+            "body": f"* {p}echo edit",
+            "m.new_content": {"msgtype": "m.text", "body": f"{p}echo edit"},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": original},
+        }
+        events = await alice.ask(main, "", wait=6, content=edit)
         check("edits don't trigger commands", not events, text(events))
+        events = await alice.ask(main, f"* flux capacitor\n\n{p}echo fluxing")
+        check("message starting with * isn't an edit", text(events) == "fluxing", text(events))
         await expect("power level not met", carol, main, "date_del x", r"Required power level for command date_del x not met")
         events = await bob.ask(main, f"{p}date_del x", wait=FEDERATION_WAIT)
         check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
@@ -760,11 +785,13 @@ async def run(args) -> bool:
         check("meter", bool(re.search(METER_PATTERN, text(events))), text(events))
         events = await measure("wimdy")
         gauges = [f"wimdy-o-Meter ▕{'█' * filled}{'░' * (10 - filled)}▏ measuring alice…" for filled in (0, 2, 4, 6, 8)]
-        shown = [text([e]) for e in events]
+        displayed = [text([e]) for e in events]
         # all gauges, or the first ones if the bot is rate-limited
-        ok = shown[-1:] == ["WIMDY-o-Meter ▕██████████▏💥 11/10 ALICE FUCKEN WIMDY"] and shown[:-1] == gauges[: len(shown) - 1]
-        ok = ok and any(f'href="https://matrix.to/#/{alice.user_id}">ALICE</a>' in (getattr(e, "formatted_body", None) or "") for e in events)
-        check("meter with special item", ok, " ‖ ".join(getattr(e, "formatted_body", None) or text([e]) for e in events))
+        ok = displayed[-1:] == ["WIMDY-o-Meter ▕██████████▏💥 11/10 ALICE FUCKEN WIMDY"] and displayed[:-1] == gauges[: len(displayed) - 1]
+        ok = ok and any(f'href="https://matrix.to/#/{alice.user_id}">ALICE</a>' in (shown(e, "formatted_body") or "") for e in events)
+        check("meter with special item", ok, " ‖ ".join(shown(e, "formatted_body") or text([e]) for e in events))
+        result_mentions = shown(events[-1], "m.mentions") if events else None
+        check("bot mentions the users it links (m.mentions)", result_mentions == {"user_ids": [alice.user_id]}, str(result_mentions))
         await expect("oracle", alice, main, "oracle Wird es regnen?", r"Antwort")
         await expect("spruch", alice, main, "spruch", r".+")
         await expect("wissen", alice, main, "wissen", r"\(\d+/\d+\)")
@@ -931,7 +958,7 @@ async def run(args) -> bool:
                 return False
             links = " · ".join(rf"127\.0\.0\.1/{name} {latency}" for name, latency in zip(("fast", "slow", "hanging"), latencies))
             edits = events[index].source["content"].get("m.relates_to", {}).get("event_id")
-            return bool(re.fullmatch(rf"🥷 {links}", events[index].body)) and (index == 0 or edits == events[0].event_id)
+            return bool(re.fullmatch(rf"🥷 {links}", shown(events[index]) or "")) and (index == 0 or edits == events[0].event_id)
 
         placeholder, milliseconds, slow, down = "xxx\xa0ms", r"[\xa0\d]{2}\d\xa0ms", r"\xa0SLOW\xa0", r"\xa0DOWN\xa0"
         check("friendly_frontends posts links with placeholders", shows(0, placeholder, placeholder, placeholder), text(events))
@@ -941,6 +968,15 @@ async def run(args) -> bool:
             len(events) == 3 and shows(2, milliseconds, r"\xa0[23]\.\d\xa0s", down),
             text(events),
         )
+        edits = [
+            e
+            for e in events[1:]
+            if isinstance(e, (RoomMessageText, RoomMessageNotice)) and (e.source["content"].get("m.relates_to") or {}).get("event_id") == events[0].event_id
+        ]
+        ok = bool(edits) and all(
+            e.body == f"* {shown(e)}" and e.source["content"].get("msgtype") == e.source["content"]["m.new_content"].get("msgtype") for e in edits
+        )
+        check("bot's edits have a fallback", ok, " ‖ ".join(e.body for e in edits))
         links_id = events[0].event_id if events else ""
         events = await alice.ask(previews, "https://www.reddit.com/r/test/comments/abc/", wait=30, count=2)
         ok = text(events[1:]) == "🥷 127.0.0.1/down \xa0DOWN\xa0 · 127.0.0.1/offline \xa0DOWN\xa0 · 127.0.0.1/blocked \xa0DOWN\xa0"

@@ -3,7 +3,7 @@ import copy
 
 from nio import UnknownEvent, RoomMessageText, RoomMessageNotice, AsyncClient, ReactionEvent
 
-from core.chat_functions import redact_event, send_text_to_room
+from core.chat_functions import is_replacement, redact_event, send_text_to_room
 from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
 from core.timer import Timer
 from core import roommap
@@ -379,7 +379,7 @@ class PluginLoader:
         :return:
         """
 
-        if event.source.get("content", {}).get("m.relates_to", {}).get("rel_type") == "m.replace":
+        if is_replacement(event):
             return
         for plugin in self.get_plugins().values():
             plugin._count_message(room_id, event.event_id)

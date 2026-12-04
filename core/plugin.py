@@ -636,6 +636,8 @@ class Plugin:
         delay: int = 0,
         markdown_convert: bool = True,
         link_previews: bool = True,
+        mention_room: bool = False,
+        msgtype: str = "",
     ) -> str | None:
         """
         Send a message to a room, usually utilized by plugins to respond to commands
@@ -646,6 +648,10 @@ class Plugin:
         :param delay: optional delay with typing notification, 1..1000ms
         :param markdown_convert: optional flag if content should be converted to markdown, defaults to True
         :param link_previews: optional flag if clients may show previews of links in the message, defaults to True
+        :param mention_room: optional flag if the message mentions the whole room ("@room"), notifying all its members.
+                             Users linked in the message, e.g. with link_user(), are mentioned anyway.
+        :param msgtype: optional custom message type instead of m.text, e.g. a chat effect like "nic.custom.confetti".
+                        Clients which don't know it show the message as text.
         :return: the event_id of the sent message or None in case of an error
         """
 
@@ -660,7 +666,14 @@ class Plugin:
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
         event_response: RoomSendResponse | RoomSendError = await send_text_to_room(
-            client, room_id, message, notice=False, markdown_convert=markdown_convert, link_previews=link_previews
+            client,
+            room_id,
+            message,
+            notice=False,
+            markdown_convert=markdown_convert,
+            link_previews=link_previews,
+            mention_room=mention_room,
+            msgtype=msgtype,
         )
 
         if isinstance(event_response, RoomSendResponse):
@@ -678,6 +691,7 @@ class Plugin:
         delay: int = 0,
         markdown_convert: bool = True,
         link_previews: bool = True,
+        mention_room: bool = False,
     ) -> str | None:
         """
         Simplified version of self.send_message() to reply to commands
@@ -687,6 +701,8 @@ class Plugin:
         :param delay: optional delay with typing notification, 1..1000ms
         :param markdown_convert: optional flag if content should be converted to markdown, defaults to True
         :param link_previews: optional flag if clients may show previews of links in the message, defaults to True
+        :param mention_room: optional flag if the message mentions the whole room ("@room"), notifying all its members.
+                             Users linked in the message, e.g. with link_user(), are mentioned anyway.
         :return: the event_id of the sent message or None in case of an error
         """
 
@@ -698,6 +714,7 @@ class Plugin:
             delay=delay,
             markdown_convert=markdown_convert,
             link_previews=link_previews,
+            mention_room=mention_room,
         )
 
     async def send_notice(
@@ -708,6 +725,7 @@ class Plugin:
         expanded_message: str = "",
         markdown_convert: bool = True,
         link_previews: bool = True,
+        mention_room: bool = False,
     ) -> str | None:
         """
         Send a notice to a room, usually utilized by plugins to post errors, help texts or other messages not warranting pinging users
@@ -717,13 +735,15 @@ class Plugin:
         :param expanded_message: an optional part of the message only visible after expanding the message (at least on Element Web)
         :param markdown_convert: optional flag if content should be converted to markdown, defaults to True
         :param link_previews: optional flag if clients may show previews of links in the message, defaults to True
+        :param mention_room: optional flag if the message mentions the whole room ("@room"), notifying all its members.
+                             Users linked in the message, e.g. with link_user(), are mentioned anyway.
         :return: the event_id of the sent message or None in case of an error
         """
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
         event_response: RoomSendResponse | RoomSendError = await send_text_to_room(
-            client, room_id, message, notice=True, markdown_convert=markdown_convert, link_previews=link_previews
+            client, room_id, message, notice=True, markdown_convert=markdown_convert, link_previews=link_previews, mention_room=mention_room
         )
 
         if isinstance(event_response, RoomSendResponse):
@@ -740,6 +760,7 @@ class Plugin:
         expanded_message: str = "",
         markdown_convert: bool = True,
         link_previews: bool = True,
+        mention_room: bool = False,
     ) -> str | None:
         """
         Simplified version of self.send_notice() to reply to commands
@@ -748,6 +769,8 @@ class Plugin:
         :param expanded_message: an optional part of the message only visible after expanding the message (at least on Element Web)
         :param markdown_convert: optional flag if content should be converted to markdown, defaults to True
         :param link_previews: optional flag if clients may show previews of links in the message, defaults to True
+        :param mention_room: optional flag if the message mentions the whole room ("@room"), notifying all its members.
+                             Users linked in the message, e.g. with link_user(), are mentioned anyway.
         :return: the event_id of the sent message or None in case of an error
         """
 
@@ -758,6 +781,7 @@ class Plugin:
             expanded_message=expanded_message,
             markdown_convert=markdown_convert,
             link_previews=link_previews,
+            mention_room=mention_room,
         )
 
     def is_ratelimited(self) -> bool:
@@ -777,6 +801,7 @@ class Plugin:
         message: str,
         expanded_message: str = "",
         link_previews: bool = True,
+        mention_room: bool = False,
     ) -> str | None:
         """
         Edits an event. send_replace() will check if the new content actually differs before really sending the replacement
@@ -786,13 +811,14 @@ class Plugin:
         :param message: (str) the new message
         :param expanded_message: an optional part of the message only visible after expanding the message (at least on Element Web)
         :param link_previews: optional flag if clients may show previews of links in the new message, defaults to True
+        :param mention_room: optional flag if the new message mentions the whole room ("@room")
         :return:    (str) the event-id of the new room-event, if the original event has been replaced or
                     None, if the event has not been edited
         """
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        return await send_replace(client, room_id, event_id, message, message_type="m.notice", link_previews=link_previews)
+        return await send_replace(client, room_id, event_id, message, message_type="m.notice", link_previews=link_previews, mention_room=mention_room)
 
     async def send_reaction(self, client, room_id: str, event_id: str, reaction: str) -> str | None:
         """
@@ -876,6 +902,7 @@ class Plugin:
         message: str,
         expanded_message: str = "",
         link_previews: bool = True,
+        mention_room: bool = False,
     ) -> str | None:
         """
         Edits an event. send_replace() will check if the new content actualy differs before really sending the replacement
@@ -885,13 +912,14 @@ class Plugin:
         :param message: (str) the new message
         :param expanded_message: an optional part of the message only visible after expanding the message (at least on Element Web)
         :param link_previews: optional flag if clients may show previews of links in the new message, defaults to True
+        :param mention_room: optional flag if the new message mentions the whole room ("@room")
         :return:    (str) the event-id of the new room-event, if the original event has been replaced or
                     None, if the event has not been edited
         """
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        return await send_replace(client, room_id, event_id, message, message_type="m.text", link_previews=link_previews)
+        return await send_replace(client, room_id, event_id, message, message_type="m.text", link_previews=link_previews, mention_room=mention_room)
 
     async def redact_message(self, client: AsyncClient, room_id: str, event_id: str, reason: str = "") -> bool:
         """

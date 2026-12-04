@@ -362,7 +362,7 @@ class Verifier:
         """
 
         path: str = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/m.room.message/{uuid.uuid4()}"
-        status, response = await self.cross_signing.request("PUT", path, {"msgtype": "m.notice", "body": message})
+        status, response = await self.cross_signing.request("PUT", path, {"msgtype": "m.notice", "body": message, "m.mentions": {}})
         if status != 200:
             logger.warning(f"Could not send an unencrypted notice to {room_id}: {status} {response}")
 

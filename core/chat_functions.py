@@ -3,7 +3,9 @@ import json
 import logging
 from collections.abc import Awaitable
 import os
+import re
 from asyncio import sleep
+from urllib.parse import unquote
 from io import StringIO
 from html.parser import HTMLParser
 
@@ -186,7 +188,30 @@ async def room_send(
 NO_LINK_PREVIEWS: dict = {"m.url_previews": [], "com.beeper.linkpreviews": []}
 
 
-async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True, link_previews=True) -> RoomSendResponse | None:
+# links to users in the formatted body: matrix.to permalinks and matrix: URIs
+USER_LINK: re.Pattern = re.compile(r'href="(?:https://matrix\.to/#/(?:@|%40)|matrix:u/)([^"?/]+)')
+
+
+def mentions(formatted_body: str, room: bool = False) -> dict:
+    """
+    The intentional mentions of a message (MSC3952, https://spec.matrix.org/latest/client-server-api/#user-and-room-mentions):
+    the users linked in it, as plugins link users they mention, e.g. with Plugin.link_user(). Clients only notify those,
+    without them they'd search the body for display names and "@room" instead.
+    :param formatted_body: the HTML of the message
+    :param room: whether the message mentions the whole room, e.g. with "@room"
+    :return: the content of m.mentions
+    """
+
+    user_ids: list[str] = sorted({f"@{unquote(match)}" for match in USER_LINK.findall(formatted_body or "")})
+    result: dict = {"user_ids": user_ids} if user_ids else {}
+    if room:
+        result["room"] = True
+    return result
+
+
+async def send_text_to_room(
+    client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True, link_previews=True, mention_room: bool = False, msgtype: str = ""
+) -> RoomSendResponse | None:
     """
     Send text to a matrix room
     :param client: (nio.AsyncClient) The client to communicate to matrix with
@@ -196,10 +221,13 @@ async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=T
     :param markdown_convert: (bool) Whether to convert the message content to markdown.
                                     Defaults to true.
     :param link_previews: (bool) Whether clients may show previews of links in the message. Defaults to true.
+    :param mention_room: (bool) Whether the message mentions the whole room ("@room"), notifying all its members
+    :param msgtype: (str) a custom message type instead of m.notice or m.text, e.g. a chat effect. Clients which don't
+                    know it show the body.
     """
 
     # Determine whether to ping room members or not
-    msgtype = "m.notice" if notice else "m.text"
+    msgtype = msgtype or ("m.notice" if notice else "m.text")
 
     if markdown_convert:
         formatted_message: str = commonmark.commonmark(message)
@@ -211,6 +239,7 @@ async def send_text_to_room(client: AsyncClient, room_id: str, message, notice=T
         "body": strip_tags(message),
         "format": "org.matrix.custom.html",
         "formatted_body": formatted_message,
+        "m.mentions": mentions(formatted_message, mention_room),
     }
     if not link_previews:
         content.update(NO_LINK_PREVIEWS)
@@ -302,7 +331,21 @@ async def get_latest_content(client: AsyncClient, room_id: str, original_event: 
     return original_event.source["content"]
 
 
-async def send_replace(client, room_id: str, event_id: str, message: str, message_type: str = "m.text", link_previews: bool = True) -> str | None:
+def is_replacement(event: Event) -> bool:
+    """
+    :param event: a room event, decrypted if it was encrypted (matrix-nio copies the unencrypted m.relates_to to it)
+    :return: True if the event replaces (edits) an earlier one, see
+             https://spec.matrix.org/latest/client-server-api/#event-replacements
+    """
+
+    content: dict = event.source.get("content", {})
+    relation: dict = content.get("m.relates_to") or {}
+    return relation.get("rel_type") == RelationshipType.replacement.value and isinstance(content.get("m.new_content"), dict)
+
+
+async def send_replace(
+    client, room_id: str, event_id: str, message: str, message_type: str = "m.text", link_previews: bool = True, mention_room: bool = False
+) -> str | None:
     """
     Send a replacement message (edit a previous message).
     Gets the event and its latest edit from the server first and compares the current content against the new content. Only if the content differs, will the
@@ -313,6 +356,7 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
     :param event_id: (str) event_id to react to
     :param message: (str) the new message body
     :param link_previews: (bool) Whether clients may show previews of links in the new message. Defaults to true.
+    :param mention_room: (bool) Whether the new message mentions the whole room ("@room")
     :return:    (str) the event-id of the new room-event, if the original event has been replaced or
                 None, if the event has not been edited
     """
@@ -326,18 +370,21 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
 
     if isinstance(original_response, RoomGetEventResponse) and original_content != {}:
 
-        new_content = {
-            "m.new_content": {
-                "msgtype": message_type,
-                "format": "org.matrix.custom.html",
-                "body": strip_tags(message),
-                "formatted_body": commonmark.commonmark(message),
-            },
-            "m.relates_to": {"rel_type": "m.replace", "event_id": event_id},
-            "msgtype": "m.text",
+        replacement: dict = {
+            "msgtype": message_type,
             "format": "org.matrix.custom.html",
             "body": strip_tags(message),
             "formatted_body": commonmark.commonmark(message),
+        }
+        replacement["m.mentions"] = mentions(replacement["formatted_body"], mention_room)
+        # the fallback for clients that don't support edits is marked with "* "
+        new_content = {
+            "m.new_content": replacement,
+            "m.relates_to": {"rel_type": RelationshipType.replacement.value, "event_id": event_id},
+            "msgtype": message_type,
+            "format": "org.matrix.custom.html",
+            "body": f"* {replacement['body']}",
+            "formatted_body": f"* {replacement['formatted_body']}",
         }
         if not link_previews:
             # the new content replaces the original one, including whether links are previewed
@@ -346,7 +393,15 @@ async def send_replace(client, room_id: str, event_id: str, message: str, messag
 
         # check if there are any differences in body or formatted_body before actually sending the m.replace-event
         current_content: dict = await get_latest_content(client, room_id, original_event)
-        if new_content["body"] != current_content.get("body") or new_content["formatted_body"] != current_content.get("formatted_body"):
+        # the edit itself only mentions those not mentioned before, so that they aren't notified again
+        before: dict = current_content.get("m.mentions") or {}
+        new_mentions: dict = {}
+        if added := [user_id for user_id in replacement["m.mentions"].get("user_ids", []) if user_id not in before.get("user_ids", [])]:
+            new_mentions["user_ids"] = added
+        if mention_room and not before.get("room"):
+            new_mentions["room"] = True
+        new_content["m.mentions"] = new_mentions
+        if replacement["body"] != current_content.get("body") or replacement["formatted_body"] != current_content.get("formatted_body"):
             return await room_send(client, room_id, "m.room.message", new_content, ignore_unverified_devices=True)
         else:
             return None
@@ -424,6 +479,7 @@ async def send_image(
                 "xyz.amorgan.blurhash": image_hash,
             },
             "msgtype": "m.image",
+            "m.mentions": {},
         }
         if encrypt:
             content["file"] = {"url": resp.content_uri, **decryption_keys}
@@ -439,6 +495,7 @@ async def send_image(
                     "formatted_body": commonmark.commonmark(caption) if markdown_convert else caption,
                 }
             )
+            content["m.mentions"] = mentions(content["formatted_body"])
             if not link_previews:
                 content.update(NO_LINK_PREVIEWS)
 

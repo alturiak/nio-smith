@@ -6,6 +6,13 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### The bot's messages only mention linked users and, if asked for, the room
+The bot's messages state whom they mention (`m.mentions`, [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)):
+the users linked in them, e.g. with `Plugin.link_user()`. Clients notify only those, instead of everyone whose display
+name appears in the text, and no longer the whole room for "@room" in the text. Plugins mentioning the whole room pass
+`mention_room=True` to `send_message()`, `send_notice()`, their `respond_` variants or `replace_message()` and
+`replace_notice()`, as the dates plugin does for birthdays.
+
 ### Devices that aren't cross-signed are excluded in encrypted rooms
 In encrypted rooms, the bot no longer shares its room keys with devices that aren't cross-signed by their owner, and
 ignores commands, messages and reactions sent from them, as well as those sent unencrypted to encrypted rooms (e.g.

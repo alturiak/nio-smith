@@ -5,6 +5,7 @@ from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, Invi
 
 import logging
 
+from core.chat_functions import is_replacement
 from core.membership import join, leave
 from core.pluginloader import PluginLoader
 from core.roomsummary import get_joined_member_count
@@ -58,8 +59,8 @@ class Callbacks:
         # before running the hooks, so that a message doesn't count towards the expiration of hooks it adds itself
         self.plugin_loader.count_message(room.room_id, event)
 
-        # Ignore messages from ourselves, ignore edits
-        if event.sender == self.client.user or msg.startswith("* "):
+        # Ignore messages from ourselves, ignore edits (MSC2676): they would run commands a second time
+        if event.sender == self.client.user or is_replacement(event):
             return
         if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
             return

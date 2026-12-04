@@ -232,7 +232,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `149/149 passed`.
+1. All checks print `PASS`, and the last line is `153/153 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -248,7 +248,8 @@ next command, is counted for that one. Run the tests again before treating a sin
   `{time}` the time the run started (`HH:MM:SS`, part of the room names), `{...}` any text described next to it.
 - Messages are given as their message type (`m.text` or `m.notice`) and their plain-text `body`, which is what the
   script checks. Bodies are Markdown, clients show the formatted version: `**x**` in bold, `` `x` `` as code. In
-  multi-line bodies, lines ending in a Markdown line break end in two spaces, included in the blocks below.
+  multi-line bodies, lines ending in a Markdown line break end in two spaces, included in the blocks below. Edits are
+  given and checked with their new content (`m.new_content`), which clients show instead of the fallback `* {body}`.
 - A reaction is the bot reacting to the command's message, e.g. ✅ or ❌.
 - *Check* is the condition the script tests, a regular expression searched in the bodies of the bot's events in reply
   (reactions as `<reaction ✅>`, images as `<image {body}>` or, uploaded encrypted, `<encrypted image {body}>`, events
@@ -579,6 +580,14 @@ clients send it. As the device can't read the bot's encrypted answers, the bot w
   encrypted `m.key.verification.ready`, which `alice-unsigned` can't decrypt. The verification expires after 10 minutes.
 - Check: the unencrypted notice
 
+#### `bot doesn't mention the room unintentionally`
+
+alice in plain: `!echo @room, I am the Gatekeeper`
+
+- Reply: `m.text` `@room, I am the Gatekeeper`, with an empty `m.mentions`: only plugins asking for it
+  (`mention_room=True`, e.g. the birthdays of the dates plugin) mention the whole room, which notifies all its members.
+- Check: `m.mentions` of the reply is `{}`.
+
 `fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
 `core.fuzzy [INFO] fuzzywuzzy is not installed, fuzzy matching of commands and display names is disabled. …` on start
 and doesn't answer misspelled commands.
@@ -619,11 +628,23 @@ alice in main: `!doesnotexist`
 
 #### `edits don't trigger commands`
 
-alice in main: `* !echo edit` (how clients without edit support show an edit)
+alice in main: `Roads? Where we're going, we don't need roads.`, then an edit of it
+([MSC2676](https://github.com/matrix-org/matrix-spec-proposals/pull/2676)) to `!echo edit`: an `m.room.message` relating
+to the first one with `rel_type` `m.replace`, its new content in `m.new_content` and `* !echo edit` as the fallback
+`body` for clients without edit support.
 
-- Log: no `Running Command` line, the message is ignored after logging it (`core.callbacks [DEBUG] Message in ...`).
+- Log: no `Running Command` line, the edit is ignored after logging it (`core.callbacks [DEBUG] Message in ...`).
 - Reply: none.
 - Check: no event from the bot within 6s.
+
+#### `message starting with * isn't an edit`
+
+alice in main, two paragraphs: `* flux capacitor` and `!echo fluxing`. Edits are recognized by their relation, not by
+the `* ` of their fallback, so this message is a command.
+
+- Log: `core.pluginloader [DEBUG] Running Command echo fluxing with args ['fluxing']`
+- Reply: `m.text` `fluxing`
+- Check: this reply, nothing else
 
 #### `power level not met`
 
@@ -767,6 +788,14 @@ room.
   `WIMDY-o-Meter ▕██████████▏💥 11/10 ALICE FUCKEN WIMDY`. In the result's formatted version, `ALICE` links to
   `https://matrix.to/#/@alice:localhost:8481`, with the user id unchanged.
 - Check: the result's plain text version as above, after none, some or all of the others (see [`meter`](#meter)), and the formatted version contains the link to `@alice:localhost:8481`.
+
+#### `bot mentions the users it links (m.mentions)`
+
+The result above links alice, so it mentions her intentionally
+([MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)): clients notify only the users listed in
+`m.mentions`, instead of searching the body for display names.
+
+- Check: `m.mentions` of the result (of its new content, if it's an edit) is `{"user_ids": ["@alice:localhost:8481"]}`.
 
 #### `oracle`
 
@@ -1323,6 +1352,14 @@ for the content below these paths, which the bot measures.
 - The bot edits the message again after 10 seconds, `127.0.0.1/hanging` is ` DOWN ` now. `127.0.0.1/slow` has answered
   in the meantime and shows its response time, e.g. ` 2.0 s`.
 - Check: the third event is this edit, there are no further ones
+
+#### `bot's edits have a fallback`
+
+The bot's edits of the message above, as clients without edit support show them
+([MSC2676](https://github.com/matrix-org/matrix-spec-proposals/pull/2676)).
+
+- Check: each edit's `body` is its new content's `body` (`m.new_content`) with `* ` in front, and its `msgtype` is the
+  new content's one.
 
 #### `friendly_frontends shows server errors, offline notices and blocked frontends as down`
 
