@@ -1,3 +1,4 @@
+import html
 import random
 
 from nio import AsyncClient, RoomMessageText
@@ -35,13 +36,26 @@ celebratory_emoji: list[str] = [
 ]
 
 
+# the chat effects Element (Web and Desktop) implements: a message of its type, or containing its emoji, shows the effect
+# to everyone who has the room open (https://github.com/element-hq/element-web/blob/develop/apps/web/src/effects/index.ts).
+# Other clients show the emoji.
+CHAT_EFFECTS: dict[str, str] = {
+    "nic.custom.confetti": "🎉",
+    "nic.custom.fireworks": "🎆",
+    "io.element.effect.rainfall": "🌧️",
+    "io.element.effect.snowfall": "❄️",
+    "io.element.effects.space_invaders": "👾",
+    "io.element.effect.hearts": "💝",
+}
+
+
 def setup():
-    plugin.add_command("date", date, "Display the details of the next upcoming date or a specific date")
+    plugin.add_command("date", date, "Display the next upcoming date and birthday, or a specific date")
     plugin.add_command("date_add", date_add, "Add a date or birthday")
     plugin.add_command("date_del", date_del, "Delete a date or birthday", power_level=50)
-    plugin.add_command("date_list", date_list, "Display a list of all stored dates")
-    plugin.add_command("date_next", date_next, "Display details of the next upcoming date")
-    plugin.add_command("date_show", date_show, "Display details of a specific date")
+    plugin.add_command("date_list", date_list, "Display a list of all dates and birthdays")
+    plugin.add_command("date_next", date_next, "Display the next upcoming date and birthday")
+    plugin.add_command("date_show", date_show, "Display a specific date or birthday")
     plugin.add_timer(day_start, frequency="daily")
     plugin.add_room_upgrade_handler(migrate_room)
 
@@ -119,6 +133,22 @@ class StoreDate:
         else:
             return True
 
+    def next_birthday(self) -> datetime.date:
+        """
+        :return: the next occurrence of a birthday, today if it's today. Birthdays on February 29 occur in leap years only,
+                 as is_today() only finds them then.
+        """
+
+        today: datetime.date = datetime.date.today()
+        for year in range(today.year, today.year + 9):
+            try:
+                occurrence: datetime.date = datetime.date(year, self.date.month, self.date.day)
+            except ValueError:
+                continue
+            if occurrence >= today:
+                return occurrence
+        raise ValueError(f"{self.date} has no next occurrence")
+
     async def set_reminded(self):
         """
         Set the current timestamp as time of last reminder
@@ -129,7 +159,133 @@ class StoreDate:
 
     def __str__(self):
 
-        return f"**Name:** {self.name}  \n" f"**Date:** {self.date}  \n" f"**Type:** {self.date_type}  \n" f"**Description:** {self.description}  \n"
+        return f"{self.name} ({self.date_type}, {self.date})"
+
+
+DATE_EMOJI: str = "📅"
+BIRTHDAY_EMOJI: str = "🎂"
+REMINDER_EMOJI: str = "⏰"
+NOW_EMOJI: str = "🔔"
+# past dates, like the paused monitors of the uptimerobot plugin
+GREY_COLOR: str = "#687790"
+MONTHS: list[str] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+
+def color(text: str, hex_color: str) -> str:
+    return f'<font color="{hex_color}" data-mx-color="{hex_color}">{text}</font>'
+
+
+def plural(number: int, unit: str) -> str:
+    return f"{number} {unit}" if number == 1 else f"{number} {unit}s"
+
+
+def has_time(date: datetime.datetime) -> bool:
+    """
+    :return: False for dates without a time of day, which are stored at midnight
+    """
+
+    return date.time() != datetime.time()
+
+
+def day_name(day: datetime.date) -> str:
+    """
+    :return: "today", "tomorrow", "yesterday" or the date as YYYY-MM-DD
+    """
+
+    names: dict[int, str] = {0: "today", 1: "tomorrow", -1: "yesterday"}
+    return names.get((day - datetime.date.today()).days, day.isoformat())
+
+
+def distance(days: int) -> str:
+    """
+    :param days: number of days, at least 2
+    :return: the number of days, months or years, roughly
+    """
+
+    if days < 60:
+        return plural(days, "day")
+    if days < 730:
+        return plural(days // 30, "month")
+    return plural(days // 365, "year")
+
+
+def when(store_date: "StoreDate") -> str:
+    """
+    :return: when a date is, e.g. "2030-05-25", "today 14:03" or for birthdays without the year "June 12"
+    """
+
+    if store_date.date_type == "birthday":
+        occurrence: datetime.date = store_date.next_birthday()
+        name: str = day_name(occurrence)
+        return name if name in ("today", "tomorrow") else f"{MONTHS[occurrence.month - 1]} {occurrence.day}"
+    text: str = day_name(store_date.date.date())
+    return f"{text} {store_date.date:%H:%M}" if has_time(store_date.date) else text
+
+
+def relative(store_date: "StoreDate") -> str:
+    """
+    :return: how long until or since a date, e.g. "in 12 days", "in 2 h" or "3 years ago", empty if when() says it already
+             ("today", "tomorrow" or "yesterday")
+    """
+
+    now: datetime.datetime = datetime.datetime.now()
+    if store_date.date_type != "birthday" and has_time(store_date.date):
+        seconds: float = (store_date.date - now).total_seconds()
+        if abs(seconds) < 60:
+            return "now"
+        if abs(seconds) < 3600:
+            text: str = f"{round(abs(seconds) / 60)} min"
+            return f"in {text}" if seconds > 0 else f"{text} ago"
+        if abs(seconds) < 86400:
+            text = f"{round(abs(seconds) / 3600)} h"
+            return f"in {text}" if seconds > 0 else f"{text} ago"
+    day: datetime.date = store_date.next_birthday() if store_date.date_type == "birthday" else store_date.date.date()
+    days: int = (day - now.date()).days
+    if abs(days) < 2:
+        return ""
+    return f"in {distance(days)}" if days > 0 else f"{distance(-days)} ago"
+
+
+def is_past(store_date: "StoreDate") -> bool:
+    if store_date.date_type == "birthday":
+        return False
+    if has_time(store_date.date):
+        return store_date.date < datetime.datetime.now()
+    return store_date.date.date() < datetime.date.today()
+
+
+def is_soon(store_date: "StoreDate") -> bool:
+    """
+    :return: True for dates and birthdays of today, or within the next 24 hours
+    """
+
+    if is_past(store_date):
+        return False
+    if store_date.date_type == "birthday":
+        return (store_date.next_birthday() - datetime.date.today()).days <= 1
+    if has_time(store_date.date):
+        return store_date.date.date() == datetime.date.today() or store_date.date - datetime.datetime.now() <= datetime.timedelta(days=1)
+    return (store_date.date.date() - datetime.date.today()).days <= 1
+
+
+def date_line(store_date: "StoreDate") -> str:
+    """
+    One line of HTML showing a date or birthday: 📅 **name** · when · how long until it · description. Dates of today or
+    within the next 24 hours are in bold, past ones in grey. Birthdays show the display name, not a link, which would notify
+    the birthday person.
+    """
+
+    birthday: bool = store_date.date_type == "birthday"
+    name: str = store_date.description if birthday else store_date.name
+    parts: list[str] = [f"<b>{html.escape(name)}</b>", when(store_date), relative(store_date)]
+    if not birthday:
+        parts.append(html.escape(store_date.description))
+    line: str = f"{BIRTHDAY_EMOJI if birthday else DATE_EMOJI} " + " · ".join(part for part in parts if part)
+    if is_past(store_date):
+        return color(line, GREY_COLOR)
+    if is_soon(store_date):
+        return f"<b>{line}</b>"
+    return line
 
 
 def generate_date_id(mx_room: str, name: str) -> str:
@@ -285,7 +441,7 @@ async def date_add(command):
             await plugin.respond_notice(
                 command,
                 f"Birthday for {await plugin.get_mx_user_id(command.client, command.room.room_id, name)} already stored as "
-                f"{dates[store_date.id].date}, overwriting.",
+                f"{dates[store_date.id].date:%Y-%m-%d}, overwriting.",
             )
 
         dates[store_date.id] = store_date
@@ -308,8 +464,7 @@ async def date_add(command):
 
         if store_date.id in dates.keys():
             await plugin.respond_notice(
-                command,
-                f"Error: date {name} already exists:  \n" f"Date: {dates[store_date.id].date}  \n" f"Description: {dates[store_date.id].description}",
+                command, f"Error: date {html.escape(name)} already exists:<br>\n{date_line(dates[store_date.id])}", markdown_convert=False
             )
         else:
             dates[store_date.id] = store_date
@@ -317,7 +472,8 @@ async def date_add(command):
             # if date is today, start a timer to post a reminder
             if store_date.date.date() == datetime.date.today() and not plugin.has_timer_for_method(post_reminders):
                 plugin.add_timer(post_reminders, timer_type="dynamic")
-            await plugin.respond_notice(command, f"Date {store_date.name} added for {store_date.date}.")
+            distance_text: str = relative(store_date)
+            await plugin.respond_notice(command, f"Date {store_date.name} added for {when(store_date)}{f' ({distance_text})' if distance_text else ''}.")
             await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "✅")
 
 
@@ -373,8 +529,7 @@ async def date_show(command):
         dates: dict[str, StoreDate] = {}
 
     if date_id in dates.keys():
-        store_date: StoreDate = dates[date_id]
-        await plugin.respond_message(command, f"{store_date}")
+        await plugin.respond_message(command, date_line(dates[date_id]), markdown_convert=False)
     else:
         await plugin.respond_notice(command, f"Error: date {name} not found.")
 
@@ -391,20 +546,23 @@ async def date_next(command):
         return
 
     dates: dict[str, StoreDate] = await read_dates()
-    if dates:
-        sorted_dates: list[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
-
-        date: StoreDate
-        for date in sorted_dates:
-            # iterate through the sorted dates until we find the first upcoming date
-            if date.mx_room and date.mx_room == command.room.room_id and date.date > datetime.datetime.now():
-                await plugin.respond_message(command, f"{date}")
-                return
-
-        else:
-            await plugin.respond_notice(command, f"No upcoming dates for this room.")
-    else:
+    if not dates:
         await plugin.respond_notice(command, f"No dates stored. Try `date_add`.")
+        return
+
+    room_dates: list[StoreDate] = [date for date in dates.values() if date.mx_room == command.room.room_id]
+    upcoming: list[StoreDate] = [date for date in room_dates if date.date_type != "birthday" and date.date > datetime.datetime.now()]
+    next_date: StoreDate | None = min(upcoming, key=lambda date: date.date, default=None)
+    birthdays: list[StoreDate] = [date for date in room_dates if date.date_type == "birthday"]
+    next_birthday: StoreDate | None = min(birthdays, key=lambda date: date.next_birthday(), default=None)
+
+    if next_date is None and next_birthday is None:
+        await plugin.respond_notice(command, f"No upcoming dates for this room.")
+        return
+    lines: list[str] = [date_line(next_date) if next_date else color("No upcoming dates for this room.", GREY_COLOR)]
+    if next_birthday:
+        lines.append(date_line(next_birthday))
+    await plugin.respond_message(command, "<br>\n".join(lines), markdown_convert=False)
 
 
 async def date_list(command):
@@ -419,19 +577,17 @@ async def date_list(command):
         return
 
     dates: dict[str, StoreDate] = await read_dates()
-    sorted_dates: list[StoreDate] = sorted(dates.values(), key=lambda x: x.date)
+    room_dates: list[StoreDate] = [date for date in dates.values() if date.mx_room == command.room.room_id]
+    # dates by their time, birthdays by their next occurrence
+    plain: list[StoreDate] = sorted((date for date in room_dates if date.date_type != "birthday"), key=lambda date: date.date)
+    birthdays: list[StoreDate] = sorted((date for date in room_dates if date.date_type == "birthday"), key=lambda date: date.next_birthday())
 
-    date: StoreDate
-    date_list: str = ""
-
-    for date in sorted_dates:
-        if date.mx_room and date.mx_room == command.room.room_id and date.date_type == "date":
-            date_list += f"{date.date} - {date.name} - {date.description}  \n"
-
-    if date_list:
-        await plugin.respond_message(command, f"**All stored dates for this room**  \n" f"{date_list}")
-    else:
+    if not room_dates:
         await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
+        return
+    summary: list[str] = [plural(len(entries), unit) for entries, unit in ((plain, "date"), (birthdays, "birthday")) if entries]
+    lines: list[str] = ["<b>Dates of this room</b>"] + [date_line(date) for date in plain + birthdays] + [f"<i>{' · '.join(summary)}</i>"]
+    await plugin.respond_message(command, "<br>\n".join(lines), markdown_convert=False)
 
 
 async def day_start(client):
@@ -496,6 +652,7 @@ async def post_reminders(client):
                     client,
                     store_date.mx_room,
                     f"🎉 @room, it's {user_link}'s birthday! 🎉  \n",
+                    mention_room=True,
                 )
 
                 if message_id:
@@ -510,18 +667,18 @@ async def post_reminders(client):
             elif store_date.date_type == "date":
                 if datetime.datetime.now() < store_date.date:
                     # date is in the future, post start of day reminder
-                    message_id = await plugin.send_message(
-                        client,
-                        store_date.mx_room,
-                        f"**Reminder:** {store_date.name} is today!  \n" f"**Date:** {store_date.date}  \n" f"**Description:** {store_date.description}",
-                    )
+                    parts: list[str] = [f"{REMINDER_EMOJI} <b>{html.escape(store_date.name)}</b> is today"]
+                    if has_time(store_date.date):
+                        parts.append(f"{store_date.date:%H:%M}")
+                    if store_date.description:
+                        parts.append(html.escape(store_date.description))
+                    message_id = await plugin.send_message(client, store_date.mx_room, " · ".join(parts), markdown_convert=False)
                 else:
                     # date is in the past, post alert
-                    message_id = await plugin.send_message(
-                        client,
-                        store_date.mx_room,
-                        f"**{store_date.name}** ({store_date.description}) is **now**!  \n",
-                    )
+                    parts: list[str] = [f"{NOW_EMOJI} <b>{html.escape(store_date.name)}</b> is now"]
+                    if store_date.description:
+                        parts.append(html.escape(store_date.description))
+                    message_id = await plugin.send_message(client, store_date.mx_room, " · ".join(parts), markdown_convert=False)
 
             # if the reminder couldn't be posted (e.g. rate-limited for too long), it's tried again the next time the timer runs
             if message_id:
@@ -560,8 +717,8 @@ async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageTex
             room_id, plaintext=event.body, formatted=event.formatted_body
         ):
             # sender is birthday person or birthday person is mentioned
-            reactions: list[str] = ["🎉", "❄", "🎆"]
-            await plugin.send_message(client, room_id, random.choice(reactions), markdown_convert=False)
+            msgtype: str = random.choice(list(CHAT_EFFECTS))
+            await plugin.send_message(client, room_id, CHAT_EFFECTS[msgtype], markdown_convert=False, msgtype=msgtype)
             last_tada_dict[room_id] = datetime.datetime.now()
             await plugin.store_data("last_tada", last_tada_dict)
             break

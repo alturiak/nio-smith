@@ -34,6 +34,7 @@ from nio import (
     RoomMessageImage,
     RoomMessageNotice,
     RoomMessageText,
+    RoomMessageUnknown,
     RoomSendResponse,
     WhoamiResponse,
 )
@@ -113,7 +114,17 @@ class User:
             self.__homeserver, self.user_id, store_path=self.__store_path, config=AsyncClientConfig(encryption_enabled=True, store_sync_tokens=True)
         )
         client.add_event_callback(
-            self.__on_event, (RoomMessageText, RoomMessageNotice, RoomMessageImage, RoomEncryptedImage, MegolmEvent, ReactionEvent, RedactionEvent)
+            self.__on_event,
+            (
+                RoomMessageText,
+                RoomMessageNotice,
+                RoomMessageImage,
+                RoomEncryptedImage,
+                RoomMessageUnknown,
+                MegolmEvent,
+                ReactionEvent,
+                RedactionEvent,
+            ),
         )
         return client
 
@@ -810,13 +821,22 @@ async def run(args) -> bool:
         reactions = [e for r, e in alice.received if r == main and isinstance(e, ReactionEvent) and e.sender == bot and e.key == "✅"]
         ok = bool(reactions) and all(getattr(e, "decrypted", False) for e in reactions)
         check("bot's reactions encrypted in encrypted room", ok, f"{sum(getattr(e, 'decrypted', False) for e in reactions)}/{len(reactions)} encrypted")
-        await expect("date_list", alice, main, "date_list", r"towel_day")
-        await expect("date_show", alice, main, "date_show towel_day", r"towel_day")
-        await expect("date_next", alice, main, "date_next", r"towel_day")
+        towel_day = r"📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel"
+        await expect("date_list", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n1 date$")
+        await expect("date_show", alice, main, "date_show towel_day", rf"^{towel_day}$")
+        await expect("date_next", alice, main, "date_next", rf"^{towel_day}$")
         events = await alice.ask(plain, f"{p}date_list", wait=8)
         check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
         await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
+        await expect("date_add birthday", alice, reminders, f"date_add alice {time.strftime('%Y-%m-%d')}", r"<reaction ✅>")
+        await expect(
+            "date_next with the next birthday",
+            alice,
+            reminders,
+            "date_next",
+            r"^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today$",
+        )
 
         feed_url = f"{feed_server.url}/feed.xml"
         await expect("rss_add with too low power level", carol, main, f"rss_add {feed_url}", r"Required power level for command rss_add .* not met")
@@ -1109,9 +1129,23 @@ async def run(args) -> bool:
             return predicate
 
         # posted right after adding a date for today, while the bot is busy answering the other commands
-        check("date reminder posted for a date today", await wait_for(posted(r"^\*\*Reminder:\*\* soon is today!"), wait=1))
-        ok = await wait_for(posted(r"^\*\*soon\*\* \(Reminder test\) is \*\*now\*\*!"), wait=max(remaining, 1))
+        check("date reminder posted for a date today", await wait_for(posted(r"^⏰ soon is today · \d\d:\d\d · Reminder test$"), wait=1))
+        ok = await wait_for(posted(r"^🔔 soon is now · Reminder test$"), wait=max(remaining, 1))
         check("date reminder posted at the time of the event", ok)
+        announcements = [e for r, e in alice.received if r == reminders and re.search(r"^🎉 @room, it's alice's birthday! 🎉", text([e]))]
+        ok = bool(announcements) and announcements[0].source["content"].get("m.mentions") == {"user_ids": [alice.user_id], "room": True}
+        check("birthday announced, mentioning the room", ok, str([e.source["content"].get("m.mentions") for e in announcements]))
+        events = await alice.ask(reminders, "Great Scott!")
+        effects = {
+            "nic.custom.confetti": "🎉",
+            "nic.custom.fireworks": "🎆",
+            "io.element.effect.rainfall": "🌧️",
+            "io.element.effect.snowfall": "❄️",
+            "io.element.effects.space_invaders": "👾",
+            "io.element.effect.hearts": "💝",
+        }
+        sent = [(e.source["content"].get("msgtype"), e.source["content"].get("body")) for e in events if isinstance(e, RoomMessageUnknown)]
+        check("birthday person celebrated with a chat effect", len(sent) == 1 and effects.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
         # direct chats aren't affected: the bot defers the rejection of unauthorised invites for 60s, it might be a room upgrade
         ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
         check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")

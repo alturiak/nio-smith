@@ -232,7 +232,7 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `153/153 passed`.
+1. All checks print `PASS`, and the last line is `157/157 passed`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -881,7 +881,7 @@ uses the sender's display name, `alice`.
 
 `!date_add towel_day "2030-05-25 00:00" "Don't forget your towel"`
 
-- Reply: `m.notice` `Date towel_day added for 2030-05-25 00:00:00.` and reaction ✅.
+- Reply: `m.notice` `Date towel_day added for 2030-05-25 (in {n} years).` and reaction ✅.
 - Check: `Date towel_day added.*<reaction ✅>`
 
 #### `bot's reactions encrypted in encrypted room`
@@ -894,25 +894,23 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
 
 `!date_list`
 
-- Reply: `m.text`
+- Reply: `m.text`, a header, one line per date and a summary. Dates are shown with their emoji, name, date (without a
+  time if they have none), how long until them and their description, separated by ` · `. In the formatted version the
+  header and the names are bold, the summary in italics, dates within the next 24 hours bold and past ones grey.
   ```
-  **All stored dates for this room**  
-  2030-05-25 00:00:00 - towel_day - Don't forget your towel  
+  Dates of this room
+  📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel
+  1 date
   ```
-- Check: `towel_day`
+- Check: `^Dates of this room\n📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel\n1 date$`
 
 #### `date_show`, `date_next`
 
 `!date_show towel_day`, then `!date_next`
 
-- Reply to each: `m.text`
-  ```
-  **Name:** towel_day  
-  **Date:** 2030-05-25 00:00:00  
-  **Type:** date  
-  **Description:** Don't forget your towel  
-  ```
-- Check: `towel_day`
+- Reply to each: `m.text` `📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel`, the line of
+  [`date_list`](#date_list). There's no birthday in main, so `date_next` shows the date only.
+- Check: `^📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel$`
 
 #### `dates are room-specific`
 
@@ -925,11 +923,32 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
 
 `!date_add soon "in 1 minute" Reminder test` in reminders
 
-- Reply: `m.notice` `Date soon added for {date}.`, `{date}` being a minute from now (`2026-11-29 12:13:10.484544`),
-  and reaction ✅.
+- Reply: `m.notice` `Date soon added for today {HH:MM} (in 1 min).`, a minute from now, and reaction ✅.
 - Check: `Date soon added`
 
 The date is today, so the bot starts posting its reminders, checked [at the end](#date-reminder-posted-for-a-date-today).
+
+#### `date_add birthday`
+
+`!date_add alice {today}` in reminders, `{today}` as `YYYY-MM-DD`. alice is a member of the room, so it's her birthday.
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
+
+The birthday is today: the bot announces it, checked [at the end](#birthday-announced-mentioning-the-room).
+
+#### `date_next with the next birthday`
+
+`!date_next` in reminders
+
+- Reply: `m.text`, the date `soon`, which is still upcoming, and alice's birthday, which is today, both bold in the
+  formatted version as they're within the next 24 hours. The birthday shows alice's display name, not a link, which would
+  notify her:
+  ```
+  📅 soon · today {HH:MM} · in 1 min · Reminder test
+  🎂 alice · today
+  ```
+- Check: `^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today$`
 
 #### `rss_add with too low power level`
 
@@ -1508,7 +1527,7 @@ Redactions are no replies: the script collects them separately, and the checks o
 
 alice in upgrade (version 11): `!date_add upgrade_test "2031-01-01 00:00"`
 
-- Reply: `m.notice` `Date upgrade_test added for 2031-01-01 00:00:00.` and reaction ✅.
+- Reply: `m.notice` `Date upgrade_test added for 2031-01-01 (in {n} years).` and reaction ✅.
 - Check: `Date upgrade_test added`
 
 #### `bot joins the replacement room`
@@ -1559,8 +1578,9 @@ alice in the replacement: `!date_list`
 
 - Reply: `m.text`
   ```
-  **All stored dates for this room**  
-  2031-01-01 00:00:00 - upgrade_test -   
+  Dates of this room
+  📅 upgrade_test · 2031-01-01 · in {n} years
+  1 date
   ```
 - Check: `upgrade_test`
 
@@ -1631,21 +1651,33 @@ carol in main: `!bot_rooms_list`
 Posted in reminders by the timer started by [`date_add relative`](#date_add-relative), within seconds of adding the date,
 while the bot is still busy answering the following commands:
 
-- Message: `m.text`
-  ```
-  **Reminder:** soon is today!  
-  **Date:** {date}  
-  **Description:** Reminder test
-  ```
-- Check: a message in reminders starting with `**Reminder:** soon is today!`.
+- Message: `m.text` `⏰ soon is today · {HH:MM} · Reminder test`, `soon` bold in the formatted version
+- Check: `^⏰ soon is today · \d\d:\d\d · Reminder test$` in reminders
 
 #### `date reminder posted at the time of the event`
 
 Posted in reminders when the date is reached, a minute after adding it. The script waits for it up to 90s after adding
 the date.
 
-- Message: `m.text` `**soon** (Reminder test) is **now**!  ` (ending in two spaces)
-- Check: a message in reminders starting with `**soon** (Reminder test) is **now**!`.
+- Message: `m.text` `🔔 soon is now · Reminder test`, `soon` bold in the formatted version
+- Check: `^🔔 soon is now · Reminder test$` in reminders
+
+#### `birthday announced, mentioning the room`
+
+Posted in reminders right after adding the birthday.
+
+- Message: `m.text` `🎉 @room, it's alice's birthday! 🎉  ` (ending in two spaces), `alice` linked to her, and 3 to 6
+  random celebratory reactions to it.
+- Check: the message, its `m.mentions` is `{"user_ids": ["@alice:localhost:8481"], "room": true}`.
+
+#### `birthday person celebrated with a chat effect`
+
+alice in reminders: `Great Scott!`. As it's her birthday, the bot answers with a random chat effect of Element.
+
+- Message: a message with the effect's `msgtype` and its emoji as the body, one of `nic.custom.confetti` 🎉,
+  `nic.custom.fireworks` 🎆, `io.element.effect.rainfall` 🌧️, `io.element.effect.snowfall` ❄️,
+  `io.element.effects.space_invaders` 👾 and `io.element.effect.hearts` 💝.
+- Check: exactly one such message, with a matching emoji.
 
 #### `invite to group room by non-botmaster rejected`
 
