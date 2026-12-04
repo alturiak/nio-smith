@@ -220,12 +220,16 @@ async def main():
             await room_cache.sync_full_state()
             await client.sync_forever(timeout=30000)
 
-        except (TimeoutError, ClientConnectionError, ServerDisconnectedError, AttributeError, ClientConnectorError) as err:
+        except (TimeoutError, ClientConnectionError, ServerDisconnectedError, ClientConnectorError) as err:
             # the traceback is only of interest when debugging, print_exc() would write it to stderr at any log level
             logger.debug(f"Connection error: {err!r}", exc_info=True)
             logger.warning(f"Unable to connect to homeserver, retrying in 15s...")
 
             # Sleep so we don't bombard the server with login requests
+            await sleep(15)
+        except AttributeError:
+            # caught to keep the bot running, logged with their traceback as they may be bugs, e.g. in the bot itself
+            logger.exception("Error while connected to the homeserver, logging in again in 15s")
             await sleep(15)
         finally:
             # Make sure to close the client connection on disconnect

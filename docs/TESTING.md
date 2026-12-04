@@ -296,6 +296,9 @@ core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
 - `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
   logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` followed by a traceback
 - `core.callbacks [ERROR] Error joining room {room}: {error}` and `core.membership [ERROR] Could not leave {room}: {error}`
+- `__main__ [ERROR] Error while connected to the homeserver, logging in again in 15s` with a traceback, and
+  `__main__ [WARNING] Unable to connect to homeserver, retrying in 15s...` while the homeservers are running: the bot
+  lost its connection, if it logs in again repeatedly the homeserver blocks its logins (`Failed to login: Too Many Requests`)
 
 ## Bot start
 
