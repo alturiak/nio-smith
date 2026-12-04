@@ -39,7 +39,7 @@ in case that doesn't fit your expectations: release v0.0.10 is the last one with
 ## Matrix 2.0 roadmap
 [Matrix 2.0](https://matrix.org/blog/2024/10/29/matrix-2.0-is-here/) mostly concerns clients: Simplified Sliding Sync
 and MatrixRTC (calls) aren't needed by the bot, and its media requests already use authenticated media. These parts
-are relevant:
+are relevant (all accepted MSCs and their support: [docs/MSCs.md](docs/MSCs.md)):
 
 ### Next-generation authentication (OAuth via matrix-authentication-service)
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer
