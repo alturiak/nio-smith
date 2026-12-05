@@ -23,7 +23,7 @@ fantasy and games:
 > depressed-o-Meter `▕███████░░░▏` 7/10 **Good news, everyone!** Marvin is depressed
 
 The level is random, from 0 to 10, the gauge and level are coloured from green through yellow to red, and the target is
-linked to the matching user of the room. Level 10 reads e.g.
+linked to the matching user of the room, without mentioning them, so it doesn't notify them. Level 10 reads e.g.
 `depressed-o-Meter ▕██████████▏ 10/10 Marvin is the depressedest of all! Marvin scores a perfect 10 on the depressed-o-meter!! I bow to Marvin's depressedness...`,
 and one time in 1000 (or always for `special_items`) the level is 11:
 > DEPRESSED-o-Meter `▕██████████▏`💥 11/10 MARVIN FUCKEN DEPRESSED

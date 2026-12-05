@@ -790,13 +790,13 @@ room.
   `https://matrix.to/#/@alice:localhost:8481`, with the user id unchanged.
 - Check: the result's plain text version as above, after none, some or all of the others (see [`meter`](#meter)), and the formatted version contains the link to `@alice:localhost:8481`.
 
-#### `bot mentions the users it links (m.mentions)`
+#### `meter doesn't mention the user it links`
 
-The result above links alice, so it mentions her intentionally
-([MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)): clients notify only the users listed in
-`m.mentions`, instead of searching the body for display names.
+The result above links alice, but doesn't mention her (`mention_users=False`): clients notify only the users listed in
+`m.mentions` ([MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)), instead of searching the body
+for display names. Plugins mentioning the users they link are checked with the birthdays of the dates plugin.
 
-- Check: `m.mentions` of the result (of its new content, if it's an edit) is `{"user_ids": ["@alice:localhost:8481"]}`.
+- Check: `m.mentions` of the result (of its new content, if it's an edit) is `{}`.
 
 #### `oracle`
 

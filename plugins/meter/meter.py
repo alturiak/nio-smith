@@ -179,7 +179,8 @@ async def meter(command):
             else:
                 level: int = random.randint(0, 10)
 
-            # link the matching user of the room, if there is one. Level 11 shouts the name, not the link's user id
+            # link the matching user of the room, if there is one, without mentioning them. Level 11 shouts the name, not the
+            # link's user id
             user: RoomMember | None = await plugin.is_user_in_room(command.client, command.room.room_id, target)
             name: str = user.display_name if user else target
             # while measuring, the message doesn't give away level 11 by shouting
@@ -192,22 +193,22 @@ async def meter(command):
             steps: int = max(int(plugin.read_config("animation_steps") or 0), 0)
             # the animation would delay the result, and the bot's other messages
             if not steps or plugin.is_ratelimited():
-                await plugin.respond_message(command, text, delay=200)
+                await plugin.respond_message(command, text, delay=200, mention_users=False)
                 return
 
             room_id: str = command.room.room_id
-            event_id: str | None = await plugin.respond_message(command, build_message(measuring[0], 0, measuring[1]), delay=200)
+            event_id: str | None = await plugin.respond_message(command, build_message(measuring[0], 0, measuring[1]), delay=200, mention_users=False)
             if event_id is None:
                 return
             for gauge_level in animation_levels(level, steps):
                 if plugin.is_ratelimited():
                     break
                 await asyncio.sleep(FRAME_SECONDS)
-                await plugin.replace_message(command.client, room_id, event_id, build_message(measuring[0], gauge_level, measuring[1]))
+                await plugin.replace_message(command.client, room_id, event_id, build_message(measuring[0], gauge_level, measuring[1]), mention_users=False)
             await asyncio.sleep(FRAME_SECONDS)
-            if await plugin.replace_message(command.client, room_id, event_id, text) is None:
+            if await plugin.replace_message(command.client, room_id, event_id, text, mention_users=False) is None:
                 # don't keep the result from the room
-                await plugin.respond_message(command, text)
+                await plugin.respond_message(command, text, mention_users=False)
 
     except (ValueError, IndexError):
 

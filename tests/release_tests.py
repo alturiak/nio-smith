@@ -802,7 +802,7 @@ async def run(args) -> bool:
         ok = ok and any(f'href="https://matrix.to/#/{alice.user_id}">ALICE</a>' in (shown(e, "formatted_body") or "") for e in events)
         check("meter with special item", ok, " ‖ ".join(shown(e, "formatted_body") or text([e]) for e in events))
         result_mentions = shown(events[-1], "m.mentions") if events else None
-        check("bot mentions the users it links (m.mentions)", result_mentions == {"user_ids": [alice.user_id]}, str(result_mentions))
+        check("meter doesn't mention the user it links", result_mentions == {}, str(result_mentions))
         await expect("oracle", alice, main, "oracle Wird es regnen?", r"Antwort")
         await expect("spruch", alice, main, "spruch", r".+")
         await expect("wissen", alice, main, "wissen", r"\(\d+/\d+\)")
