@@ -6,13 +6,13 @@ Clone the repository to a path of your choice, e.g. `nio-smith`:
 If you're looking for a more stable experience, it's recommended to check out the latest tag:
 ```
 mkdir nio-smith
-git clone --branch v0.0.12 https://codeberg.org/alturiak/nio-smith.git nio-smith
+git clone --branch v0.0.12 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 
 If you really want the latest development commits, e.g. to submit PRs, check out HEAD:
 ```
 mkdir nio-smith
-git clone https://codeberg.org/alturiak/nio-smith.git nio-smith
+git clone https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 ## Dependencies
 

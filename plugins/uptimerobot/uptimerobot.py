@@ -25,7 +25,7 @@ MAX_PAGES = 10
 MAX_CONCURRENT_FETCHES = 5
 # maximum length of a message's HTML, events are limited to 64KiB including the plain text version and encryption
 MAX_MESSAGE_LENGTH = 24000
-USER_AGENT = "nio-smith uptimerobot plugin (+https://codeberg.org/alturiak/nio-smith)"
+USER_AGENT = "nio-smith uptimerobot plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 # keys of status pages, as in https://stats.uptimerobot.com/5pxvyX9TDZ
 KEY_PATTERN = re.compile(r"[A-Za-z0-9]{4,32}")
 DOWNTIME_PATTERN = re.compile(r"(\d{1,2}):(\d\d)\s*-\s*(\d{1,2}):(\d\d)")

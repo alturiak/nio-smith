@@ -47,10 +47,10 @@
   `tests/release_tests.py`. Report which checks passed and which failed before the release is tagged.
 
 ## Releases
-- Release notes are published with the release on Codeberg (https://codeberg.org/alturiak/nio-smith/releases), where
-  earlier ones can be read for reference, e.g. through `https://codeberg.org/api/v1/repos/alturiak/nio-smith/releases`.
-  Draft them from the commits since the last tag (`git log <last tag>..HEAD`) and the "Unreleased" section of
-  `docs/BREAKING.md`, in this format:
+- Release notes are published with the release on code.pack.rocks (https://code.pack.rocks/alturiak/nio-smith/releases),
+  where earlier ones can be read for reference, e.g. through
+  `https://code.pack.rocks/api/v1/repos/alturiak/nio-smith/releases`. Draft them from the commits since the last tag
+  (`git log <last tag>..HEAD`) and the "Unreleased" section of `docs/BREAKING.md`, in this format:
 
   ```markdown
   **Users:** one or two sentences on what users of the bot will notice: new or changed commands, plugins, messages.
@@ -64,11 +64,11 @@
   ⚠️ Upgrade notes
   ===
   - What admins have to do or will notice: new requirements, changed defaults, removed features, migrations. Point to
-    [BREAKING.md](https://codeberg.org/alturiak/nio-smith/src/branch/master/docs/BREAKING.md) for details. Leave the section out if there's nothing to note.
+    [BREAKING.md](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/BREAKING.md) for details. Leave the section out if there's nothing to note.
 
   ✨ Features
   ===
-  - Describe the change from a user's point of view (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
+  - Describe the change from a user's point of view (https://code.pack.rocks/alturiak/nio-smith/commit/<full hash>)
   - Mention fixed issues as (#39), several commits are comma-separated in the same parentheses
 
   🔒 Security
@@ -81,22 +81,22 @@
 
   🧩 Plugins
   ===
-  #### New plugin: [<name>](https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>)
-  what it does, required accounts or keys (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
+  #### New plugin: [<name>](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/<name>)
+  what it does, required accounts or keys (https://code.pack.rocks/alturiak/nio-smith/commit/<full hash>)
 
-  #### [<name>](https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>)
-  - lowercase entries, one per change (https://codeberg.org/alturiak/nio-smith/commit/<full hash>)
+  #### [<name>](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/<name>)
+  - lowercase entries, one per change (https://code.pack.rocks/alturiak/nio-smith/commit/<full hash>)
 
   ⚙Internal
   ===
   - Tests, dependencies, refactoring, documentation
 
-  **Full Changelog**: https://codeberg.org/alturiak/nio-smith/compare/<last tag>...<new tag>
+  **Full Changelog**: https://code.pack.rocks/alturiak/nio-smith/compare/<last tag>...<new tag>
   ```
 
   Link files with their full URL, as relative links don't work from the release page: `docs/BREAKING.md` as
-  https://codeberg.org/alturiak/nio-smith/src/branch/master/docs/BREAKING.md, plugins as
-  https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/<name>.
+  https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/BREAKING.md, plugins as
+  https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/<name>.
   Sections without entries, and parts of the summary with nothing to say, are left out, plugins are listed
   alphabetically. Commits only changing instructions for contributors (CLAUDE.md) or formatting aren't listed, and
   nothing about plugins developed in their own repositories.

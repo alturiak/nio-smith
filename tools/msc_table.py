@@ -27,7 +27,7 @@ REPOSITORY: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUTPUT: str = os.path.join(REPOSITORY, "docs", "MSCs.md")
 SEARCH_URL: str = "https://api.github.com/search/issues?q=repo:matrix-org/matrix-spec-proposals+is:pr+is:merged+label:proposal&per_page=100&page={page}"
 PROPOSAL_URL: str = "https://github.com/matrix-org/matrix-spec-proposals/pull/{number}"
-COMMIT_URL: str = "https://codeberg.org/alturiak/nio-smith/commit/{commit}"
+COMMIT_URL: str = "https://code.pack.rocks/alturiak/nio-smith/commit/{commit}"
 
 H, M, L, N = "high", "medium", "low", "none"
 Y, P, X, D = "✔", "◐", "❌", "–"

@@ -109,8 +109,8 @@ LATENCY_DOWN: str = " DOWN "
 # reactions to the plugin's messages are answered with an explanation until this many messages have been posted after them
 REACTION_MESSAGES: int = 1
 # linked in the explanation if no doc_url is configured
-DEFAULT_DOC_URL: str = "https://codeberg.org/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md"
-USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://codeberg.org/alturiak/nio-smith)"
+DEFAULT_DOC_URL: str = "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md"
+USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 
 IGNORED_SUBDOMAINS: list[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
 

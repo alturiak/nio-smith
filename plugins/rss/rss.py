@@ -34,7 +34,7 @@ MAX_SEEN_IDS = 1500
 MAX_MESSAGE_LENGTH = 16000
 # characters kept in urls of links, all others are percent-encoded
 URL_SAFE = ":/?#[]@!$&'()*+,;=%~"
-USER_AGENT = "nio-smith rss plugin (+https://codeberg.org/alturiak/nio-smith)"
+USER_AGENT = "nio-smith rss plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 
 # characters formatting text anywhere in markdown
 MARKDOWN_INLINE = re.compile(r"([\\`*_\[\]<>&~|])")
