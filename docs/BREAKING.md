@@ -6,7 +6,11 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### Repository moved to code.pack.rocks
+None yet.
+
+## Recent
+### v0.0.13 (2026-12-06)
+#### Repository moved to code.pack.rocks
 The repository moved from Codeberg to https://code.pack.rocks/alturiak/nio-smith. The repository on Codeberg is
 archived and no longer receives new commits or releases. Point existing clones to the new location before pulling or
 checking out a new release:
@@ -16,14 +20,14 @@ git fetch --tags origin
 ```
 Clones of the GitHub mirror (https://github.com/alturiak/nio-smith) keep receiving updates and don't need to change.
 
-### The bot's messages only mention linked users and, if asked for, the room
+#### The bot's messages only mention linked users and, if asked for, the room
 The bot's messages state whom they mention (`m.mentions`, [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)):
 the users linked in them, e.g. with `Plugin.link_user()`. Clients notify only those, instead of everyone whose display
 name appears in the text, and no longer the whole room for "@room" in the text. Plugins mentioning the whole room pass
 `mention_room=True` to `send_message()`, `send_notice()`, their `respond_` variants or `replace_message()` and
 `replace_notice()`, as the dates plugin does for birthdays.
 
-### Devices that aren't cross-signed are excluded in encrypted rooms
+#### Devices that aren't cross-signed are excluded in encrypted rooms
 In encrypted rooms, the bot no longer shares its room keys with devices that aren't cross-signed by their owner, and
 ignores commands, messages and reactions sent from them, as well as those sent unencrypted to encrypted rooms (e.g.
 reactions from clients based on matrix-nio, which doesn't encrypt them)
@@ -35,7 +39,7 @@ only works from a cross-signed device, as others can't read the bot's answers: t
 requests and tells the user in an unencrypted notice to verify their session first. Unencrypted rooms aren't affected.
 To include these devices again, set `exclude_insecure_devices: false` in the `matrix` section of `config.yaml`.
 
-### Plugin xkcd_comic renamed to xkcd
+#### Plugin xkcd_comic renamed to xkcd
 The plugin `xkcd_comic` is now called `xkcd`, its command `xkcd` stays the same. Its configuration and data aren't moved
 with it, as git leaves these untracked files in `plugins/xkcd_comic/`. To keep them:
 - move `plugins/xkcd_comic/xkcd_comic.yaml` to `plugins/xkcd/xkcd.yaml`
@@ -47,21 +51,20 @@ with it, as git leaves these untracked files in `plugins/xkcd_comic/`. To keep t
 
 The plugin no longer needs the Python package `xkcd`, which can be uninstalled.
 
-### Plugin xkcd: room_list replaced by the command xkcd_auto
+#### Plugin xkcd: room_list replaced by the command xkcd_auto
 Moderators (power level 50) turn posting new comics to a room on or off with `xkcd_auto` now, instead of admins listing
 the rooms as `room_list` in `xkcd.yaml`. The rooms of `room_list` are moved to the plugin's data the first time they're
 needed, and the bot logs a warning about it. Afterwards, `room_list` is ignored and can be removed. Move the plugin's
 configuration as described above first, otherwise its `room_list` isn't found.
 
-### Plugins cashup and coingecko deprecated
+#### Plugins cashup and coingecko deprecated
 The `cashup` and `coingecko` plugins are deprecated and will be removed in a future release. They keep working until
 then, and log a warning when they're loaded.
 
-### Plugin sonarr deprecated
+#### Plugin sonarr deprecated
 The `sonarr` plugin is deprecated and will be removed in a future release. It keeps working until then, and logs a
 warning when it's loaded.
 
-## Recent
 ### v0.0.12 (2026-11-29)
 #### Python 3.13
 The bot now requires Python 3.13 or later, the version of the current Debian stable release (Debian 13 "trixie"). The
