@@ -25,7 +25,8 @@ Example: post quote 1:
 > &lt;Moss&gt; I came here to drink milk and kick ass.  
 > &lt;Moss&gt; And I've just finished my milk.
 
-With nickname linking enabled (`quote_links`), nicknames matching users of the room are linked to them.
+Quotes are posted as messages, without mentioning anyone. With nickname linking enabled (`quote_links`), nicknames
+matching users of the room are linked to them, which doesn't notify them either.
 
 Example: post one of the quotes containing the word "milk", displaying the number of matching quotes:  
 `!quote milk`

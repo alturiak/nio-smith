@@ -192,17 +192,18 @@ NO_LINK_PREVIEWS: dict = {"m.url_previews": [], "com.beeper.linkpreviews": []}
 USER_LINK: re.Pattern = re.compile(r'href="(?:https://matrix\.to/#/(?:@|%40)|matrix:u/)([^"?/]+)')
 
 
-def mentions(formatted_body: str, room: bool = False) -> dict:
+def mentions(formatted_body: str, room: bool = False, users: bool = True) -> dict:
     """
     The intentional mentions of a message (MSC3952, https://spec.matrix.org/latest/client-server-api/#user-and-room-mentions):
     the users linked in it, as plugins link users they mention, e.g. with Plugin.link_user(). Clients only notify those,
     without them they'd search the body for display names and "@room" instead.
     :param formatted_body: the HTML of the message
     :param room: whether the message mentions the whole room, e.g. with "@room"
+    :param users: whether the message mentions the users linked in it. Without, nobody is notified about the links.
     :return: the content of m.mentions
     """
 
-    user_ids: list[str] = sorted({f"@{unquote(match)}" for match in USER_LINK.findall(formatted_body or "")})
+    user_ids: list[str] = sorted({f"@{unquote(match)}" for match in USER_LINK.findall(formatted_body or "")}) if users else []
     result: dict = {"user_ids": user_ids} if user_ids else {}
     if room:
         result["room"] = True
@@ -210,7 +211,15 @@ def mentions(formatted_body: str, room: bool = False) -> dict:
 
 
 async def send_text_to_room(
-    client: AsyncClient, room_id: str, message, notice=True, markdown_convert=True, link_previews=True, mention_room: bool = False, msgtype: str = ""
+    client: AsyncClient,
+    room_id: str,
+    message,
+    notice=True,
+    markdown_convert=True,
+    link_previews=True,
+    mention_room: bool = False,
+    msgtype: str = "",
+    mention_users: bool = True,
 ) -> RoomSendResponse | None:
     """
     Send text to a matrix room
@@ -224,6 +233,7 @@ async def send_text_to_room(
     :param mention_room: (bool) Whether the message mentions the whole room ("@room"), notifying all its members
     :param msgtype: (str) a custom message type instead of m.notice or m.text, e.g. a chat effect. Clients which don't
                     know it show the body.
+    :param mention_users: (bool) Whether the message mentions the users linked in it, notifying them. Defaults to true.
     """
 
     # Determine whether to ping room members or not
@@ -239,7 +249,7 @@ async def send_text_to_room(
         "body": strip_tags(message),
         "format": "org.matrix.custom.html",
         "formatted_body": formatted_message,
-        "m.mentions": mentions(formatted_message, mention_room),
+        "m.mentions": mentions(formatted_message, mention_room, mention_users),
     }
     if not link_previews:
         content.update(NO_LINK_PREVIEWS)
@@ -344,7 +354,14 @@ def is_replacement(event: Event) -> bool:
 
 
 async def send_replace(
-    client, room_id: str, event_id: str, message: str, message_type: str = "m.text", link_previews: bool = True, mention_room: bool = False
+    client,
+    room_id: str,
+    event_id: str,
+    message: str,
+    message_type: str = "m.text",
+    link_previews: bool = True,
+    mention_room: bool = False,
+    mention_users: bool = True,
 ) -> str | None:
     """
     Send a replacement message (edit a previous message).
@@ -357,6 +374,7 @@ async def send_replace(
     :param message: (str) the new message body
     :param link_previews: (bool) Whether clients may show previews of links in the new message. Defaults to true.
     :param mention_room: (bool) Whether the new message mentions the whole room ("@room")
+    :param mention_users: (bool) Whether the new message mentions the users linked in it. Defaults to true.
     :return:    (str) the event-id of the new room-event, if the original event has been replaced or
                 None, if the event has not been edited
     """
@@ -376,7 +394,7 @@ async def send_replace(
             "body": strip_tags(message),
             "formatted_body": commonmark.commonmark(message),
         }
-        replacement["m.mentions"] = mentions(replacement["formatted_body"], mention_room)
+        replacement["m.mentions"] = mentions(replacement["formatted_body"], mention_room, mention_users)
         # the fallback for clients that don't support edits is marked with "* "
         new_content = {
             "m.new_content": replacement,

@@ -147,6 +147,10 @@ All of them accept `link_previews=False` to ask clients not to show previews of 
 ([MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095)). Clients that don't support it yet still show
 them.
 
+Users linked in a message, e.g. with `link_user`, are mentioned ([MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)):
+clients notify them, unless it's a notice. `mention_users=False` keeps the links without mentioning anyone, e.g. for
+quotes. `mention_room=True` mentions the whole room, notifying all its members.
+
 `is_ratelimited` tells whether the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out
 optional edits.
 

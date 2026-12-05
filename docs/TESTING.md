@@ -1178,7 +1178,7 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
 
 `!quote {time}`
 
-- Reply: `m.notice`
+- Reply: `m.text`, with an empty `m.mentions`
   ```
   **Quote {n}**:  
   <alice> hello there {time}  
@@ -1187,6 +1187,22 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
   Match 1 of 1
   ```
 - Check: `hello there`
+
+#### `quote sent as message without mentions`
+
+- Check: the reply to `!quote {time}` is an `m.text` with an empty `m.mentions`: quotes are sent as messages, but don't
+  mention anyone (`mention_users=False`).
+
+#### `quote with linked nicks doesn't mention them`
+
+`!quote_links`, again if it answers `Nick linking: False`, then `!quote {time}`
+
+- Reply: `m.notice` `Nick linking: True`, then the quote as above, with `alice` linked to her
+  (`<a href="https://matrix.to/#/@alice:{hs1}">alice</a>`), as she's a member of the room. bob is linked as well.
+- Check: the quote's `formatted_body` contains the link to alice, its `m.mentions` is empty: linked nicks don't notify
+  anyone.
+- Afterwards, `!quote_links` turns nick linking off again, unless it was on before (`Nick linking: False`), as the plugin
+  keeps the setting between runs.
 
 #### `quote_stats`
 

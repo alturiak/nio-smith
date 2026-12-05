@@ -457,12 +457,13 @@ async def post_quote(command, quote_object: Quote, match_index: int = -1, total_
     """
 
     if match_index != -1:
-        event_id: str = await plugin.respond_notice(
+        event_id: str = await plugin.respond_message(
             command,
             f"{await quote_object.display_text(command)}  \nMatch {match_index} of {total_matches}",
+            mention_users=False,
         )
     else:
-        event_id: str = await plugin.respond_notice(command, f"{await quote_object.display_text(command)}")
+        event_id: str = await plugin.respond_message(command, f"{await quote_object.display_text(command)}", mention_users=False)
 
     for reaction in quote_object.reactions.keys():
         await plugin.send_reaction(command.client, command.room.room_id, event_id, reaction)
@@ -698,7 +699,9 @@ async def quote_del_annotations_command(command):
             old_quote_text: str = await (await plugin.read_data("quotes"))[quote_id].display_text(command)
             await quotes[quote_id].del_annotations()
             await plugin.store_data("quotes", quotes)
-            await plugin.respond_notice(command, f"{await quotes[quote_id].display_text(command)}", expanded_message=f"**Old:**  \n{old_quote_text}  \n\n")
+            await plugin.respond_message(
+                command, f"{await quotes[quote_id].display_text(command)}", expanded_message=f"**Old:**  \n{old_quote_text}  \n\n", mention_users=False
+            )
         except KeyError:
             await plugin.respond_notice(command, f"Quote {quote_id} not found")
     else:

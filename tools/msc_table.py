@@ -72,7 +72,7 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     2801: (M, Y, "HTML from users isn't rendered or executed"),
     4095: (M, Y, "`m.url_previews: []` to suppress link previews"),
     3266: (M, Y, "checking invites to direct chats, `core/roomsummary.py`"),
-    3952: (M, Y, "users linked in a message are mentioned, the room only if a plugin asks for it (`mention_room`)"),
+    3952: (M, Y, "linked users are mentioned unless a plugin turns it off (`mention_users`), the room only if asked for (`mention_room`)"),
     4210: (M, Y, "the bot's messages always carry `m.mentions`"),
     3440: (M, X, "commands in threads are answered in the main timeline"),
     # room versions and room handling

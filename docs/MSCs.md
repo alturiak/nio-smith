@@ -87,7 +87,7 @@ commits implementing them follow each MSC.
 | [MSC2801](https://github.com/matrix-org/matrix-spec-proposals/pull/2801) | Make it explicit that event bodies are untrusted data | medium | ✔ | nio-smith | HTML from users isn't rendered or executed |
 | [MSC3266](https://github.com/matrix-org/matrix-spec-proposals/pull/3266) | Room summary API | medium | ✔ | nio-smith | checking invites to direct chats, `core/roomsummary.py` |
 | [MSC3676](https://github.com/matrix-org/matrix-spec-proposals/pull/3676) | Transitioning away from reply fallbacks | medium | ✔ | nio-smith |  |
-| [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952) | Intentional Mentions | medium | ✔ | nio-smith | users linked in a message are mentioned, the room only if a plugin asks for it (`mention_room`) |
+| [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952) | Intentional Mentions | medium | ✔ | nio-smith | linked users are mentioned unless a plugin turns it off (`mention_users`), the room only if asked for (`mention_room`) |
 | [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095) | Bundled URL previews | medium | ✔ | nio-smith | `m.url_previews: []` to suppress link previews |
 | [MSC4210](https://github.com/matrix-org/matrix-spec-proposals/pull/4210) | Remove legacy mentions | medium | ✔ | nio-smith | the bot's messages always carry `m.mentions` |
 | [MSC1946](https://github.com/matrix-org/matrix-spec-proposals/pull/1946) | Secure Secret Storage and Sharing | medium | ❌ |  | needed for key backup and recovery, see README |

@@ -948,7 +948,21 @@ async def run(args) -> bool:
         outage_started = time.monotonic()
 
         await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
-        await expect("quote <search>", alice, main, f"quote {stamp}", r"hello there")
+        events = await expect("quote <search>", alice, main, f"quote {stamp}", r"hello there")
+        quoted: dict = events[-1].source["content"] if events else {}
+        ok = quoted.get("msgtype") == "m.text" and quoted.get("m.mentions") == {}
+        check("quote sent as message without mentions", ok, str((quoted.get("msgtype"), quoted.get("m.mentions"))))
+        # nick linking is stored by the plugin: turned on for the check, then back to how it was
+        links = await alice.ask(main, f"{p}quote_links")
+        was_on: bool = "Nick linking: False" in text(links)
+        if was_on:
+            links = await alice.ask(main, f"{p}quote_links")
+        events = await alice.ask(main, f"{p}quote {stamp}")
+        quoted = events[-1].source["content"] if events else {}
+        ok = f'href="https://matrix.to/#/{alice.user_id}">alice</a>' in (quoted.get("formatted_body") or "") and quoted.get("m.mentions") == {}
+        check("quote with linked nicks doesn't mention them", ok, str((quoted.get("formatted_body"), quoted.get("m.mentions"))))
+        if not was_on:
+            await alice.ask(main, f"{p}quote_links")
         await expect("quote_stats", alice, main, "quote_stats", r"Total Quotes")
         await expect("quote_del with too low power level", carol, main, "quote_del 1", r"Required power level")
 
