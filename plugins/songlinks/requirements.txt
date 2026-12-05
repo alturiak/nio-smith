@@ -1,4 +1,4 @@
 urlextract
 yarl
 requests>=2.33.0
-filelock>=4.2.1
+filelock>=4.3.0
