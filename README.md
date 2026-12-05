@@ -5,11 +5,9 @@ Nio Smith
 [![Documentation Status](https://readthedocs.org/projects/nio-smith/badge/?version=latest)](https://nio-smith.readthedocs.io/en/latest/?badge=latest)
 [![#nio-smith](https://img.shields.io/matrix/nio-smith:matrix.org?color=blue&label=Join%20%23nio-smith)](https://matrix.to/#/!rdBDrHapAsYdvmgGMP:pack.rocks?via=pack.rocks)
 
-A plugin-based bot for [@matrix-org](https://github.com/matrix-org),  
-written in python using
-[matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html),  
-supporting end-to-end-encryption out of the box.  
-It's based on the lovely [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453)
+A plugin-based bot for [@matrix-org](https://github.com/matrix-org), supporting room version 12 and ready for the upcoming invisible crypto.  
+Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html), now with lots of improvements on top.
+It's starting point was the lovely [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453).
 
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
