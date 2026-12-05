@@ -6,6 +6,16 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### Repository moved to code.pack.rocks
+The repository moved from Codeberg to https://code.pack.rocks/alturiak/nio-smith. The repository on Codeberg is
+archived and no longer receives new commits or releases. Point existing clones to the new location before pulling or
+checking out a new release:
+```
+git remote set-url origin https://code.pack.rocks/alturiak/nio-smith.git
+git fetch --tags origin
+```
+Clones of the GitHub mirror (https://github.com/alturiak/nio-smith) keep receiving updates and don't need to change.
+
 ### The bot's messages only mention linked users and, if asked for, the room
 The bot's messages state whom they mention (`m.mentions`, [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952)):
 the users linked in them, e.g. with `Plugin.link_user()`. Clients notify only those, instead of everyone whose display
