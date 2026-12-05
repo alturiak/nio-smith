@@ -193,11 +193,11 @@ async def meter(command):
             steps: int = max(int(plugin.read_config("animation_steps") or 0), 0)
             # the animation would delay the result, and the bot's other messages
             if not steps or plugin.is_ratelimited():
-                await plugin.respond_message(command, text, delay=200, mention_users=False)
+                await plugin.respond_message(command, text, mention_users=False)
                 return
 
             room_id: str = command.room.room_id
-            event_id: str | None = await plugin.respond_message(command, build_message(measuring[0], 0, measuring[1]), delay=200, mention_users=False)
+            event_id: str | None = await plugin.respond_message(command, build_message(measuring[0], 0, measuring[1]), mention_users=False)
             if event_id is None:
                 return
             for gauge_level in animation_levels(level, steps):
