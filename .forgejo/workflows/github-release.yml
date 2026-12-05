@@ -1,0 +1,120 @@
+# Copies releases published on code.pack.rocks to the GitHub mirror (github.com/alturiak/nio-smith).
+# The push mirror only copies commits and tags, not releases.
+# Needs the repository secret GH_RELEASE_TOKEN: a GitHub fine-grained token for alturiak/nio-smith with
+# "Contents: read and write".
+name: Copy release to GitHub
+
+on:
+  release:
+    types: [published]
+  # run by hand (Actions → "Copy release to GitHub" → Run workflow), e.g. for older releases or after editing one
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to copy, e.g. v0.0.12"
+        required: true
+        type: string
+
+jobs:
+  copy:
+    runs-on: docker
+    timeout-minutes: 15
+    steps:
+      - name: Create or update the release on GitHub
+        shell: python3 {0}
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          FORGEJO_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API: https://api.github.com/repos/alturiak/nio-smith
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+        run: |
+          import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+
+          tag = os.environ["TAG"]
+          tag_q = urllib.parse.quote(tag, safe="")
+          if not os.environ.get("GH_TOKEN"):
+              sys.exit("The repository secret GH_RELEASE_TOKEN is missing.")
+
+
+          def call(url, token, method="GET", data=None, github=False):
+              """Send a request, return (status, parsed json); 404 is returned, other errors end the job."""
+              headers = {"Authorization": f"token {token}", "User-Agent": "nio-smith release copy"}
+              if github:
+                  headers |= {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+              body = None
+              if data is not None:
+                  body = json.dumps(data).encode()
+                  headers["Content-Type"] = "application/json"
+              request = urllib.request.Request(url, data=body, method=method, headers=headers)
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as e:
+                  if e.code == 404:
+                      return 404, None
+                  sys.exit(f"{method} {url} failed: {e.code} {e.read().decode(errors='replace')[:500]}")
+
+
+          def forgejo(path):
+              return call(os.environ["FORGEJO_API"] + path, os.environ["FORGEJO_TOKEN"])
+
+
+          def github(path, method="GET", data=None):
+              return call(os.environ["GITHUB_API"] + path, os.environ["GH_TOKEN"], method, data, github=True)
+
+
+          # 1. The release and its commit on code.pack.rocks
+          status, release = forgejo(f"/releases/tags/{tag_q}")
+          if status == 404:
+              sys.exit(f"There's no release for the tag {tag} on code.pack.rocks.")
+          if release["draft"]:
+              sys.exit(f"The release {tag} is a draft, publish it first.")
+          status, forgejo_tag = forgejo(f"/tags/{tag_q}")
+          if status == 404:
+              sys.exit(f"There's no tag {tag} on code.pack.rocks.")
+          commit = forgejo_tag["commit"]["sha"]
+          print(f"Release {tag} ({release['name']!r}) points to commit {commit}")
+
+
+          # 2. Wait up to 2 minutes for the push mirror to bring the tag to GitHub
+          def github_tag_commit():
+              status, ref = github(f"/git/ref/tags/{tag_q}")
+              if status == 404:
+                  return None
+              obj = ref["object"]
+              if obj["type"] == "tag":  # annotated tag: look up the commit it points to
+                  obj = github(f"/git/tags/{obj['sha']}")[1]["object"]
+              return obj["sha"]
+
+
+          github_commit = None
+          for attempt in range(7):
+              github_commit = github_tag_commit()
+              if github_commit or attempt == 6:
+                  break
+              print("The tag isn't on GitHub yet, waiting for the push mirror…")
+              time.sleep(20)
+          if github_commit is None:
+              print(f"The tag {tag} isn't on GitHub, GitHub creates it on commit {commit} with the release.")
+          elif github_commit != commit:
+              sys.exit(f"The tag {tag} points to {github_commit} on GitHub, but to {commit} on code.pack.rocks.")
+
+          # 3. Create the release on GitHub, or update it if it's there already
+          data = {
+              "tag_name": tag,
+              "target_commitish": commit,
+              "name": release["name"] or tag,
+              "body": release["body"],
+              "prerelease": release["prerelease"],
+              # "legacy": GitHub marks the release with the highest version as the latest one
+              "make_latest": "false" if release["prerelease"] else "legacy",
+          }
+          status, existing = github(f"/releases/tags/{tag_q}")
+          if status == 404:
+              status, result = github("/releases", "POST", data)
+              print(f"Created {result['html_url']}")
+          else:
+              del data["tag_name"], data["target_commitish"]
+              status, result = github(f"/releases/{existing['id']}", "PATCH", data)
+              print(f"Updated {result['html_url']}")

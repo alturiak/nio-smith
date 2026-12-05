@@ -100,6 +100,9 @@
   Sections without entries, and parts of the summary with nothing to say, are left out, plugins are listed
   alphabetically. Commits only changing instructions for contributors (CLAUDE.md) or formatting aren't listed, and
   nothing about plugins developed in their own repositories.
+- Publishing a release on code.pack.rocks copies it to the GitHub mirror (https://github.com/alturiak/nio-smith)
+  through the workflow `.forgejo/workflows/github-release.yml`, don't create releases there by hand. After editing a
+  release's notes, run the workflow by hand with its tag to update the copy.
 - The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
   (`git clone --branch`, `git checkout`), and updates `docs/BREAKING.md`.
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
