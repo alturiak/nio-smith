@@ -33,5 +33,4 @@ plugins/*/*.json
 *.log
 
 # other stuff
-plugins/sabnzbdapi/sabnzbdapi.py
 poetry.lock
