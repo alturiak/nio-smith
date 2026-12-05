@@ -178,6 +178,7 @@ async def sample_link_user(command):
     if len(command.args) == 1:
         if await plugin.is_user_in_room(command.client, command.room.room_id, command.args[0]):
             user_link: str = await plugin.link_user(command.client, command.room.room_id, command.args[0])
+            # linked users are mentioned, which notifies them. Pass mention_users=False to only link them, e.g. for quotes
             await plugin.respond_message(
                 command,
                 f"Requested Displayname: {command.args[0]}, User Link: {user_link}",
