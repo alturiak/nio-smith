@@ -14,6 +14,7 @@ from urlextract import URLExtract
 from yarl import URL
 
 from core.bot_commands import Command
+from core.chat_functions import get_new_content, get_replaced_event_id
 from core.plugin import Plugin
 
 logger = logging.getLogger(__name__)
@@ -500,12 +501,45 @@ async def frontends_command(command: Command):
     elif plugin.has_hook("m.room.message", frontends_message, room_id_list=[command.room.room_id]):
         # disable frontends
         plugin.del_hook("m.room.message", frontends_message, room_id_list=[command.room.room_id])
+        plugin.del_hook("m.replace", frontends_edit, room_id_list=[command.room.room_id])
         await plugin.respond_notice(command, "Friendly frontends disabled.")
 
     else:
         # enable frontends
         plugin.add_hook("m.room.message", frontends_message, room_id_list=[command.room.room_id], hook_type="dynamic")
+        plugin.add_hook("m.replace", frontends_edit, room_id_list=[command.room.room_id], hook_type="dynamic")
         await plugin.respond_notice(command, "Friendly frontends enabled.")
+
+
+def find_conversions(body: str) -> list[tuple[str, list[FrontendLink]]]:
+    """
+    :param body: the body of a message
+    :return: service name and frontend links of each link to a supported service the message contains, except in the
+             text of a replied-to message
+    """
+
+    global extractor
+    if extractor is None:
+        extractor = URLExtract()
+
+    # strip body of replied-to text from the message
+    message: str = "\n".join([line for line in body.split("\n") if not line.startswith("> ")])
+
+    conversions: list[tuple[str, list[FrontendLink]]] = []
+    for url in extractor.find_urls(message):
+        conversion: tuple[str, list[FrontendLink]] | None = convert_url(url)
+        if conversion and conversion not in conversions:
+            conversions.append(conversion)
+    return conversions
+
+
+def link_urls(conversions: list[tuple[str, list[FrontendLink]]]) -> list[str]:
+    """
+    :param conversions: service name and frontend links of each converted link
+    :return: the frontend links, to find out whether an edit has changed them
+    """
+
+    return [str(link.url) for _, frontend_links in conversions for link in frontend_links]
 
 
 async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessageText):
@@ -518,21 +552,23 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
     :return:
     """
 
-    global extractor
-    if extractor is None:
-        extractor = URLExtract()
+    # for rooms in which the frontends have been enabled before edits were followed
+    plugin.add_hook("m.replace", frontends_edit, room_id_list=[room_id], hook_type="dynamic")
 
-    # strip body of replied-to text from the message
-    message: str = "\n".join([line for line in event.body.split("\n") if not line.startswith("> ")])
+    conversions: list[tuple[str, list[FrontendLink]]] = find_conversions(event.body)
+    if conversions:
+        await post_links(client, room_id, event.event_id, conversions)
 
-    conversions: list[tuple[str, list[FrontendLink]]] = []
-    for url in extractor.find_urls(message):
-        conversion: tuple[str, list[FrontendLink]] | None = convert_url(url)
-        if conversion and conversion not in conversions:
-            conversions.append(conversion)
 
-    if not conversions:
-        return
+async def post_links(client: AsyncClient, room_id: str, message_id: str, conversions: list[tuple[str, list[FrontendLink]]]):
+    """
+    Post the frontend links for a message, then measure the frontends' latencies and add them by editing the posted message
+    :param client:
+    :param room_id:
+    :param message_id: the message containing the links to the services
+    :param conversions: service name and frontend links of each converted link
+    :return:
+    """
 
     # the links lead to the same content as the original message's, which clients may have previewed already
     # converted like the edit below, which always is, so that both have the same layout
@@ -542,8 +578,38 @@ async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessag
 
     # before measuring the latencies, so that reactions in the meantime are answered, too
     plugin.add_hook("m.reaction", explain, room_id_list=[room_id], event_ids=[event_id], hook_type="dynamic", expires_after_messages=REACTION_MESSAGES)
+    # to edit the links along with the message
+    plugin.set_hook_context("m.replace", frontends_edit, message_id, {"notice": event_id, "links": link_urls(conversions)})
 
     await post_latencies(client, room_id, event_id, conversions)
+
+
+async def frontends_edit(client: AsyncClient, room_id: str, event: RoomMessageText, context: dict | None):
+    """
+    Follow the edit of a message: edit the frontend links posted for it if its links have changed and measure the latencies
+    again, redact them if it doesn't contain any anymore, or post them if it didn't before
+    :param client:
+    :param room_id:
+    :param event: the edit
+    :param context: the frontend links posted for the message ("notice") and their urls ("links"), None if there are none
+    :return:
+    """
+
+    message_id: str | None = get_replaced_event_id(event)
+    conversions: list[tuple[str, list[FrontendLink]]] = find_conversions(get_new_content(event).get("body") or "")
+
+    if context is None:
+        if conversions:
+            await post_links(client, room_id, message_id, conversions)
+
+    elif not conversions:
+        await plugin.redact_message(client, room_id, context["notice"])
+        plugin.set_hook_context("m.replace", frontends_edit, message_id, None)
+
+    elif link_urls(conversions) != context["links"]:
+        plugin.set_hook_context("m.replace", frontends_edit, message_id, {**context, "links": link_urls(conversions)})
+        await plugin.replace_notice(client, room_id, context["notice"], format_message(conversions, {}), link_previews=False)
+        await post_latencies(client, room_id, context["notice"], conversions)
 
 
 setup()

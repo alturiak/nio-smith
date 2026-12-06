@@ -43,6 +43,11 @@ A message with links to several posts is answered with one line per link, edited
 > X (Twitter): [nitter.tiekoetter.is](https://nitter.tiekoetter.is/jack/status/20) `xxx ms` · [nitter.click](https://nitter.click/jack/status/20) `xxx ms` · [nitter.mie.foundation](https://nitter.mie.foundation/jack/status/20) `xxx ms`  
 > YouTube: [invidious.tiekoetter.com](https://invidious.tiekoetter.com/watch?v=dQw4w9WgXcQ) `xxx ms` · [yewtu.be](https://yewtu.be/watch?v=dQw4w9WgXcQ) `xxx ms` · [inv.nadeko.net](https://inv.nadeko.net/watch?v=dQw4w9WgXcQ) `xxx ms`
 
+### Edits
+When the message is edited within an hour, the links are edited along with it, and the latencies measured again: if the
+links have been corrected, for example. If the edit removes all links, the bot redacts its message. If it adds the first
+ones, they're posted like for a new message, as long as no one else has posted a message after it.
+
 ### Explanation
 The first reaction to one of these messages is answered with a brief explanation, linking the configured `doc_url`, or
 this README by default. Reactions to messages after which another message has been posted to the room are ignored:

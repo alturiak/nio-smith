@@ -205,6 +205,7 @@ optional edits.
     - an event type to be hooked into
         - "m.room.message": normal text messages sent to rooms
         - "m.reaction": reactions to room messages
+        - "m.replace": edits of room messages, see [Edits](#edits)
     - the method called when the event is encountered,
     - an optional list of rooms the hook is valid for
     - an optional list of event ids the hook is valid for, e.g. to only receive reactions to specific messages
@@ -215,6 +216,30 @@ optional edits.
 - `del_hook`: remove a previously added hook (only if hook_type=="dynamic"), or only the given rooms (`room_id_list`) or
   event ids (`event_ids`). The hook is removed with the last of them
 - `has_hook`: check if there is a hook for an event type and method, optionally for all given rooms and event ids
+- `set_hook_context`: store data about a message for an "m.replace"-hook, see [Edits](#edits)
+
+#### Edits
+"m.replace"-hooks receive the edits of messages, e.g. to correct the bot's answer to a link when the link is corrected.
+Their method is called with `(client, room_id, edit, context)`:
+- only for edits by the sender of the edited message, not for those of the bot itself
+- only for messages up to `expires_after` old, an hour (`DEFAULT_REPLACE_LIFETIME`) if not given. With event ids, these
+  expire after that time, too, if the hook is dynamic
+- hooks with event ids receive the edits of these messages only, hooks without them the edits of all messages in their
+  rooms, except of those containing commands after the edit, like "m.room.message"-hooks. Edits of messages they haven't
+  stored a context for, e.g. because they haven't answered them, only if the message has been the most recent one in the
+  room when the edit arrived, not counting the bot's own (unknown for messages from before the bot's start)
+- `core.chat_functions.get_new_content(edit)` returns the message's new content, e.g. its `body`, and
+  `get_replaced_event_id(edit)` the id of the edited message
+- `context` is what has been stored for the edited message with `set_hook_context("m.replace", method, event_id, context)`
+  (anything jsonpickle can store, None to remove it), None if nothing. It's kept until the hook's lifetime has passed since
+  it's been stored first, or the event id is removed from the hook, with dynamic hooks across restarts. The bot's answer
+  to a message is a typical context, see the `sample_watch_edits` command of the [sample plugin](sample/sample.py)
+- `update_notices` keeps one notice per key, e.g. per link in a message, in line with the keys of the edited message:
+  it edits the notices of keys that are gone to show the new ones, and redacts those left over. Returns the notices by
+  key, to be stored as the context
+
+A plugin's methods run one after another, so the method handling an edit runs after the one handling the message has
+finished, and finds the context stored by it.
 
 ### Timers
 - `add_timer`: define

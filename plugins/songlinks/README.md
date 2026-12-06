@@ -24,6 +24,11 @@ Once enabled, a message containing a link to a supported music platform, e.g.
 links it on all streaming services:
 > Listen on your favorite streaming service: [Rick Astley - Never Gonna Give You Up](https://musiclink.one/…)
 
+When the message is edited within an hour, the songlinks are edited along with it: those for links no longer in the
+message are replaced with those for new ones, e.g. when a typo in a link has been corrected, or redacted, songlinks for
+further links are posted. Links added to a message without any before are only answered as long as no one else has
+posted a message after it. Links in the quoted text of a reply are ignored.
+
 ## Configuration
 
 This plugin requires configuration in `songlinks.yaml` (copy `songlinks.sample.yaml` for a working example):

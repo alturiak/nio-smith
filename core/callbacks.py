@@ -5,7 +5,7 @@ from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, Invi
 
 import logging
 
-from core.chat_functions import is_replacement
+from core.chat_functions import get_new_content, is_replacement
 from core.membership import join, leave
 from core.pluginloader import PluginLoader
 from core.roomsummary import get_joined_member_count
@@ -59,23 +59,20 @@ class Callbacks:
         # before running the hooks, so that a message doesn't count towards the expiration of hooks it adds itself
         self.plugin_loader.count_message(room.room_id, event)
 
-        # Ignore messages from ourselves, ignore edits (MSC2676): they would run commands a second time
-        if event.sender == self.client.user or is_replacement(event):
+        # Ignore messages from ourselves
+        if event.sender == self.client.user:
             return
         if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
+            return
+        # edits (MSC2676) are only passed to the hooks for them: they would run commands a second time
+        if is_replacement(event):
+            self.plugin_loader.run_replace_hooks(self.client, room, event, bool(self.__command_lines(get_new_content(event).get("body") or "")))
             return
 
         # check if the whole message contains a line with a command
         # if so, run all lines with commands
         # otherwise, pass the message as a whole to the hooks
-
-        lines: list[str] = msg.split("\n\n")
-        command_lines: list[str] = []
-        line: str
-        for line in lines:
-            has_command_prefix = line.startswith(self.command_prefix)
-            if has_command_prefix:
-                command_lines.append(line)
+        command_lines: list[str] = self.__command_lines(msg)
 
         if command_lines:
             # we actually found lines containing commands
@@ -89,6 +86,14 @@ class Callbacks:
         else:
             # no commands found, pass the message to the hooks
             await self.plugin_loader.run_hooks(self.client, "m.room.message", room, event)
+
+    def __command_lines(self, msg: str) -> list[str]:
+        """
+        :param msg: the body of a message
+        :return: its paragraphs starting with the command prefix
+        """
+
+        return [line for line in msg.split("\n\n") if line.startswith(self.command_prefix)]
 
     async def reaction(self, room: MatrixRoom, event: ReactionEvent):
         """

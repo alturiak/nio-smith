@@ -353,6 +353,25 @@ def is_replacement(event: Event) -> bool:
     return relation.get("rel_type") == RelationshipType.replacement.value and isinstance(content.get("m.new_content"), dict)
 
 
+def get_new_content(event: Event) -> dict:
+    """
+    :param event: an edit, see is_replacement()
+    :return: the edited message's new content, e.g. its "body" without the "* " of the fallback for clients without edit
+             support, empty if the event isn't an edit
+    """
+
+    return event.source.get("content", {}).get("m.new_content") if is_replacement(event) else {}
+
+
+def get_replaced_event_id(event: Event) -> str | None:
+    """
+    :param event: an edit, see is_replacement()
+    :return: the id of the original message the edit replaces, also for edits of edits, None if the event isn't an edit
+    """
+
+    return event.source["content"]["m.relates_to"].get("event_id") if is_replacement(event) else None
+
+
 async def send_replace(
     client,
     room_id: str,

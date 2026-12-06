@@ -343,7 +343,7 @@ core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
-core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_reaction_test, sample_react, sample_replace, sample_buttons, sample_add_command, sample_sleep, sample_user, sample_add_config, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_get_client, sample_markdown
+core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_reaction_test, sample_react, sample_replace, sample_buttons, sample_watch_edits, sample_add_command, sample_sleep, sample_user, sample_add_config, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_get_client, sample_markdown
 core.pluginloader [INFO] Loaded plugin songlinks:
 core.pluginloader [INFO]   Commands: songlinks
 core.pluginloader [INFO] Loaded plugin spruch:
@@ -634,7 +634,8 @@ alice in main: `Roads? Where we're going, we don't need roads.`, then an edit of
 to the first one with `rel_type` `m.replace`, its new content in `m.new_content` and `* !echo edit` as the fallback
 `body` for clients without edit support.
 
-- Log: no `Running Command` line, the edit is ignored after logging it (`core.callbacks [DEBUG] Message in ...`).
+- Log: no `Running Command` line, the edit is only passed to the hooks for edits after logging it
+  (`core.callbacks [DEBUG] Message in ...`), none of which apply to main's messages here.
 - Reply: none.
 - Check: no event from the bot within 6s.
 
@@ -1443,6 +1444,48 @@ both with status 200 and without the marker `Kittygram`. The other frontends' pl
   `/jack/status/20` (without the tracking parameter `s`) on the first three, `/r/test/comments/abc/` on the next three,
   `/watch?v=WarGames` on `/error` and `/missing`, `/p/HAL9000/` on `/tarpit` and `/botcheck`.
 
+#### `friendly_frontends edits its links along with the message`
+
+alice in previews: `https://www.reddit.com/r/test/comments/abc/`, answered like above, then an edit of it to
+`https://www.instagram.com/p/HAL9000/`. The plugin's hook for edits receives it with the frontend links it has stored for
+the message.
+
+- The bot edits its links to the new ones, with placeholders, then once more with the latencies:
+  `🥷 127.0.0.1/tarpit xxx ms · 127.0.0.1/botcheck xxx ms`, then `🥷 127.0.0.1/tarpit  DOWN  · 127.0.0.1/botcheck {n} ms`
+- Check: the events after the edit are these two edits of the bot's links
+
+#### `friendly_frontends ignores edits keeping the links`
+
+alice edits the message again, to `Look, HAL: https://www.instagram.com/p/HAL9000/`
+
+- Reply: none within 6s, the links are the same.
+
+#### `friendly_frontends redacts its links when they're edited out`
+
+alice edits the message again, to `I'm sorry, Dave.`
+
+- The bot redacts its links.
+- Check: the redaction arrives within 15s.
+
+#### `friendly_frontends ignores links added to an earlier message`
+
+alice in previews: `This is heavy.`, `There's that word again.`, then an edit of the first one to
+`This is heavy. https://www.reddit.com/r/test/comments/abc/`. Hooks for the edits of all messages in a room only receive
+those of messages they haven't answered if the message is the room's most recent one, not counting the bot's own.
+
+- Log: `core.pluginloader [DEBUG] Not passing edit {edit} to <function frontends_edit at {address}>: {message} isn't
+  the most recent message in {previews}`
+- Reply: none within 6s
+
+#### `friendly_frontends posts links added by an edit`
+
+alice in previews: `Great Scott!`, then an edit of it to `Great Scott! https://www.reddit.com/r/test/comments/abc/`.
+The message is the room's most recent one.
+
+- Reply: none to the message, the links to the frontends to the edit: the message with placeholders, then a single edit
+  `🥷 127.0.0.1/down  DOWN  · 127.0.0.1/offline  DOWN  · 127.0.0.1/blocked  DOWN `
+- Check: these two events
+
 #### `translate enabled`, `translate translates messages`, `translate disabled`
 
 alice in previews: `!translate de en`, `Guten Morgen, wie geht es dir heute?`, then `!translate`
@@ -1461,7 +1504,8 @@ Translations disabled.`, and both following checks fail. Run the tests again.
 
 #### `youtube enabled`, `youtube disabled`, `songlinks enabled`, `songlinks disabled`
 
-alice in previews: `!youtube` twice, then `!songlinks` twice. Previews of links aren't checked, as they need API keys.
+alice in previews: `!youtube` twice, then `!songlinks` twice. Previews of links, and following their edits, aren't
+checked, as they need API keys.
 
 - Replies: `m.notice` `Automatic youtube previews enabled.`, `Automatic youtube previews disabled.`,
   `Automatic songlinks enabled.`, `Automatic songlinks disabled.`
@@ -1537,6 +1581,49 @@ carol reacts to the message with 🅰️.
 - Reply: none within 6s.
 
 Redactions are no replies: the script collects them separately, and the checks of replies ignore them.
+
+### Edits
+
+The `sample` plugin's hook for the edits of a message: it receives the edits by the sender of the message, until its
+lifetime has passed, along with what the plugin has stored for the message.
+
+#### `sample_watch_edits answers`
+
+alice in main: `!sample_watch_edits 40`
+
+- Reply: `m.notice` `Watching edits of your message for 40 seconds`
+- Check: this reply
+
+#### `hook receives edits`
+
+alice edits the command to `!sample_watch_edits 40 Who you gonna call?`. The new content contains a command, which
+doesn't keep hooks for specific messages from receiving it, and doesn't run the command again.
+
+- The bot edits its answer to `Edit 1: !sample_watch_edits 40 Who you gonna call?`
+- Check: this edit of the answer
+
+#### `edits by others than the sender ignored`
+
+bob sends an edit of alice's command, to `I ain't afraid of no ghost`. Clients don't offer editing other users'
+messages, and show such edits as messages of their own.
+
+- Log: `core.pluginloader [INFO] Ignoring edit {edit} of {command} in {main}: @bob:localhost:8482 isn't the sender of
+  the edited message`
+- Reply: none within 10s
+
+#### `hook keeps what the plugin has stored`
+
+alice edits the command to `Ghostbusters!`
+
+- The bot edits its answer to `Edit 2: Ghostbusters!`: the plugin has stored its answer and the number of edits, bob's
+  edit hasn't been counted.
+- Check: this edit of the answer
+
+#### `edits after the hook's lifetime ignored`
+
+40 seconds after the command, alice edits it to `Ray, when someone asks you if you're a god, you say yes!`
+
+- Reply: none within 6s
 
 ### Room upgrade
 
