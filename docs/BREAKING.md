@@ -13,6 +13,20 @@ to go back to one, restore the backup. Dates which had been entered with the tim
 time of day, as they were shown. A birthday person is no longer celebrated with a chat effect when a message only
 contains their display name, only when they're mentioned or linked.
 
+### The dates plugin posts its reminders at 08:00
+Reminders of the day's dates and birthday announcements are posted at 08:00 in the bot's time zone, instead of right
+after midnight. Set `reminder_time` in `plugins/dates/dates.yaml` for another time, e.g. `reminder_time: "00:00"` for
+the previous behaviour. Reminders at the time of a date are posted at that time, as before.
+
+### Birthdays on February 29 are celebrated on February 28 in other years
+The dates plugin announces birthdays on February 29 on February 28 in years without one, instead of only in leap years.
+Set `leap_day: march_1` in `plugins/dates/dates.yaml` for March 1, `leap_day: leap_years_only` for the previous behaviour.
+
+### Everyone can delete the dates they added
+`date_del` no longer needs power level 50 for dates a user has added and for their own birthday, and the new `date_edit`
+follows the same rules. Entries added by others still need power level 50, configurable with `power_level` in
+`plugins/dates/dates.yaml`. Entries added before this version have no record of who added them, so they need it too.
+
 ## Recent
 ### v0.0.13 (2026-12-06)
 #### Repository moved to code.pack.rocks

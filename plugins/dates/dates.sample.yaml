@@ -1,0 +1,17 @@
+# Sample configuration of dates-plugin. Rename to dates.yaml to use, all items are optional.
+
+# Time of day of the reminders at the start of the day and of birthday announcements, in the bot's time zone. Dates with a
+# time of day are also reminded of at that time. Quote it, YAML reads times like 18:30 as numbers otherwise
+# (default: "08:00")
+# reminder_time: "08:00"
+
+# When yearly dates and birthdays on February 29 occur in years without one: february_28, march_1 or leap_years_only
+# (default: february_28)
+# leap_day: february_28
+
+# Power level required to change or delete dates and birthdays added by others. The user who added an entry and the
+# birthday person can always change it (default: 50, moderators)
+# power_level: 50
+
+# Optional documentation url
+# doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/dates/README.md"

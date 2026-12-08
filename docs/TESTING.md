@@ -166,6 +166,8 @@ code change: it keeps test data and configuration, but updates the code.
 - `plugins.denylist: []`: the tests use the `sample` plugin's buttons, which the sample configuration doesn't load
 
 The plugins' sample configurations are used as they are, except for:
+- `plugins/dates/dates.yaml`: `reminder_time: "00:00"`, so that the reminders of dates added for today are posted right
+  away, whenever the tests run.
 - `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't
   restricted to an admin room. They still need power level 100 (the default `manage_bot_power_level`), which alice has
   as the creator of the rooms.
@@ -313,7 +315,7 @@ core.pluginloader [INFO]   Commands: cashup-register, cashup-add-expense, cashup
 core.pluginloader [INFO] Loaded plugin coingecko:
 core.pluginloader [INFO]   Commands: cgprice, cgdetails
 core.pluginloader [INFO] Loaded plugin dates:
-core.pluginloader [INFO]   Commands: date, date_add, date_add_yearly, date_del, date_list, date_next, date_show
+core.pluginloader [INFO]   Commands: date, date_add, date_del, date_edit, date_list, date_next, date_show
 core.pluginloader [INFO]   Timers:   dates.day_start (daily)
 core.pluginloader [INFO] Loaded plugin echo:
 core.pluginloader [INFO]   Commands: echo
@@ -389,8 +391,9 @@ drops it at every start. Without this line, a timer of a removed method would be
 (`stored_dates` in `plugins/dates/dates.json`, jsonpickle objects of `plugins.dates.dates.StoreDate`), for the room
 `!legacy:localhost`, which doesn't exist, replacing what has been converted from them at the previous start: the dates
 `towel_day` (2030-05-25, without a time of day) and `elevenses` (2030-05-25 11:00), and the birthday of
-`@marty:localhost`. When the plugin first reads its data, at the start if its daily timer runs, at the latest with
-[`date_del` by bob](#power-level-met-other-server), it saves a backup (`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`),
+`@marty:localhost`, and deletes the backups saved when converting them at earlier starts. When the plugin first reads its
+data, at the start if its daily timer runs, at the latest with [`date_add`](#date_add), it saves a backup
+(`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`),
 converts them and logs `plugins.dates.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
 Without this line, or with fewer than 3 migrated, dates stored by earlier versions would be lost.
 
@@ -404,6 +407,7 @@ alice, as the creator, has an infinite power level and isn't listed in the power
 | `{main}`        | `main {time}`        | alice          | bob, carol, bot | yes       | 12      | most commands; bob, bot: power level 50     |
 | `{plain}`       | `plain {time}`       | alice          | bot             | no        | 12      | unencrypted messages, room-specific data    |
 | `{reminders}`   | `reminders {time}`   | alice          | bot             | yes       | 12      | the date reminders                          |
+| `{birthdays}`   | `birthdays {time}`   | alice          | carol, bot      | yes       | 12      | celebrating carol's birthday                |
 | `{feeds}`       | `feeds {time}`       | alice          | bot             | yes       | 12      | the feed's new items                        |
 | `{status}`      | `status {time}`      | alice          | bot             | yes       | 12      | the status pages' outages and recoveries    |
 | `{previews}`    | `previews {time}`    | alice          | bot             | yes       | 12      | plugins reacting to messages                |
@@ -658,19 +662,19 @@ the `* ` of their fallback, so this message is a command.
 
 #### `power level not met`
 
-carol (power level 0) in main: `!date_del x` (`date_del` needs power level 50)
+carol (power level 0) in main: `!quote_del x` (`quote_del` needs power level 50)
 
-- Log: `core.pluginloader [DEBUG] Running Command date_del x with args ['x']`
-- Reply: `m.notice` `Required power level for command date_del x not met`
-- Check: `Required power level for command date_del x not met`
+- Log: `core.pluginloader [DEBUG] Running Command quote_del x with args ['x']`
+- Reply: `m.notice` `Required power level for command quote_del x not met`
+- Check: `Required power level for command quote_del x not met`
 
 #### `power level met (other server)`
 
-bob (hs2, power level 50) in main: `!date_del x`
+bob (hs2, power level 50) in main: `!quote_del x`
 
-- Log: `core.pluginloader [DEBUG] Running Command date_del x with args ['x']`
-- Reply: reaction ❌ (there's no date `x`).
-- Check: `<reaction ❌>` and not `Required power level`.
+- Log: `core.pluginloader [DEBUG] Running Command quote_del x with args ['x']`
+- Reply: `m.notice` `Usage: quote_delete <id>` (`x` isn't a quote id), nothing is deleted.
+- Check: `Usage: quote_delete <id>` and not `Required power level`.
 
 ### Plugins
 
@@ -922,26 +926,119 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
   [`date_list`](#date_list). There's no birthday in main, so `date_next` shows the date only.
 - Check: `^📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel$`
 
-#### `date_add_yearly`
+#### `date_add --yearly`
 
-`!date_add_yearly hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!"`, a yearly date without a year
+`!date_add hobbit_day "{month day}" "Happy birthday, Bilbo and Frodo!" --yearly`, `{month day}` 100 days from now
+without a year, e.g. `March 18`. The recurring dates added in main can't be today, so that the bot doesn't post their
+reminders in main while answering the following commands.
 
-- Reply: `m.notice` `Yearly date hobbit_day added for September 22 (in {n} months).`, `in {n} days` within 60 days,
-  `today` or `tomorrow` without the distance, and reaction ✅.
-- Check: `^Yearly date hobbit_day added for (September 22 \(in \d+ (days|months)\)|today|tomorrow)\. ‖ <reaction ✅>$`
+- Reply: `m.notice` `Yearly date hobbit_day added for {month day} (in 3 months).` and reaction ✅.
+- Check: `^Yearly date hobbit_day added for {month day} \(in 3 months\)\. ‖ <reaction ✅>$`
 
-#### `date_list with a yearly date`
+#### `date_add --weekly`
+
+`!date_add standup "tomorrow 09:00" "Have you tried turning it off and on again?" --weekly`
+
+- Reply: `m.notice` `Weekly date standup added for tomorrow 09:00 (in {n} h).`, without the distance from 24 hours on, and
+  reaction ✅.
+- Check: `^Weekly date standup added for tomorrow 09:00( \(in \d+ h\))?\. ‖ <reaction ✅>$`
+
+#### `date_list with recurring dates`
 
 `!date_list`
 
-- Reply: `m.text`, the yearly date after the date, with 🔁 and at its next occurrence, without the year:
+- Reply: `m.text`, the recurring dates after the date, by their next occurrence, with 🔁 and how they recur, the yearly
+  one without the year:
   ```
   Dates of this room
   📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel
-  🔁 hobbit_day · September 22 · in {n} months · Happy birthday, Bilbo and Frodo!
-  1 date · 1 yearly date
+  🔁 standup · tomorrow 09:00 · in {n} h · weekly · Have you tried turning it off and on again?
+  🔁 hobbit_day · {month day} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!
+  1 date · 2 recurring dates
   ```
-- Check: `^Dates of this room\n📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel\n🔁 hobbit_day · (September 22|today|tomorrow)( · in \d+ (days|months))? · Happy birthday, Bilbo and Frodo!\n1 date · 1 yearly date$`
+- Check: `^Dates of this room\n📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel\n🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?\n🔁 hobbit_day · {month day} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!\n1 date · 2 recurring dates$`
+
+#### `date_add —monthly`
+
+`!date_add payday 2024-01-31 —monthly`, with a dash as phones replace `--` with, a monthly date on the 31st
+
+- Reply: `m.notice` `Monthly date payday added for {day} (in {n} days).`, `{day}` the next 31st of a month, the last day of
+  shorter months, as `YYYY-MM-DD`, `today` or `tomorrow` (then without the distance), and reaction ✅.
+- Check: `^Monthly date payday added for {day}( \(in \d+ days\))?\..*<reaction ✅>`, a reminder might come in between if
+  `{day}` is today.
+
+#### `date_del of a date added by oneself`
+
+`!date_del payday`, right away, as payday might be today
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
+
+#### `date_add of February 29 --yearly`
+
+`!date_add leap_day 2024-02-29 --yearly`. In years without February 29 it occurs on February 28 (`leap_day`).
+
+- Reply: `m.notice` `Yearly date leap_day added for {day} (in {n} months, {n}th anniversary).`, `{day}` the next
+  February 29 in leap years, February 28 in other years, as e.g. `February 28`, `today` or `tomorrow`, and reaction ✅.
+- Check: `^Yearly date leap_day added for {day}( \(.*\))?\..*<reaction ✅>`
+
+#### `date_del leap_day`
+
+`!date_del leap_day`, right away, as leap_day might be today
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
+
+#### `date_del of a date added by someone else`
+
+carol (power level 0) in main: `!date_del towel_day`, which alice added. Deleting dates added by others needs power
+level 50 (`power_level`).
+
+- Reply: `m.notice` `Changing towel_day, added by alice, requires power level 50.` and reaction ❌.
+- Check: `^Changing towel_day, added by alice, requires power level 50\. ‖ <reaction ❌>$`
+
+#### `date_add by a user without power level`
+
+carol in main: `!date_add fire_drill tomorrow "0118 999 881 999 119 725 3"`
+
+- Reply: `m.notice` `Date fire_drill added for tomorrow {HH:MM}.` and reaction ✅.
+- Check: `Date fire_drill added`
+
+#### `date_del of an own date without power level`
+
+carol in main: `!date_del fire_drill`
+
+- Reply: reaction ✅.
+- Check: `^<reaction ✅>$`
+
+#### `date_edit of the date`
+
+`!date_edit towel_day 2031-05-25`
+
+- Reply: `m.notice` `Date towel_day changed to 2031-05-25 (in {n} years).` and reaction ✅.
+- Check: `^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$`
+
+#### `date_edit of the description`
+
+`!date_edit towel_day - "So long, and thanks for all the fish"`, `-` keeping the date
+
+- Reply: `m.notice` `Date towel_day changed to 2031-05-25 (in {n} years).` and reaction ✅.
+- Check: `^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$`
+
+#### `date_show after date_edit`
+
+`!date_show towel_day`
+
+- Reply: `m.text` `📅 towel_day · 2031-05-25 · in {n} years · So long, and thanks for all the fish`
+- Check: `^📅 towel_day · 2031-05-25 · in \d+ years · So long, and thanks for all the fish$`
+
+#### `date_edit --once`
+
+`!date_edit hobbit_day --once`: the yearly date without a year becomes a single date, its next occurrence.
+
+- Reply: `m.notice` `Date hobbit_day changed to {date} (in 3 months).`, `{date}` 100 days from now as `YYYY-MM-DD`, and
+  reaction ✅.
+- Check: `^Date hobbit_day changed to {date} \(in 3 months\)\. ‖ <reaction ✅>$`
 
 #### `dates are room-specific`
 
@@ -961,10 +1058,10 @@ The date is today, so the bot starts posting its reminders, checked [at the end]
 
 #### `date_add birthday`
 
-`!date_add alice {today}` in reminders, `{today}` as `YYYY-MM-DD`. alice is a member of the room, so it's her birthday.
+`!date_add alice 1985-{today}` in reminders, `{today}` as `MM-DD`. alice is a member of the room, so it's her birthday.
 
-- Reply: reaction ✅.
-- Check: `<reaction ✅>`
+- Reply: `m.notice` `Birthday of alice added for today (turns {n}).`, `{n}` her age today, and reaction ✅.
+- Check: `Birthday of alice added for today \(turns \d+\)\..*<reaction ✅>`
 
 The birthday is today: the bot announces it, checked [at the end](#birthday-announced-mentioning-the-room).
 
@@ -977,27 +1074,76 @@ The birthday is today: the bot announces it, checked [at the end](#birthday-anno
   notify her:
   ```
   📅 soon · today {HH:MM} · in 1 min · Reminder test
-  🎂 alice · today
+  🎂 alice · today · turns {n}
   ```
-- Check: `^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today$`
+- Check: `^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+$`
 
 #### `date_add without a time of day`
 
 `!date_add second_breakfast {today} "Don't you know about second breakfast?"` in reminders, `{today}` as `YYYY-MM-DD`
 
 - Reply: `m.notice` `Date second_breakfast added for today.` and reaction ✅.
-- Check: `^Date second_breakfast added for today\. ‖ <reaction ✅>$`
+- Check: `Date second_breakfast added for today\..*<reaction ✅>`, its reminder might come in between.
 
 Its reminder is checked [at the end](#date-reminder-posted-for-a-date-without-a-time-of-day).
 
-#### `date_add_yearly of today`
+#### `date_add --yearly of today`
 
-`!date_add_yearly elevenses "{month} {day}"` in reminders, today as e.g. `December 8`
+`!date_add elevenses "{month} {day}" --yearly` in reminders, today as e.g. `December 8`
 
 - Reply: `m.notice` `Yearly date elevenses added for today.` and reaction ✅.
-- Check: `^Yearly date elevenses added for today\. ‖ <reaction ✅>$`
+- Check: `Yearly date elevenses added for today\..*<reaction ✅>`, its reminder might come in between.
 
 Its reminder is checked [at the end](#date-reminder-posted-for-a-yearly-date).
+
+#### `date_add birthday of another member`
+
+alice in birthdays: `!date_add carol 1985-{today}`, `{today}` as `MM-DD`, after the bot has joined
+
+- Reply: `m.notice` `Birthday of carol added for today (turns {n}).` and reaction ✅.
+- Check: `Birthday of carol added for today \(turns \d+\)\..*<reaction ✅>`
+
+#### `birthday announced with the age`
+
+The bot posts reminders about every 30 seconds, the script waits for the announcement up to 75s.
+
+- Message: `m.text` `🎉 @room, it's carol's {n}th birthday! 🎉  `, `{n}` as ordinal, `carol` linked to her.
+- Check: `^🎉 @room, it's carol's \d+(st|nd|rd|th) birthday! 🎉` in birthdays
+
+#### `date_add while the bot posts reminders`
+
+alice in birthdays, right after the announcement, while the bot waits 15s before storing that it has been posted:
+`!date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"`
+
+- Reply: `m.notice` `Date panucci_pizza added for {date} {HH:MM}.` and reaction ✅.
+- Check: `Date panucci_pizza added`
+
+That the date is kept is checked [at the end](#date-added-while-the-bot-posted-reminders-is-kept).
+
+#### `birthday added again on its day`
+
+alice in birthdays, still while the bot waits: `!date_add carol 1985-{today}`
+
+- Reply: `m.notice` `Birthday of carol changed from 1985-{today} to today (turns {n}).` and reaction ✅.
+- Check: `Birthday of carol changed from 1985-\d\d-\d\d to today \(turns \d+\)\..*<reaction ✅>`
+
+That it isn't announced again is checked [at the end](#birthday-added-again-isnt-announced-again).
+
+#### `birthday person not celebrated for their name only`
+
+alice in birthdays: `carol, have you tried turning it off and on again?`, carol's display name without a link or
+`m.mentions`.
+
+- Reply: none.
+- Check: no chat effect within 6s.
+
+#### `birthday person celebrated when mentioned`
+
+alice in birthdays: `carol: Great Scott!`, `carol` linked to her in `formatted_body`, `m.mentions` with her user id, as
+clients send a mention.
+
+- Message: a chat effect, as in [`birthday person celebrated with a chat effect`](#birthday-person-celebrated-with-a-chat-effect).
+- Check: exactly one chat effect, with a matching emoji.
 
 #### `rss_add with too low power level`
 
@@ -1651,11 +1797,11 @@ alice in the replacement: `!date_list`
 
 #### `creator of a version 12 room has full power`
 
-alice in the replacement: `!date_del upgrade_test`. alice created the version 12 room and isn't listed in its power
-levels, `date_del` needs power level 50.
+alice in the replacement: `!quote_del x`. alice created the version 12 room and isn't listed in its power levels,
+`quote_del` needs power level 50.
 
-- Reply: reaction ✅.
-- Check: `<reaction ✅>`
+- Reply: `m.notice` `Usage: quote_delete <id>`
+- Check: `Usage: quote_delete <id>` and not `Required power level`.
 
 ### Managing the bot
 
@@ -1671,6 +1817,7 @@ alice in main: `!bot_rooms_list`, after the room upgrade.
 
   Name	Room ID	Version	Members	Other members
   main {time}	{main}	12	4	
+  birthdays {time}	{birthdays}	12	3	
   upgrade {time}	{replacement}	12	3	
   feeds {time}	{feeds}	12	2	alice (@alice:localhost:8481)
   status {time}	{status}	12	2	alice (@alice:localhost:8481)
@@ -1729,7 +1876,7 @@ this reminder, no 🔔 one.
 
 #### `date reminder posted for a yearly date`
 
-Posted in reminders right after [adding the yearly date](#date_add_yearly-of-today).
+Posted in reminders right after [adding the yearly date](#date_add---yearly-of-today).
 
 - Message: `m.text` `⏰ elevenses is today`
 - Check: `^⏰ elevenses is today$` in reminders
@@ -1746,8 +1893,8 @@ the date.
 
 Posted in reminders right after adding the birthday.
 
-- Message: `m.text` `🎉 @room, it's alice's birthday! 🎉  ` (ending in two spaces), `alice` linked to her, and 3 to 6
-  random celebratory reactions to it.
+- Message: `m.text` `🎉 @room, it's alice's {n}th birthday! 🎉  ` (ending in two spaces), `{n}` her age as ordinal, e.g.
+  `41st`, `alice` linked to her, and 3 to 6 random celebratory reactions to it.
 - Check: the message, its `m.mentions` is `{"user_ids": ["@alice:localhost:8481"], "room": true}`.
 
 #### `birthday person celebrated with a chat effect`
@@ -1758,6 +1905,19 @@ alice in reminders: `Great Scott!`. As it's her birthday, the bot answers with a
   `nic.custom.fireworks` 🎆, `io.element.effect.rainfall` 🌧️, `io.element.effect.snowfall` ❄️,
   `io.element.effects.space_invaders` 👾 and `io.element.effect.hearts` 💝.
 - Check: exactly one such message, with a matching emoji.
+
+#### `date added while the bot posted reminders is kept`
+
+alice in birthdays: `!date_list`
+
+- Reply: `m.text`, the list with carol's birthday and the date `panucci_pizza`, which has been added while the bot posted
+  the announcement. Storing that it has been posted doesn't overwrite the date.
+- Check: `📅 panucci_pizza · `
+
+#### `birthday added again isn't announced again`
+
+- Check: exactly one announcement of carol's birthday in birthdays, though it has been added again on its day, and the
+  bot has posted reminders since.
 
 #### `invite to group room by non-botmaster rejected`
 

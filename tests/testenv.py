@@ -23,6 +23,7 @@ import base64
 import datetime
 import errno
 import fnmatch
+import glob
 import importlib.util
 import json
 import os
@@ -352,6 +353,8 @@ class Environment:
         configure("manage_bot", {"manage_bot_rooms": []})
         # alice's special item always reaches level 11, which links her with her name in upper case
         configure("meter", {"special_items": [["it", "wimdy"], ["alice", "wimdy"]]})
+        # the reminders of dates added for today are checked right away, whenever the tests run
+        configure("dates", {"reminder_time": "00:00"})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
@@ -647,7 +650,7 @@ class Environment:
         """
         Add dates in the dates plugin's data format before version 2 (jsonpickle objects in stored_dates) to its data, replacing
         what has been converted from them before: the plugin converts them when it first reads its data, and logs that
-        (docs/TESTING.md, "Bot start")
+        (docs/TESTING.md, "Bot start"). The backups the plugin saved when converting them before are deleted.
         """
 
         def legacy_datetime(value: datetime.datetime) -> dict:
@@ -669,6 +672,8 @@ class Environment:
             }
 
         path = os.path.join(self.dir, "plugins", "dates", "dates.json")
+        for backup in glob.glob(f"{glob.escape(path)}.bak.*"):
+            os.remove(backup)
         try:
             with open(path) as f:
                 data = json.load(f)

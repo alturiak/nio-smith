@@ -26,9 +26,9 @@ Example: display all commands of the plugin `dates` and their help texts, with t
 > **Plugin dates**
 >
 > `!date`: Display the next upcoming date and birthday, or a specific date  
-> `!date_add`: Add a date or birthday  
-> `!date_add_yearly`: Add a date that recurs every year  
-> `!date_del`: Delete a date or birthday (PL: 50)  
+> `!date_add`: Add a date or birthday, optionally recurring yearly, monthly or weekly  
+> `!date_del`: Delete a date or birthday  
+> `!date_edit`: Change a date or birthday  
 > `!date_list`: Display a list of all dates and birthdays  
 > `!date_next`: Display the next upcoming date and birthday  
 > `!date_show`: Display a specific date or birthday

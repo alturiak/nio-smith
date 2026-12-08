@@ -14,6 +14,8 @@ tested manually.
 
 import argparse
 import asyncio
+import calendar
+import datetime
 import json
 import logging
 import os
@@ -631,6 +633,25 @@ async def as_awaitable(value: bool) -> bool:
     return value
 
 
+# the chat effects of Element the dates plugin celebrates birthday persons with, by message type
+CHAT_EFFECTS = {
+    "nic.custom.confetti": "🎉",
+    "nic.custom.fireworks": "🎆",
+    "io.element.effect.rainfall": "🌧️",
+    "io.element.effect.snowfall": "❄️",
+    "io.element.effects.space_invaders": "👾",
+    "io.element.effect.hearts": "💝",
+}
+
+
+def effects_sent(events: list) -> list[tuple[str, str]]:
+    """
+    :return: the message type and body of the chat effects among events
+    """
+
+    return [(e.source["content"].get("msgtype"), e.source["content"].get("body")) for e in events if isinstance(e, RoomMessageUnknown)]
+
+
 async def wait_for(predicate: Callable[[], Awaitable[bool]], wait: float = 20) -> bool:
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
@@ -681,6 +702,8 @@ async def run(args) -> bool:
         plain = await alice.create_room(f"plain {stamp}", [bot], encrypted=False)
         await wait_for(lambda: alice.is_member(plain, bot, "join"), wait=MEMBERSHIP_WAIT)
         reminders = await alice.create_room(f"reminders {stamp}", [bot])
+        birthdays = await alice.create_room(f"birthdays {stamp}", [carol.user_id, bot])
+        await carol.join(birthdays)
         feeds = await alice.create_room(f"feeds {stamp}", [bot])
         status = await alice.create_room(f"status {stamp}", [bot])
         previews = await alice.create_room(f"previews {stamp}", [bot])
@@ -760,9 +783,9 @@ async def run(args) -> bool:
         check("edits don't trigger commands", not events, text(events))
         events = await alice.ask(main, f"* flux capacitor\n\n{p}echo fluxing")
         check("message starting with * isn't an edit", text(events) == "fluxing", text(events))
-        await expect("power level not met", carol, main, "date_del x", r"Required power level for command date_del x not met")
-        events = await bob.ask(main, f"{p}date_del x", wait=FEDERATION_WAIT)
-        check("power level met (other server)", "<reaction ❌>" in text(events) and "Required power level" not in text(events), text(events))
+        await expect("power level not met", carol, main, "quote_del x", r"Required power level for command quote_del x not met")
+        events = await bob.ask(main, f"{p}quote_del x", wait=FEDERATION_WAIT)
+        check("power level met (other server)", "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events), text(events))
 
         # --- plugins
         await expect(
@@ -823,44 +846,198 @@ async def run(args) -> bool:
         await expect("date_list", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n1 date$")
         await expect("date_show", alice, main, "date_show towel_day", rf"^{towel_day}$")
         await expect("date_next", alice, main, "date_next", rf"^{towel_day}$")
+        # recurring dates which can't be today, so that no reminder is posted in main while the bot answers
+        today = datetime.date.today()
+        in_100_days = today + datetime.timedelta(days=100)
+        month_day = f"{calendar.month_name[in_100_days.month]} {in_100_days.day}"
         await expect(
-            "date_add_yearly",
+            "date_add --yearly",
             alice,
             main,
-            'date_add_yearly hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!"',
-            r"^Yearly date hobbit_day added for (September 22 \(in \d+ (days|months)\)|today|tomorrow)\. ‖ <reaction ✅>$",
+            f'date_add hobbit_day "{month_day}" "Happy birthday, Bilbo and Frodo!" --yearly',
+            rf"^Yearly date hobbit_day added for {month_day} \(in 3 months\)\. ‖ <reaction ✅>$",
             count=2,
         )
-        hobbit_day = r"🔁 hobbit_day · (September 22|today|tomorrow)( · in \d+ (days|months))? · Happy birthday, Bilbo and Frodo!"
-        await expect("date_list with a yearly date", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n{hobbit_day}\n1 date · 1 yearly date$")
+        await expect(
+            "date_add --weekly",
+            alice,
+            main,
+            'date_add standup "tomorrow 09:00" "Have you tried turning it off and on again?" --weekly',
+            r"^Weekly date standup added for tomorrow 09:00( \(in \d+ h\))?\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        standup = r"🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?"
+        hobbit_day = rf"🔁 hobbit_day · {month_day} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!"
+        await expect(
+            "date_list with recurring dates",
+            alice,
+            main,
+            "date_list",
+            rf"^Dates of this room\n{towel_day}\n{standup}\n{hobbit_day}\n1 date · 2 recurring dates$",
+        )
+
+        def day_text(day: datetime.date, yearly: bool) -> str:
+            # as the dates plugin shows an occurrence without a time of day
+            names = {today: "today", today + datetime.timedelta(days=1): "tomorrow"}
+            return names.get(day, f"{calendar.month_name[day.month]} {day.day}" if yearly else day.isoformat())
+
+        # the next 31st of a month, the last day of shorter months. Deleted right away, it might be today
+        year, month = today.year, today.month
+        while (payday := datetime.date(year, month, min(31, calendar.monthrange(year, month)[1]))) < today:
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        await expect(
+            "date_add —monthly",
+            alice,
+            main,
+            "date_add payday 2024-01-31 —monthly",
+            rf"^Monthly date payday added for {day_text(payday, False)}( \(in \d+ days\))?\..*<reaction ✅>",
+            count=2,
+        )
+        await expect("date_del of a date added by oneself", alice, main, "date_del payday", r"<reaction ✅>")
+        # February 29 on February 28 in other years (leap_day: february_28)
+        year = today.year
+        while (leap_day := datetime.date(year, 2, 29 if calendar.isleap(year) else 28)) < today:
+            year += 1
+        await expect(
+            "date_add of February 29 --yearly",
+            alice,
+            main,
+            "date_add leap_day 2024-02-29 --yearly",
+            rf"^Yearly date leap_day added for {day_text(leap_day, True)}( \(.*\))?\..*<reaction ✅>",
+            count=2,
+        )
+        await expect("date_del leap_day", alice, main, "date_del leap_day", r"<reaction ✅>")
+        await expect(
+            "date_del of a date added by someone else",
+            carol,
+            main,
+            "date_del towel_day",
+            r"^Changing towel_day, added by alice, requires power level 50\. ‖ <reaction ❌>$",
+            count=2,
+        )
+        await expect(
+            "date_add by a user without power level",
+            carol,
+            main,
+            'date_add fire_drill tomorrow "0118 999 881 999 119 725 3"',
+            r"Date fire_drill added",
+            count=2,
+        )
+        await expect("date_del of an own date without power level", carol, main, "date_del fire_drill", r"^<reaction ✅>$")
+        await expect(
+            "date_edit of the date",
+            alice,
+            main,
+            "date_edit towel_day 2031-05-25",
+            r"^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect(
+            "date_edit of the description",
+            alice,
+            main,
+            'date_edit towel_day - "So long, and thanks for all the fish"',
+            r"^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect(
+            "date_show after date_edit",
+            alice,
+            main,
+            "date_show towel_day",
+            r"^📅 towel_day · 2031-05-25 · in \d+ years · So long, and thanks for all the fish$",
+        )
+        await expect(
+            "date_edit --once",
+            alice,
+            main,
+            "date_edit hobbit_day --once",
+            rf"^Date hobbit_day changed to {in_100_days.isoformat()} \(in 3 months\)\. ‖ <reaction ✅>$",
+            count=2,
+        )
         events = await alice.ask(plain, f"{p}date_list", wait=8)
         check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
         await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
-        await expect("date_add birthday", alice, reminders, f"date_add alice {time.strftime('%Y-%m-%d')}", r"<reaction ✅>")
+        await expect(
+            "date_add birthday",
+            alice,
+            reminders,
+            f"date_add alice 1985-{time.strftime('%m-%d')}",
+            r"Birthday of alice added for today \(turns \d+\)\..*<reaction ✅>",
+            count=2,
+        )
         await expect(
             "date_next with the next birthday",
             alice,
             reminders,
             "date_next",
-            r"^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today$",
+            r"^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+$",
         )
         await expect(
             "date_add without a time of day",
             alice,
             reminders,
             f'date_add second_breakfast {time.strftime("%Y-%m-%d")} "Don\'t you know about second breakfast?"',
-            r"^Date second_breakfast added for today\. ‖ <reaction ✅>$",
+            r"Date second_breakfast added for today\..*<reaction ✅>",
             count=2,
         )
         await expect(
-            "date_add_yearly of today",
+            "date_add --yearly of today",
             alice,
             reminders,
-            f'date_add_yearly elevenses "{time.strftime("%B")} {time.localtime().tm_mday}"',
-            r"^Yearly date elevenses added for today\. ‖ <reaction ✅>$",
+            f'date_add elevenses "{calendar.month_name[today.month]} {today.day}" --yearly',
+            r"Yearly date elevenses added for today\..*<reaction ✅>",
             count=2,
         )
+
+        # --- what celebrates a birthday person, and changes while the bot posts reminders
+        await wait_for(lambda: alice.is_member(birthdays, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await expect(
+            "date_add birthday of another member",
+            alice,
+            birthdays,
+            f"date_add carol 1985-{today:%m-%d}",
+            r"Birthday of carol added for today \(turns \d+\)\..*<reaction ✅>",
+            count=2,
+        )
+
+        def announced(room: str, name: str) -> list:
+            pattern: str = rf"^🎉 @room, it's {name}'s \d+(st|nd|rd|th) birthday! 🎉"
+            return [e for r, e in alice.received if r == room and re.search(pattern, text([e]))]
+
+        # the bot posts reminders about every 30 seconds
+        ok = await wait_for(lambda: as_awaitable(bool(announced(birthdays, "carol"))), wait=75)
+        check("birthday announced with the age", ok, " | ".join(text([e]) for r, e in alice.received if r == birthdays))
+        # right after the announcement, while the bot waits 15 seconds before storing that it's been posted
+        await expect(
+            "date_add while the bot posts reminders",
+            alice,
+            birthdays,
+            'date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"',
+            r"Date panucci_pizza added",
+            count=2,
+        )
+        await expect(
+            "birthday added again on its day",
+            alice,
+            birthdays,
+            f"date_add carol 1985-{today:%m-%d}",
+            r"Birthday of carol changed from 1985-\d\d-\d\d to today \(turns \d+\)\..*<reaction ✅>",
+            count=2,
+        )
+        events = await alice.ask(birthdays, "carol, have you tried turning it off and on again?", wait=6)
+        check("birthday person not celebrated for their name only", not effects_sent(events), text(events))
+        mention = {
+            "msgtype": "m.text",
+            "body": "carol: Great Scott!",
+            "format": "org.matrix.custom.html",
+            "formatted_body": f'<a href="https://matrix.to/#/{carol.user_id}">carol</a>: Great Scott!',
+            "m.mentions": {"user_ids": [carol.user_id]},
+        }
+        events = await alice.ask(birthdays, "", content=mention)
+        sent = effects_sent(events)
+        check("birthday person celebrated when mentioned", len(sent) == 1 and CHAT_EFFECTS.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
 
         feed_url = f"{feed_server.url}/feed.xml"
         await expect("rss_add with too low power level", carol, main, f"rss_add {feed_url}", r"Required power level for command rss_add .* not met")
@@ -1129,7 +1306,9 @@ async def run(args) -> bool:
             check("bot posts the moved settings", await wait_for(moved_notice, wait=30))
             check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
-            await expect("creator of a version 12 room has full power", alice, replacement, "date_del upgrade_test", r"<reaction ✅>")
+            events = await alice.ask(replacement, f"{p}quote_del x")
+            ok = "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events)
+            check("creator of a version 12 room has full power", ok, text(events))
 
         # --- managing the bot, after the room upgrade so that the list contains the replacement room
         events = await alice.ask(main, f"{p}bot_rooms_list", count=2)
@@ -1140,6 +1319,7 @@ async def run(args) -> bool:
             main: [f"main {stamp}", main, "12", "4", ""],
             plain: [f"plain {stamp}", plain, "12", "2", f"alice ({alice.user_id})"],
             reminders: [f"reminders {stamp}", reminders, "12", "2", f"alice ({alice.user_id})"],
+            birthdays: [f"birthdays {stamp}", birthdays, "12", "3", ""],
         }
         if replacement:
             # bob has been invited, but doesn't join
@@ -1175,20 +1355,15 @@ async def run(args) -> bool:
         check("date reminder posted for a yearly date", await wait_for(posted(r"^⏰ elevenses is today$"), wait=1))
         ok = await wait_for(posted(r"^🔔 soon is now · Reminder test$"), wait=max(remaining, 1))
         check("date reminder posted at the time of the event", ok)
-        announcements = [e for r, e in alice.received if r == reminders and re.search(r"^🎉 @room, it's alice's birthday! 🎉", text([e]))]
+        announcements = announced(reminders, "alice")
         ok = bool(announcements) and announcements[0].source["content"].get("m.mentions") == {"user_ids": [alice.user_id], "room": True}
         check("birthday announced, mentioning the room", ok, str([e.source["content"].get("m.mentions") for e in announcements]))
         events = await alice.ask(reminders, "Great Scott!")
-        effects = {
-            "nic.custom.confetti": "🎉",
-            "nic.custom.fireworks": "🎆",
-            "io.element.effect.rainfall": "🌧️",
-            "io.element.effect.snowfall": "❄️",
-            "io.element.effects.space_invaders": "👾",
-            "io.element.effect.hearts": "💝",
-        }
-        sent = [(e.source["content"].get("msgtype"), e.source["content"].get("body")) for e in events if isinstance(e, RoomMessageUnknown)]
-        check("birthday person celebrated with a chat effect", len(sent) == 1 and effects.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
+        sent = effects_sent(events)
+        check("birthday person celebrated with a chat effect", len(sent) == 1 and CHAT_EFFECTS.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
+        await expect("date added while the bot posted reminders is kept", alice, birthdays, "date_list", r"📅 panucci_pizza · ")
+        announcements = announced(birthdays, "carol")
+        check("birthday added again isn't announced again", len(announcements) == 1, text(announcements))
         # direct chats aren't affected: the bot defers the rejection of unauthorised invites for 60s, it might be a room upgrade
         ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
         check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")
