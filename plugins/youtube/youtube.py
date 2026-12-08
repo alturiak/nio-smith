@@ -6,10 +6,10 @@ from nio import AsyncClient, RoomMessageText
 from urlextract import URLExtract
 
 from core.bot_commands import Command
+from core.chat_functions import get_new_content, get_replaced_event_id
 from core.plugin import Plugin
 import logging
 import re
-from urllib import parse
 from yarl import URL
 from datetime import datetime, timedelta
 from humanize import naturaldate, intword, precisedelta
@@ -20,6 +20,9 @@ plugin = Plugin(
     "Lookup",
     "Watches for youtube links and posts video title, description, thumbnail and other various details",
 )
+
+# length of youtube's video ids
+VIDEO_ID_LENGTH: int = 11
 
 
 def setup():
@@ -73,131 +76,168 @@ async def youtube_command(command: Command):
     if plugin.has_hook("m.room.message", youtube_message, room_id_list=[command.room.room_id]):
         # disable youtube previews
         plugin.del_hook("m.room.message", youtube_message, room_id_list=[command.room.room_id])
+        plugin.del_hook("m.replace", youtube_edit, room_id_list=[command.room.room_id])
         await plugin.respond_notice(command, f"Automatic youtube previews disabled.")
 
     else:
         # enable youtube previews
         plugin.add_hook("m.room.message", youtube_message, room_id_list=[command.room.room_id], hook_type="dynamic")
+        plugin.add_hook("m.replace", youtube_edit, room_id_list=[command.room.room_id], hook_type="dynamic")
         await plugin.respond_notice(command, f"Automatic youtube previews enabled.")
 
 
-async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageText):
+def find_video_ids(body: str) -> list[str]:
+    """
+    :param body: the body of a message
+    :return: the ids of the videos linked in the message, except in the text of a replied-to message, without duplicates
+    """
+
+    # strip body of replied-to text from the message
+    line: str
+    actual_message: str = "\n".join([line for line in body.split("\n") if not line.startswith("> ")])
+
+    video_ids: list[str] = []
+    for url in URLExtract().find_urls(actual_message):
+        try:
+            parsed_url: URL = URL(url)
+        except ValueError:
+            continue
+        if parsed_url.scheme != "https":
+            continue
+
+        video_id: str | None = None
+        segments: list[str] = [segment for segment in parsed_url.path.split("/") if segment]
+        if parsed_url.host in ["www.youtube.com", "youtube.com"]:
+            if segments[:1] == ["shorts"] and len(segments) > 1:
+                video_id = segments[1]
+            else:
+                video_id = parsed_url.query.get("v")
+        elif parsed_url.host == "youtu.be" and segments:
+            video_id = segments[0]
+
+        if video_id:
+            video_ids.append(video_id[:VIDEO_ID_LENGTH])
+    return list(dict.fromkeys(video_ids))
+
+
+async def video_message(video_id: str) -> str | None:
+    """
+    :param video_id: the id of a video
+    :return: the details of the video, None if they couldn't be retrieved, e.g. because there's no video with this id
+    """
 
     parts: str = "snippet,contentDetails,statistics"
     # The part parameter identifies groups of properties that should be returned for a resource.
     fields: str = "items(snippet(title,publishedAt,thumbnails,channelTitle),contentDetails(duration),statistics(viewCount,likeCount))"
     # The fields parameter filters the API response to only return specific properties within the requested resource parts.
 
-    # strip body of replied-to text from the message
-    line: str
-    actual_message: str = "\n".join([line for line in event.body.split("\n") if not line.startswith("> ")])
+    try:
+        youtube_response: requests.Response = await asyncio.to_thread(
+            requests.get,
+            f'https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={plugin.read_config("api_key")}&fields={fields}&part={parts}',
+            timeout=10,
+        )
+    except requests.exceptions.RequestException as err:
+        logger.warning(f"Connection to youtube-API failed: {err}")
+        return None
 
-    extractor = URLExtract()
-    urls = extractor.find_urls(actual_message)
-    # remove duplicate urls
-    urls = list(dict.fromkeys(urls))
+    if youtube_response.status_code != 200:
+        logger.warning(f"Error in youtube API response: {youtube_response.status_code}")
+        return None
 
-    for url in urls:
-        parsed_url = URL(url)
-        id_length: int = 12
-        if parsed_url.scheme == "https":
-            if parsed_url.host in ["www.youtube.com", "youtube.com"]:
-                url_data = parse.urlparse(url)
-                query = parse.parse_qs(url_data.query)
-                if "/shorts/" in parsed_url.path:
-                    video_id = parsed_url.path[len("/shorts/") : len("/shorts/") + id_length]
-                elif query:
-                    video_id = query["v"][0]
+    response_json: dict[str, Any] = youtube_response.json()
+    if not response_json.get("items"):
+        # e.g. a typo in the link
+        logger.debug(f"No youtube video with id {video_id}")
+        return None
+    video = response_json.get("items")[0]
+    video_title: str = video.get("snippet").get("title")
+    try:
+        video_thumbnail: str = video.get("snippet").get("thumbnails").get("standard").get("url")
+    except AttributeError:
+        video_thumbnail: str = ""
+    video_date: str = video.get("snippet").get("publishedAt")
+    video_date_dt = datetime.fromisoformat(video_date)
+    channel_title: str = video.get("snippet").get("channelTitle")
+    try:
+        video_duration: timedelta = parse_duration(video.get("contentDetails").get("duration"))
+    except TypeError:
+        video_duration: timedelta = timedelta(0)
+    youtube_views: int = int(video.get("statistics").get("viewCount"))
+    # check if public likes have been disabled
+    if video.get("statistics").get("likeCount"):
+        youtube_likes: int = int(video.get("statistics").get("likeCount"))
+    else:
+        youtube_likes: str = "❌"
 
-            elif parsed_url.host == "youtu.be":
-                url_data = parse.urlparse(url)
-                video_id = url_data.path[1:id_length]
-
-            else:
-                continue
-
-        else:
-            continue
-
-        youtube_error: bool = False
-        youtube_response: requests.Response = requests.Response()
-
+    youtube_dislike_dislikes: int | None = None
+    if plugin.read_config("enable_dislikes"):
         try:
-            youtube_response: requests.Response = await asyncio.to_thread(
-                requests.get,
-                f'https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={plugin.read_config("api_key")}&fields={fields}&part={parts}',
-                timeout=10,
+            youtube_dislike_response: requests.Response = await asyncio.to_thread(
+                requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10
             )
-
-        except requests.exceptions.RequestException as err:
-            logger.warning(f"Connection to youtube-API failed: {err}")
-
-        if youtube_response.status_code == 200:
-            response_json: dict[str, Any] = youtube_response.json()
-            video = response_json.get("items")[0]
-            video_title: str = video.get("snippet").get("title")
-            try:
-                video_thumbnail: str = video.get("snippet").get("thumbnails").get("standard").get("url")
-            except AttributeError:
-                video_thumbnail: str = ""
-            video_date: str = video.get("snippet").get("publishedAt")
-            video_date_dt = datetime.fromisoformat(video_date)
-            channel_title: str = video.get("snippet").get("channelTitle")
-            try:
-                video_duration: timedelta = parse_duration(video.get("contentDetails").get("duration"))
-            except TypeError:
-                video_duration: timedelta = timedelta(0)
-            youtube_views: int = int(video.get("statistics").get("viewCount"))
-            # check if public likes have been disabled
-            if video.get("statistics").get("likeCount"):
-                youtube_likes: int = int(video.get("statistics").get("likeCount"))
-            else:
-                youtube_likes: str = "❌"
-
-        else:
-            logger.warning(f"Error in youtube API response: {youtube_response.status_code}")
-            youtube_error = True
-
-        if plugin.read_config("enable_dislikes"):
-            youtube_dislike_error: bool = False
-            youtube_dislike_response: requests.Response = requests.Response()
-
-            try:
-                youtube_dislike_response: requests.Response = await asyncio.to_thread(
-                    requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10
-                )
-            except requests.exceptions.RequestException as err:
-                logger.warning(f"Connection to youtube-dislike-API failed: {err}")
-
             if youtube_dislike_response.status_code == 200:
-                response_json: dict[str, Any] = youtube_dislike_response.json()
-                youtube_dislike_dislikes: int = response_json.get("dislikes")
-
+                youtube_dislike_dislikes = youtube_dislike_response.json().get("dislikes")
             else:
                 logger.warning(f"Error in youtube-dislike API response: {youtube_dislike_response.status_code}")
-                youtube_dislike_error = True
+        except requests.exceptions.RequestException as err:
+            logger.warning(f"Connection to youtube-dislike-API failed: {err}")
 
-        if not youtube_error:
-            if video_thumbnail != "":
-                link: str = f'<a href="{video_thumbnail}">-</a>'
-            else:
-                link: str = "-"
+    if video_thumbnail != "":
+        link: str = f'<a href="{video_thumbnail}">-</a>'
+    else:
+        link: str = "-"
 
-            if video_duration > timedelta(seconds=0):
-                if video_duration < timedelta(minutes=1):
-                    video_duration_str: str = precisedelta(video_duration, minimum_unit="seconds", format="%0.0f")
-                else:
-                    video_duration_str: str = precisedelta(video_duration, minimum_unit="minutes", format="%0.0f")
-            else:
-                video_duration_str: str = "live"
+    if video_duration > timedelta(seconds=0):
+        if video_duration < timedelta(minutes=1):
+            video_duration_str: str = precisedelta(video_duration, minimum_unit="seconds", format="%0.0f")
+        else:
+            video_duration_str: str = precisedelta(video_duration, minimum_unit="minutes", format="%0.0f")
+    else:
+        video_duration_str: str = "live"
 
-            message: str = (
-                f"{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}"
-            )
+    message: str = (
+        f"{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}"
+    )
 
-            if plugin.read_config("enable_dislikes") and not youtube_dislike_error:
-                message += f" | 👎 ~{intword(youtube_dislike_dislikes)}"
-            await plugin.send_notice(client, room_id, message)
+    if youtube_dislike_dislikes is not None:
+        message += f" | 👎 ~{intword(youtube_dislike_dislikes)}"
+    return message
+
+
+async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageText):
+    """
+    Post the details of each video linked in a message
+    :param client:
+    :param room_id:
+    :param event:
+    :return:
+    """
+
+    # for rooms in which the previews have been enabled before edits were followed
+    plugin.add_hook("m.replace", youtube_edit, room_id_list=[room_id], hook_type="dynamic")
+
+    if notices := await plugin.update_notices(client, room_id, {}, find_video_ids(event.body), video_message):
+        # to edit the details along with the message
+        plugin.set_hook_context("m.replace", youtube_edit, event.event_id, notices)
+
+
+async def youtube_edit(client: AsyncClient, room_id: str, event: RoomMessageText, context: dict[str, str] | None):
+    """
+    Follow the edit of a message: the details of videos no longer linked are replaced with those of newly linked ones,
+    or redacted, further ones are posted
+    :param client:
+    :param room_id:
+    :param event: the edit
+    :param context: the details posted for the message so far, by video id
+    :return:
+    """
+
+    notices: dict[str, str] = await plugin.update_notices(
+        client, room_id, context or {}, find_video_ids(get_new_content(event).get("body") or ""), video_message
+    )
+    if notices != (context or {}):
+        plugin.set_hook_context("m.replace", youtube_edit, get_replaced_event_id(event), notices or None)
 
 
 setup()

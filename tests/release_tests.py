@@ -106,6 +106,8 @@ class User:
         self.__store_path = store_path
         # (room_id, event) of everything the bot sent
         self.received: list[tuple[str, object]] = []
+        # id of the last event the user sent, e.g. to edit it
+        self.last_sent: str = ""
         # decrypted payloads of the bot's encrypted to-device messages, e.g. room keys
         self.olm_payloads: list[dict] = []
         self.__task: asyncio.Task | None = None
@@ -206,7 +208,8 @@ class User:
             response = await self.client._send(RoomSendResponse, "PUT", path, json.dumps(content), (room_id,))
         else:
             response = await self.client.room_send(room_id, "m.room.message", content, ignore_unverified_devices=True)
-        return getattr(response, "event_id", "")
+        self.last_sent = getattr(response, "event_id", "")
+        return self.last_sent
 
     async def ask(self, room_id: str, text: str, wait: float = 15, count: int = 1, content: dict | None = None, encrypt: bool = True) -> list:
         """
@@ -357,6 +360,21 @@ class User:
         if not isinstance(response, RoomCreateResponse):
             raise RuntimeError(f"{self.user_id} could not create room {name}: {response}")
         return response.room_id
+
+
+def edit(event_id: str, body: str) -> dict:
+    """The content of an edit (MSC2676) of a message to the given body, with "* " in front of the fallback for clients without edit support"""
+    return {
+        "msgtype": "m.text",
+        "body": f"* {body}",
+        "m.new_content": {"msgtype": "m.text", "body": body},
+        "m.relates_to": {"rel_type": "m.replace", "event_id": event_id},
+    }
+
+
+def edits_of(events: list, event_id: str) -> list[str]:
+    """The new bodies of the edits of an event among the events"""
+    return [shown(e) or "" for e in events if (e.source["content"].get("m.relates_to") or {}).get("event_id") == event_id and not isinstance(e, ReactionEvent)]
 
 
 def shown(e, key: str = "body") -> str | None:
@@ -773,13 +791,7 @@ async def run(args) -> bool:
         events = await alice.ask(main, f"{p}doesnotexist", wait=6)
         check("unknown command ignored", not events, text(events))
         original = await alice.send(main, "Roads? Where we're going, we don't need roads.")
-        edit = {
-            "msgtype": "m.text",
-            "body": f"* {p}echo edit",
-            "m.new_content": {"msgtype": "m.text", "body": f"{p}echo edit"},
-            "m.relates_to": {"rel_type": "m.replace", "event_id": original},
-        }
-        events = await alice.ask(main, "", wait=6, content=edit)
+        events = await alice.ask(main, "", wait=6, content=edit(original, f"{p}echo edit"))
         check("edits don't trigger commands", not events, text(events))
         events = await alice.ask(main, f"* flux capacitor\n\n{p}echo fluxing")
         check("message starting with * isn't an edit", text(events) == "fluxing", text(events))
@@ -1245,6 +1257,34 @@ async def run(args) -> bool:
         ]
         ok = sorted(frontend_server.requested) == sorted(expected)
         check("friendly_frontends requests the start pages and the shared content", ok, ", ".join(frontend_server.requested))
+        # edits of messages: the links are edited along with them, redacted or posted
+        events = await alice.ask(previews, "https://www.reddit.com/r/test/comments/abc/", wait=30, count=2)
+        message_id, notice_id = alice.last_sent, events[0].event_id if events else ""
+        events = await alice.ask(previews, "", wait=30, count=2, content=edit(message_id, "https://www.instagram.com/p/HAL9000/"))
+        edited = edits_of(events, notice_id)
+        ok = edited[:1] == ["🥷 127.0.0.1/tarpit xxx\xa0ms · 127.0.0.1/botcheck xxx\xa0ms"] and len(edited) == 2
+        ok = ok and bool(re.fullmatch(r"🥷 127\.0\.0\.1/tarpit \xa0DOWN\xa0 · 127\.0\.0\.1/botcheck [\xa0\d]{2}\d\xa0ms", edited[-1]))
+        check("friendly_frontends edits its links along with the message", ok and len(events) == 2, text(events))
+        events = await alice.ask(previews, "", wait=6, content=edit(message_id, "Look, HAL: https://www.instagram.com/p/HAL9000/"))
+        check("friendly_frontends ignores edits keeping the links", not events, text(events))
+        await alice.ask(previews, "", wait=1, content=edit(message_id, "I'm sorry, Dave."))
+        check(
+            "friendly_frontends redacts its links when they're edited out", await wait_for(lambda: as_awaitable(alice.redacted(notice_id)), wait=15), notice_id
+        )
+        await alice.ask(previews, "This is heavy.", wait=1)
+        heavy_id = alice.last_sent
+        await alice.ask(previews, "There's that word again.", wait=1)
+        events = await alice.ask(previews, "", wait=6, content=edit(heavy_id, "This is heavy. https://www.reddit.com/r/test/comments/abc/"))
+        check("friendly_frontends ignores links added to an earlier message", not events, text(events))
+        events = await alice.ask(previews, "Great Scott!", wait=6)
+        message_id = alice.last_sent
+        events += await alice.ask(previews, "", wait=30, count=2, content=edit(message_id, "Great Scott! https://www.reddit.com/r/test/comments/abc/"))
+        ok = (
+            len(events) == 2
+            and not edits_of(events[:1], message_id)
+            and edits_of(events[1:], events[0].event_id) == ["🥷 127.0.0.1/down \xa0DOWN\xa0 · 127.0.0.1/offline \xa0DOWN\xa0 · 127.0.0.1/blocked \xa0DOWN\xa0"]
+        )
+        check("friendly_frontends posts links added by an edit", ok, text(events))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
         await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
@@ -1285,6 +1325,22 @@ async def run(args) -> bool:
         check("button removing the buttons", "Buttons removed" in text(events), text(events))
         events = await carol.react(main, buttons_id, "🅰️", wait=6)
         check("removed buttons aren't clicked", not events, text(events))
+
+        # --- edits: hooks for the edits of a message receive those of its sender, for a while, with what the plugin has stored
+        watch_seconds: int = 40
+        events = await alice.ask(main, f"{p}sample_watch_edits {watch_seconds}")
+        watched_id, watch_start = alice.last_sent, time.monotonic()
+        check("sample_watch_edits answers", text(events) == f"Watching edits of your message for {watch_seconds} seconds", text(events))
+        answer_id = events[0].event_id if events else ""
+        events = await alice.ask(main, "", content=edit(watched_id, f"{p}sample_watch_edits {watch_seconds} Who you gonna call?"))
+        check("hook receives edits", edits_of(events, answer_id) == [f"Edit 1: {p}sample_watch_edits {watch_seconds} Who you gonna call?"], text(events))
+        events = await bob.ask(main, "", wait=10, content=edit(watched_id, "I ain't afraid of no ghost"))
+        check("edits by others than the sender ignored", not events, text(events))
+        events = await alice.ask(main, "", content=edit(watched_id, "Ghostbusters!"))
+        check("hook keeps what the plugin has stored", edits_of(events, answer_id) == ["Edit 2: Ghostbusters!"], text(events))
+        await asyncio.sleep(max(0.0, watch_start + watch_seconds + 2 - time.monotonic()))
+        events = await alice.ask(main, "", wait=6, content=edit(watched_id, "Ray, when someone asks you if you're a god, you say yes!"))
+        check("edits after the hook's lifetime ignored", not events, text(events))
 
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
         replacement: str | None = None

@@ -4,7 +4,7 @@ import os.path
 from os import remove, path
 import shutil
 from typing import Any
-from collections.abc import Callable, Hashable
+from collections.abc import Awaitable, Callable, Hashable
 import datetime
 import math
 import time
@@ -39,6 +39,9 @@ import commonmark
 from PIL import Image
 
 logger = logging.getLogger(__name__)
+
+# how old messages may be at most for "m.replace"-hooks to handle their edits, unless the hook sets another lifetime
+DEFAULT_REPLACE_LIFETIME: datetime.timedelta = datetime.timedelta(minutes=60)
 
 
 def write_file_atomically(filename: str, content: str):
@@ -200,14 +203,22 @@ class Plugin:
         Hook into events defined by event_type with `method`. If the method is hooked into event_type already, the given rooms
         and event ids are added to the existing hook. A restriction the existing hook doesn't have isn't added, and an
         existing one isn't lifted: remove the hook first for that, see del_hook()
-        :param event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
+        :param event_type: event-type to hook into, currently "m.reaction", "m.room.message" and "m.replace": edits of
+                           messages, by their sender, which are passed to the method as
+                           (client, room_id, edit, context), see set_hook_context() for the context and get_new_content()
+                           and get_replaced_event_id() of core.chat_functions for the edit. Edits of messages older than
+                           expires_after, by default DEFAULT_REPLACE_LIFETIME, are ignored. Like "m.room.message"-hooks,
+                           hooks without event ids don't receive edits to messages containing commands, nor edits of
+                           messages they haven't stored a context for, unless it's the room's most recent message
         :param method: method to be called when an event is received
         :param room_id_list: optional list of room_ids the hook is active on
-        :param event_ids: optional list of event-ids, the hook is applicable for, currently only useful for "m.reaction"-hooks
+        :param event_ids: optional list of event-ids, the hook is applicable for: reactions to these events, or their edits
         :param hook_type: the optional type of the hook, currently "static" (default) or "dynamic"
         :param expires_after: optional time after which the given event_ids are removed from the hook again, and the hook with
                               the last of them. Only for dynamic hooks with event_ids. Adding an event id again replaces its
-                              expiration, without expires_after it doesn't expire anymore
+                              expiration, without expires_after it doesn't expire anymore. For "m.replace"-hooks, the age of
+                              messages up to which their edits are handled, DEFAULT_REPLACE_LIFETIME if not given, which is
+                              also when the event ids of dynamic hooks expire
         :param expires_after_messages: optional number of new messages or notices posted to the rooms in room_id_list, by anyone
                                        including the bot, after which the given event_ids are removed from the hook again, like
                                        with expires_after. Edits and the given events themselves don't count. Only for dynamic
@@ -215,6 +226,14 @@ class Plugin:
         :return:
         """
 
+        max_age: float | None = None
+        if event_type == "m.replace":
+            if expires_after is None:
+                expires_after = DEFAULT_REPLACE_LIFETIME
+            max_age = expires_after.total_seconds()
+            if not event_ids or hook_type != "dynamic":
+                # the age of the edited messages is checked anyway, only the event ids of dynamic hooks expire
+                expires_after = None
         if (expires_after is not None or expires_after_messages is not None) and (not event_ids or hook_type != "dynamic"):
             logger.warning(f"Plugin {self.name} tried to add an expiring hook for {event_type} that isn't dynamic or has no event ids, it won't expire.")
             expires_after = expires_after_messages = None
@@ -230,6 +249,7 @@ class Plugin:
             # copies, as rooms and event ids may be added or removed later
             hook = PluginHook(event_type, method, room_id_list=copy.deepcopy(room_id_list), event_ids=copy.deepcopy(event_ids), hook_type=hook_type)
             hook.set_expiry(event_ids or [], expires_after, expires_after_messages, room_id_list)
+            hook.max_age = max_age
             hooks.append(hook)
 
         else:
@@ -238,6 +258,9 @@ class Plugin:
             new_event_ids: list[str] = [x for x in event_ids or [] if x not in hook.event_ids] if hook.event_ids else []
             # an expiration of event ids the hook isn't restricted to has no meaning
             expiry_changed: bool = hook.set_expiry(event_ids or [], expires_after, expires_after_messages, room_id_list) if hook.event_ids else False
+            if max_age is not None and hook.max_age != max_age:
+                hook.max_age = max_age
+                expiry_changed = True
             if not new_rooms and not new_event_ids and not expiry_changed:
                 return
             if new_rooms:
@@ -257,7 +280,7 @@ class Plugin:
         """
         Remove an active hook for the given event_type and method, or only some of its rooms or event ids. The hook is removed
         completely with the last of them
-        :param event_type: event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
+        :param event_type: event-type to hook into, currently "m.reaction", "m.room.message" and "m.replace"
         :param method: method to be called when an event is received
         :param room_id_list: list of room_ids to remove the hook from
         :param event_ids: list of event-ids to remove from the hook, its rooms stay as they are then
@@ -317,7 +340,8 @@ class Plugin:
 
     def _expire_hooks(self) -> bool:
         """
-        Remove expired event ids from the hooks, and hooks with their last event id: without any, they'd be valid for all events
+        Remove expired event ids from the hooks, and hooks with their last event id: without any, they'd be valid for all events.
+        Remove expired contexts, see set_hook_context()
         :return: True if anything has been removed, and the state saved
         """
 
@@ -332,6 +356,8 @@ class Plugin:
                     if not hook.event_ids:
                         hooks.remove(hook)
                     logger.debug(f"Removed expired event ids from hook for event {event_type}, method {hook.method}")
+                # also the contexts of the event ids removed above
+                changed = hook.expire_contexts() or changed
         if changed:
             self._save_state()
         return changed
@@ -354,7 +380,7 @@ class Plugin:
     def has_hook(self, event_type: str, method: Callable, room_id_list: list[str] | None = None, event_ids: list[str] | None = None) -> bool:
         """
         Check a hook exists for a given event_type, method and ALL given room_ids and event_ids
-        :param event_type: event_type: event-type to hook into, currently "m.reaction" and "m.room.message"
+        :param event_type: event-type to hook into, currently "m.reaction", "m.room.message" and "m.replace"
         :param method: method to be called when an event is received
         :param room_id_list: list of room_ids the hook has to be valid for
         :param event_ids: list of event-ids the hook has to be valid for
@@ -384,6 +410,28 @@ class Plugin:
                             return False
         else:
             return False
+
+    def set_hook_context(self, event_type: str, method: Callable, event_id: str, context: Any) -> bool:
+        """
+        Store data about an event for an "m.replace"-hook, which is passed to its method with each edit of the event, e.g. the
+        id of the bot's answer to the message, to edit it along with the message. It is kept until the hook's lifetime
+        (expires_after of add_hook()) has passed since it has been stored first, or until the event id is removed from the
+        hook, the data of dynamic hooks across restarts.
+        :param event_type: currently only "m.replace"
+        :param method: the hook's method
+        :param event_id: the event, e.g. an edited message
+        :param context: the data, anything jsonpickle can store, None to remove it
+        :return: True if it has been stored, False if there's no hook for the event
+        """
+
+        hook: PluginHook | None = next((hook for hook in self.hooks.get(event_type, []) if hook.method == method), None)
+        if event_type != "m.replace" or hook is None or (hook.event_ids and event_id not in hook.event_ids):
+            logger.warning(f"Plugin {self.name} tried to store a context for {event_id} without a matching {event_type}-hook for {method}.")
+            return False
+        hook.set_context(event_id, context)
+        if hook.hook_type == "dynamic":
+            self._save_state()
+        return True
 
     def add_room_upgrade_handler(self, method: Callable):
         """
@@ -845,6 +893,47 @@ class Plugin:
         return await send_replace(
             client, room_id, event_id, message, message_type="m.notice", link_previews=link_previews, mention_room=mention_room, mention_users=mention_users
         )
+
+    async def update_notices(
+        self,
+        client: AsyncClient,
+        room_id: str,
+        notices: dict[str, str],
+        keys: list[str],
+        message: Callable[[str], Awaitable[str | None]],
+        link_previews: bool = True,
+    ) -> dict[str, str]:
+        """
+        Post one notice per key, e.g. per link in a message, and keep them in line with the keys when the message is edited,
+        see the "m.replace"-hooks of add_hook(): notices of keys that are still there stay as they are, notices of keys that
+        are gone are edited to show the new keys, and redacted if there are fewer new keys than before.
+        :param client: (nio.AsyncClient) The client to communicate to matrix with
+        :param room_id: the room of the notices
+        :param notices: the notices posted so far, by key, empty for a new message
+        :param keys: the current keys, in order, duplicates are ignored
+        :param message: returns the notice (markdown) for a key, None if there's none, e.g. if a lookup has failed
+        :param link_previews: optional flag if clients may show previews of links in the notices, defaults to True
+        :return: the notices posted now, by key, e.g. to be stored with set_hook_context()
+        """
+
+        current: dict[str, str] = {}
+        reusable: list[str] = [event_id for key, event_id in notices.items() if key not in keys]
+        for key in dict.fromkeys(keys):
+            if key in notices:
+                current[key] = notices[key]
+                continue
+            text: str | None = await message(key)
+            if text is None:
+                continue
+            if reusable:
+                event_id: str = reusable.pop(0)
+                await self.replace_notice(client, room_id, event_id, text, link_previews=link_previews)
+                current[key] = event_id
+            elif new_id := await self.send_notice(client, room_id, text, link_previews=link_previews):
+                current[key] = new_id
+        for event_id in reusable:
+            await self.redact_message(client, room_id, event_id)
+        return current
 
     async def send_reaction(self, client, room_id: str, event_id: str, reaction: str) -> str | None:
         """
@@ -1494,6 +1583,13 @@ class PluginHook:
     # how many more messages event ids expire after, and the rooms the messages are counted in, by event id. Hooks restored
     # from the state of earlier versions don't have their own
     event_messages: dict[str, tuple[list[str], int]] | None = None
+    # the age in seconds up to which edits of messages are handled by "m.replace"-hooks, DEFAULT_REPLACE_LIFETIME if None.
+    # Hooks restored from the state of earlier versions don't have their own
+    max_age: float | None = None
+    # data stored by the plugin and when it expires (timestamp), by event id, see Plugin.set_hook_context(). Hooks restored
+    # from the state of earlier versions don't have their own
+    event_context: dict[str, Any] | None = None
+    context_expiry: dict[str, float] | None = None
 
     def __init__(
         self,
@@ -1508,7 +1604,7 @@ class PluginHook:
         :param event_type: the event_type the hook is being executed for
         :param method: the method that's being called when the hook is called
         :param room_id_list: an optional list of room_ids the hook should be active for
-        :param event_ids: optional list of event-ids, the hook is applicable for, currently only useful for "m.reaction"-hooks
+        :param event_ids: optional list of event-ids, the hook is applicable for, e.g. reactions to them or their edits
         :param hook_type: the optional type of the hook, currently "static" (default) or "dynamic"
         """
         self.event_type: str = event_type
@@ -1518,6 +1614,9 @@ class PluginHook:
         self.hook_type: str = hook_type
         self.event_expiry = {}
         self.event_messages = {}
+        self.max_age = None
+        self.event_context = {}
+        self.context_expiry = {}
 
     def set_expiry(
         self,
@@ -1573,3 +1672,49 @@ class PluginHook:
         if (self.event_messages or {}).get(event_id, ([], 1))[1] <= 0:
             return True
         return time.time() >= (self.event_expiry or {}).get(event_id, math.inf)
+
+    def lifetime(self) -> float:
+        """
+        :return: the age in seconds up to which edits of messages are handled by an "m.replace"-hook
+        """
+
+        return self.max_age if self.max_age is not None else DEFAULT_REPLACE_LIFETIME.total_seconds()
+
+    def set_context(self, event_id: str, context: Any):
+        """
+        Store data about an event, see Plugin.set_hook_context(). Replacing it keeps its expiration
+        :param event_id: the event
+        :param context: the data, None to remove it
+        """
+
+        self.event_context = self.event_context or {}
+        self.context_expiry = self.context_expiry or {}
+        if context is None:
+            self.event_context.pop(event_id, None)
+            self.context_expiry.pop(event_id, None)
+        else:
+            self.event_context[event_id] = context
+            self.context_expiry.setdefault(event_id, time.time() + self.lifetime())
+
+    def get_context(self, event_id: str) -> Any:
+        """
+        :param event_id: an event
+        :return: the data stored about the event, None if there is none, it has expired or the event id has been removed
+        """
+
+        if self.event_ids and event_id not in self.event_ids:
+            return None
+        if time.time() >= (self.context_expiry or {}).get(event_id, math.inf):
+            return None
+        return (self.event_context or {}).get(event_id)
+
+    def expire_contexts(self) -> bool:
+        """
+        Remove expired data, and that of event ids removed from the hook
+        :return: True if anything has been removed
+        """
+
+        expired: list[str] = [event_id for event_id in self.event_context or {} if self.get_context(event_id) is None]
+        for event_id in expired:
+            self.set_context(event_id, None)
+        return bool(expired)

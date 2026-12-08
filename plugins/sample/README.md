@@ -67,6 +67,18 @@ and the bot removes the reaction, if its power level allows, so the button can b
 removes the bot's reactions and posts
 > Buttons removed
 
+### sample_watch_edits
+Usage: `!sample_watch_edits [seconds]`  
+Watch edits of the command for the given number of seconds, 60 by default, showing each in the answer
+
+Example: `!sample_watch_edits 30`
+> Watching edits of your message for 30 seconds
+
+Editing the command to `!sample_watch_edits 30 Who you gonna call?` edits the answer to
+> Edit 1: !sample_watch_edits 30 Who you gonna call?
+
+Edits by others than the sender of the command, and edits after the time is up, are ignored.
+
 ### sample_replace
 Usage: `!sample_replace`  
 Post a message and edit it afterwards

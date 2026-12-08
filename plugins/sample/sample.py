@@ -1,9 +1,10 @@
 import asyncio
 from random import randrange
 
-from nio import AsyncClient, UnknownEvent
+from nio import AsyncClient, RoomMessageText, UnknownEvent
 
 from core.bot_commands import Command
+from core.chat_functions import get_new_content, get_replaced_event_id
 from core.plugin import Plugin
 import logging
 import datetime
@@ -40,6 +41,11 @@ def setup():
     plugin.add_command("sample_react", sample_react, "Post reactions to a command")
     plugin.add_command("sample_replace", sample_replace, "Post a message and edit it afterwards")
     plugin.add_command("sample_buttons", sample_buttons, "Post a message offering buttons")
+    plugin.add_command(
+        "sample_watch_edits",
+        sample_watch_edits,
+        "Watch edits of the command for [seconds] (60 by default), showing each in the answer",
+    )
     plugin.add_command(
         "sample_add_command",
         add_command,
@@ -277,6 +283,52 @@ async def button_remove(client: AsyncClient, room_id: str, event_id: str, key: s
 
     await plugin.del_buttons(client, event_id)
     await plugin.send_notice(client, room_id, "Buttons removed")
+
+
+async def sample_watch_edits(command: Command):
+    """
+    Answer the command, then watch edits of it for a while: the answer is edited to show the edits
+    :param command:
+    :return:
+    """
+
+    try:
+        seconds: int = int(command.args[0]) if command.args else 60
+    except ValueError:
+        await plugin.respond_notice(command, "Usage: `sample_watch_edits [seconds]`")
+        return
+
+    event_id: str | None = await plugin.respond_notice(command, f"Watching edits of your message for {seconds} seconds")
+    if event_id:
+        # a hook for the edits of the command's message only, added like any hook for specific events. The edits of a message
+        # are watched for an hour by default
+        plugin.add_hook(
+            "m.replace",
+            hook_edits,
+            room_id_list=[command.room.room_id],
+            event_ids=[command.event.event_id],
+            hook_type="dynamic",
+            expires_after=datetime.timedelta(seconds=seconds),
+        )
+        # the core keeps what the hook needs to know about the message: the answer to edit, and the number of edits so far
+        plugin.set_hook_context("m.replace", hook_edits, command.event.event_id, {"answer": event_id, "edits": 0})
+
+
+async def hook_edits(client: AsyncClient, room_id: str, event: RoomMessageText, context: dict | None):
+    """
+    Is being called with each edit of a message watched by `sample_watch_edits`, by the sender of the message
+    :param client: AsyncClient
+    :param room_id: the room of the message
+    :param event: the edit, see get_new_content() and get_replaced_event_id()
+    :param context: what has been stored with set_hook_context() for the message, None if nothing
+    :return:
+    """
+
+    if context is None:
+        return
+    edits: int = context["edits"] + 1
+    await plugin.replace_notice(client, room_id, context["answer"], f"Edit {edits}: {get_new_content(event).get('body')}")
+    plugin.set_hook_context("m.replace", hook_edits, get_replaced_event_id(event), {**context, "edits": edits})
 
 
 async def sample_replace(command):

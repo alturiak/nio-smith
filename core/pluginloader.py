@@ -1,9 +1,9 @@
 import asyncio
 import copy
 
-from nio import UnknownEvent, RoomMessageText, RoomMessageNotice, AsyncClient, ReactionEvent
+from nio import UnknownEvent, RoomMessageText, RoomMessageNotice, AsyncClient, ReactionEvent, RoomGetEventResponse
 
-from core.chat_functions import is_replacement, redact_event, send_text_to_room
+from core.chat_functions import get_replaced_event_id, is_replacement, redact_event, send_text_to_room
 from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
 from core.timer import Timer
 from core import roommap
@@ -38,6 +38,9 @@ class PluginLoader:
         """
 
         self.config: Config = config
+        self.__client: AsyncClient = client
+        # the most recent message or notice in each room, not counting the bot's own, see run_replace_hooks()
+        self.__latest_messages: dict[str, str] = {}
         # set by main.py, see core/roomupgrade.py
         self.room_upgrader = None
         # references to running tasks, without them they might be garbage-collected before they're done
@@ -373,7 +376,7 @@ class PluginLoader:
     def count_message(self, room_id: str, event: RoomMessageText | RoomMessageNotice):
         """
         Count a new message or notice towards the plugins' hooks expiring after a number of messages, see Plugin.add_hook().
-        Edits don't count
+        Edits don't count. Also remember the most recent message of each room that isn't the bot's own
         :param room_id: the room the message has been posted to
         :param event: the message or notice, by anyone including the bot
         :return:
@@ -381,6 +384,8 @@ class PluginLoader:
 
         if is_replacement(event):
             return
+        if event.sender != self.__client.user_id:
+            self.__latest_messages[room_id] = event.event_id
         for plugin in self.get_plugins().values():
             plugin._count_message(room_id, event.event_id)
 
@@ -414,6 +419,75 @@ class PluginLoader:
                             f"Plugin failed to catch exception caused by hook {plugin_hook.method} on {room} for {event}:",
                         )
                     )
+
+    def run_replace_hooks(self, client: AsyncClient, room, event: RoomMessageText, has_commands: bool):
+        """
+        Run the "m.replace"-hooks applicable to an edit, see Plugin.add_hook(). The edited message is requested first, to make
+        sure that the edit is by its sender and to check its age, in the background, so that it doesn't delay the processing
+        of further events. Hooks without event ids only receive edits of messages without a context, which they haven't
+        handled, if the edited message has been the most recent one in the room when the edit arrived, not counting the
+        bot's own. Which one that is isn't known for messages from before the bot's start.
+        :param client:
+        :param room: the room of the edit
+        :param event: the edit, by someone else than the bot
+        :param has_commands: whether the new content contains commands, which only hooks for specific event ids receive
+        :return:
+        """
+
+        original_id: str | None = get_replaced_event_id(event)
+        hooks: list[tuple[Plugin, PluginHook]] = [
+            (plugin, hook)
+            for plugin in self.get_plugins().values()
+            for hook in plugin.hooks.get("m.replace", [])
+            if (not hook.room_id_list or room.room_id in hook.room_id_list)
+            and ((original_id in hook.event_ids and not hook.is_expired(original_id)) if hook.event_ids else not has_commands)
+        ]
+        if original_id and hooks:
+            # before any further messages arrive
+            latest: bool = self.__latest_messages.get(room.room_id) == original_id
+            self.__start_task(self.__run_replace_hooks(client, room.room_id, event, original_id, hooks, latest))
+
+    async def __run_replace_hooks(
+        self, client: AsyncClient, room_id: str, event: RoomMessageText, original_id: str, hooks: list[tuple[Plugin, PluginHook]], latest: bool
+    ):
+        """
+        Check the edit against the edited message, then start the hooks for which the message isn't too old
+        """
+
+        response = await client.room_get_event(room_id, original_id)
+        if not isinstance(response, RoomGetEventResponse):
+            logger.warning(f"Could not get {original_id} in {room_id} to check its edit {event.event_id}: {response}")
+            return
+        # sender and timestamp aren't encrypted, the original doesn't have to be decrypted
+        if response.event.sender != event.sender:
+            logger.info(f"Ignoring edit {event.event_id} of {original_id} in {room_id}: {event.sender} isn't the sender of the edited message")
+            return
+        age: float = time() - response.event.server_timestamp / 1000
+        for plugin, hook in hooks:
+            if age <= hook.lifetime():
+                self.__start_task(self.__run_replace_hook(client, room_id, event, original_id, plugin, hook, latest))
+
+    async def __run_replace_hook(
+        self, client: AsyncClient, room_id: str, event: RoomMessageText, original_id: str, plugin: Plugin, hook: PluginHook, latest: bool
+    ):
+        """
+        Call the method of an "m.replace"-hook with the context stored for the edited message, see Plugin.set_hook_context()
+        """
+
+        async with self.__get_lock(hook.method):
+            # the hook may have been removed while waiting for the lock, and the context changed, e.g. by the hook handling
+            # the original message
+            if hook not in plugin.hooks.get("m.replace", []):
+                return
+            context: Any = hook.get_context(original_id)
+            if not hook.event_ids and context is None and not latest:
+                logger.debug(f"Not passing edit {event.event_id} to {hook.method}: {original_id} isn't the most recent message in {room_id}")
+                return
+            try:
+                await hook.method(client, room_id, event, context)
+            except Exception:
+                logger.critical(f"Plugin failed to catch exception caused by hook {hook.method} on {room_id} for {event}:")
+                traceback.print_exc()
 
     async def run_buttons(self, client: AsyncClient, room, event: ReactionEvent):
         """

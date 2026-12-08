@@ -27,6 +27,11 @@ if `enable_dislikes` is set, the estimated dislikes, e.g. for `https://youtu.be/
 
 The duration of live streams reads `live`, likes hidden by the uploader `❌`.
 
+When the message is edited within an hour, the details are edited along with it: those of videos no longer linked are
+replaced with those of newly linked ones, e.g. when a typo in a link has been corrected, or redacted, details of further
+videos are posted. Videos linked in a message that didn't link any before are only answered as long as no one else has
+posted a message after it.
+
 ## Configuration
 
 This plugin requires configuration in `youtube.yaml`:
