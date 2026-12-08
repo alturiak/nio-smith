@@ -313,7 +313,7 @@ core.pluginloader [INFO]   Commands: cashup-register, cashup-add-expense, cashup
 core.pluginloader [INFO] Loaded plugin coingecko:
 core.pluginloader [INFO]   Commands: cgprice, cgdetails
 core.pluginloader [INFO] Loaded plugin dates:
-core.pluginloader [INFO]   Commands: date, date_add, date_del, date_list, date_next, date_show
+core.pluginloader [INFO]   Commands: date, date_add, date_add_yearly, date_del, date_list, date_next, date_show
 core.pluginloader [INFO]   Timers:   dates.day_start (daily)
 core.pluginloader [INFO] Loaded plugin echo:
 core.pluginloader [INFO]   Commands: echo
@@ -384,6 +384,15 @@ Before `Logged in as`, the bot logs that it drops a dynamic timer whose method t
 `core.plugin [WARNING] Dropping dynamic timer dates.removed_reminder_method of plugin dates: its method doesn't exist anymore`.
 `testenv.py start` adds this timer to the state of `dates` (`plugins/dates/dates_state.json`) each time, so that the bot
 drops it at every start. Without this line, a timer of a removed method would be restored, and fail whenever it fires.
+
+`testenv.py start` also adds three entries in the data format of the dates plugin before version 2 to its data
+(`stored_dates` in `plugins/dates/dates.json`, jsonpickle objects of `plugins.dates.dates.StoreDate`), for the room
+`!legacy:localhost`, which doesn't exist, replacing what has been converted from them at the previous start: the dates
+`towel_day` (2030-05-25, without a time of day) and `elevenses` (2030-05-25 11:00), and the birthday of
+`@marty:localhost`. When the plugin first reads its data, at the start if its daily timer runs, at the latest with
+[`date_del` by bob](#power-level-met-other-server), it saves a backup (`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`),
+converts them and logs `plugins.dates.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
+Without this line, or with fewer than 3 migrated, dates stored by earlier versions would be lost.
 
 ## Rooms
 
@@ -880,7 +889,7 @@ uses the sender's display name, `alice`.
 
 #### `date_add`
 
-`!date_add towel_day "2030-05-25 00:00" "Don't forget your towel"`
+`!date_add towel_day 2030-05-25 "Don't forget your towel"`, a date without a time of day
 
 - Reply: `m.notice` `Date towel_day added for 2030-05-25 (in {n} years).` and reaction ✅.
 - Check: `Date towel_day added.*<reaction ✅>`
@@ -912,6 +921,27 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
 - Reply to each: `m.text` `📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel`, the line of
   [`date_list`](#date_list). There's no birthday in main, so `date_next` shows the date only.
 - Check: `^📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel$`
+
+#### `date_add_yearly`
+
+`!date_add_yearly hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!"`, a yearly date without a year
+
+- Reply: `m.notice` `Yearly date hobbit_day added for September 22 (in {n} months).`, `in {n} days` within 60 days,
+  `today` or `tomorrow` without the distance, and reaction ✅.
+- Check: `^Yearly date hobbit_day added for (September 22 \(in \d+ (days|months)\)|today|tomorrow)\. ‖ <reaction ✅>$`
+
+#### `date_list with a yearly date`
+
+`!date_list`
+
+- Reply: `m.text`, the yearly date after the date, with 🔁 and at its next occurrence, without the year:
+  ```
+  Dates of this room
+  📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel
+  🔁 hobbit_day · September 22 · in {n} months · Happy birthday, Bilbo and Frodo!
+  1 date · 1 yearly date
+  ```
+- Check: `^Dates of this room\n📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel\n🔁 hobbit_day · (September 22|today|tomorrow)( · in \d+ (days|months))? · Happy birthday, Bilbo and Frodo!\n1 date · 1 yearly date$`
 
 #### `dates are room-specific`
 
@@ -950,6 +980,24 @@ The birthday is today: the bot announces it, checked [at the end](#birthday-anno
   🎂 alice · today
   ```
 - Check: `^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today$`
+
+#### `date_add without a time of day`
+
+`!date_add second_breakfast {today} "Don't you know about second breakfast?"` in reminders, `{today}` as `YYYY-MM-DD`
+
+- Reply: `m.notice` `Date second_breakfast added for today.` and reaction ✅.
+- Check: `^Date second_breakfast added for today\. ‖ <reaction ✅>$`
+
+Its reminder is checked [at the end](#date-reminder-posted-for-a-date-without-a-time-of-day).
+
+#### `date_add_yearly of today`
+
+`!date_add_yearly elevenses "{month} {day}"` in reminders, today as e.g. `December 8`
+
+- Reply: `m.notice` `Yearly date elevenses added for today.` and reaction ✅.
+- Check: `^Yearly date elevenses added for today\. ‖ <reaction ✅>$`
+
+Its reminder is checked [at the end](#date-reminder-posted-for-a-yearly-date).
 
 #### `rss_add with too low power level`
 
@@ -1542,7 +1590,7 @@ Redactions are no replies: the script collects them separately, and the checks o
 
 #### `date_add before upgrade`
 
-alice in upgrade (version 11): `!date_add upgrade_test "2031-01-01 00:00"`
+alice in upgrade (version 11): `!date_add upgrade_test 2031-01-01`
 
 - Reply: `m.notice` `Date upgrade_test added for 2031-01-01 (in {n} years).` and reaction ✅.
 - Check: `Date upgrade_test added`
@@ -1670,6 +1718,21 @@ while the bot is still busy answering the following commands:
 
 - Message: `m.text` `⏰ soon is today · {HH:MM} · Reminder test`, `soon` bold in the formatted version
 - Check: `^⏰ soon is today · \d\d:\d\d · Reminder test$` in reminders
+
+#### `date reminder posted for a date without a time of day`
+
+Posted in reminders right after [adding the date](#date_add-without-a-time-of-day). Dates without a time of day only get
+this reminder, no 🔔 one.
+
+- Message: `m.text` `⏰ second_breakfast is today · Don't you know about second breakfast?`
+- Check: `^⏰ second_breakfast is today · Don't you know about second breakfast\?$` in reminders
+
+#### `date reminder posted for a yearly date`
+
+Posted in reminders right after [adding the yearly date](#date_add_yearly-of-today).
+
+- Message: `m.text` `⏰ elevenses is today`
+- Check: `^⏰ elevenses is today$` in reminders
 
 #### `date reminder posted at the time of the event`
 

@@ -6,7 +6,12 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-None yet.
+### The dates plugin stores its data in a new format
+The dates plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it,
+after saving a backup as `plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:
+to go back to one, restore the backup. Dates which had been entered with the time 00:00 are taken as dates without a
+time of day, as they were shown. A birthday person is no longer celebrated with a chat effect when a message only
+contains their display name, only when they're mentioned or linked.
 
 ## Recent
 ### v0.0.13 (2026-12-06)

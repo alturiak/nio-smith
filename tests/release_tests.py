@@ -815,9 +815,7 @@ async def run(args) -> bool:
         await expect("cashup-p", alice, main, "cashup-p", r"alice.*bob|bob.*alice")
         await expect("cashup settles evenly", alice, main, "cashup", r"4\.00")
 
-        await expect(
-            "date_add", alice, main, 'date_add towel_day "2030-05-25 00:00" "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2
-        )
+        await expect("date_add", alice, main, 'date_add towel_day 2030-05-25 "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2)
         reactions = [e for r, e in alice.received if r == main and isinstance(e, ReactionEvent) and e.sender == bot and e.key == "✅"]
         ok = bool(reactions) and all(getattr(e, "decrypted", False) for e in reactions)
         check("bot's reactions encrypted in encrypted room", ok, f"{sum(getattr(e, 'decrypted', False) for e in reactions)}/{len(reactions)} encrypted")
@@ -825,6 +823,16 @@ async def run(args) -> bool:
         await expect("date_list", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n1 date$")
         await expect("date_show", alice, main, "date_show towel_day", rf"^{towel_day}$")
         await expect("date_next", alice, main, "date_next", rf"^{towel_day}$")
+        await expect(
+            "date_add_yearly",
+            alice,
+            main,
+            'date_add_yearly hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!"',
+            r"^Yearly date hobbit_day added for (September 22 \(in \d+ (days|months)\)|today|tomorrow)\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        hobbit_day = r"🔁 hobbit_day · (September 22|today|tomorrow)( · in \d+ (days|months))? · Happy birthday, Bilbo and Frodo!"
+        await expect("date_list with a yearly date", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n{hobbit_day}\n1 date · 1 yearly date$")
         events = await alice.ask(plain, f"{p}date_list", wait=8)
         check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
@@ -836,6 +844,22 @@ async def run(args) -> bool:
             reminders,
             "date_next",
             r"^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today$",
+        )
+        await expect(
+            "date_add without a time of day",
+            alice,
+            reminders,
+            f'date_add second_breakfast {time.strftime("%Y-%m-%d")} "Don\'t you know about second breakfast?"',
+            r"^Date second_breakfast added for today\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect(
+            "date_add_yearly of today",
+            alice,
+            reminders,
+            f'date_add_yearly elevenses "{time.strftime("%B")} {time.localtime().tm_mday}"',
+            r"^Yearly date elevenses added for today\. ‖ <reaction ✅>$",
+            count=2,
         )
 
         feed_url = f"{feed_server.url}/feed.xml"
@@ -1087,7 +1111,7 @@ async def run(args) -> bool:
 
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
         replacement: str | None = None
-        await expect("date_add before upgrade", alice, upgrade, 'date_add upgrade_test "2031-01-01 00:00"', r"Date upgrade_test added", count=2)
+        await expect("date_add before upgrade", alice, upgrade, "date_add upgrade_test 2031-01-01", r"Date upgrade_test added", count=2)
         try:
             replacement = await alice.upgrade_room(upgrade, "12")
         except RuntimeError as err:
@@ -1144,6 +1168,11 @@ async def run(args) -> bool:
 
         # posted right after adding a date for today, while the bot is busy answering the other commands
         check("date reminder posted for a date today", await wait_for(posted(r"^⏰ soon is today · \d\d:\d\d · Reminder test$"), wait=1))
+        check(
+            "date reminder posted for a date without a time of day",
+            await wait_for(posted(r"^⏰ second_breakfast is today · Don't you know about second breakfast\?$"), wait=1),
+        )
+        check("date reminder posted for a yearly date", await wait_for(posted(r"^⏰ elevenses is today$"), wait=1))
         ok = await wait_for(posted(r"^🔔 soon is now · Reminder test$"), wait=max(remaining, 1))
         check("date reminder posted at the time of the event", ok)
         announcements = [e for r, e in alice.received if r == reminders and re.search(r"^🎉 @room, it's alice's birthday! 🎉", text([e]))]

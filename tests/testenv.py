@@ -19,6 +19,8 @@ docs/TESTING.md describes the same setup step by step: keep both in line when ch
 """
 
 import argparse
+import base64
+import datetime
 import errno
 import fnmatch
 import importlib.util
@@ -79,6 +81,8 @@ KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
 SKIPPED_DIRS = {"__pycache__", ".git"}
 # a dynamic timer of the dates plugin whose method doesn't exist, which the bot drops when it starts
 STALE_TIMER = "dates.removed_reminder_method"
+# the room of the dates in the dates plugin's data format before version 2, which the plugin converts
+LEGACY_DATES_ROOM = "!legacy:localhost"
 
 
 def log(message: str):
@@ -639,11 +643,54 @@ class Environment:
             with open(path, "w") as f:
                 json.dump(state, f)
 
+    def plant_legacy_dates(self):
+        """
+        Add dates in the dates plugin's data format before version 2 (jsonpickle objects in stored_dates) to its data, replacing
+        what has been converted from them before: the plugin converts them when it first reads its data, and logs that
+        (docs/TESTING.md, "Bot start")
+        """
+
+        def legacy_datetime(value: datetime.datetime) -> dict:
+            # as jsonpickle stores a datetime: the base64 of its pickled state
+            state: bytes = value.__reduce__()[1][0]
+            return {"py/object": "datetime.datetime", "__reduce__": [{"py/type": "datetime.datetime"}, [base64.b64encode(state).decode()]]}
+
+        def legacy_date(name: str, value: datetime.datetime, date_type: str, description: str) -> dict:
+            return {
+                "py/object": "plugins.dates.dates.StoreDate",
+                "name": name,
+                "date": legacy_datetime(value),
+                "date_type": date_type,
+                "description": description,
+                "added_by": None,
+                "mx_room": LEGACY_DATES_ROOM,
+                "last_reminded": None,
+                "id": f"{LEGACY_DATES_ROOM}::{name}",
+            }
+
+        path = os.path.join(self.dir, "plugins", "dates", "dates.json")
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        data.get("dates", {}).get("rooms", {}).pop(LEGACY_DATES_ROOM, None)
+        data.get("reminded", {}).pop(LEGACY_DATES_ROOM, None)
+        legacy = [
+            legacy_date("towel_day", datetime.datetime(2030, 5, 25), "date", "Don't forget your towel"),
+            legacy_date("elevenses", datetime.datetime(2030, 5, 25, 11), "date", ""),
+            legacy_date("@marty:localhost", datetime.datetime(1968, 6, 12), "birthday", "marty"),
+        ]
+        data["stored_dates"] = {entry["id"]: entry for entry in legacy}
+        with open(path, "w") as f:
+            json.dump(data, f)
+
     def start(self):
         self.check_prerequisites(setup=False)
         # the bot is run with the current code of the plugins
         self.sync_plugins()
         self.plant_stale_timer()
+        self.plant_legacy_dates()
         self.start_homeservers()
         self.start_bot()
         log(f"Running. Run the tests with: {self.test_command()}")
