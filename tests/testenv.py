@@ -353,8 +353,9 @@ class Environment:
         configure("manage_bot", {"manage_bot_rooms": []})
         # alice's special item always reaches level 11, which links her with her name in upper case
         configure("meter", {"special_items": [["it", "wimdy"], ["alice", "wimdy"]]})
-        # the reminders of dates added for today are checked right away, whenever the tests run
-        configure("dates", {"reminder_time": "00:00"})
+        # the reminders of dates added for today are checked right away, whenever the tests run, and birthday persons are
+        # celebrated several times in a row
+        configure("dates", {"reminder_time": "00:00", "celebration_interval": 0})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port

@@ -175,11 +175,13 @@ On a birthday, at 08:00 (`reminder_time`), the bot mentions the room and reacts 
 (🎉, 🎈, 🍺, …), naming the age if the year of birth is known:
 > 🎉 @room, it's [marty](https://matrix.to/#/@marty:example.org)'s 59th birthday! 🎉
 
-During the birthday, when the birthday person posts a message or someone mentions them (as clients do when linking them,
-not just writing their name), the bot answers with a random
+During the birthday, when the birthday person posts a message, someone mentions them or writes their current display
+name, the bot answers with a random
 [chat effect](https://github.com/element-hq/element-web/blob/develop/apps/web/src/effects/index.ts) of Element (Web and
-Desktop), at most once an hour per room: confetti 🎉, fireworks 🎆, rainfall 🌧️, snowfall ❄️, space invaders 👾 or hearts
-💝. The message has the effect's message type, e.g. `nic.custom.confetti`, so that Element shows the effect to everyone
+Desktop), at most once an hour per room (`celebration_interval`): confetti 🎉, fireworks 🎆, rainfall 🌧️, snowfall ❄️,
+space invaders 👾 or hearts 💝. The display name counts as a word of its own, in any case and next to any punctuation:
+for a birthday person named `al`, `Al!`, `al:`, `al.` or `al,` celebrate, `verbal` doesn't. The message has the
+effect's message type, e.g. `nic.custom.confetti`, so that Element shows the effect to everyone
 who has the room open. Other clients, including Element X, show the emoji.
 
 ## Configuration
@@ -189,6 +191,8 @@ who has the room open. Other clients, including Element X, show the emoji.
 - `leap_day`: when yearly dates and birthdays on February 29 occur in years without one: `february_28`, `march_1` or
   `leap_years_only` (default: `february_28`)
 - `power_level`: power level required to change or delete entries added by others (default: 50)
+- `celebration_interval`: minimum number of minutes between the chat effects celebrating birthday persons in a room
+  (default: 60)
 
 ## Storage
 The entries are stored per room in `plugins/dates/dates.json`, as plain JSON (`dates`), the reminders posted for today's

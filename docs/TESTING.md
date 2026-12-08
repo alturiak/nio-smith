@@ -167,7 +167,8 @@ code change: it keeps test data and configuration, but updates the code.
 
 The plugins' sample configurations are used as they are, except for:
 - `plugins/dates/dates.yaml`: `reminder_time: "00:00"`, so that the reminders of dates added for today are posted right
-  away, whenever the tests run.
+  away, whenever the tests run, and `celebration_interval: 0`, so that birthday persons are celebrated with chat effects
+  several times in a row, not once an hour.
 - `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't
   restricted to an admin room. They still need power level 100 (the default `manage_bot_power_level`), which alice has
   as the creator of the rooms.
@@ -1130,18 +1131,25 @@ alice in birthdays, still while the bot waits: `!date_add carol 1985-{today}`
 
 That it isn't announced again is checked [at the end](#birthday-added-again-isnt-announced-again).
 
-#### `birthday person not celebrated for their name only`
+#### `birthday person not celebrated for their name within a word`
 
-alice in birthdays: `carol, have you tried turning it off and on again?`, carol's display name without a link or
-`m.mentions`.
+alice in birthdays: `The carolers are singing`, carol's display name as part of a word.
 
 - Reply: none.
 - Check: no chat effect within 6s.
 
+#### `birthday person celebrated for their display name`
+
+alice in birthdays: `Have you tried turning it off and on again, carol?`, carol's display name as a word, followed by
+punctuation, without a link or `m.mentions`.
+
+- Message: a chat effect, as in [`birthday person celebrated with a chat effect`](#birthday-person-celebrated-with-a-chat-effect).
+- Check: exactly one chat effect, with a matching emoji.
+
 #### `birthday person celebrated when mentioned`
 
-alice in birthdays: `carol: Great Scott!`, `carol` linked to her in `formatted_body`, `m.mentions` with her user id, as
-clients send a mention.
+alice in birthdays: `🎂 Great Scott!`, `🎂` linked to carol in `formatted_body`, `m.mentions` with her user id, as clients
+send a mention, without her display name in the text.
 
 - Message: a chat effect, as in [`birthday person celebrated with a chat effect`](#birthday-person-celebrated-with-a-chat-effect).
 - Check: exactly one chat effect, with a matching emoji.

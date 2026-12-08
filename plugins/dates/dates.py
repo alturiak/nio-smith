@@ -87,6 +87,7 @@ def setup():
     plugin.add_config("reminder_time", default_value="08:00")
     plugin.add_config("leap_day", default_value="february_28")
     plugin.add_config("power_level", default_value=50)
+    plugin.add_config("celebration_interval", default_value=60)
     plugin.add_timer(day_start, frequency="daily")
     plugin.add_room_upgrade_handler(migrate_room)
     # log invalid values once, when loading the plugin
@@ -1094,24 +1095,41 @@ def mentions(event: RoomMessageText, user_id: str) -> bool:
     return any(f"matrix.to/#/{user}" in formatted for user in (user_id, quote(user_id)))
 
 
+def names(text: str, display_name: str) -> bool:
+    """
+    :return: True if a text contains a display name as a word of its own, in any case: "al", "Al!" or "al," for "al", but
+             not "verbal"
+    """
+
+    return bool(display_name) and re.search(rf"(?<!\w){re.escape(display_name)}(?!\w)", text, re.IGNORECASE) is not None
+
+
 async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageText):
     """
-    Post a chat effect when a birthday person posts a message or someone mentions them, not more than once an hour per room
+    Post a chat effect when a birthday person posts a message, someone mentions them or writes their current display name,
+    not more often than every celebration_interval minutes per room
     :param client:
     :param room_id:
     :param event:
     :return:
     """
 
-    if room_id in last_tada and last_tada[room_id] > now() - datetime.timedelta(hours=1):
+    interval: datetime.timedelta = datetime.timedelta(minutes=plugin.read_config("celebration_interval"))
+    if room_id in last_tada and last_tada[room_id] > now() - interval:
         return
 
-    for entry in room_entries(await read_rooms(), room_id):
-        if entry.birthday and entry.is_today() and mentions(event, entry.key):
-            msgtype: str = random.choice(list(CHAT_EFFECTS))
-            await plugin.send_message(client, room_id, CHAT_EFFECTS[msgtype], markdown_convert=False, msgtype=msgtype)
-            last_tada[room_id] = now()
-            break
+    birthdays: list[Entry] = [entry for entry in room_entries(await read_rooms(), room_id) if entry.birthday and entry.is_today()]
+    if not birthdays:
+        return
+    celebrated: bool = any(mentions(event, entry.key) for entry in birthdays)
+    if not celebrated:
+        # the display names they have now, which may have changed since their birthdays were added
+        display_name: dict[str, str] = await display_names(client, room_id)
+        celebrated = any(names(event.body or "", display_name.get(entry.key, "")) for entry in birthdays)
+    if celebrated:
+        msgtype: str = random.choice(list(CHAT_EFFECTS))
+        await plugin.send_message(client, room_id, CHAT_EFFECTS[msgtype], markdown_convert=False, msgtype=msgtype)
+        last_tada[room_id] = now()
 
 
 setup()

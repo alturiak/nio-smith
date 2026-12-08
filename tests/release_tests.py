@@ -1038,13 +1038,18 @@ async def run(args) -> bool:
             r"Birthday of carol changed from 1985-\d\d-\d\d to today \(turns \d+\)\..*<reaction ✅>",
             count=2,
         )
-        events = await alice.ask(birthdays, "carol, have you tried turning it off and on again?", wait=6)
-        check("birthday person not celebrated for their name only", not effects_sent(events), text(events))
+        # the test environment celebrates every time (celebration_interval: 0), instead of at most once an hour
+        events = await alice.ask(birthdays, "The carolers are singing", wait=6)
+        check("birthday person not celebrated for their name within a word", not effects_sent(events), text(events))
+        events = await alice.ask(birthdays, "Have you tried turning it off and on again, carol?")
+        sent = effects_sent(events)
+        check("birthday person celebrated for their display name", len(sent) == 1 and CHAT_EFFECTS.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
+        # a mention without the display name in the text
         mention = {
             "msgtype": "m.text",
-            "body": "carol: Great Scott!",
+            "body": "🎂 Great Scott!",
             "format": "org.matrix.custom.html",
-            "formatted_body": f'<a href="https://matrix.to/#/{carol.user_id}">carol</a>: Great Scott!',
+            "formatted_body": f'<a href="https://matrix.to/#/{carol.user_id}">🎂</a> Great Scott!',
             "m.mentions": {"user_ids": [carol.user_id]},
         }
         events = await alice.ask(birthdays, "", content=mention)

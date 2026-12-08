@@ -10,8 +10,9 @@ Breaking changes on the `master` branch that haven't been released yet.
 The dates plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it,
 after saving a backup as `plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:
 to go back to one, restore the backup. Dates which had been entered with the time 00:00 are taken as dates without a
-time of day, as they were shown. A birthday person is no longer celebrated with a chat effect when a message only
-contains their display name, only when they're mentioned or linked.
+time of day, as they were shown. A birthday person is celebrated with a chat effect when a message contains their
+current display name as a word of its own, no longer when it's part of a word (`al` in `verbal`), and when they're
+mentioned or linked.
 
 ### The dates plugin posts its reminders at 08:00
 Reminders of the day's dates and birthday announcements are posted at 08:00 in the bot's time zone, instead of right
