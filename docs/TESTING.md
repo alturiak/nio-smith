@@ -1664,7 +1664,9 @@ alice in plain: `!quote {n}`
 #### `federation lists both servers with their certificates`
 
 The bot checks the servers itself: their server names have a port, so it connects to `localhost` on that port, over
-IPv4 and IPv6 (`127.0.0.1` and `::1`), reads the certificates and queries the servers' keys and version.
+IPv4 and IPv6 (`127.0.0.1` and `::1`), reads the certificates and queries the servers' keys and version. It also asks
+hs1 for bob's profile, which hs1 fetches from hs2 over federation: hs2 is only listed as online if that works. hs1 is
+the bot's own server, which isn't checked this way.
 
 alice in main: `!federation_update`, which has no reply, then after 5s `!federation`
 
@@ -1680,8 +1682,8 @@ alice in main: `!federation_update`, which has no reply, then after 5s `!federat
   \([\w.+-]+\)\. \*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days` (without the line break), within 30s.
 
 Not covered, as the test servers' names have ports and they can't be stopped during the run: discovery through
-`.well-known` and SRV records, offline servers, expired and expiring certificates, and checks through a federation
-tester.
+`.well-known` and SRV records, offline servers, servers only one of the bot and its homeserver reaches, expired and
+expiring certificates, and checks through a federation tester.
 
 #### `wiki`, `wd`
 

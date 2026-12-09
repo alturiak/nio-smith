@@ -22,6 +22,9 @@
 # Whether to verify the servers' certificates when checking them from the bot, like homeservers do (default: True)
 # verify_certificates: True
 
+# Whether to also check if the bot's homeserver reaches the servers, by requesting profiles of their users (default: True)
+# check_homeserver: True
+
 # whether to post messages to rooms when servers go offline / come back online (default: False)
 # report_connectivity_changes: False
 
