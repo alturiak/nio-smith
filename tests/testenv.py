@@ -56,7 +56,7 @@ START_TIMEOUT = 90  # seconds
 PLUGIN_MODULES = {
     "coingecko": ["pycoingecko"],
     "dates": ["dateparser"],
-    "federation_status": ["cryptography"],
+    "federation_status": ["aiohttp", "dns", "cryptography"],
     "friendly_frontends": ["yarl", "urlextract"],
     "gamedetails": ["requests", "howlongtobeatpy"],
     "rss": ["feedparser"],
@@ -72,8 +72,6 @@ PLUGIN_MODULES = {
 UPTIMEROBOT_PORT = 8490
 # port of the frontends served by release_tests.py
 FRONTENDS_PORT = 8491
-# port of the federation tester served by release_tests.py
-FEDERATION_TESTER_PORT = 8492
 # credentials of plugins which don't load without any. The tests don't use the services they're for
 DUMMY_CREDENTIAL = "release-tests"
 
@@ -367,8 +365,8 @@ class Environment:
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}"})
-        # the tests serve the federation tester, release_tests.py --federation-tester-port
-        configure("federation_status", {"federation_tester_url": f"http://127.0.0.1:{FEDERATION_TESTER_PORT}"})
+        # the servers are checked from the bot, their certificates are self-signed, as for federation between them
+        configure("federation_status", {"federation_tester_url": None, "verify_certificates": False})
         # the tests serve the frontends, release_tests.py --frontends-port
         frontends = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("fast", "slow", "hanging")]
         down = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("down", "offline", "blocked")]

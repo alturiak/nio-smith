@@ -32,6 +32,7 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
 - `federation_status`:
   - [cryptography](https://pypi.org/project/cryptography/) to read the expiry dates of certificates, also expired ones
+  - [dnspython](https://pypi.org/project/dnspython/) to look up the SRV records of homeservers
 - `friendly_frontends`:
   - [yarl](https://pypi.org/project/yarl/)
   - [urlextract](https://pypi.org/project/urlextract/)

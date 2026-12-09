@@ -15,8 +15,12 @@
 # Optional list of servers to ignore, for example: ["nostromo.example.net", "blackmesa.example.com"]
 # server_ignore_list: []
 
-# Optional url of federationtester-installation (https://github.com/matrix-org/matrix-federation-tester)
+# Optional url of a federation tester (https://github.com/matrix-org/matrix-federation-tester) to check the servers with,
+# instead of checking them from the bot (default: none)
 # federation_tester_url: https://federationtester.matrix.org
+
+# Whether to verify the servers' certificates when checking them from the bot, like homeservers do (default: True)
+# verify_certificates: True
 
 # whether to post messages to rooms when servers go offline / come back online (default: False)
 # report_connectivity_changes: False

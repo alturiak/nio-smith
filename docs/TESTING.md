@@ -180,9 +180,9 @@ The plugins' sample configurations are used as they are, except for:
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run).
-- `plugins/federation_status/federation_status.yaml`: `federation_tester_url: http://127.0.0.1:8492`, where the script
-  serves the API of the federation tester (`--federation-tester-port`, the port has to be free while the tests run), as
-  the public one can't reach the test servers.
+- `plugins/federation_status/federation_status.yaml`: `verify_certificates: false`, as the homeservers' certificates
+  are self-signed, and no `federation_tester_url`, so that the bot checks the servers itself (the public federation
+  tester can't reach them).
 - `plugins/friendly_frontends/friendly_frontends.yaml`: the script serves the frontends (`--frontends-port`, the port
   has to be free while the tests run):
   ```yaml
@@ -1663,10 +1663,8 @@ alice in plain: `!quote {n}`
 
 #### `federation lists both servers with their certificates`
 
-The script serves the API of the federation tester (`/api/report?server_name={name}`) at `http://127.0.0.1:8492`.
-Its reports list the address of each server's federation listener, `127.0.0.1:8481` for hs1 and `[::1]:8482` for hs2,
-with `FederationOK`, so the plugin reads the certificates over IPv4 and IPv6. It also serves a TLS listener on a free
-port of `127.0.0.1` with a self-signed certificate which expired a minute before the run, created by each run.
+The bot checks the servers itself: their server names have a port, so it connects to `localhost` on that port, over
+IPv4 and IPv6 (`127.0.0.1` and `::1`), reads the certificates and queries the servers' keys and version.
 
 alice in main: `!federation_update`, which has no reply, then after 5s `!federation`
 
@@ -1674,47 +1672,16 @@ alice in main: `!federation_update`, which has no reply, then after 5s `!federat
   dates are those created by `testenv.py setup`:
   ```
   Federation status (this room only):  
-  localhost:8481 online. **Server**: Synapse (1.166.0). **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 3.  
-  localhost:8482 online. **Server**: Synapse (1.166.0). **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 1.  
+  localhost:8481 online. **Server**: Synapse ({version}). **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 3.  
+  localhost:8482 online. **Server**: Synapse ({version}). **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 1.  
   ```
   In the formatted version, the server names are green.
-- Check: `localhost:8481 online\. \*\*Server\*\*: Synapse \(1\.166\.0\)\. {expiry}.*localhost:8482 online\.
-  \*\*Server\*\*: Synapse \(1\.166\.0\)\. {expiry}` (without the line break), `{expiry}` being
-  `\*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days`, within 30s.
+- Check: `localhost:8481{online}.*localhost:8482{online}`, `{online}` being ` online\. \*\*Server\*\*: Synapse
+  \([\w.+-]+\)\. \*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days` (without the line break), within 30s.
 
-#### `federation warns about an expired certificate`
-
-The federation tester's report of hs2 lists the listener with the expired certificate instead of hs2's, without
-`FederationOK`. alice in main: `!federation_update`
-
-- Message by the bot in main, and in every other room with users on hs2:
-  ```
-  Federation warning: localhost:8482's certificate expired on {date} {time}  
-  bob is isolated until the server's certificate has been renewed.
-  ```
-  bob is linked to his user.
-- Check: `^Federation warning: localhost:8482's certificate expired on \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+.*\bbob\b.* is
-  isolated until the server's certificate has been renewed\.$` (without the line break), within 30s.
-
-#### `federation shows the expired certificate`
-
-alice in main: `!federation`
-
-- Reply: `m.notice`, hs2 is offline, as the report has no `FederationOK`:
-  ```
-  localhost:8482 offline (last alive: {date} {time}). **Server**: Synapse (1.166.0). **Cert expiry**: {date} {time} (expired). **Users**: 1.  
-  ```
-  In the formatted version, the server name is red.
-- Check: `localhost:8482 offline \(last alive: [\d: .-]+\)\. \*\*Server\*\*: Synapse \(1\.166\.0\)\. \*\*Cert expiry\*\*:
-  [\d: -]+ \(expired\)\.` (without the line break), within 30s.
-
-#### `federation warns about an expired certificate only once`
-
-alice in main: `!federation_update`, then after 5s
-
-- Check: still one warning in main since the one above.
-
-Then the report of hs2 lists hs2's listener again, and alice sends `!federation_update`.
+Not covered, as the test servers' names have ports and they can't be stopped during the run: discovery through
+`.well-known` and SRV records, offline servers, expired and expiring certificates, and checks through a federation
+tester.
 
 #### `wiki`, `wd`
 

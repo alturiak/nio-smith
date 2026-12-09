@@ -6,10 +6,18 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### Plugin federation_status: requires cryptography instead of pytz
+### Plugin federation_status
+#### Requires cryptography and dnspython instead of pytz
 The federation_status plugin reads certificates with [cryptography](https://pypi.org/project/cryptography/), which
-also reads expired ones, instead of `pytz`: install it with `pip install -r plugins/federation_status/requirements.txt`,
-or the plugin is skipped on start. `pytz` can be removed if no other software needs it.
+also reads expired ones, and looks up SRV records with [dnspython](https://pypi.org/project/dnspython/), instead of
+using `pytz`: install them with `pip install -r plugins/federation_status/requirements.txt`, or the plugin is skipped
+on start. `pytz` can be removed if no other software needs it.
+
+#### Servers are checked from the bot
+The plugin checks the homeservers itself instead of with federationtester.matrix.org, which no longer learns the names
+of the servers the bot shares rooms with. Servers whose certificates are invalid, e.g. self-signed, are offline. Set
+`verify_certificates: false` in `plugins/federation_status/federation_status.yaml` if the bot's homeserver doesn't
+verify them either, or `federation_tester_url: https://federationtester.matrix.org` for the previous behaviour.
 
 ### Plugin quote: quotes are kept per room, in a new format
 Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.

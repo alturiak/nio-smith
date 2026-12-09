@@ -16,6 +16,8 @@ commonmark = ">=0.9.1"
 # federation_status: reads the expiry dates of certificates, also expired ones (not_valid_after_utc since 42.0)
 cryptography = ">=42.0.0"
 dateparser = ">=1.2.0"
+# federation_status: SRV records of homeservers
+dnspython = ">=2.0.0"
 feedparser = ">=6.0.11"
 freetranslate = ">=0.2.2"
 # optional: fuzzy matching of commands and display names, disabled if fuzzywuzzy isn't installed
