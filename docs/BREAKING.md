@@ -6,7 +6,7 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### The quote plugin keeps quotes per room, in a new format
+### Plugin quote: quotes are kept per room, in a new format
 Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.
 The plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it, after
 saving a backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format: to go
@@ -18,7 +18,7 @@ If `manage_quote_rooms` is set to an admin room, quotes of other rooms can no lo
 with quotes to it, or remove it to allow changes in every room by users with power level 50. `quote_upgrade` has been
 removed, quotes are converted automatically.
 
-### The dates plugin stores its data in a new format
+### Plugin dates: data is stored in a new format
 The dates plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it,
 after saving a backup as `plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:
 to go back to one, restore the backup. Dates which had been entered with the time 00:00 are taken as dates without a
@@ -26,16 +26,16 @@ time of day, as they were shown. A birthday person is celebrated with a chat eff
 current display name as a word of its own, no longer when it's part of a word (`al` in `verbal`), and when they're
 mentioned or linked.
 
-### The dates plugin posts its reminders at 08:00
+### Plugin dates: reminders are posted at 08:00
 Reminders of the day's dates and birthday announcements are posted at 08:00 in the bot's time zone, instead of right
 after midnight. Set `reminder_time` in `plugins/dates/dates.yaml` for another time, e.g. `reminder_time: "00:00"` for
 the previous behaviour. Reminders at the time of a date are posted at that time, as before.
 
-### Birthdays on February 29 are celebrated on February 28 in other years
+### Plugin dates: birthdays on February 29 are celebrated on February 28 in other years
 The dates plugin announces birthdays on February 29 on February 28 in years without one, instead of only in leap years.
 Set `leap_day: march_1` in `plugins/dates/dates.yaml` for March 1, `leap_day: leap_years_only` for the previous behaviour.
 
-### Everyone can delete the dates they added
+### Plugin dates: everyone can delete the dates they added
 `date_del` no longer needs power level 50 for dates a user has added and for their own birthday, and the new `date_edit`
 follows the same rules. Entries added by others still need power level 50, configurable with `power_level` in
 `plugins/dates/dates.yaml`. Entries added before this version have no record of who added them, so they need it too.
@@ -71,7 +71,7 @@ only works from a cross-signed device, as others can't read the bot's answers: t
 requests and tells the user in an unencrypted notice to verify their session first. Unencrypted rooms aren't affected.
 To include these devices again, set `exclude_insecure_devices: false` in the `matrix` section of `config.yaml`.
 
-#### Plugin xkcd_comic renamed to xkcd
+#### Plugin xkcd_comic: renamed to xkcd
 The plugin `xkcd_comic` is now called `xkcd`, its command `xkcd` stays the same. Its configuration and data aren't moved
 with it, as git leaves these untracked files in `plugins/xkcd_comic/`. To keep them:
 - move `plugins/xkcd_comic/xkcd_comic.yaml` to `plugins/xkcd/xkcd.yaml`
@@ -89,11 +89,11 @@ the rooms as `room_list` in `xkcd.yaml`. The rooms of `room_list` are moved to t
 needed, and the bot logs a warning about it. Afterwards, `room_list` is ignored and can be removed. Move the plugin's
 configuration as described above first, otherwise its `room_list` isn't found.
 
-#### Plugins cashup and coingecko deprecated
+#### Plugins cashup and coingecko: deprecated
 The `cashup` and `coingecko` plugins are deprecated and will be removed in a future release. They keep working until
 then, and log a warning when they're loaded.
 
-#### Plugin sonarr deprecated
+#### Plugin sonarr: deprecated
 The `sonarr` plugin is deprecated and will be removed in a future release. It keeps working until then, and logs a
 warning when it's loaded.
 
