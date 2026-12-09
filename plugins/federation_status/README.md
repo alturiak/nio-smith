@@ -78,9 +78,14 @@ If the bot still reaches it, the problem is probably on the homeserver's side:
 The federation tester's opinion is added if it has one, `The federation tester reaches it, so the problem is probably
 on example.org's side.` or `The federation tester doesn't reach it either.` When it doesn't reach the bot's homeserver:
 > Federation error: example.org (the bot's homeserver) unreachable from the federation tester, other servers may not reach it: 198.51.100.1:8448: dial tcp: connection refused  
-> Isolated users: [marty](https://matrix.to/#/@marty:example.org), [doc](https://matrix.to/#/@doc:example.org).
+> Cut off from example.org: [ripley](https://matrix.to/#/@ripley:nostromo.example.net), [freeman](https://matrix.to/#/@freeman:blackmesa.example.com).
 
-and when it does again: `Federation recovery: example.org (the bot's homeserver) reachable from the federation tester again.`
+and when it does again:
+> Federation recovery: example.org (the bot's homeserver) reachable from the federation tester again.  
+> Reconnected with example.org: [ripley](https://matrix.to/#/@ripley:nostromo.example.net), [freeman](https://matrix.to/#/@freeman:blackmesa.example.com).
+
+For the bot's homeserver, the messages list the room's users on other servers, as they're cut off from its users, and
+are only posted to rooms with such users. The bot itself is never listed.
 
 and when it's back:
 > Federation recovery: nostromo.example.net back online.  
@@ -95,6 +100,9 @@ before):
 and once after it has expired:
 > Federation warning: blackmesa.example.com's certificate expired on 2026-12-05 08:00:00  
 > [freeman](https://matrix.to/#/@freeman:blackmesa.example.com) is isolated until the server's certificate has been renewed.
+
+For the bot's homeserver, the room's users on other servers are listed: `… will be cut off from example.org until the
+server's certificate has been renewed.`
 
 ## Configuration
 This plugin allows configuration in `federation_status.yaml`:

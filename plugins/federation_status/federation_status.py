@@ -661,6 +661,8 @@ def offline_message(server: Server, own_server: str) -> str:
             f"Federation error: {server.server_name} (the bot's homeserver) unreachable from the federation tester, other servers may not reach it: "
             f"{server.tester_error}  \n"
         )
+    elif server.is_own_server:
+        return f"Federation error: {server.server_name} (the bot's homeserver) offline.  \n"
     message: str
     if server.currently_alive:
         message = f"Federation error: {server.server_name} unreachable from {own_server}, though the bot reaches it."
@@ -671,6 +673,22 @@ def offline_message(server: Server, own_server: str) -> str:
     elif server.tester_reachable is False:
         message += " The federation tester doesn't reach it either."
     return message + "  \n"
+
+
+async def affected_users(client: AsyncClient, room_id: str, server: Server) -> list[str]:
+    """
+    The users of a room affected by a server's problems: those on the server, or, for the bot's homeserver, those on
+    other servers, whom the users of the bot's homeserver are cut off from. Never the bot itself.
+    :return: their user ids, empty if there are none in the room
+    """
+
+    servers: list[str] = [server.server_name]
+    if server.is_own_server:
+        servers = [name for name in await plugin.get_connected_servers(client, [room_id]) if name != server.server_name]
+    if not servers:
+        return []
+    users_by_server: dict[str, list[str]] = await plugin.get_users_on_servers(client, servers, [room_id])
+    return sorted(user_id for name in servers for user_id in users_by_server.get(name, []) if user_id != client.user_id)
 
 
 def homeserver_name(client: AsyncClient) -> str:
@@ -789,47 +807,49 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
             if plugin.read_config("report_connectivity_changes"):
                 for server in new_dead_servers:
                     if server not in plugin.read_config("server_ignore_list"):
-                        try:
-                            user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
+                        user_ids: list[str] = await affected_users(client, room_id, server_list_new[server])
+                        if user_ids:
+                            users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
                             message: str = offline_message(server_list_new[server], own_server)
-                            message += f"Isolated users: {', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])}."
+                            message += f"Cut off from {server}: {users}." if server_list_new[server].is_own_server else f"Isolated users: {users}."
                             await plugin.send_notice(client, room_id, message)
-                        except KeyError:
-                            pass
 
                 for server in new_alive_servers:
                     if server not in plugin.read_config("server_ignore_list"):
-                        try:
-                            user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
+                        user_ids: list[str] = await affected_users(client, room_id, server_list_new[server])
+                        if user_ids:
+                            users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
                             message: str
                             if server_list_new[server].is_own_server and server_list_new[server].tester_reachable:
                                 message = f"Federation recovery: {server} (the bot's homeserver) reachable from the federation tester again.  \n"
+                                message += f"Reconnected with {server}: {users}."
+                            elif server_list_new[server].is_own_server:
+                                message = f"Federation recovery: {server} (the bot's homeserver) back online.  \n"
+                                message += f"Reconnected with {server}: {users}."
                             else:
                                 message = f"Federation recovery: {server} back online.  \n"
-                            message += f"Welcome back, {', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])}."
+                                message += f"Welcome back, {users}."
                             await plugin.send_notice(client, room_id, message)
-                        except KeyError:
-                            pass
 
             expire_date: datetime.datetime
             for server, expire_date in need_warning_servers:
                 if server not in plugin.read_config("server_ignore_list"):
-                    try:
-                        user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
+                    user_ids: list[str] = await affected_users(client, room_id, server_list_new[server])
+                    if user_ids:
                         users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
+                        # users of the bot's homeserver are cut off from the others, not the other way round
+                        isolated: str = f"cut off from {server}" if server_list_new[server].is_own_server else "isolated"
                         message: str
                         if expire_date <= datetime.datetime.now():
                             message = f"Federation warning: {server}'s certificate expired on {expire_date}  \n"
-                            message += f"{users} {'is' if len(user_ids) == 1 else 'are'} isolated until the server's certificate has been renewed."
+                            message += f"{users} {'is' if len(user_ids) == 1 else 'are'} {isolated} until the server's certificate has been renewed."
                         else:
                             message = (
                                 f"Federation warning: {server}'s certificate will expire on {expire_date} (in {expire_date - datetime.datetime.now()})  \n"
                             )
-                            message += f"{users} will be isolated until the server's certificate has been renewed."
+                            message += f"{users} will be {isolated} until the server's certificate has been renewed."
 
                         await plugin.send_message(client, room_id, message)
-                    except KeyError:
-                        pass
 
         if data_changed:
             await plugin.store_data("server_list", server_list_new)
