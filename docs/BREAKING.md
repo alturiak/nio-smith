@@ -6,6 +6,11 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### Plugin federation_status: requires cryptography instead of pytz
+The federation_status plugin reads certificates with [cryptography](https://pypi.org/project/cryptography/), which
+also reads expired ones, instead of `pytz`: install it with `pip install -r plugins/federation_status/requirements.txt`,
+or the plugin is skipped on start. `pytz` can be removed if no other software needs it.
+
 ### Plugin quote: quotes are kept per room, in a new format
 Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.
 The plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it, after

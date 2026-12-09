@@ -31,7 +31,7 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
 - `dates`:
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
 - `federation_status`:
-  - [pytz](https://pypi.org/project/pytz/) for the time zones of certificate expiry dates
+  - [cryptography](https://pypi.org/project/cryptography/) to read the expiry dates of certificates, also expired ones
 - `friendly_frontends`:
   - [yarl](https://pypi.org/project/yarl/)
   - [urlextract](https://pypi.org/project/urlextract/)

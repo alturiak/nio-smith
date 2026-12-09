@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -41,6 +42,10 @@ from nio import (
     WhoamiResponse,
 )
 from aiohttp import ClientSession, web
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from xml.sax.saxutils import escape as xml_escape
 from email.utils import formatdate
 from urllib.parse import quote
@@ -647,6 +652,88 @@ class FrontendServer:
         return web.Response(status=503 if request.path.startswith("/down") else 200, text="frontend")
 
 
+# port of the federation tester served by the script, testenv.py configures it as the federation_status plugin's
+FEDERATION_TESTER_PORT = 8492
+
+
+class FederationTesterServer:
+    """
+    Serves the API of matrix-federation-tester for the federation_status plugin, which can't reach the test servers. The reports
+    list the addresses of their federation listeners, hs1's over IPv4, hs2's over IPv6, or those of a listener with an expired
+    certificate instead, while the server is offline
+    """
+
+    def __init__(self, port: int, servers: dict[str, str], directory: str):
+        self.port: int = port
+        # address of each server's federation listener, by server name
+        self.servers: dict[str, str] = servers
+        # servers using the listener with the expired certificate
+        self.expired: set[str] = set()
+        self.directory: str = directory
+        self.expired_address: str = ""
+        self.runner: web.AppRunner | None = None
+        self.tls_server: asyncio.Server | None = None
+
+    def expired_certificate(self) -> ssl.SSLContext:
+        """
+        A self-signed certificate which expired a minute ago, new on each run, so that its expiry is warned about after earlier runs
+        """
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=90))
+            .not_valid_after(now - datetime.timedelta(minutes=1))
+            .sign(key, hashes.SHA256())
+        )
+        os.makedirs(self.directory, exist_ok=True)
+        certificate_file = os.path.join(self.directory, "expired.crt")
+        key_file = os.path.join(self.directory, "expired.key")
+        with open(certificate_file, "wb") as f:
+            f.write(certificate.public_bytes(serialization.Encoding.PEM))
+        with open(key_file, "wb") as f:
+            f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate_file, key_file)
+        return context
+
+    async def start(self):
+        async def close(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            writer.close()
+
+        self.tls_server = await asyncio.start_server(close, "127.0.0.1", 0, ssl=self.expired_certificate())
+        self.expired_address = f"127.0.0.1:{self.tls_server.sockets[0].getsockname()[1]}"
+        app = web.Application()
+        app.router.add_get("/api/report", self.report)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", self.port).start()
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+        if self.tls_server:
+            self.tls_server.close()
+
+    async def report(self, request: web.Request) -> web.Response:
+        server_name = request.query.get("server_name", "")
+        expired = server_name in self.expired
+        address = self.expired_address if expired else self.servers.get(server_name)
+        report = {
+            "WellKnownResult": {"m.server": ""},
+            "DNSResult": {"SRVSkipped": True, "Hosts": {}, "Addrs": [address] if address else []},
+            "Version": {"name": "Synapse", "version": "1.166.0"} if address else {},
+            "FederationOK": bool(address) and not expired,
+        }
+        return web.json_response(report)
+
+
 async def as_awaitable(value: bool) -> bool:
     return value
 
@@ -695,6 +782,9 @@ async def run(args) -> bool:
     await status_server.start()
     frontend_server = FrontendServer(args.frontends_port)
     await frontend_server.start()
+    federation_servers = {args.hs1_name: f"127.0.0.1:{args.hs1_name.rpartition(':')[2]}", args.hs2_name: f"[::1]:{args.hs2_name.rpartition(':')[2]}"}
+    federation_tester = FederationTesterServer(args.federation_tester_port, federation_servers, os.path.join(args.store_dir, "federation_tester"))
+    await federation_tester.start()
     run_start_ms = int(time.time() * 1000)
     for user in users:
         await user.start(user.name.split("-")[0])
@@ -1268,7 +1358,46 @@ async def run(args) -> bool:
         await expect("quote_unshare", alice, main, f"quote_unshare {plain}", rf"^Quotes of this room are no longer shared with plain {re.escape(stamp)}")
         await expect("unshared quotes aren't shown", alice, plain, f"quote {first_qid}", r"^Error: no quotes stored$")
 
-        await expect("federation lists both servers", alice, main, "federation", rf"{re.escape(args.hs1_name)}.*{re.escape(args.hs2_name)}", wait=60)
+        # the servers are checked right away, instead of by the timer, which checks only those with outdated data
+        hs1_name, hs2_name = re.escape(args.hs1_name), re.escape(args.hs2_name)
+        await alice.send(main, f"{p}federation_update")
+        await asyncio.sleep(5)
+        expiry = r"\*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days"
+        await expect(
+            "federation lists both servers with their certificates",
+            alice,
+            main,
+            "federation",
+            rf"{hs1_name} online\. \*\*Server\*\*: Synapse \(1\.166\.0\)\. {expiry}.*{hs2_name} online\. \*\*Server\*\*: Synapse \(1\.166\.0\)\. {expiry}",
+            wait=30,
+        )
+        # hs2's federation listener has an expired certificate now, which is warned about once in each room with users on hs2
+        received = len(alice.received)
+        federation_tester.expired.add(args.hs2_name)
+        await alice.send(main, f"{p}federation_update")
+
+        def expiry_warnings() -> list:
+            pattern = rf"^Federation warning: {hs2_name}'s certificate expired on \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d\s+.*\bbob\b.* is isolated until the server's certificate has been renewed\.$"
+            return [e for r, e in alice.received[received:] if r == main and re.search(pattern, text([e]))]
+
+        check(
+            "federation warns about an expired certificate",
+            await wait_for(lambda: as_awaitable(bool(expiry_warnings())), wait=30),
+            text([e for r, e in alice.received[received:] if r == main]),
+        )
+        await expect(
+            "federation shows the expired certificate",
+            alice,
+            main,
+            "federation",
+            rf"{hs2_name} offline \(last alive: [\d: .-]+\)\. \*\*Server\*\*: Synapse \(1\.166\.0\)\. \*\*Cert expiry\*\*: [\d: -]+ \(expired\)\.",
+            wait=30,
+        )
+        await alice.send(main, f"{p}federation_update")
+        await asyncio.sleep(5)
+        check("federation warns about an expired certificate only once", len(expiry_warnings()) == 1, text(expiry_warnings()))
+        federation_tester.expired.discard(args.hs2_name)
+        await alice.send(main, f"{p}federation_update")
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
         await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
@@ -1594,6 +1723,7 @@ async def run(args) -> bool:
         await feed_server.stop()
         await status_server.stop()
         await frontend_server.stop()
+        await federation_tester.stop()
 
     return check.summary()
 
@@ -1611,6 +1741,12 @@ def main():
     )
     parser.add_argument(
         "--frontends-port", type=int, default=FRONTENDS_PORT, help="port of the frontends served for the friendly_frontends plugin (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--federation-tester-port",
+        type=int,
+        default=FEDERATION_TESTER_PORT,
+        help="port of the federation tester served for the federation_status plugin (default: %(default)s)",
     )
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
     args = parser.parse_args()

@@ -17,7 +17,8 @@ Example: `!federation`
 > **nostromo.example.net offline (last alive: 2026-11-30 21:15:02.123456)**. **Users**: 2.
 
 Server names are green if they're online, yellow if their certificate expires within `warn_cert_expiry` days, red if
-they're offline. Servers that have joined since the last check read `new.example.org: not checked yet.`
+they're offline or their certificate has expired, which reads `**Cert expiry**: 2026-12-05 08:00:00 (expired)`. The
+certificate expiry is left out if no certificate could be retrieved. Servers that have joined since the last check read `new.example.org: not checked yet.`
 
 Example: all homeservers known to the bot  
 `!federation global`
@@ -41,14 +42,21 @@ and when it's back:
 > Welcome back, [ripley](https://matrix.to/#/@ripley:nostromo.example.net), [dallas](https://matrix.to/#/@dallas:nostromo.example.net).
 
 ### Expiring certificates
-When the certificate of one of a room's servers expires within `warn_cert_expiry` days:
+The bot reads the certificates of all addresses a server's federation API is reached at, over IPv4 and IPv6, as the
+federation tester resolves them (from `.well-known`, SRV records or the server name), and keeps the earliest expiry date.
+When the certificate of one of a room's servers expires within `warn_cert_expiry` days (also 1 day and 10 minutes
+before):
 > Federation warning: blackmesa.example.com's certificate will expire on 2026-12-05 08:00:00 (in 3 days, 11:18:34.105200)  
 > [freeman](https://matrix.to/#/@freeman:blackmesa.example.com) will be isolated until the server's certificate has been renewed.
+
+and once after it has expired:
+> Federation warning: blackmesa.example.com's certificate expired on 2026-12-05 08:00:00  
+> [freeman](https://matrix.to/#/@freeman:blackmesa.example.com) is isolated until the server's certificate has been renewed.
 
 ## Configuration
 This plugin allows configuration in `federation_status.yaml`:
 - `room_list`: Optional list of rooms to enable federation_status on. Active on all rooms by default.
-- `warn_cert_expiry`: (future use) Optional warn time in days before a federating server's cert expires (default: 7)
+- `warn_cert_expiry`: Optional warn time in days before a federating server's cert expires (default: 7)
 - `server_max_age`: Optional maximum age in minutes of a server's data in minutes before checking it again (default: 60)
 - `check_frequency`: Optional frequency in minutes to check servers having reached server_max_age (default: 5)
 - `server_ignore_list`: Optional list of servers to ignore, for example: ["nostromo.example.net", "blackmesa.example.com"]
@@ -57,4 +65,4 @@ This plugin allows configuration in `federation_status.yaml`:
   False)
 
 ## External Requirements
-- pytz
+- [cryptography](https://pypi.org/project/cryptography/) to read the expiry dates of certificates

@@ -6,8 +6,8 @@ import datetime
 import random
 import ssl
 import socket
-import pytz
 import requests
+from cryptography import x509
 from nio import AsyncClient
 
 from core.bot_commands import Command
@@ -68,16 +68,15 @@ class Server:
         :return:
         """
 
-        if self.last_alive and self.last_update:
-            return self.last_alive >= self.last_update
+        return bool(self.last_alive and self.last_update and self.last_alive >= self.last_update)
 
-    async def is_expired(self) -> bool:
+    def is_expired(self) -> bool:
         """
         Checks if the server's certificate is currently expired
-        :return:
+        :return: False if its expiry date is unknown
         """
 
-        return await self.cert_expiry < datetime.datetime.now()
+        return self.cert_expiry is not None and self.cert_expiry <= datetime.datetime.now()
 
     async def last_updated_within(self, timeframe: datetime.timedelta) -> bool:
         """
@@ -95,7 +94,7 @@ class Server:
         """
 
         # server has never been checked successfully
-        if self.last_update is None or self.cert_expiry is None:
+        if self.last_update is None:
             return True
 
         # server is currently offline and hasn't been offline for more than a week
@@ -103,7 +102,7 @@ class Server:
             return True
 
         # certificate will expire in less than 10 minutes
-        elif self.cert_expiry < datetime.datetime.now() + datetime.timedelta(minutes=10):
+        elif self.cert_expiry and self.cert_expiry < datetime.datetime.now() + datetime.timedelta(minutes=10):
             return True
 
         # server hasn't been updated for more than server_max_age (+-5 minutes to distribute updates a little)
@@ -115,7 +114,8 @@ class Server:
 
     async def needs_warning(self) -> bool:
         """
-        Warn once, if a certificate expiration date is known, is in the future, but less than warn_steps away
+        Warn once, if a certificate expiration date is known, is in the future, but less than warn_steps away, and once
+        after it has expired
         :return:
         """
 
@@ -130,6 +130,8 @@ class Server:
         step: datetime.timedelta
         if not self.cert_expiry:
             return False
+        elif self.is_expired():
+            return self.last_posted_warning < self.cert_expiry
         else:
             for step in warn_steps:
                 if datetime.datetime.now() < self.cert_expiry < (datetime.datetime.now() + step) and self.last_posted_warning < (
@@ -164,32 +166,17 @@ class Server:
             self.last_update = datetime.datetime.now()
             self.software = federation_data.get("Version").get("name")
             self.version = federation_data.get("Version").get("version")
-            # check certificates of all hosts and store the smallest expiry date
-            host: str
-            port: int
-            hosts: list[tuple[str, int]] = []
-            if federation_data.get("WellKnownResult").get("m.server"):
-                # read host and port from well-known, strip trailing '.' from host
-                host = federation_data.get("WellKnownResult").get("m.server").split(":")[0].rstrip(".")
-                if len(federation_data.get("WellKnownResult").get("m.server").split(":")) > 1:
-                    port = int(federation_data.get("WellKnownResult").get("m.server").split(":")[1])
-                else:
-                    port = 8448
-                hosts = [(host, port)]
-            else:
-                # read hosts from DNS-Result, strip trailing '.', default to Port 8448 for now
-                for host in federation_data.get("DNSResult").get("Hosts").keys():
-                    hosts.append((host.rstrip("."), 8448))
-
-            min_expire_date: datetime.datetime = datetime.datetime(year=2500, month=1, day=1)
-            for host, port in hosts:
-                try:
-                    expire_date: datetime.datetime | None = ssl_expiry_datetime(host, port)
-                except OSError:
-                    expire_date = None
+            # check the certificates of all addresses the server's federation API resolves to, and store the smallest expiry date
+            addresses: list[tuple[str, int]] = federation_addresses(self.server_name, federation_data)
+            # certificates are valid for the hostname of the server name or the one it delegates to
+            tls_name: str = split_host_port(federation_data.get("WellKnownResult", {}).get("m.server") or self.server_name)[0]
+            expiry_dates: list[datetime.datetime] = []
+            for address, port in addresses:
+                expire_date: datetime.datetime | None = ssl_expiry_datetime(address, port, tls_name)
                 if expire_date:
-                    min_expire_date = min(expire_date, min_expire_date)
-            self.cert_expiry = min_expire_date
+                    expiry_dates.append(expire_date)
+            # unknown if no certificate could be retrieved
+            self.cert_expiry = min(expiry_dates, default=None)
 
             if federation_data.get("FederationOK"):
                 self.last_alive = datetime.datetime.now()
@@ -198,33 +185,77 @@ class Server:
                 self.currently_alive = False
 
 
-def ssl_expiry_datetime(host: str, port=8448) -> datetime.datetime | None:
+def split_host_port(address: str, default_port: int = 8448) -> tuple[str, int]:
     """
-    Connects to a host on the given port and retrieves it's TLS-certificate.
-    :param host: a hostname or IP-Address
-    :param port: the port to connect to
-    :return: datetime.datime of the certificates expiration
+    Splits a server name or address into host and port, e.g. "nostromo.example.net:443", "[2001:db8::1]:8448" or
+    "1.2.3.4"
+    :param address: a hostname, IPv4 or IPv6 address (in brackets if followed by a port), optionally followed by a port
+    :param default_port: the port if there is none
+    :return: the host without brackets or a trailing ".", and the port
     """
 
-    ssl_date_fmt: str = r"%b %d %H:%M:%S %Y %Z"
+    host: str = address
+    port: int = default_port
+    if address.startswith("["):
+        host, _, rest = address[1:].partition("]")
+        if rest.startswith(":"):
+            port = int(rest[1:])
+    elif address.count(":") == 1:
+        host, port_str = address.split(":")
+        port = int(port_str)
+    return host.rstrip("."), port
+
+
+def federation_addresses(server_name: str, federation_data: dict[str, Any]) -> list[tuple[str, int]]:
+    """
+    Reads the addresses a server's federation API is reached at from a federation-tester report
+    :param server_name: the server's name
+    :param federation_data: the federation-tester's report
+    :return: list of (host or IP address, port)
+    """
+
+    dns_result: dict[str, Any] = federation_data.get("DNSResult") or {}
+    # addresses and ports resolved from .well-known, SRV records, the server name's port or the default port
+    addresses: list[tuple[str, int]] = []
+    for address in dns_result.get("Addrs") or []:
+        try:
+            addresses.append(split_host_port(address))
+        except ValueError:
+            logger.warning(f"Unexpected address {address} of {server_name} from federation-tester")
+    if addresses:
+        return addresses
+
+    # older federation-testers only list the hosts: use the port of .well-known or the server name
+    delegated: str = (federation_data.get("WellKnownResult") or {}).get("m.server") or server_name
+    port: int = split_host_port(delegated)[1]
+    return [(split_host_port(host)[0], port) for host in (dns_result.get("Hosts") or {}).keys()]
+
+
+def ssl_expiry_datetime(host: str, port: int = 8448, tls_name: str | None = None) -> datetime.datetime | None:
+    """
+    Connects to a host on the given port and retrieves its TLS certificate. The certificate isn't verified, so that
+    expired and otherwise invalid ones are retrieved as well.
+    :param host: a hostname, IPv4 or IPv6 address
+    :param port: the port to connect to
+    :param tls_name: the hostname to request the certificate for (SNI), the host by default
+    :return: the certificate's expiry date in local time, None if it couldn't be retrieved
+    """
+
     context: ssl.SSLContext = ssl.create_default_context()
-    conn: ssl.SSLSocket = context.wrap_socket(socket.socket(socket.AF_INET), server_hostname=host)
-    # 3 second timeout because Lambda has runtime limitations
-    conn.settimeout(3.0)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
     try:
-        conn.connect((host, port))
-        ssl_info: dict | tuple | None = conn.getpeercert()
-        if ssl_info:
-            expiry_date: datetime.datetime = datetime.datetime.strptime(ssl_info["notAfter"], ssl_date_fmt)
-            # add timezone offset
-            timezone = pytz.timezone("CET")
-            offset = timezone.utcoffset(expiry_date)
-            expiry_date = expiry_date + offset
-            return expiry_date
-        else:
+        with socket.create_connection((host, port), timeout=3.0) as sock:
+            with context.wrap_socket(sock, server_hostname=tls_name or host) as conn:
+                certificate: bytes | None = conn.getpeercert(binary_form=True)
+        if not certificate:
             return None
-    except TimeoutError:
+        expiry_date: datetime.datetime = x509.load_der_x509_certificate(certificate).not_valid_after_utc
+    except (OSError, ValueError) as err:
+        logger.debug(f"Retrieving the certificate of {host}:{port} failed: {err}")
         return None
+    # naive local time, like all other timestamps of the plugin
+    return expiry_date.astimezone().replace(tzinfo=None)
 
 
 async def update_federation_status(client_or_command: AsyncClient | Command):
@@ -336,13 +367,17 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
                 if server not in plugin.read_config("server_ignore_list"):
                     try:
                         user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
-                        message: str = (
-                            f"Federation warning: {server}'s certificate will expire on {expire_date} (in {expire_date - datetime.datetime.now()})  \n"
-                        )
-                        message += (
-                            f"{', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])} will be isolated until "
-                            f"the server's certificate has been renewed."
-                        )
+                        users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
+                        message: str
+                        if expire_date <= datetime.datetime.now():
+                            message = f"Federation warning: {server}'s certificate expired on {expire_date}  \n"
+                            message += f"{users} {'is' if len(user_ids) == 1 else 'are'} isolated until the server's certificate has been renewed."
+                        else:
+                            message = (
+                                f"Federation warning: {server}'s certificate will expire on {expire_date} (in {expire_date - datetime.datetime.now()})  \n"
+                            )
+                            message += f"{users} will be isolated until the server's certificate has been renewed."
+
                         await plugin.send_message(client, room_id, message)
                     except KeyError:
                         pass
@@ -382,13 +417,17 @@ async def command_federation_status(command: Command):
             continue
         if not server.currently_alive:
             message += f"<font color=red>{server.server_name} offline (last alive: {server.last_alive})</font>. "
-        elif (datetime.datetime.now() + datetime.timedelta(days=plugin.read_config("warn_cert_expiry"))) > server.cert_expiry:
+        elif server.is_expired():
+            message += f"<font color=red>{server.server_name} certificate expired</font>. "
+        elif server.cert_expiry and (datetime.datetime.now() + datetime.timedelta(days=plugin.read_config("warn_cert_expiry"))) > server.cert_expiry:
             message += f"<font color=yellow>{server.server_name} warning</font>. "
         else:
             message += f"<font color=green>{server.server_name} online</font>. "
         if server.software:
             message += f"**Server**: {server.software} ({server.version}). "
-        if server.cert_expiry:
+        if server.is_expired():
+            message += f"**Cert expiry**: {server.cert_expiry} (expired). "
+        elif server.cert_expiry:
             message += f"**Cert expiry**: {server.cert_expiry} ({server.cert_expiry - datetime.datetime.now()}). "
 
         num_users: int = len((await plugin.get_users_on_servers(command.client, [server.server_name], room_list))[server_name])
