@@ -1,8 +1,8 @@
 Plugin: quote
 ===
 Store conversations as quotes to be displayed later.  
-Quotes are kept per room: each room only shows, searches and changes its own quotes. Their ids are unique across rooms.
-When a room is upgraded, its quotes move to the new room.
+Quotes are kept per room: each room only shows, searches and changes its own quotes, and those other rooms share with it
+(`quote_share`). Their ids are unique across rooms. When a room is upgraded, its quotes and shares move to the new room.
 
 ## Commands
 ### quote
@@ -97,6 +97,36 @@ Usage: `!quote_restore 1`
 > Quote 1 restored
 
 A quote which isn't deleted is answered with `Quote 1 isn't deleted`.
+
+### quote_share (Power Level: 50)
+Share the quotes of the room with another room, which shows and searches them like its own, with the reactions they get
+there. They can only be changed in the room they belong to, other rooms answer
+`Quote 1 is shared by another room and can only be changed there`. Quotes another room shares with this one aren't shared
+on. Both the bot and the user sharing the quotes need to be members of the other room, which is told about it.  
+Only usable on configured rooms, if `manage_quote_rooms` is set.  
+Usage: `!quote_share [<room id>]`
+
+Example: `!quote_share !mkCvbnQAQkRKbBzWan:pack.rocks`
+> Quotes of this room are now shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`): they're shown there, but can only
+> be changed here.
+
+In the other room:
+> This room now shows the quotes of IT Crowd (`!rdBDrHapAsYdvmgGMP:pack.rocks`), shared by @jen:pack.rocks.
+
+Without a room id, the bot lists the rooms the quotes are shared with, and the rooms sharing their quotes with this one:
+> Quotes of this room are shared with:  
+> - Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`)
+>
+> Usage: `quote_share <room id>`, `quote_unshare <room id>`
+
+A room the bot or the user isn't in is answered with e.g.
+``Error: I'm not in the room `!mkCvbnQAQkRKbBzWan:pack.rocks`, quotes not shared``.
+
+### quote_unshare (Power Level: 50)
+Stop sharing the quotes of the room with another room.  
+Only usable on configured rooms, if `manage_quote_rooms` is set.  
+Usage: `!quote_unshare <room id>`
+> Quotes of this room are no longer shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`)
 
 ### quote_links (Power Level: 100)
 Toggle automatic nickname linking in the room. Only usable on configured rooms, if `manage_quote_rooms` is set.  
@@ -212,9 +242,9 @@ This plugin allows configuration in `quote.yaml`:
 
 ## Storage
 The quotes are stored in `plugins/quote/quote.json` as plain JSON, per room, with who added, deleted or changed them and
-when, earlier versions of changed quotes, and the users who reacted to them. Quotes stored by earlier versions of the
-plugin (jsonpickle objects) are converted when the plugin first reads them, after saving a backup as
-`plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`.
+when, earlier versions of changed quotes, the users who reacted to them, and the rooms they're shared with. Quotes stored
+by earlier versions of the plugin (jsonpickle objects) are converted when the plugin first reads them, after saving a
+backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`.
 
 ## External Requirements
 - none

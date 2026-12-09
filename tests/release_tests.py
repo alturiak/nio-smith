@@ -1233,6 +1233,40 @@ async def run(args) -> bool:
 
         check("bot reacts to a quote with its reactions", all(posted_ids) and await wait_for(reacted, wait=15), str(posted_ids))
         await expect("quote_stats counts reactions once per user", alice, main, "quote_stats", rf"Most Reactions:\*\* {first_qid} \(1\)")
+        # sharing main's quotes with plain: the bot and the sender have to be in plain
+        await expect(
+            "quote_share with a room the bot isn't in",
+            alice,
+            main,
+            "quote_share !doesnotexist:localhost",
+            r"^Error: I'm not in the room `!doesnotexist:localhost`, quotes not shared$",
+        )
+        await expect(
+            "quote_share with a room the sender isn't in",
+            bob,
+            main,
+            f"quote_share {plain}",
+            rf"^Error: you're not in the room `{re.escape(plain)}`, quotes not shared$",
+        )
+        await expect(
+            "quote_share", alice, main, f"quote_share {plain}", rf"^Quotes of this room are now shared with plain {re.escape(stamp)} \(`{re.escape(plain)}`\)"
+        )
+
+        async def share_announced() -> bool:
+            return any(r == plain and f"This room now shows the quotes of main {stamp}" in text([e]) for r, e in alice.received)
+
+        check("quote_share announces it in the other room", await wait_for(share_announced, wait=15))
+        await expect("quote_share lists the shares", alice, main, "quote_share", rf"Quotes of this room are shared with:.*plain {re.escape(stamp)}")
+        await expect("shared quotes are shown", alice, plain, f"quote {first_qid}", r"hello there")
+        await expect(
+            "shared quotes are changed in their room",
+            alice,
+            plain,
+            f"quote_del {first_qid}",
+            rf"^Quote {first_qid} is shared by another room and can only be changed there$",
+        )
+        await expect("quote_unshare", alice, main, f"quote_unshare {plain}", rf"^Quotes of this room are no longer shared with plain {re.escape(stamp)}")
+        await expect("unshared quotes aren't shown", alice, plain, f"quote {first_qid}", r"^Error: no quotes stored$")
 
         await expect("federation lists both servers", alice, main, "federation", rf"{re.escape(args.hs1_name)}.*{re.escape(args.hs2_name)}", wait=60)
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)

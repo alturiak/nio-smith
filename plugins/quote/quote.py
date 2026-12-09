@@ -92,6 +92,21 @@ def setup():
     )
 
     plugin.add_command(
+        "quote_share",
+        quote_share_command,
+        "Share the quotes of the room with another room, or list the rooms they're shared with",
+        power_level=50,
+        room_id=plugin.read_config("manage_quote_rooms"),
+    )
+    plugin.add_command(
+        "quote_unshare",
+        quote_unshare_command,
+        "Stop sharing the quotes of the room with another room",
+        power_level=50,
+        room_id=plugin.read_config("manage_quote_rooms"),
+    )
+
+    plugin.add_command(
         "quote_links",
         quote_links_command,
         "Toggle automatic nickname linking",
@@ -279,7 +294,7 @@ def new_store() -> dict:
 
 
 def new_room() -> dict:
-    return {"settings": {}, "quotes": {}, "posted": []}
+    return {"settings": {}, "quotes": {}, "posted": [], "shared_with": []}
 
 
 def sorted_ids(quote_ids) -> list[str]:
@@ -292,7 +307,8 @@ async def read_store() -> dict:
     right after reading, without awaiting anything else in between, so that changes made in the meantime aren't overwritten.
     :return: {"version": STORAGE_VERSION, "next_id": the id of the next quote, unique across rooms,
               "rooms": {room id: {"settings": {"nick_links": True, "nick_links_fuzzy": True}, only if turned on,
-                                  "quotes": {id: quote}, "posted": [{"event_id", "quote", "at"}, newest first]}}}
+                                  "quotes": {id: quote}, "posted": [{"event_id", "quote", "at"}, newest first],
+                                  "shared_with": [ids of the rooms which show the room's quotes]}}}
               A quote: {"lines": [line], "added": {"by", "at"}, "deleted": {"by", "at"}, "history": [{"by", "at", "lines"}],
                         "reactions": {emoji: [user id]}, "legacy": {"chan", "user", "rank", "reactions": {emoji: count}, "text"}},
                         all but lines and added only if there are any, see new_line() for the lines.
@@ -327,9 +343,14 @@ def get_room(store: dict, room_id: str) -> dict:
 
 def move_room(store: dict, old_room_id: str, new_room_id: str):
     """
-    Move the quotes of a room to another one. Quote ids are unique across rooms, so they can't collide.
+    Move the quotes of a room to another one, and the shares with it. Quote ids are unique across rooms, so they can't
+    collide.
     """
 
+    # rooms sharing their quotes with the old room share them with the new one, even if it has no data of its own
+    for other in store["rooms"].values():
+        if old_room_id in other.get("shared_with", []):
+            other["shared_with"] = list(dict.fromkeys(new_room_id if shared == old_room_id else shared for shared in other["shared_with"]))
     old_room: dict | None = store["rooms"].pop(old_room_id, None)
     if not old_room:
         return
@@ -338,6 +359,9 @@ def move_room(store: dict, old_room_id: str, new_room_id: str):
     room["posted"] = (room["posted"] + old_room["posted"])[:MAX_POSTED]
     for name, value in old_room["settings"].items():
         room["settings"].setdefault(name, value)
+    # a room doesn't share its quotes with itself, e.g. if the old room shared them with the new one
+    shared_with: list[str] = room.get("shared_with", []) + old_room.get("shared_with", [])
+    room["shared_with"] = [shared for shared in dict.fromkeys(shared_with) if shared != new_room_id]
 
 
 def legacy_lines(old: Quote) -> list[dict]:
@@ -419,9 +443,8 @@ async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) 
     """
 
     store: dict = await read_store()
-    if old_room_id in store["rooms"]:
-        move_room(store, old_room_id, new_room_id)
-        await store_store(store)
+    move_room(store, old_room_id, new_room_id)
+    await store_store(store)
     return []
 
 
@@ -498,6 +521,26 @@ def active_quotes(store: dict, room_id: str) -> dict[str, dict]:
     return {quote_id: quotes[quote_id] for quote_id in sorted_ids(quotes) if "deleted" not in quotes[quote_id]}
 
 
+def sharing_rooms(store: dict, room_id: str) -> list[str]:
+    """
+    :return: the ids of the rooms which share their quotes with a room
+    """
+
+    return [other_id for other_id, other in store["rooms"].items() if room_id in other.get("shared_with", []) and other_id != room_id]
+
+
+def visible_quotes(store: dict, room_id: str) -> dict[str, dict]:
+    """
+    :return: the quotes shown in a room, which aren't deleted: its own and those shared with it by other rooms, by id in
+             ascending order. Quotes shared with a room aren't shared on to further rooms.
+    """
+
+    quotes: dict[str, dict] = active_quotes(store, room_id)
+    for other_id in sharing_rooms(store, room_id):
+        quotes.update(active_quotes(store, other_id))
+    return {quote_id: quotes[quote_id] for quote_id in sorted_ids(quotes)}
+
+
 def room_settings(store: dict, room_id: str) -> dict:
     return store["rooms"].get(room_id, {}).get("settings", {})
 
@@ -510,7 +553,7 @@ async def quote_command(command):
     """
 
     store: dict = await read_store()
-    quotes: dict[str, dict] = active_quotes(store, command.room.room_id)
+    quotes: dict[str, dict] = visible_quotes(store, command.room.room_id)
     settings: dict = room_settings(store, command.room.room_id)
     if not quotes:
         await plugin.respond_notice(command, "Error: no quotes stored")
@@ -576,7 +619,8 @@ async def post_quote(command, quote_id: str, quote: dict, settings: dict, match_
 
 async def find_quote(command, quote_id: str) -> tuple[dict, dict] | None:
     """
-    Find a quote of the room, deleted or not, answering the command if there's none
+    Find a quote of the room, deleted or not, to be changed, answering the command if there's none. Quotes shared with the
+    room by another room can only be changed there.
     :param command:
     :param quote_id:
     :return: the store and the quote, None if it hasn't been found
@@ -584,6 +628,9 @@ async def find_quote(command, quote_id: str) -> tuple[dict, dict] | None:
 
     store: dict = await read_store()
     quote: dict | None = store["rooms"].get(command.room.room_id, {}).get("quotes", {}).get(quote_id)
+    if quote is None and quote_id in visible_quotes(store, command.room.room_id):
+        await plugin.respond_notice(command, f"Quote {quote_id} is shared by another room and can only be changed there")
+        return None
     if quote is None:
         await plugin.respond_notice(command, f"Quote {quote_id} not found")
         return None
@@ -794,7 +841,7 @@ async def quote_stats_command(command):
     :return:
     """
 
-    quotes: dict[str, dict] = active_quotes(await read_store(), command.room.room_id)
+    quotes: dict[str, dict] = visible_quotes(await read_store(), command.room.room_id)
     if not quotes:
         await plugin.respond_notice(command, "Error: no quotes stored")
         return
@@ -865,7 +912,8 @@ async def quote_add_reaction(client: AsyncClient, room_id: str, event: UnknownEv
     store: dict = await read_store()
     room: dict = store["rooms"].get(room_id) or new_room()
     quote_id: str | None = next((posted["quote"] for posted in room["posted"] if posted["event_id"] == relates_to["event_id"]), None)
-    quote: dict | None = room["quotes"].get(quote_id) if quote_id else None
+    # the reactions to quotes shared by other rooms are stored with the quote in the other room
+    quote: dict | None = visible_quotes(store, room_id).get(quote_id) if quote_id else None
     if not quote:
         return
     # strip " <int>" from reactions to avoid tracking clicks on self-posted reactions
@@ -874,6 +922,92 @@ async def quote_add_reaction(client: AsyncClient, room_id: str, event: UnknownEv
     if event.sender not in users:
         users.append(event.sender)
         await store_store(store)
+
+
+def room_name(command, room_id: str) -> str:
+    """
+    :return: the name of a room the bot is in, followed by its id, or only its id
+    """
+
+    room = command.client.rooms.get(room_id)
+    return f"{escape(room.display_name)} (`{room_id}`)" if room and room.display_name else f"`{room_id}`"
+
+
+async def quote_share_command(command):
+    """
+    Share the quotes of the room with another room, which shows them, but can't change them. The sender and the bot need
+    to be members of the other room. Without a room id, list the rooms the quotes are shared with and the rooms sharing
+    their quotes with the room.
+    :param command:
+    :return:
+    """
+
+    room_id: str = command.room.room_id
+    if len(command.args) == 0:
+        store: dict = await read_store()
+        shared_with: list[str] = store["rooms"].get(room_id, {}).get("shared_with", [])
+        sharing: list[str] = sharing_rooms(store, room_id)
+        message: str = ""
+        if shared_with:
+            message += "Quotes of this room are shared with:  \n" + "".join(f"- {room_name(command, other)}  \n" for other in shared_with)
+        else:
+            message += "Quotes of this room aren't shared with other rooms.  \n"
+        if sharing:
+            message += "This room shows the quotes of:  \n" + "".join(f"- {room_name(command, other)}  \n" for other in sharing)
+        await plugin.respond_notice(command, message + "\nUsage: `quote_share <room id>`, `quote_unshare <room id>`")
+        return
+
+    other_id: str = command.args[0]
+    if len(command.args) != 1 or not re.match(r"^![^`\s]+$", other_id):
+        await plugin.respond_notice(command, "Usage: `quote_share <room id>`")
+        return
+    if other_id == room_id:
+        await plugin.respond_notice(command, "Error: quotes can't be shared with the room itself")
+        return
+    if other_id not in command.client.rooms:
+        await plugin.respond_notice(command, f"Error: I'm not in the room `{other_id}`, quotes not shared")
+        return
+    if not await plugin.is_user_id_in_room(command.client, other_id, command.event.sender):
+        await plugin.respond_notice(command, f"Error: you're not in the room `{other_id}`, quotes not shared")
+        return
+
+    store = await read_store()
+    shared_with = get_room(store, room_id).setdefault("shared_with", [])
+    if other_id in shared_with:
+        await plugin.respond_notice(command, f"Quotes of this room are already shared with {room_name(command, other_id)}")
+        return
+    shared_with.append(other_id)
+    await store_store(store)
+    await plugin.respond_notice(
+        command, f"Quotes of this room are now shared with {room_name(command, other_id)}: they're shown there, but can only be changed here."
+    )
+    await plugin.send_notice(
+        command.client,
+        other_id,
+        f"This room now shows the quotes of {room_name(command, room_id)}, shared by {escape(command.event.sender)}.",
+        mention_users=False,
+    )
+
+
+async def quote_unshare_command(command):
+    """
+    Stop sharing the quotes of the room with another room
+    :param command:
+    :return:
+    """
+
+    if len(command.args) != 1:
+        await plugin.respond_notice(command, "Usage: `quote_unshare <room id>`")
+        return
+    other_id: str = command.args[0]
+    store: dict = await read_store()
+    shared_with: list[str] = store["rooms"].get(command.room.room_id, {}).get("shared_with", [])
+    if other_id not in shared_with:
+        await plugin.respond_notice(command, f"Quotes of this room aren't shared with {room_name(command, other_id)}")
+        return
+    shared_with.remove(other_id)
+    await store_store(store)
+    await plugin.respond_notice(command, f"Quotes of this room are no longer shared with {room_name(command, other_id)}")
 
 
 async def quote_replace_nick_command(command):

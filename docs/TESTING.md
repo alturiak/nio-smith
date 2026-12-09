@@ -340,7 +340,7 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin quote:
-core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_links, quote_links_fuzzy
+core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
@@ -1586,6 +1586,77 @@ Twice: `!quote {n}`, then alice reacts to the posted quote with 👍.
   [`quote_add in several lines`](#quote_add-in-several-lines), with the line `**Most Reactions:** {n} (1)`: alice's
   two 👍 reactions count once.
 - Check: `Most Reactions:\*\* {n} \(1\)`
+
+#### `quote_share with a room the bot isn't in`
+
+`!quote_share !doesnotexist:localhost`
+
+- Reply: `m.notice` ``Error: I'm not in the room `!doesnotexist:localhost`, quotes not shared``
+- Check: the reply as above.
+
+#### `quote_share with a room the sender isn't in`
+
+bob (power level 50) in main: `!quote_share {plain}`
+
+- Reply: `m.notice` ``Error: you're not in the room `{plain}`, quotes not shared``: only members of the other room may
+  share quotes with it.
+- Check: the reply as above.
+
+#### `quote_share`
+
+`!quote_share {plain}`
+
+- Reply: `m.notice`
+  ``Quotes of this room are now shared with plain {time} (`{plain}`): they're shown there, but can only be changed here.``
+- Check: ``^Quotes of this room are now shared with plain {time} \(`{plain}`\)``
+
+#### `quote_share announces it in the other room`
+
+- Message in plain, without a command: `m.notice`
+  ``This room now shows the quotes of main {time} (`{main}`), shared by @alice:{hs1}.``
+- Check: a message in plain containing `This room now shows the quotes of main {time}` within 15s.
+
+#### `quote_share lists the shares`
+
+`!quote_share`
+
+- Reply: `m.notice`
+  ```
+  Quotes of this room are shared with:  
+  - plain {time} (`{plain}`)  
+
+  Usage: `quote_share <room id>`, `quote_unshare <room id>`
+  ```
+- Check: `Quotes of this room are shared with:.*plain {time}`
+
+#### `shared quotes are shown`
+
+alice in plain: `!quote {n}`
+
+- Reply: `m.text`, the quote of [`quote_add`](#quote_add) as in [`quote <search>`](#quote-search), without
+  `Match 1 of 1`.
+- Check: `hello there`
+
+#### `shared quotes are changed in their room`
+
+alice in plain: `!quote_del {n}`
+
+- Reply: `m.notice` `Quote {n} is shared by another room and can only be changed there`
+- Check: the reply as above.
+
+#### `quote_unshare`
+
+`!quote_unshare {plain}`
+
+- Reply: `m.notice` ``Quotes of this room are no longer shared with plain {time} (`{plain}`)``
+- Check: `^Quotes of this room are no longer shared with plain {time}`
+
+#### `unshared quotes aren't shown`
+
+alice in plain: `!quote {n}`
+
+- Reply: `m.notice` `Error: no quotes stored`
+- Check: `^Error: no quotes stored$`
 
 #### `federation lists both servers`
 
