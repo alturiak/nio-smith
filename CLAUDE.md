@@ -108,7 +108,9 @@
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
   - "Unreleased": breaking changes on `master` without a release yet, one `### <title>` each. Add an entry in the same
     commit as the breaking change. Titles of entries only concerning plugins are prefixed like commit subjects
-    (`Plugin dates: reminders are posted at 08:00`, `Plugins <a> and <b>: `).
+    (`Plugin dates: reminders are posted at 08:00`, `Plugins <a> and <b>: `). Several entries for the same plugin are
+    grouped in one entry `Plugin <name>`, with a heading one level down each (`#### Reminders are posted at 08:00`).
+    Deprecations are grouped in one entry `Deprecations`, as a list with the same prefixes.
   - "Recent": releases of the last two months, as `### v<version> (<release date>)` with their entries as
     `#### <title>`, "No breaking changes." if a release has none. With each release, the entries of "Unreleased" move
     there under the new version's heading, one level down.
