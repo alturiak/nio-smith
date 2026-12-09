@@ -102,6 +102,34 @@ def setup():
     plugin.add_hook("m.reaction", quote_add_reaction)
 
 
+def escape(text: str) -> str:
+    """
+    Escape text for a quote's message, so that neither HTML nor markdown in it are rendered
+    :param text: the text as stored
+    :return: the text, to be converted with markdown
+    """
+
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"([\\`*_\[\]])", r"\\\1", text)
+
+
+def split_terms(text: str) -> list[str]:
+    """
+    Split search terms at spaces, keeping "quoted substrings" together
+    :param text: the search terms
+    :return: the single terms, split at spaces only if the quotes aren't balanced, e.g. by an apostrophe in "don't"
+    """
+
+    try:
+        return split(text)
+    except ValueError:
+        return text.split()
+
+
+class ParseError(Exception):
+    """A quote's text which couldn't be parsed, with the message for the user"""
+
+
 class QuoteLine:
     def __init__(self, message: str, nick: str | None = None, message_type: str = "message"):
         """
@@ -136,8 +164,8 @@ class Quote:
         mxroom: str = "",
         user: str = "",
         mxuser: str = "",
-        date: float = time.time(),
-        lines: list[QuoteLine] = [],
+        date: float | None = None,
+        lines: list[QuoteLine] | None = None,
         quote_id: str = "",
     ):
         """
@@ -157,13 +185,13 @@ class Quote:
         self.type: str = quote_type
         self.text: str = text
         self.url: str = url
-        self.date: float = date
+        self.date: float = time.time() if date is None else date
         self.chan: str = channel
         self.mxroom: str = mxroom
         self.user: str = user
         self.mxuser: str = mxuser
         self.version: int = current_version
-        self.lines: list[QuoteLine] = lines
+        self.lines: list[QuoteLine] = lines if lines is not None else []
 
         self.deleted: bool = False
         """Flag to mark a quote as deleted"""
@@ -229,35 +257,33 @@ class Quote:
                         quote_text = quote_text.replace(f"&lt;{nick}&gt;", nick_link)
 
         else:
+            nick_links: bool = bool(await plugin.read_data("nick_links"))
+            nick_links_fuzzy: bool = bool(await plugin.read_data("nick_links_fuzzy"))
             line: QuoteLine
             for line in self.lines:
                 if line.message_type == "message" or line.message_type == "action":
-                    message: str = line.message.replace("<", "&lt;").replace(">", "&gt;").replace("`", "&#96;").replace("*", "\\*").replace("_", "\\_")
-
-                    if await plugin.read_data("nick_links") and await plugin.read_data("nick_links_fuzzy"):
-                        nick: str = await plugin.link_user(
-                            command.client,
-                            command.room.room_id,
-                            line.nick,
-                            strictness="fuzzy",
-                            fuzziness=80,
-                        )
-                    elif await plugin.read_data("nick_links") and not await plugin.read_data("nick_links_fuzzy"):
-                        nick: str = await plugin.link_user(command.client, command.room.room_id, line.nick)
-                    else:
-                        nick: str = line.nick.replace("`", "&#96;").replace("_", "\\_")
+                    message: str = escape(line.message)
+                    line_nick: str = line.nick or ""
+                    # link_user() returns the nick unchanged if it doesn't match a member of the room
+                    nick: str = line_nick
+                    if nick_links and nick_links_fuzzy:
+                        nick = await plugin.link_user(command.client, command.room.room_id, line_nick, strictness="fuzzy", fuzziness=80)
+                    elif nick_links:
+                        nick = await plugin.link_user(command.client, command.room.room_id, line_nick)
+                    linked: bool = nick != line_nick
+                    if not linked:
+                        nick = escape(line_nick)
 
                     if line.message_type == "action":
                         quote_text += f"\\* {nick} {message}  \n"
+                    elif linked:
+                        quote_text += f"{nick} {message}  \n"
                     else:
-                        if len(nick) > 0 and nick[0] == "<":
-                            # nick linking successful
-                            quote_text += f"{nick} {message}  \n"
-                        else:
-                            quote_text += f"&lt;{nick}&gt; {message}  \n"
+                        quote_text += f"&lt;{nick}&gt; {message}  \n"
 
                 elif line.message_type == "annotation":
-                    quote_text += f"[{line.message}]  \n"
+                    # escaped brackets inside keep it from becoming a link
+                    quote_text += f"[{escape(line.message)}]  \n"
 
         return f"**Quote {self.id}**:  \n{quote_text}"
 
@@ -363,7 +389,7 @@ class Quote:
 
 
 class TrackedQuote:
-    def __init__(self, event_id: str, quote_id: str, timestamp: float = time.time()):
+    def __init__(self, event_id: str, quote_id: str, timestamp: float | None = None):
         """
         A tracked quote, consisting of event, quote and timestamp to allow for tracking reactions
         :param event_id: the event_id of the message used by the bot to post the quote
@@ -372,7 +398,7 @@ class TrackedQuote:
         """
         self.event_id: str = event_id
         self.quote_id: str = quote_id
-        self.timestamp: float = timestamp
+        self.timestamp: float = time.time() if timestamp is None else timestamp
 
     async def is_expired(self, max_age: float):
         """
@@ -429,10 +455,10 @@ async def quote_command(command):
         if command.args[-1].isdigit():
             """check if a specific match is requested"""
             # list of search terms, keeping quoted substrings
-            terms = split(" ".join(command.args[:-1]))
+            terms = split_terms(" ".join(command.args[:-1]))
             match_id = int(command.args[-1])
         else:
-            terms = split(" ".join(command.args))
+            terms = split_terms(" ".join(command.args))
             match_id = 0
 
         try:
@@ -534,7 +560,11 @@ async def quote_add_command(command):
     """
 
     if len(command.args) > 0:
-        quote: Quote = await quote_add_or_replace(command)
+        try:
+            quote: Quote = await quote_add_or_replace(command)
+        except ParseError as err:
+            await plugin.respond_notice(command, str(err))
+            return
         await plugin.respond_notice(command, f"Quote {quote.id} added")
     else:
         await plugin.respond_notice(command, "Usage: quote_add <quote_text>")
@@ -554,7 +584,11 @@ async def quote_replace_command(command):
             return
 
         old_quote_text: str = await (await plugin.read_data("quotes"))[command.args[0]].display_text(command)
-        quote: Quote = await quote_add_or_replace(command, command.args[0])
+        try:
+            quote: Quote = await quote_add_or_replace(command, command.args[0])
+        except ParseError as err:
+            await plugin.respond_notice(command, str(err))
+            return
         await plugin.respond_notice(
             command,
             f"{await quote.display_text(command)}",
@@ -570,6 +604,7 @@ async def quote_add_or_replace(command, quote_id: str = "0") -> Quote | None:
     :param command:
     :param quote_id: optional quote_id to replace an existing quote
     :return: added quote_object or None
+    :raises ParseError: if the quote's text can't be parsed
     """
 
     quotes: dict[str, Quote] = await plugin.read_data("quotes")
@@ -593,22 +628,24 @@ async def quote_add_or_replace(command, quote_id: str = "0") -> Quote | None:
 
     else:
         # assume matrix c&p where nickname and actual message are on two separate lines
-        # strip command name
-        lines: list[str] = command.command.split(" ", 1)[1].split("\n")
+        # strip command name and the id of the quote to replace, each followed by a space or the line break
+        text: str = re.sub(r"^\S+[ \t]*\n?", "", command.command, count=1)
         if quote_id != "0":
-            # strip quote from nickname
-            lines[0] = lines[0].strip(f"{str(quote_id)} ")
+            text = re.sub(rf"^{re.escape(quote_id)}[ \t]*\n?", "", text, count=1)
+        lines: list[str] = text.rstrip().split("\n")
         index: int = 0
         quote_lines: list[QuoteLine] = []
-        while index < len(lines) - 1:
+        while index < len(lines):
             if re.match(r"^\[.*]$", lines[index]):
                 # this is an annotation
                 quote_lines.append(QuoteLine(lines[index][1:-1], message_type="annotation"))
                 index += 1
-            else:
+            elif index + 1 < len(lines):
                 quote_lines.append(QuoteLine(lines[index + 1], nick=lines[index]))
                 quote_text += f"<{lines[index]}> {lines[index+1]} | "
                 index += 2
+            else:
+                raise ParseError(f"Error: the nickname in line {index + 1} has no message, quote not {'replaced' if quote_id != '0' else 'added'}")
         quote_text = quote_text.rstrip(" | ")
         new_quote = Quote("local", text=quote_text, mxroom=command.room.room_id, lines=quote_lines)
         await new_quote.set_id()
@@ -645,6 +682,8 @@ async def quote_delete_command(command):
                 quotes[quote_id].deleted = True
                 await plugin.store_data("quotes", quotes)
                 await plugin.respond_notice(command, f"Quote {quote_id} deleted")
+            else:
+                await plugin.respond_notice(command, f"Quote {quote_id} is already deleted")
         except KeyError:
             await plugin.respond_notice(command, f"Quote {quote_id} not found")
     else:
@@ -672,6 +711,8 @@ async def quote_restore_command(command):
                 quotes[quote_id].deleted = False
                 await plugin.store_data("quotes", quotes)
                 await plugin.respond_notice(command, f"Quote {quote_id} restored")
+            else:
+                await plugin.respond_notice(command, f"Quote {quote_id} isn't deleted")
         except KeyError:
             await plugin.respond_notice(command, f"Quote {quote_id} not found")
     else:
@@ -689,12 +730,14 @@ async def quote_del_annotations_command(command):
     if not quotes:
         quotes = {}
 
-    if not await plugin.backup_data():
-        await plugin.respond_notice(command, f"Error creating backup file, quote not edited.")
-        return
-
     if len(command.args) == 1 and command.args[0].isdigit():
         quote_id: str = str(command.args[0])
+        if quote_id not in quotes:
+            await plugin.respond_notice(command, f"Quote {quote_id} not found")
+            return
+        if not await plugin.backup_data():
+            await plugin.respond_notice(command, f"Error creating backup file, quote not edited.")
+            return
         try:
             old_quote_text: str = await (await plugin.read_data("quotes"))[quote_id].display_text(command)
             await quotes[quote_id].del_annotations()

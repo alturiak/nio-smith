@@ -1374,7 +1374,7 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
 `!quote_add <alice> hello there {time} | <bob> hi`
 
 - Reply: `m.notice` `Quote {n} added`. Quotes aren't room-specific and are kept between runs, so `{n}` is 1 in the first
-  run and counts up.
+  run and counts up, by two with each run as [`quote_add in several lines`](#quote_add-in-several-lines) adds another.
 - Check: `Quote (\d+) added`
 
 #### `quote <search>`
@@ -1411,19 +1411,23 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
 
 `!quote_stats`
 
-- Reply: `m.notice`, with `{n}` the number of runs so far and `{ids}` the quotes' ids (`'1', '2', ...`):
+- Reply: `m.notice`, with `{n}` the number of quotes added so far, `{runs}` the number of runs and `{ids}` the ids
+  (`'1', '3', ...`) of the quotes added by [`quote_add`](#quote_add). In the first run:
   ```
-  **Total Quotes:** {n}  
-  **Highest ID:** {n}  
+  **Total Quotes:** 1  
+  **Highest ID:** 1  
   **Shortest Quote:** 1 (22 chars)  
   **Longest Quote:** 1 (22 chars)  
   **Highest Legacy Rank:** 0 (0)  
   **Most Reactions:** 0 (0)  
     
   **Most Participated** (Top 5 of 2 in `quote_stats full`):  
-  alice: {n} ([{ids}])  
-  bob: {n} ([{ids}])  
+  alice: 1 (['1'])  
+  bob: 1 (['1'])  
   ```
+  In later runs, `Total Quotes` and `Highest ID` are `{n}`, alice and bob take part in `{runs}` quotes (`{ids}`), and the
+  quotes changed by [`quote_replace keeps digits of the nickname`](#quote_replace-keeps-digits-of-the-nickname) add
+  their `Core{id}` nicknames and lengths.
 - Check: `Total Quotes`
 
 #### `quote_del with too low power level`
@@ -1432,6 +1436,84 @@ carol in main: `!quote_del 1`
 
 - Reply: `m.notice` `Required power level for command quote_del 1 not met`
 - Check: `Required power level`
+
+#### `quote_add in several lines`
+
+`!quote_add [see [Heart of Gold](https://example.org) <b>{time}</b>]`, followed by the lines `Arthur`, `Don't panic` and
+`[towel day]` in the same message
+
+- Reply: `m.notice` `Quote {id} added`, the quote of nickname and message in separate lines, with annotations in its
+  first and last line.
+- Check: `Quote (\d+) added`, `{id}` is used by the following checks.
+
+#### `quote search with an apostrophe`
+
+`!quote don't {time}`
+
+- Reply: `m.text`
+  ```
+  **Quote {id}**:  
+  [see \[Heart of Gold\](https://example.org) <b>{time}</b>]  
+  <Arthur> Don't panic  
+  [towel day]  
+    
+  Match 1 of 1
+  ```
+- Check: `Don't panic.*\[towel day\].*Match 1 of 1`: the apostrophe doesn't stop the search, which splits its terms at
+  spaces, keeping "quoted terms" together if the quotes are balanced. The annotation in the last line is kept.
+
+#### `quote annotations aren't rendered`
+
+- Check: the `formatted_body` of the quote above has neither a link (`<a `) nor `<b>`, but `&lt;b&gt;`: markdown and HTML
+  in annotations are shown as text, like in messages.
+
+#### `quote_add with a nickname without message`
+
+`!quote_add Arthur`, followed by the lines `Don't panic` and `Ford` in the same message
+
+- Reply: `m.notice` `Error: the nickname in line 3 has no message, quote not added`, nothing is added.
+- Check: the reply as above.
+
+#### `quote_replace keeps digits of the nickname`
+
+`!quote_replace {id} Core{id}`, followed by the line `The cake is a lie {time}` in the same message
+
+- Reply: `m.notice`
+  ```
+  **Quote {id}**:  
+  <Core{id}> The cake is a lie {time}  
+  ```
+  It can be expanded to show the old version of the quote (`**Old:**`). Only the id of the quote is removed from the
+  start of the text, the digits of the nickname are kept.
+- Check: `<Core{id}> The cake is a lie {time}`
+
+#### `quote_restore of a quote that isn't deleted`
+
+`!quote_restore {id}`
+
+- Reply: `m.notice` `Quote {id} isn't deleted`
+- Check: the reply as above.
+
+#### `quote_del`
+
+`!quote_del {id}`
+
+- Reply: `m.notice` `Quote {id} deleted`
+- Check: the reply as above.
+
+#### `quote_del of a deleted quote`
+
+`!quote_del {id}`
+
+- Reply: `m.notice` `Quote {id} is already deleted`
+- Check: the reply as above.
+
+#### `quote_restore`
+
+`!quote_restore {id}`
+
+- Reply: `m.notice` `Quote {id} restored`
+- Check: the reply as above.
 
 #### `federation lists both servers`
 

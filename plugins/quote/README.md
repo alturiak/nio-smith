@@ -47,7 +47,11 @@ Example: post the second quote containing the word "milk":
 >   
 > Match 2 of 2
 
-Actions (`* nick text`) are shown as `\* Moss looks at the empty carton`, annotations as `[text]`.
+Actions (`* nick text`) are shown as `\* Moss looks at the empty carton`, annotations as `[text]`. Markdown and HTML in
+quotes are shown as text.
+
+Words in quotation marks are searched for as one term, e.g. `!quote "drink my milk"`. Apostrophes, as in `!quote don't`,
+don't need to be balanced.
 
 
 ### quote_add
@@ -74,6 +78,9 @@ Example: add a quote using matrix-style with annotations:
 Each way of adding a quote is answered with its id:
 > Quote 17 added
 
+In matrix-style, each nickname needs a message in the following line, otherwise the bot answers e.g.
+`Error: the nickname in line 3 has no message, quote not added`.
+
 Without text, the bot answers `Usage: quote_add <quote_text>`.
 
 ### quote_del (Power Level: 50)
@@ -81,12 +88,15 @@ Delete (hide) a quote by id. The quote can be restored by `quote_restore`.
 Usage: `!quote_del 1`
 > Quote 1 deleted
 
-An unknown id is answered with `Quote 1 not found`.
+An unknown id is answered with `Quote 1 not found`, a quote which has been deleted already with
+`Quote 1 is already deleted`.
 
 ### quote_restore (Power Level: 50)
 Restore (unhide) a quote by id deleted by `quote_del`.  
 Usage: `!quote_restore 1`
 > Quote 1 restored
+
+A quote which isn't deleted is answered with `Quote 1 isn't deleted`.
 
 ### quote_links (Power Level: 100)
 Toggle automatic nickname linking. Only usable on configured rooms, if `manage_quote_rooms` is set.  

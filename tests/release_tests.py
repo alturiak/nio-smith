@@ -1183,6 +1183,37 @@ async def run(args) -> bool:
             await alice.ask(main, f"{p}quote_links")
         await expect("quote_stats", alice, main, "quote_stats", r"Total Quotes")
         await expect("quote_del with too low power level", carol, main, "quote_del 1", r"Required power level")
+        # in several lines: markdown and HTML in an annotation, an annotation in the last line
+        events = await expect(
+            "quote_add in several lines",
+            alice,
+            main,
+            f"quote_add [see [Heart of Gold](https://example.org) <b>{stamp}</b>]\nArthur\nDon't panic\n[towel day]",
+            r"Quote (\d+) added",
+        )
+        added = re.search(r"Quote (\d+) added", text(events))
+        qid: str = added[1] if added else "0"
+        events = await expect("quote search with an apostrophe", alice, main, f"quote don't {stamp}", r"Don't panic.*\[towel day\].*Match 1 of 1")
+        formatted: str = (events[-1].source["content"].get("formatted_body") or "") if events else ""
+        check("quote annotations aren't rendered", "<a " not in formatted and "<b>" not in formatted and "&lt;b&gt;" in formatted, formatted)
+        await expect(
+            "quote_add with a nickname without message",
+            alice,
+            main,
+            "quote_add Arthur\nDon't panic\nFord",
+            r"^Error: the nickname in line 3 has no message, quote not added$",
+        )
+        await expect(
+            "quote_replace keeps digits of the nickname",
+            alice,
+            main,
+            f"quote_replace {qid} Core{qid}\nThe cake is a lie {stamp}",
+            rf"<Core{qid}> The cake is a lie {re.escape(stamp)}",
+        )
+        await expect("quote_restore of a quote that isn't deleted", alice, main, f"quote_restore {qid}", rf"^Quote {qid} isn't deleted$")
+        await expect("quote_del", alice, main, f"quote_del {qid}", rf"^Quote {qid} deleted$")
+        await expect("quote_del of a deleted quote", alice, main, f"quote_del {qid}", rf"^Quote {qid} is already deleted$")
+        await expect("quote_restore", alice, main, f"quote_restore {qid}", rf"^Quote {qid} restored$")
 
         await expect("federation lists both servers", alice, main, "federation", rf"{re.escape(args.hs1_name)}.*{re.escape(args.hs2_name)}", wait=60)
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
