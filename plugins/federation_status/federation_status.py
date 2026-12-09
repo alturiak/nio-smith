@@ -2,9 +2,11 @@ from typing import Any
 
 # -*- coding: utf8 -*-
 import asyncio
+import base64
 import datetime
 import html
 import ipaddress
+import json
 import random
 import socket
 import ssl
@@ -13,6 +15,7 @@ import time
 import aiohttp
 import dns.asyncresolver
 import dns.exception
+from Crypto.Signature import eddsa
 from cryptography import x509
 from nio import AsyncClient, ProfileGetError, ProfileGetResponse
 
@@ -40,8 +43,8 @@ def setup():
     plugin.add_config("report_connectivity_changes", default_value=False, is_required=True)
     plugin.add_config("check_frequency", default_value=5, is_required=True)
     plugin.add_config("server_ignore_list", default_value=[], is_required=False)
-    # check the servers with a federation tester instead of from the bot, e.g. https://federationtester.matrix.org
-    plugin.add_config("federation_tester_url", default_value=None, is_required=False)
+    # federation tester asked about servers the bot or its homeserver doesn't reach, and about the bot's homeserver, empty to never ask one
+    plugin.add_config("federation_tester_url", default_value="https://federationtester.matrix.org", is_required=False)
     # verify the servers' certificates when checking them from the bot, like homeservers do
     plugin.add_config("verify_certificates", default_value=True, is_required=False)
     # also check whether the bot's homeserver reaches the servers, by requesting profiles of their users
@@ -71,6 +74,9 @@ class Server:
     error: str | None = None
     homeserver_reachable: bool | None = None
     homeserver_error: str | None = None
+    tester_reachable: bool | None = None
+    tester_error: str | None = None
+    is_own_server: bool = False
 
     def __init__(self, server_name: str):
         self.server_name: str = server_name
@@ -86,6 +92,12 @@ class Server:
         self.homeserver_reachable: bool | None = None
         # why the bot's homeserver doesn't reach the server
         self.homeserver_error: str | None = None
+        # whether the federation tester reaches the server, None if it hasn't been asked
+        self.tester_reachable: bool | None = None
+        # why the federation tester doesn't reach the server
+        self.tester_error: str | None = None
+        # whether it's the bot's homeserver
+        self.is_own_server: bool = False
         self.currently_alive: bool = False
 
     def is_alive(self) -> bool:
@@ -99,9 +111,12 @@ class Server:
     def federates(self) -> bool:
         """
         Checks whether the server federates with the bot's homeserver: whether the homeserver reaches it, or the bot if
-        that's unknown
+        that's unknown. For the bot's homeserver: whether the federation tester reaches it, from outside, or the bot if
+        that's unknown.
         """
 
+        if self.is_own_server and self.tester_reachable is not None:
+            return self.tester_reachable
         return self.homeserver_reachable if self.homeserver_reachable is not None else self.currently_alive
 
     def has_problem(self) -> bool:
@@ -109,7 +124,7 @@ class Server:
         Checks whether the bot or its homeserver doesn't reach the server
         """
 
-        return not self.currently_alive or self.homeserver_reachable is False
+        return not self.currently_alive or self.homeserver_reachable is False or (self.is_own_server and self.tester_reachable is False)
 
     def is_expired(self) -> bool:
         """
@@ -183,17 +198,21 @@ class Server:
 
     async def federation_test(self, session: aiohttp.ClientSession, client: AsyncClient):
         """
-        Check the server, from the bot, or with the federation tester if federation_tester_url is configured, and from
-        the bot's homeserver, and update its data. Its data stays as it is if the federation tester can't be reached.
+        Check the server from the bot and from the bot's homeserver, and update its data. The federation tester is
+        asked about the bot's homeserver, for a view from outside, and about servers the bot or its homeserver doesn't
+        reach, to tell whether the problem is on their side or on ours. It doesn't learn about other servers.
         :param session: the session to make requests with
         :param client: the bot's client, to check the server from its homeserver
         """
 
         logger.debug(f"Updating {self.server_name}")
-        await asyncio.gather(
-            self.federation_tester_test(session) if plugin.read_config("federation_tester_url") else self.local_test(session),
-            self.homeserver_test(client),
-        )
+        self.is_own_server = self.server_name == homeserver_name(client)
+        await asyncio.gather(self.local_test(session), self.homeserver_test(client))
+        if plugin.read_config("federation_tester_url") and (self.is_own_server or self.has_problem()):
+            await self.tester_test(session)
+        else:
+            self.tester_reachable = None
+            self.tester_error = None
 
     async def homeserver_test(self, client: AsyncClient):
         """
@@ -277,44 +296,35 @@ class Server:
         self.currently_alive = False
         self.error = error
 
-    async def federation_tester_test(self, session: aiohttp.ClientSession):
+    async def tester_test(self, session: aiohttp.ClientSession):
         """
-        Check the server with the federation tester
+        Ask the federation tester whether it reaches the server. Its opinion stays unknown if it can't be reached.
         :param session: the session to make requests with
         """
 
+        self.tester_reachable = None
+        self.tester_error = None
         try:
             async with session.get(
-                plugin.read_config("federation_tester_url") + "/api/report",
+                plugin.read_config("federation_tester_url").rstrip("/") + "/api/report",
                 params={"server_name": self.server_name},
                 timeout=aiohttp.ClientTimeout(total=TESTER_TIMEOUT),
             ) as response:
                 if response.status != 200:
                     logger.warning(f"Federation tester answered {response.status} for {self.server_name}")
                     return
-                federation_data: dict[str, Any] = await response.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+                federation_data: Any = await response.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeDecodeError) as err:
             logger.warning(f"Connection to federation tester failed: {err}")
             return
+        if not isinstance(federation_data, dict) or "FederationOK" not in federation_data:
+            logger.warning(f"Unexpected answer of the federation tester for {self.server_name}")
+            return
 
-        self.last_update = datetime.datetime.now()
-        version: dict[str, Any] = federation_data.get("Version") or {}
-        self.software = version.get("name")
-        self.version = version.get("version")
-        # check the certificates of all addresses the server's federation API resolves to, and store the smallest expiry date
-        addresses: list[tuple[str, int]] = federation_addresses(self.server_name, federation_data)
-        # certificates are valid for the hostname of the server name or the one it delegates to
-        tls_name: str = split_host_port((federation_data.get("WellKnownResult") or {}).get("m.server") or self.server_name)[0]
-        expiry_dates: list[datetime.datetime | None] = await asyncio.gather(*(certificate_expiry(address, port, tls_name) for address, port in addresses))
-        # unknown if no certificate could be retrieved
-        self.cert_expiry = min((date for date in expiry_dates if date), default=None)
-
-        if federation_data.get("FederationOK"):
-            self.last_alive = datetime.datetime.now()
-            self.currently_alive = True
-            self.error = None
-        else:
-            self.mark_offline(tester_error(federation_data))
+        self.tester_reachable = bool(federation_data["FederationOK"])
+        if not self.tester_reachable:
+            self.tester_error = tester_error(federation_data)
+            logger.debug(f"{self.server_name} is unreachable from the federation tester: {self.tester_error}")
 
 
 class FederationError(Exception):
@@ -524,7 +534,47 @@ async def query_server(session: aiohttp.ClientSession, address: str, port: int, 
         raise FederationError("no keys")
     if not isinstance(keys.get("valid_until_ts"), int) or keys["valid_until_ts"] < time.time() * 1000:
         raise FederationError("keys expired")
+    if not keys_signed(keys, server_name):
+        raise FederationError("keys not signed by the server")
     return (version.get("server") if isinstance(version, dict) else None) or {}
+
+
+def unpadded_base64_decode(value: str) -> bytes:
+    return base64.b64decode(value + "=" * (-len(value) % 4))
+
+
+def canonical_json(value: Any) -> bytes:
+    """
+    :return: the canonical JSON of a value, as signed in Matrix
+    """
+
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+
+
+def keys_signed(keys: dict[str, Any], server_name: str) -> bool:
+    """
+    Checks whether a server's keys (/_matrix/key/v2/server) are signed by the server with one of these keys, as
+    homeservers require before trusting them
+    :param keys: the server's answer
+    :param server_name: the server's name
+    :return: whether at least one of its Ed25519 keys signed them
+    """
+
+    signatures: Any = (keys.get("signatures") or {}).get(server_name)
+    verify_keys: Any = keys.get("verify_keys")
+    if not isinstance(signatures, dict) or not isinstance(verify_keys, dict):
+        return False
+    signed: bytes = canonical_json({key: value for key, value in keys.items() if key not in ("signatures", "unsigned")})
+    for key_id, signature in signatures.items():
+        key: Any = (verify_keys.get(key_id) or {}).get("key") if isinstance(verify_keys.get(key_id), dict) else None
+        if not key_id.startswith("ed25519:") or not isinstance(key, str) or not isinstance(signature, str):
+            continue
+        try:
+            eddsa.new(eddsa.import_public_key(unpadded_base64_decode(key)), "rfc8032").verify(signed, unpadded_base64_decode(signature))
+            return True
+        except (ValueError, TypeError):
+            continue
+    return False
 
 
 def connection_error(err: OSError) -> str:
@@ -552,31 +602,6 @@ def tester_error(federation_data: dict[str, Any]) -> str:
         for address, error in (federation_data.get("ConnectionErrors") or {}).items()
     ]
     return "; ".join(errors) or "federation tester reports errors"
-
-
-def federation_addresses(server_name: str, federation_data: dict[str, Any]) -> list[tuple[str, int]]:
-    """
-    Reads the addresses a server's federation API is reached at from a federation tester report
-    :param server_name: the server's name
-    :param federation_data: the federation tester's report
-    :return: list of (host or IP address, port)
-    """
-
-    dns_result: dict[str, Any] = federation_data.get("DNSResult") or {}
-    # addresses and ports resolved from .well-known, SRV records, the server name's port or the default port
-    addresses: list[tuple[str, int]] = []
-    for address in dns_result.get("Addrs") or []:
-        try:
-            addresses.append(split_host_port(address))
-        except ValueError:
-            logger.warning(f"Unexpected address {address} of {server_name} from federation tester")
-    if addresses:
-        return addresses
-
-    # older federation testers only list the hosts: use the port of .well-known or the server name
-    delegated: str = (federation_data.get("WellKnownResult") or {}).get("m.server") or server_name
-    port: int = split_host_port(delegated)[1]
-    return [(split_host_port(host)[0], port) for host in (dns_result.get("Hosts") or {}).keys()]
 
 
 async def certificate_expiry(host: str, port: int = 8448, tls_name: str | None = None) -> datetime.datetime | None:
@@ -611,6 +636,41 @@ async def certificate_expiry(host: str, port: int = 8448, tls_name: str | None =
             writer.close()
     # naive local time, like all other timestamps of the plugin
     return expiry_date.astimezone().replace(tzinfo=None)
+
+
+def tester_opinion(server: Server, own_server: str) -> str:
+    """
+    :return: what the federation tester's opinion means, for servers it has been asked about
+    """
+
+    if server.is_own_server:
+        return "reachable" if server.tester_reachable else server.tester_error or "unreachable"
+    elif server.tester_reachable:
+        side: str = own_server if server.homeserver_reachable is False else "the bot"
+        return f"reachable, probably a problem on {side}'s side"
+    return f"unreachable as well: {server.tester_error or 'unknown error'}"
+
+
+def offline_message(server: Server, own_server: str) -> str:
+    """
+    :return: the first line of the message announcing that a server went offline
+    """
+
+    if server.is_own_server and server.tester_reachable is False:
+        return (
+            f"Federation error: {server.server_name} (the bot's homeserver) unreachable from the federation tester, other servers may not reach it: "
+            f"{server.tester_error}  \n"
+        )
+    message: str
+    if server.currently_alive:
+        message = f"Federation error: {server.server_name} unreachable from {own_server}, though the bot reaches it."
+    else:
+        message = f"Federation error: {server.server_name} offline."
+    if server.tester_reachable is True:
+        message += f" The federation tester reaches it, so the problem is probably on {own_server}'s side."
+    elif server.tester_reachable is False:
+        message += " The federation tester doesn't reach it either."
+    return message + "  \n"
 
 
 def homeserver_name(client: AsyncClient) -> str:
@@ -731,11 +791,7 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
                     if server not in plugin.read_config("server_ignore_list"):
                         try:
                             user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
-                            message: str
-                            if server_list_new[server].currently_alive:
-                                message = f"Federation error: {server} unreachable from {own_server}, though the bot reaches it.  \n"
-                            else:
-                                message = f"Federation error: {server} offline.  \n"
+                            message: str = offline_message(server_list_new[server], own_server)
                             message += f"Isolated users: {', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])}."
                             await plugin.send_notice(client, room_id, message)
                         except KeyError:
@@ -745,7 +801,11 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
                     if server not in plugin.read_config("server_ignore_list"):
                         try:
                             user_ids: list[str] = (await plugin.get_users_on_servers(client, [server], [room_id]))[server]
-                            message: str = f"Federation recovery: {server} back online.  \n"
+                            message: str
+                            if server_list_new[server].is_own_server and server_list_new[server].tester_reachable:
+                                message = f"Federation recovery: {server} (the bot's homeserver) reachable from the federation tester again.  \n"
+                            else:
+                                message = f"Federation recovery: {server} back online.  \n"
                             message += f"Welcome back, {', '.join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])}."
                             await plugin.send_notice(client, room_id, message)
                         except KeyError:
@@ -805,7 +865,9 @@ async def command_federation_status(command: Command):
         if server is None:
             message += f"{server_name}: not checked yet.  \n"
             continue
-        if not server.currently_alive and server.homeserver_reachable is not True:
+        if server.is_own_server and server.tester_reachable is False:
+            message += f"<font color=red>{server.server_name} unreachable from the federation tester</font>. "
+        elif not server.currently_alive and server.homeserver_reachable is not True:
             message += f"<font color=red>{server.server_name} offline (last alive: {server.last_alive or 'never'})</font>. "
         elif server.homeserver_reachable is False:
             message += f"<font color=red>{server.server_name} unreachable from {own_server}</font>. "
@@ -823,6 +885,8 @@ async def command_federation_status(command: Command):
             message += f"**Error**: {esc(server.error)}. "
         if server.homeserver_reachable is False and server.homeserver_error:
             message += f"**Error from {own_server}**: {esc(server.homeserver_error)}. "
+        if server.tester_reachable is not None:
+            message += f"**Federation tester**: {esc(tester_opinion(server, own_server))}. "
         if server.is_expired():
             message += f"**Cert expiry**: {server.cert_expiry} (expired). "
         elif server.cert_expiry:

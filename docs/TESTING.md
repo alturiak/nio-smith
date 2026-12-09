@@ -181,8 +181,9 @@ The plugins' sample configurations are used as they are, except for:
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run).
 - `plugins/federation_status/federation_status.yaml`: `verify_certificates: false`, as the homeservers' certificates
-  are self-signed, and no `federation_tester_url`, so that the bot checks the servers itself (the public federation
-  tester can't reach them).
+  are self-signed, and `federation_tester_url: http://127.0.0.1:8492`, where the script serves the API of the
+  federation tester (`--federation-tester-port`, the port has to be free while the tests run), as the public one can't
+  reach the test servers.
 - `plugins/friendly_frontends/friendly_frontends.yaml`: the script serves the frontends (`--frontends-port`, the port
   has to be free while the tests run):
   ```yaml
@@ -1664,9 +1665,11 @@ alice in plain: `!quote {n}`
 #### `federation lists both servers with their certificates`
 
 The bot checks the servers itself: their server names have a port, so it connects to `localhost` on that port, over
-IPv4 and IPv6 (`127.0.0.1` and `::1`), reads the certificates and queries the servers' keys and version. It also asks
-hs1 for bob's profile, which hs1 fetches from hs2 over federation: hs2 is only listed as online if that works. hs1 is
-the bot's own server, which isn't checked this way.
+IPv4 and IPv6 (`127.0.0.1` and `::1`), reads the certificates and queries the servers' keys, checking their
+signatures, and version. It also asks hs1 for bob's profile, which hs1 fetches from hs2 over federation: hs2 is only
+listed as online if that works. hs1 is the bot's own server, which isn't checked this way, but the plugin asks the
+federation tester about it. The script serves the federation tester's API (`/api/report?server_name={name}`) at
+`http://127.0.0.1:8492`, reporting every server as reachable (`FederationOK`), unless the checks below say otherwise.
 
 alice in main: `!federation_update`, which has no reply, then after 5s `!federation`
 
@@ -1674,16 +1677,38 @@ alice in main: `!federation_update`, which has no reply, then after 5s `!federat
   dates are those created by `testenv.py setup`:
   ```
   Federation status (this room only):  
-  localhost:8481 online. **Server**: Synapse ({version}). **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 3.  
+  localhost:8481 online. **Server**: Synapse ({version}). **Federation tester**: reachable. **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 3.  
   localhost:8482 online. **Server**: Synapse ({version}). **Cert expiry**: {date} {time} ({days} days, {time left}). **Users**: 1.  
   ```
   In the formatted version, the server names are green.
-- Check: `localhost:8481{online}.*localhost:8482{online}`, `{online}` being ` online\. \*\*Server\*\*: Synapse
-  \([\w.+-]+\)\. \*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days` (without the line break), within 30s.
+- Check: `localhost:8481 online\. {server}\*\*Federation tester\*\*: reachable\. {expiry}.*localhost:8482 online\.
+  {server}{expiry}` (without the line break), `{server}` being `\*\*Server\*\*: Synapse \([\w.+-]+\)\. ` and `{expiry}`
+  `\*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days`, within 30s.
+
+#### `federation asks the federation tester only about the bot's homeserver`
+
+- Check: the federation tester has only been asked about `localhost:8481` since `!federation_update`, as the bot and
+  hs1 reach hs2.
+
+#### `federation shows the bot's homeserver unreachable from the federation tester`
+
+The federation tester reports hs1 as unreachable now, with an error for `203.0.113.1:8481`. alice in main:
+`!federation_update`, then after 5s `!federation`
+
+- Reply: `m.notice`, in the formatted version, hs1's name is red:
+  ```
+  localhost:8481 unreachable from the federation tester. **Server**: Synapse ({version}). **Federation tester**: 203.0.113.1:8481: dial tcp: connection refused. **Cert expiry**: …
+  ```
+- Check: `localhost:8481 unreachable from the federation tester\. {server}\*\*Federation tester\*\*:
+  203\.0\.113\.1:\d+: dial tcp: connection refused\. ` (without the line break), within 30s.
+
+Then the federation tester reports hs1 as reachable again, and alice sends `!federation_update`.
 
 Not covered, as the test servers' names have ports and they can't be stopped during the run: discovery through
-`.well-known` and SRV records, offline servers, servers only one of the bot and its homeserver reaches, expired and
-expiring certificates, and checks through a federation tester.
+`.well-known` and SRV records, offline servers, servers only one of the bot and its homeserver reaches, the federation
+tester's opinion about them, invalid signatures, and expired and expiring certificates. The messages announcing
+changes aren't checked either (`report_connectivity_changes` is off), as they'd be posted to the rooms of all earlier
+runs.
 
 #### `wiki`, `wd`
 

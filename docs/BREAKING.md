@@ -14,12 +14,14 @@ using `pytz`: install them with `pip install -r plugins/federation_status/requir
 on start. `pytz` can be removed if no other software needs it.
 
 #### Servers are checked from the bot
-The plugin checks the homeservers itself instead of with federationtester.matrix.org, which no longer learns the names
-of the servers the bot shares rooms with, and asks the bot's homeserver whether it reaches them. Servers the bot's
+The plugin checks the homeservers itself, and asks the bot's homeserver whether it reaches them. Servers the bot's
 homeserver can't reach are reported as offline, even if the bot or the federation tester reaches them. Servers whose
-certificates are invalid, e.g. self-signed, are offline. Set `verify_certificates: false` in
-`plugins/federation_status/federation_status.yaml` if the bot's homeserver doesn't verify them either, or
-`federation_tester_url: https://federationtester.matrix.org` and `check_homeserver: false` for the previous behaviour.
+certificates are invalid, e.g. self-signed, or whose keys aren't signed are offline: set `verify_certificates: false`
+in `plugins/federation_status/federation_status.yaml` if the bot's homeserver doesn't verify certificates either. The
+federation tester (`federation_tester_url`) is only asked about the bot's homeserver, which is reported as offline if
+the federation tester doesn't reach it, and about servers the bot or its homeserver doesn't reach, so it no longer
+learns the names of all servers the bot shares rooms with. Servers can no longer be checked with the federation tester
+alone.
 
 ### Plugin quote: quotes are kept per room, in a new format
 Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.

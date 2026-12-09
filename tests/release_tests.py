@@ -647,6 +647,43 @@ class FrontendServer:
         return web.Response(status=503 if request.path.startswith("/down") else 200, text="frontend")
 
 
+# port of the federation tester served by the script, testenv.py configures it as the federation_status plugin's
+FEDERATION_TESTER_PORT = 8492
+
+
+class FederationTesterServer:
+    """
+    Serves the API of matrix-federation-tester for the federation_status plugin, which asks it about the bot's homeserver and about
+    servers the bot or its homeserver doesn't reach. Reports every server as reachable, except those in unreachable
+    """
+
+    def __init__(self, port: int):
+        self.port: int = port
+        # server names the plugin asked about
+        self.asked: list[str] = []
+        self.unreachable: set[str] = set()
+        self.runner: web.AppRunner | None = None
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/api/report", self.report)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", self.port).start()
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    async def report(self, request: web.Request) -> web.Response:
+        server_name = request.query.get("server_name", "")
+        self.asked.append(server_name)
+        if server_name in self.unreachable:
+            reports = {f"203.0.113.1:{server_name.rpartition(':')[2]}": {"Errors": ["dial tcp: connection refused"]}}
+            return web.json_response({"FederationOK": False, "ConnectionReports": reports})
+        return web.json_response({"FederationOK": True, "ConnectionReports": {}})
+
+
 async def as_awaitable(value: bool) -> bool:
     return value
 
@@ -695,6 +732,8 @@ async def run(args) -> bool:
     await status_server.start()
     frontend_server = FrontendServer(args.frontends_port)
     await frontend_server.start()
+    federation_tester = FederationTesterServer(args.federation_tester_port)
+    await federation_tester.start()
     run_start_ms = int(time.time() * 1000)
     for user in users:
         await user.start(user.name.split("-")[0])
@@ -1269,17 +1308,35 @@ async def run(args) -> bool:
         await expect("unshared quotes aren't shown", alice, plain, f"quote {first_qid}", r"^Error: no quotes stored$")
 
         # the servers are checked right away, instead of by the timer, which checks only those with outdated data
+        hs1_name, hs2_name = re.escape(args.hs1_name), re.escape(args.hs2_name)
+        federation_tester.asked.clear()
         await alice.send(main, f"{p}federation_update")
         await asyncio.sleep(5)
-        online = r" online\. \*\*Server\*\*: Synapse \([\w.+-]+\)\. \*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days"
+        server = r"\*\*Server\*\*: Synapse \([\w.+-]+\)\. "
+        expiry = r"\*\*Cert expiry\*\*: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+ days"
         await expect(
             "federation lists both servers with their certificates",
             alice,
             main,
             "federation",
-            rf"{re.escape(args.hs1_name)}{online}.*{re.escape(args.hs2_name)}{online}",
+            rf"{hs1_name} online\. {server}\*\*Federation tester\*\*: reachable\. {expiry}.*{hs2_name} online\. {server}{expiry}",
             wait=30,
         )
+        asked = sorted(set(federation_tester.asked))
+        check("federation asks the federation tester only about the bot's homeserver", asked == [args.hs1_name], str(asked))
+        federation_tester.unreachable.add(args.hs1_name)
+        await alice.send(main, f"{p}federation_update")
+        await asyncio.sleep(5)
+        await expect(
+            "federation shows the bot's homeserver unreachable from the federation tester",
+            alice,
+            main,
+            "federation",
+            rf"{hs1_name} unreachable from the federation tester\. {server}\*\*Federation tester\*\*: 203\.0\.113\.1:\d+: dial tcp: connection refused\. ",
+            wait=30,
+        )
+        federation_tester.unreachable.clear()
+        await alice.send(main, f"{p}federation_update")
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
         await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
@@ -1605,6 +1662,7 @@ async def run(args) -> bool:
         await feed_server.stop()
         await status_server.stop()
         await frontend_server.stop()
+        await federation_tester.stop()
 
     return check.summary()
 
@@ -1622,6 +1680,12 @@ def main():
     )
     parser.add_argument(
         "--frontends-port", type=int, default=FRONTENDS_PORT, help="port of the frontends served for the friendly_frontends plugin (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--federation-tester-port",
+        type=int,
+        default=FEDERATION_TESTER_PORT,
+        help="port of the federation tester served for the federation_status plugin (default: %(default)s)",
     )
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
     args = parser.parse_args()
