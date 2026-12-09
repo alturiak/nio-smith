@@ -3,5 +3,8 @@
 # List of room_ids on which modifications to existing quotes are allowed.
 # manage_quote_rooms: ["!rdBDrHapAsYdvmgGMP:pack.rocks"]
 
+# Room id the quotes stored without a room by earlier versions are moved to. Until it's set, they aren't shown anywhere.
+# legacy_room: "!rdBDrHapAsYdvmgGMP:pack.rocks"
+
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/quote/README.md"

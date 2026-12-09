@@ -1165,23 +1165,28 @@ async def run(args) -> bool:
         status_server.pages["quietstatus"]["monitors"].append({"id": 2002, "name": "Archive", "status": "success", "ratio": "100.000"})
         outage_started = time.monotonic()
 
-        await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
+        events = await expect("quote_add", alice, main, f"quote_add <alice> hello there {stamp} | <bob> hi", r"Quote (\d+) added")
+        added = re.search(r"Quote (\d+) added", text(events))
+        first_qid: str = added[1] if added else "0"
         events = await expect("quote <search>", alice, main, f"quote {stamp}", r"hello there")
         quoted: dict = events[-1].source["content"] if events else {}
         ok = quoted.get("msgtype") == "m.text" and quoted.get("m.mentions") == {}
         check("quote sent as message without mentions", ok, str((quoted.get("msgtype"), quoted.get("m.mentions"))))
-        # nick linking is stored by the plugin: turned on for the check, then back to how it was
-        links = await alice.ask(main, f"{p}quote_links")
-        was_on: bool = "Nick linking: False" in text(links)
-        if was_on:
-            links = await alice.ask(main, f"{p}quote_links")
+        await expect("quotes are kept per room", alice, plain, f"quote {first_qid}", r"^Error: no quotes stored$")
+        # nick linking is a setting of the room, which is created by each run
+        await expect("quote_links", alice, main, "quote_links", r"^Nick linking: True$")
         events = await alice.ask(main, f"{p}quote {stamp}")
         quoted = events[-1].source["content"] if events else {}
         ok = f'href="https://matrix.to/#/{alice.user_id}">alice</a>' in (quoted.get("formatted_body") or "") and quoted.get("m.mentions") == {}
         check("quote with linked nicks doesn't mention them", ok, str((quoted.get("formatted_body"), quoted.get("m.mentions"))))
-        if not was_on:
-            await alice.ask(main, f"{p}quote_links")
-        await expect("quote_stats", alice, main, "quote_stats", r"Total Quotes")
+        await expect("quote_links turns linking off", alice, main, "quote_links", r"^Nick linking: False$")
+        await expect(
+            "quote_stats",
+            alice,
+            main,
+            "quote_stats",
+            rf"Total Quotes:\*\* 1 .*Highest ID:\*\* {first_qid} .*Shortest Quote:\*\* {first_qid} \(22 chars\).*alice: 1 \({first_qid}\)",
+        )
         await expect("quote_del with too low power level", carol, main, "quote_del 1", r"Required power level")
         # in several lines: markdown and HTML in an annotation, an annotation in the last line
         events = await expect(
@@ -1210,10 +1215,24 @@ async def run(args) -> bool:
             f"quote_replace {qid} Core{qid}\nThe cake is a lie {stamp}",
             rf"<Core{qid}> The cake is a lie {re.escape(stamp)}",
         )
+        await expect("quote_undo", alice, main, f"quote_undo {qid}", r"<Arthur> Don't panic.*\[towel day\]")
+        await expect("quote_undo without changes", alice, main, f"quote_undo {qid}", rf"^Quote {qid} hasn't been changed$")
         await expect("quote_restore of a quote that isn't deleted", alice, main, f"quote_restore {qid}", rf"^Quote {qid} isn't deleted$")
         await expect("quote_del", alice, main, f"quote_del {qid}", rf"^Quote {qid} deleted$")
         await expect("quote_del of a deleted quote", alice, main, f"quote_del {qid}", rf"^Quote {qid} is already deleted$")
         await expect("quote_restore", alice, main, f"quote_restore {qid}", rf"^Quote {qid} restored$")
+        # reactions to posted quotes are counted once per user, and added by the bot when the quote is posted again
+        posted_ids: list[str] = []
+        for _ in range(2):
+            events = await alice.ask(main, f"{p}quote {first_qid}")
+            posted_ids.append(next((e.event_id for e in events if "hello there" in text([e])), ""))
+            await alice.react(main, posted_ids[-1], "👍", wait=3)
+
+        async def reacted() -> bool:
+            return any(isinstance(e, ReactionEvent) and e.reacts_to == posted_ids[-1] and e.key == "👍" for r, e in alice.received)
+
+        check("bot reacts to a quote with its reactions", all(posted_ids) and await wait_for(reacted, wait=15), str(posted_ids))
+        await expect("quote_stats counts reactions once per user", alice, main, "quote_stats", rf"Most Reactions:\*\* {first_qid} \(1\)")
 
         await expect("federation lists both servers", alice, main, "federation", rf"{re.escape(args.hs1_name)}.*{re.escape(args.hs2_name)}", wait=60)
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
@@ -1381,6 +1400,9 @@ async def run(args) -> bool:
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
         replacement: str | None = None
         await expect("date_add before upgrade", alice, upgrade, "date_add upgrade_test 2031-01-01", r"Date upgrade_test added", count=2)
+        events = await expect("quote_add before upgrade", alice, upgrade, f"quote_add <Doc> Great Scott! {stamp}", r"Quote (\d+) added")
+        added = re.search(r"Quote (\d+) added", text(events))
+        upgrade_qid: str = added[1] if added else "0"
         try:
             replacement = await alice.upgrade_room(upgrade, "12")
         except RuntimeError as err:
@@ -1398,6 +1420,7 @@ async def run(args) -> bool:
             check("bot posts the moved settings", await wait_for(moved_notice, wait=30))
             check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
+            await expect("quotes moved to the replacement room", alice, replacement, f"quote {upgrade_qid}", rf"Great Scott! {re.escape(stamp)}")
             events = await alice.ask(replacement, f"{p}quote_del x")
             ok = "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events)
             check("creator of a version 12 room has full power", ok, text(events))

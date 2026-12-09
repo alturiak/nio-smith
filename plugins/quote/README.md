@@ -1,9 +1,8 @@
 Plugin: quote
 ===
 Store conversations as quotes to be displayed later.  
-**Attention**: Quotes are currently bot-global, e.g. accessible from *any* room the bot is in. This allows for 
-circumventing power level restrictions of privileged commands. It is recommended to configure `manage_quote_rooms` to 
-prevent this.
+Quotes are kept per room: each room only shows, searches and changes its own quotes. Their ids are unique across rooms.
+When a room is upgraded, its quotes move to the new room.
 
 ## Commands
 ### quote
@@ -17,7 +16,7 @@ Example: post a random quote:
 > &lt;Moss&gt; And I've just finished my milk.
 
 The bot reacts to the quote with the reactions it has received when posted before. Reactions to the last 100 quotes the
-bot has posted are stored with the quote.
+bot has posted in the room are stored with the quote, each user's reaction with an emoji counts once.
 
 Example: post quote 1:  
 `!quote 1`
@@ -26,7 +25,8 @@ Example: post quote 1:
 > &lt;Moss&gt; And I've just finished my milk.
 
 Quotes are posted as messages, without mentioning anyone. With nickname linking enabled (`quote_links`), nicknames
-matching users of the room are linked to them, which doesn't notify them either.
+matching users of the room are linked to them, which doesn't notify them either. If a nickname matched the display name of
+a member of the room when the quote was added, it's linked to them even after they've changed their display name.
 
 Example: post one of the quotes containing the word "milk", displaying the number of matching quotes:  
 `!quote milk`
@@ -36,8 +36,8 @@ Example: post one of the quotes containing the word "milk", displaying the numbe
 >   
 > Match 1 of 2
 
-If nothing matches, the bot answers `No quote found matching ['test']`, an unknown id `Quote 999 not found`, and without
-any quotes `Error: no quotes stored`.
+If nothing matches, the bot answers `No quote found matching ['test']`, an unknown id or one of another room
+`Quote 999 not found`, and in a room without quotes `Error: no quotes stored`.
 
 Example: post the second quote containing the word "milk":  
 `!quote milk 2`
@@ -99,12 +99,12 @@ Usage: `!quote_restore 1`
 A quote which isn't deleted is answered with `Quote 1 isn't deleted`.
 
 ### quote_links (Power Level: 100)
-Toggle automatic nickname linking. Only usable on configured rooms, if `manage_quote_rooms` is set.  
+Toggle automatic nickname linking in the room. Only usable on configured rooms, if `manage_quote_rooms` is set.  
 Usage: `!quote_links`
 > Nick linking: True
 
 ### quote_links_fuzzy (Power Level: 100)
-Toggle fuzzy matching for nickname linking. If enabled, nicknames are also linked to similar display names, otherwise
+Toggle fuzzy matching for nickname linking in the room. If enabled, nicknames are also linked to similar display names, otherwise
 only exact (case-insensitive) matches are linked. Only takes effect while nickname linking is enabled (see
 `quote_links`).  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
@@ -112,7 +112,7 @@ Usage: `!quote_links_fuzzy`
 > Fuzzy matching for nick linking: True
 
 ### quote_replace (Power Level: 50)
-Replace a specific quote with the supplied text - destructive, can not be reverted.  
+Replace a specific quote with the supplied text, which can be undone with `quote_undo`.  
 See `quote_add` for accepted quote formats.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
 Usage: `!quote_replace <quote-id> <text of the quote>`
@@ -131,10 +131,25 @@ Example:
 
 The message can be expanded to show the old version of the quote (`**Old:**`).
 
-### quote_replace_nick (Power Level: 50)
-Replace a nickname in *ALL QUOTES* with another nickname - destructive, can not be reverted. USE WITH CAUTION!  
+### quote_undo (Power Level: 50)
+Undo the last change of a quote by `quote_replace`, `quote_replace_nick` or `quote_del_annotations`. Each earlier change
+can be undone by using it again.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-This creates a backup of the plugin's data before replacing the nicknames.  
+Usage: `!quote_undo <quote-id>`
+
+Example: `!quote_undo 1`
+> **Quote 1**:  
+> &lt;Moss&gt; I came here to drink milk and kick ass.  
+> &lt;Moss&gt; And I've just finished my milk.
+
+The message can be expanded to show the version undone (`**Undone:**`). A quote which hasn't been changed is answered
+with `Quote 1 hasn't been changed`.
+
+### quote_replace_nick (Power Level: 50)
+Replace a nickname in *ALL QUOTES* of the room with another nickname. USE WITH CAUTION!  
+Only usable on configured rooms, if `manage_quote_rooms` is set.  
+This creates a backup of the plugin's data before replacing the nicknames, and the change of each quote can be undone
+with `quote_undo`.  
 By default, the bot will add an `<new_nick> as <old_nick>`-annotation to the quote to make sure the old nick is not 
 lost (in case it is relevant to the content of the quote). This can be skipped with the `-s`-Switch.  
 The added annotation can also be removed from the affected quotes by editing them afterwards.
@@ -151,26 +166,17 @@ The message can be expanded to list the affected quotes (`Affected quotes: 3, 7,
 
 ### quote_del_annotations (Power Level: 50)
 
-Remove all annotations from a specific quote - destructive, can not be reverted.  
+Remove all annotations from a specific quote, which can be undone with `quote_undo`.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-This creates a backup of the plugin's data before removing the annotations.  
 Usage: `!quote_del_annotations <id>`
 
 Example: `!quote_del_annotations 1`  
 The bot answers with the quote without its annotations, which can be expanded to show the old version (`**Old:**`),
-like `quote_replace`.
-
-### quote_upgrade (Power Level: 100)
-
-Upgrade all Quotes to the most recent version, only needed if there is a change in storing quotes. There will be a
-warning on startup, should this be required in the future. Only usable on configured rooms, if `manage_quote_rooms` is
-set.  
-Usage: `!quote_upgrade`
-> Success: upgraded 0 of 120 Quotes to Version 2
+like `quote_replace`. A quote without annotations is answered with `Quote 1 has no annotations`.
 
 ### quote_stats
 
-Display various stats about the currently stored quotes  
+Display various stats about the quotes of the room  
 Usage: `!quote_stats [full]`
 
 Example: Display short quote stats:  
@@ -186,10 +192,11 @@ Example: Display short quote stats:
 > Moss: 25  
 > Roy: 18  
 > Jen: 12  
-> Douglas: 9 (['3', '8', '15', '22', '40', '51', '63', '77', '90'])  
-> Richmond: 7 (['5', '9', '16', '33', '48', '70', '101'])
+> Douglas: 9 (3, 8, 15, 22, 40, 51, 63, 77, 90)  
+> Richmond: 7 (5, 9, 16, 33, 48, 70, 101)
 
-Participants of fewer than 10 quotes are listed with the quotes' ids.
+Participants of fewer than 10 quotes are listed with the quotes' ids. Deleted quotes aren't counted. `Highest Legacy Rank`
+(how often quotes were shown on irc) and `Most Reactions` are only shown if a quote has a rank or reactions.
 
 Example: Display full quote stats:  
 `!quote_stats full`  
@@ -198,7 +205,16 @@ participants.
 
 ## Configuration
 This plugin allows configuration in `quote.yaml`:
-- `manage_quote_rooms`: Optional list of room-ids the plugin will allow quote-modifications on (Default: none)
+- `manage_quote_rooms`: Optional list of room-ids the plugin will allow quote-modifications on (Default: none). The
+  commands change the quotes of the room they're used in.
+- `legacy_room`: Optional room-id the quotes stored without a room by earlier versions are moved to (Default: none).
+  Until it's set, these quotes aren't shown in any room.
+
+## Storage
+The quotes are stored in `plugins/quote/quote.json` as plain JSON, per room, with who added, deleted or changed them and
+when, earlier versions of changed quotes, and the users who reacted to them. Quotes stored by earlier versions of the
+plugin (jsonpickle objects) are converted when the plugin first reads them, after saving a backup as
+`plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`.
 
 ## External Requirements
 - none

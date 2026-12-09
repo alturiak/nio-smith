@@ -6,6 +6,18 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### The quote plugin keeps quotes per room, in a new format
+Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.
+The plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it, after
+saving a backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format: to go
+back to one, restore the backup. Quotes keep their ids and are assigned to the room they were added in. Quotes without
+a room, e.g. those added on irc, are only shown once `legacy_room` in `plugins/quote/quote.yaml` is set to the room
+they belong to. Nick linking settings are applied to every room with converted quotes.
+
+If `manage_quote_rooms` is set to an admin room, quotes of other rooms can no longer be changed from there: add the rooms
+with quotes to it, or remove it to allow changes in every room by users with power level 50. `quote_upgrade` has been
+removed, quotes are converted automatically.
+
 ### The dates plugin stores its data in a new format
 The dates plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it,
 after saving a backup as `plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:

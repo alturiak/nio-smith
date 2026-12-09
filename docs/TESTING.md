@@ -174,6 +174,8 @@ The plugins' sample configurations are used as they are, except for:
   as the creator of the rooms.
 - `plugins/meter/meter.yaml`: `special_items: [["it", "wimdy"], ["alice", "wimdy"]]`, so that `meter alice wimdy`
   always reaches level 11.
+- `plugins/quote/quote.yaml`: `legacy_room: "!legacy-quotes:localhost"`, a room which doesn't exist, which the quotes
+  without a room planted by `testenv.py start` are moved to (see [Bot start](#bot-start)).
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
@@ -338,7 +340,7 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin quote:
-core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_replace_nick, quote_del_annotations, quote_links, quote_links_fuzzy, quote_upgrade
+core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
@@ -397,6 +399,24 @@ data, at the start if its daily timer runs, at the latest with [`date_add`](#dat
 (`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`),
 converts them and logs `plugins.dates.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
 Without this line, or with fewer than 3 migrated, dates stored by earlier versions would be lost.
+
+Likewise, `testenv.py start` adds three quotes in the data format of the quote plugin before version 3 to its data
+(`quotes` in `plugins/quote/quote.json`, jsonpickle objects of `plugins.quote.quote.Quote`), replacing the quotes stored in
+that format before and what has been converted from them at the previous start, and deletes the backups saved when
+converting them at earlier starts:
+- 900001 of the room `!quotes:localhost`, which doesn't exist, by Moss with an annotation and two 😂 reactions,
+- 900002 by Marvin, without a room,
+- 900003 added on irc in the format of version 1, as text without lines: `<@Arthur> Don't panic | * Ford grabs his towel`,
+  without a room, with the channel `#hhgttg`, the user `zaphod` and the rank 5.
+
+When the plugin first reads its data, at the latest with [`quote_add`](#quote_add), it saves a backup
+(`plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`), converts them and logs:
+```
+plugins.quote.quote [INFO] quote: migrated 3 quotes to the storage format of version 3, 2 without a room
+plugins.quote.quote [INFO] quote: moved 2 quotes without a room to the legacy_room !legacy-quotes:localhost
+```
+Without these lines, quotes stored by earlier versions would be lost. They keep their ids, so the quotes added by the tests
+get ids from 900004 on.
 
 ## Rooms
 
@@ -1373,9 +1393,9 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
 
 `!quote_add <alice> hello there {time} | <bob> hi`
 
-- Reply: `m.notice` `Quote {n} added`. Quotes aren't room-specific and are kept between runs, so `{n}` is 1 in the first
-  run and counts up, by two with each run as [`quote_add in several lines`](#quote_add-in-several-lines) adds another.
-- Check: `Quote (\d+) added`
+- Reply: `m.notice` `Quote {n} added`. Quotes are kept per room, but their ids are unique across rooms and counted up
+  from the last one: from 900004 on, as the [planted quotes](#bot-start) keep their ids.
+- Check: `Quote (\d+) added`, `{n}` is used by the following checks.
 
 #### `quote <search>`
 
@@ -1396,39 +1416,54 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
 - Check: the reply to `!quote {time}` is an `m.text` with an empty `m.mentions`: quotes are sent as messages, but don't
   mention anyone (`mention_users=False`).
 
+#### `quotes are kept per room`
+
+alice in plain: `!quote {n}`
+
+- Reply: `m.notice` `Error: no quotes stored`: the quote added in main isn't shown in other rooms.
+- Check: `^Error: no quotes stored$`
+
+#### `quote_links`
+
+`!quote_links`
+
+- Reply: `m.notice` `Nick linking: True`. Nick linking is a setting of each room, off in a new one.
+- Check: `^Nick linking: True$`
+
 #### `quote with linked nicks doesn't mention them`
 
-`!quote_links`, again if it answers `Nick linking: False`, then `!quote {time}`
+`!quote {time}`
 
-- Reply: `m.notice` `Nick linking: True`, then the quote as above, with `alice` linked to her
-  (`<a href="https://matrix.to/#/@alice:{hs1}">alice</a>`), as she's a member of the room. bob is linked as well.
+- Reply: the quote as above, with `alice` linked to her (`<a href="https://matrix.to/#/@alice:{hs1}">alice</a>`): as she
+  was a member of the room with that display name when the quote was added, her user id is stored with the line. bob is
+  linked as well.
 - Check: the quote's `formatted_body` contains the link to alice, its `m.mentions` is empty: linked nicks don't notify
   anyone.
-- Afterwards, `!quote_links` turns nick linking off again, unless it was on before (`Nick linking: False`), as the plugin
-  keeps the setting between runs.
+
+#### `quote_links turns linking off`
+
+`!quote_links`
+
+- Reply: `m.notice` `Nick linking: False`
+- Check: `^Nick linking: False$`
 
 #### `quote_stats`
 
 `!quote_stats`
 
-- Reply: `m.notice`, with `{n}` the number of quotes added so far, `{runs}` the number of runs and `{ids}` the ids
-  (`'1', '3', ...`) of the quotes added by [`quote_add`](#quote_add). In the first run:
+- Reply: `m.notice`, the stats of the quotes of main, which has only the quote added by [`quote_add`](#quote_add) yet:
   ```
   **Total Quotes:** 1  
-  **Highest ID:** 1  
-  **Shortest Quote:** 1 (22 chars)  
-  **Longest Quote:** 1 (22 chars)  
-  **Highest Legacy Rank:** 0 (0)  
-  **Most Reactions:** 0 (0)  
+  **Highest ID:** {n}  
+  **Shortest Quote:** {n} (22 chars)  
+  **Longest Quote:** {n} (22 chars)  
     
   **Most Participated** (Top 5 of 2 in `quote_stats full`):  
-  alice: 1 (['1'])  
-  bob: 1 (['1'])  
+  alice: 1 ({n})  
+  bob: 1 ({n})  
   ```
-  In later runs, `Total Quotes` and `Highest ID` are `{n}`, alice and bob take part in `{runs}` quotes (`{ids}`), and the
-  quotes changed by [`quote_replace keeps digits of the nickname`](#quote_replace-keeps-digits-of-the-nickname) add
-  their `Core{id}` nicknames and lengths.
-- Check: `Total Quotes`
+  `Highest Legacy Rank` and `Most Reactions` are only shown if a quote has a rank or reactions.
+- Check: `Total Quotes:\*\* 1 .*Highest ID:\*\* {n} .*Shortest Quote:\*\* {n} \(22 chars\).*alice: 1 \({n}\)`
 
 #### `quote_del with too low power level`
 
@@ -1487,6 +1522,26 @@ carol in main: `!quote_del 1`
   start of the text, the digits of the nickname are kept.
 - Check: `<Core{id}> The cake is a lie {time}`
 
+#### `quote_undo`
+
+`!quote_undo {id}`
+
+- Reply: `m.notice`, the quote as before `quote_replace`, which can be expanded to show the version undone (`**Undone:**`):
+  ```
+  **Quote {id}**:  
+  [see \[Heart of Gold\](https://example.org) <b>{time}</b>]  
+  <Arthur> Don't panic  
+  [towel day]  
+  ```
+- Check: `<Arthur> Don't panic.*\[towel day\]`
+
+#### `quote_undo without changes`
+
+`!quote_undo {id}`
+
+- Reply: `m.notice` `Quote {id} hasn't been changed`: the only change has been undone.
+- Check: the reply as above.
+
 #### `quote_restore of a quote that isn't deleted`
 
 `!quote_restore {id}`
@@ -1514,6 +1569,23 @@ carol in main: `!quote_del 1`
 
 - Reply: `m.notice` `Quote {id} restored`
 - Check: the reply as above.
+
+#### `bot reacts to a quote with its reactions`
+
+Twice: `!quote {n}`, then alice reacts to the posted quote with 👍.
+
+- Reply: the quote as in [`quote <search>`](#quote-search), without `Match 1 of 1`. When it's posted the second time, the
+  bot reacts to it with 👍, as it has received this reaction before.
+- Check: the bot's 👍 reaction to the second quote within 15s.
+
+#### `quote_stats counts reactions once per user`
+
+`!quote_stats`
+
+- Reply: `m.notice`, the stats of main's two quotes, the one of [`quote_add`](#quote_add) and the one of
+  [`quote_add in several lines`](#quote_add-in-several-lines), with the line `**Most Reactions:** {n} (1)`: alice's
+  two 👍 reactions count once.
+- Check: `Most Reactions:\*\* {n} \(1\)`
 
 #### `federation lists both servers`
 
@@ -1918,6 +1990,13 @@ alice in upgrade (version 11): `!date_add upgrade_test 2031-01-01`
 - Reply: `m.notice` `Date upgrade_test added for 2031-01-01 (in {n} years).` and reaction ✅.
 - Check: `Date upgrade_test added`
 
+#### `quote_add before upgrade`
+
+alice in upgrade: `!quote_add <Doc> Great Scott! {time}`
+
+- Reply: `m.notice` `Quote {id} added`
+- Check: `Quote (\d+) added`, `{id}` is used by [`quotes moved to the replacement room`](#quotes-moved-to-the-replacement-room).
+
 #### `bot joins the replacement room`
 
 alice upgrades upgrade to version 12 using the server's upgrade API, then invites the bot and bob to the replacement
@@ -1971,6 +2050,17 @@ alice in the replacement: `!date_list`
   1 date
   ```
 - Check: `upgrade_test`
+
+#### `quotes moved to the replacement room`
+
+alice in the replacement: `!quote {id}`
+
+- Reply: `m.text`
+  ```
+  **Quote {id}**:  
+  <Doc> Great Scott! {time}  
+  ```
+- Check: `Great Scott! {time}`
 
 #### `creator of a version 12 room has full power`
 

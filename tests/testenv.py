@@ -84,6 +84,9 @@ SKIPPED_DIRS = {"__pycache__", ".git"}
 STALE_TIMER = "dates.removed_reminder_method"
 # the room of the dates in the dates plugin's data format before version 2, which the plugin converts
 LEGACY_DATES_ROOM = "!legacy:localhost"
+# the room of a quote in the quote plugin's data format before version 3, and its legacy_room for the quotes without a room
+LEGACY_QUOTES_ROOM = "!quotes:localhost"
+LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
 
 
 def log(message: str):
@@ -356,6 +359,8 @@ class Environment:
         # the reminders of dates added for today are checked right away, whenever the tests run, and birthday persons are
         # celebrated several times in a row
         configure("dates", {"reminder_time": "00:00", "celebration_interval": 0})
+        # the quotes without a room planted by plant_legacy_quotes() are moved there
+        configure("quote", {"legacy_room": LEGACY_QUOTES_TARGET})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
@@ -691,12 +696,57 @@ class Environment:
         with open(path, "w") as f:
             json.dump(data, f)
 
+    def plant_legacy_quotes(self):
+        """
+        Add quotes in the quote plugin's data format before version 3 (jsonpickle objects in quotes) to its data, replacing
+        what has been converted from them before: the plugin converts them when it first reads its data, and logs that
+        (docs/TESTING.md, "Bot start"). The backups the plugin saved when converting them before are deleted.
+        """
+
+        def legacy_line(nick: str | None, message: str, message_type: str) -> dict:
+            return {"py/object": "plugins.quote.quote.QuoteLine", "nick": nick, "message": message, "message_type": message_type}
+
+        def legacy_quote(quote_id: str, mxroom: str, text: str, lines: list[dict] | None, **attributes) -> dict:
+            quote: dict = {"py/object": "plugins.quote.quote.Quote", "id": quote_id, "type": "local", "text": text, "url": "", "date": 1262304000.0}
+            quote.update({"chan": "", "mxroom": mxroom, "user": "", "mxuser": "", "deleted": False, "rank": 0, "reactions": {}, "members": []})
+            if lines is not None:
+                quote.update({"version": 2, "lines": lines})
+            quote.update(attributes)
+            return quote
+
+        path = os.path.join(self.dir, "plugins", "quote", "quote.json")
+        for backup in glob.glob(f"{glob.escape(path)}.bak.*"):
+            os.remove(backup)
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        for room_id in (LEGACY_QUOTES_ROOM, LEGACY_QUOTES_TARGET, ""):
+            data.get("store", {}).get("rooms", {}).pop(room_id, None)
+        legacy = [
+            legacy_quote(
+                "900001",
+                LEGACY_QUOTES_ROOM,
+                "",
+                [legacy_line("Moss", "I came here to drink milk and kick ass.", "message"), legacy_line(None, "basement", "annotation")],
+                reactions={"😂": 2},
+            ),
+            legacy_quote("900002", "", "", [legacy_line("Marvin", "Life. Don't talk to me about life.", "message")]),
+            # version 1, before quotes had lines, added on irc
+            legacy_quote("900003", "", "<@Arthur> Don't panic | * Ford grabs his towel", None, chan="#hhgttg", user="zaphod", rank=5),
+        ]
+        data["quotes"] = {quote["id"]: quote for quote in legacy}
+        with open(path, "w") as f:
+            json.dump(data, f)
+
     def start(self):
         self.check_prerequisites(setup=False)
         # the bot is run with the current code of the plugins
         self.sync_plugins()
         self.plant_stale_timer()
         self.plant_legacy_dates()
+        self.plant_legacy_quotes()
         self.start_homeservers()
         self.start_bot()
         log(f"Running. Run the tests with: {self.test_command()}")
