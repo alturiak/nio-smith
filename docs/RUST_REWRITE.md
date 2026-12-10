@@ -403,6 +403,9 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 
 ## Phases
 
+Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-smith/milestones) on code.pack.rocks:
+#62 lists the phases, #52 to #60 hold their steps (one issue per phase, in this order), #61 the open questions.
+
 1. **Spike (go/no-go), done:** a minimal Rust module, checking against the local Synapse of the test environment (see
    [Spike results](#spike-results)):
    - password login, session restore and classic sync
@@ -413,21 +416,22 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
    - in-room emoji verification started by matrix-js-sdk, in a direct chat only
    - identity-based key sharing matching `exclude_insecure_devices` (MSC4153)
    - power levels of room version 12, room previews
-   - abi3 manylinux wheels (built in a container, the Forgejo runner is left for phase 6)
+   - abi3 manylinux wheels (built in a container, the Forgejo runner is left for phase 7)
 2. **Plugin interface:** `smith`, implemented on matrix-nio first, the old interface rebuilt on it in `core/compat/`,
-   `docs/PLUGINS.md`, the bundled plugins rewritten one at a time. This doesn't depend on Rust and could be merged to
-   `master` early, so plugins can move to the new interface before the switch.
-3. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
+   `docs/PLUGINS.md`. This doesn't depend on Rust and could be merged to `master` early, so plugins can move to the new
+   interface before the switch.
+3. **Bundled plugins:** rewritten for `smith` one at a time, see [Bundled plugins](#bundled-plugins).
+4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
-4. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface, implemented with
+5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface, implemented with
    matrix-nio.
-5. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
-6. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
+6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
+7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
-7. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
+8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
-8. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
+9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`.
 
 ## Spike results
@@ -449,7 +453,7 @@ Rust client. All 27 checks pass, on Python 3.14 with uvloop, against Synapse 1.1
 | Identity-based key sharing (MSC4153) | works: devices that aren't cross-signed get no room keys |
 | Power levels of room version 12 | works: the creator has infinite power |
 | Room previews of invites | works |
-| abi3 manylinux wheel | a wheel for every Python ≥ 3.13 (`cp313-abi3`), 26 MB; the release build takes 2.5 minutes on 24 threads. Built in the maturin container (`ghcr.io/pyo3/maturin`) as `manylinux_2_28_x86_64`, which runs on glibc 2.28 and later. Not yet built on the Forgejo runner |
+| abi3 manylinux wheel | a wheel for every Python ≥ 3.13 (`cp313-abi3`), 26 MB; the release build takes 2.5 minutes on 24 threads. Built in the maturin container (`ghcr.io/pyo3/maturin`) as `manylinux_2_28_x86_64`, which runs on glibc 2.28 and later. Not yet built on the Forgejo runner (phase 7) |
 
 Findings the implementation has to handle:
 
