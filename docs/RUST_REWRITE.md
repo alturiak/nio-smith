@@ -258,12 +258,43 @@ and only once:
 5. It logs out the old device and marks the store as migrated. The old store stays untouched, so the bot can go back to
    an earlier version, which logs in as yet another device.
 
+If the bot backs up its keys already (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)), steps 1, 3 and 4 can
+be done with the recovery key instead: the Rust client reads the cross-signing keys and the backup key from secret
+storage and downloads the room keys from the backup. This is the fallback if the room keys can't be exported from
+matrix-nio's store, and the only way if the store is lost.
+
+## Key backup on matrix-nio
+
+Optional, independent of Rust and worthwhile on its own: the bot backs up its keys on the server while it still runs on
+matrix-nio, which doesn't support either of the following.
+
+- **Recovery key:** created by the bot on its first start with this feature, written to `<store>/recovery_key` and logged
+  once with the advice to keep a copy outside the store. `matrix.recovery_key` in the config takes precedence, e.g.
+  after the store was lost.
+- **Secret storage** ([`m.secret_storage.v1.aes-hmac-sha2`](https://spec.matrix.org/latest/client-server-api/#secret-storage)):
+  the cross-signing private keys (`m.cross_signing.master`, `.self_signing`, `.user_signing`) and the backup key
+  (`m.megolm_backup.v1`), encrypted with the recovery key and stored in the bot's account data.
+- **Server-side key backup**
+  ([`m.megolm_backup.v1.curve25519-aes-sha2`](https://spec.matrix.org/latest/client-server-api/#server-side-key-backups)):
+  the bot creates a backup version signed by its device and master key, and uploads every room key it receives after
+  the sync that brought it. Which keys are backed up is kept next to matrix-nio's store, as matrix-nio's store doesn't
+  track it. Keys received before the feature is turned on are uploaded once, on its first start.
+- **Encryption:** with pycryptodome (AES-CTR, HMAC-SHA-256, HKDF, Curve25519), which the core already requires for
+  cross-signing, or vodozemac where it offers the primitives.
+- Restoring from the backup is left to the Rust client: on matrix-nio, the bot only uploads.
+
+This gives the migration a second way that doesn't depend on reading matrix-nio's store, protects the bot's keys and
+encrypted history against losing the store, and covers the key backup with a recovery key that Matrix 2.0 clients
+expect. Once the bot runs on the Rust client, the SDK continues the same backup and secret storage by itself.
+
 ## Configuration
 
 - `matrix.device_id` is replaced by the device the Rust client creates on its first start, kept in its store.
 - `matrix.device_name` stays, its default changes from `nio-template` to `nio-smith`.
 - `matrix.replace_cross_signing_keys` and `matrix.exclude_insecure_devices` keep their meaning.
 - New, optional: `storage.store_passphrase`, encrypting the SDK's SQLite store.
+- New, optional: `matrix.recovery_key`, the recovery key of secret storage and the key backup, if it isn't in the
+  store (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)).
 - New, during the transition only: `matrix.backend: nio|rust`, see [Phases](#phases).
 
 ## What switching means for admins
@@ -283,14 +314,16 @@ and only once:
 - **Store:** the Rust client's state and encryption keys live in `<store>/rust/`, an SQLite database. The old store can
   be deleted once the bot runs fine, but keep it as long as going back to an earlier version might be necessary.
 - **Going back** to an earlier version needs the old store: the bot logs in as yet another device.
+- **Recovery key:** with key backup, the bot logs its recovery key once. Admins should keep a copy outside the store:
+  with it, a bot whose store is lost keeps its identity and encrypted history.
 - **Logs:** messages of the SDK appear in the bot's log with the module `matrix_sdk...` instead of `nio...`. Plugins
   using deprecated parts of the plugin interface log a warning once per part.
 - **Plugins:** keep working. Plugins from other sources that use parts of matrix-nio the compatibility layer doesn't
   offer fail to load, naming the missing parts.
 - **Resources:** less CPU for encryption, faster restarts thanks to the persistent room state, a larger store on disk.
 - **Service setup:** unchanged, the bot is still started with `python main.py`.
-- **Later:** Matrix 2.0 features (OAuth login on homeservers using Matrix Authentication Service, Sliding Sync, key
-  backup with a recovery key) become possible without further rewrites.
+- **Later:** Matrix 2.0 features (OAuth login on homeservers using Matrix Authentication Service, Sliding Sync) become
+  possible without further rewrites.
 
 ## Phases
 
@@ -299,6 +332,7 @@ and only once:
    - pyo3-async-runtimes under uvloop
    - sending raw content with custom fields, receiving custom and unknown events with their full JSON
    - importing existing cross-signing private keys into the SDK, and room keys exported from matrix-nio's store
+   - recovering from secret storage and a key backup written by another client, e.g. Element, with a recovery key
    - in-room emoji verification started by matrix-js-sdk, in a direct chat only
    - identity-based key sharing matching `exclude_insecure_devices` (MSC4153)
    - power levels of room version 12, room previews
@@ -306,14 +340,17 @@ and only once:
 2. **Plugin interface:** `core/types.py`, the new `Plugin` and `Command` methods and the deprecations, implemented on
    matrix-nio first. This doesn't depend on Rust and could be merged to `master` early, so plugins can move to the new
    interface before the switch. Bundled plugins move to the new interface.
-3. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface, implemented with
+3. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
+   on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
+   for the migration.
+4. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface, implemented with
    matrix-nio.
-4. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
-5. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
+5. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
+6. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
-6. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store;
-   `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
-7. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
+7. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
+   with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
+8. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`.
 
 ## Open questions
@@ -321,4 +358,5 @@ and only once:
 - Are wheels for 32-bit ARM (e.g. older Raspberry Pis) or Windows needed?
 - Should the old device be kept until the admin removes it, instead of being logged out?
 - Does matrix-nio's key export work with its vodozemac-based store, or does the migration have to read the store itself?
+  If neither works, key backup becomes required for the migration instead of optional.
 - The project's name refers to matrix-nio: keep it?
