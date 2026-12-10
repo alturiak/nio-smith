@@ -8,9 +8,10 @@ is implemented yet.
 
 - Run on a well-maintained Matrix SDK: matrix-nio implements none of Matrix 2.0, and the bot needs workarounds for
   cross-signing, in-room verification, room summaries, room version 12 and bugs in its device store.
-- Keep the plugin interface: every plugin, bundled or not, keeps working without changes.
-- Make the plugin interface independent of the SDK: everything plugins get from matrix-nio directly is deprecated, and the
-  plugin interface offers its own replacement.
+- A new plugin interface (`smith`): typed, declarative and independent of the core and the SDK, covering everything
+  plugins use today.
+- Keep the current plugin interface working: every plugin, bundled or not, keeps working without changes, on a
+  compatibility layer, until the old interface is removed in a later release.
 - Switch existing installations without breaking the bot's encryption: users don't have to verify it again, and its
   rooms stay as they are.
 
@@ -54,8 +55,8 @@ every Python version from 3.13 on.
 | Room summaries | `core/roomsummary.py` | the SDK's room preview |
 | Power levels | `core/powerlevels.py` | the SDK knows room version 12's creators |
 | Cross-signing | `core/crosssigning.py`, pycryptodome | the SDK's cross-signing; existing keys are imported on the first start |
-| Excluding insecure devices | `core/devicetrust.py` | the SDK's identity-based room key sharing, set by `exclude_insecure_devices` |
-| Emoji verification | `core/verification.py` | rebuilt on the SDK's verification: only in direct chats, the bot posts its emoji and confirms from its side |
+| Excluding insecure devices | `core/devicetrust.py` | the SDK's identity-based room key sharing, set by `exclude_insecure_devices`; incoming events are decrypted from every device and dropped by their sender's verification state (see [Spike results](#spike-results)) |
+| Emoji verification | `core/verification.py` | rebuilt on the SDK's verification: only in direct chats, the bot posts its emoji and confirms from its side; the bot queries the inviter's keys before joining a direct chat |
 | Workarounds | `core/niofixes.py`, `core/devicestore.py` | dropped |
 | Errors | nio's response and error classes | `MatrixRequestError` with HTTP status, `errcode` and message, `MatrixConnectionError` |
 | Logging | nio's loggers | the SDK's `tracing` output goes to Python's `logging` (pyo3-log), its routine lines at DEBUG |
@@ -67,10 +68,9 @@ every Python version from 3.13 on.
 |---|---|
 | `main.py` | starts the Rust client instead of nio's, otherwise unchanged |
 | `core/callbacks.py` | receives `core.types.Event` objects from the Rust client, dispatching to commands and hooks stays as it is |
-| `core/bot_commands.py` | `Command` gets `room_id`, `sender`, `event_id` and `message` (see below) |
-| `core/plugin.py` | the interface extensions and deprecations below, sending goes through the Rust client |
-| `core/pluginloader.py` | calls hooks and timers with or without a client, depending on their signature |
-| `core/timer.py` | same |
+| `core/bot_commands.py`, `core/plugin.py` | move to `core/compat/` as the old interface, rebuilt on `smith` |
+| `core/pluginloader.py` | loads plugins of both interfaces, reads the declarations of new ones, runs handlers with their contexts |
+| `core/timer.py` | runs the timers of both interfaces, persists scheduled calls as data |
 | `core/chat_functions.py` | keeps building message content (Markdown, HTML, mentions, link previews), sends through the Rust client |
 | `core/roomupgrade.py` | the Rust client reports tombstones and joins the replacement room, checking the upgrade's legitimacy and moving plugin data stays Python |
 | `core/config.py` | new options (see [Configuration](#configuration)), nio's log filtering is replaced |
@@ -82,14 +82,42 @@ configuration, and all plugins.
 
 ### New in Python
 
-- `core/types.py`: the SDK-independent types of the plugin interface (`Room`, `Member`, `Event`, `Profile`, errors).
-- `core/compat/`: the deprecated nio interface, rebuilt on these types (see [Compatibility](#compatibility)).
+- `smith/`: the new plugin interface (see [Plugin interface](#plugin-interface)), implemented by the core.
+- `core/compat/`: the old plugin interface and the parts of matrix-nio plugins use, rebuilt on `smith` (see
+  [Compatibility](#compatibility)).
+- `docs/PLUGINS.md`: the guide to the new interface.
 
 ## Plugin interface
 
-### What plugins use from matrix-nio today
+The plugin interface is rewritten from scratch as `smith`, a package of its own with a typed, declarative API that
+doesn't expose the core or the SDK. The current interface (`core.plugin.Plugin`, `Command`, and everything plugins get
+from matrix-nio) keeps working unchanged, rebuilt on top of the new one, and is deprecated as a whole.
 
-Taken from the bundled plugins:
+### What plugins use today
+
+Taken from the bundled plugins (the number of uses where it matters).
+
+**Setup:** a module-level `plugin = Plugin(name, category, description)` the loader finds by its name, commands, hooks
+and timers registered at import time or in `setup()`.
+
+| Area | Used today |
+|---|---|
+| Commands | `add_command(command, method, help_text, room_id, power_level, command_type)` (91), `del_command`, `PluginCommand` (help), `plugin.command_prefix` (4); commands restricted to rooms, requiring a power level, dynamic commands persisted across restarts, fuzzy matching of command names |
+| The command | `command.args` (171), `command.room` (103), `command.client` (66), `command.event` (27), `command.command`, `command.power_level`, `command.plugin_loader` (help: `get_plugins()`, `get_plugin_by_name()`; manage_bot: `room_upgrader.request()`) |
+| Replying and sending | `respond_notice` (159), `respond_message` (34), `send_notice` (18), `send_message` (7), with `expanded_message`, `delay`, `markdown_convert`, `link_previews`, `mention_room`, `mention_users`, `msgtype` |
+| Changing messages | `replace_notice` (5), `replace_message` (4), `update_notices` (4, notices kept in step with a set of keys), `redact_message`, `send_reaction` (15), `send_image` (3) |
+| Buttons | `add_buttons`, `del_buttons`, `get_buttons`, callbacks `(client, room_id, event_id, key, sender)` |
+| Hooks | `add_hook` (18) for `m.room.message`, `m.reaction`, `m.replace` and other types, restricted to rooms or events, `hook_type="dynamic"` (17, persisted), expiring after a time or a number of messages, `set_hook_context` (9), `has_hook`, `del_hook` (14); callbacks `(client, room_id, event, context)` |
+| Timers | `add_timer` (12) daily, weekly or at an interval from the config, `timer_type="dynamic"` (persisted), `has_timer_for_method`, `del_timer`; callbacks `(client)` |
+| Room upgrades | `add_room_upgrade_handler` (7) with `(old_room_id, new_room_id)`, `core.roommap.resolve` |
+| Users | `link_user_by_id` (5), `link_user` (3), `is_user_in_room` (4, fuzzy display name matching), `is_user_id_in_room`, `get_mx_user_id`, `get_user_power_level` |
+| Federation | `get_connected_servers` (5), `get_users_on_servers` (4), `get_rooms_for_server` |
+| Configuration | `add_config(item, default, is_required)` (64), `read_config` (97), `doc_url`, `config_items_filename`; values from `plugins/<name>/<name>.yaml` |
+| Data | `store_data` (45), `read_data` (34), `clear_data` (4), `backup_data` (3), stored in `plugins/<name>/<name>.json` (jsonpickle), data formats versioned by the plugins themselves (dates, quote) |
+| Other helpers | `fetch_image_from_url` (3), `is_ratelimited` (2), `get_client` (6), `core.chat_functions.get_new_content`/`get_replaced_event_id` (edits), `core.version.VERSION`, `core.membership.leave` |
+| Behaviour | methods of one plugin run one after another, exceptions are logged without stopping the bot, errors are reported to users by each plugin itself |
+
+**From matrix-nio directly:**
 
 | Use | Where |
 |---|---|
@@ -104,142 +132,189 @@ Taken from the bundled plugins:
 | `MatrixRoom`: `member_count`, `users`, `invited_users`, `is_group`, `room_version` | manage_bot |
 | `RoomMember`: `display_name`, as returned by `is_user_in_room()` | meter |
 | Hook events: `event.body`, `formatted_body`, `sender`, `source`, `key` (reactions) | dates, friendly_frontends, quote, sample, songlinks, translate, xkcd, youtube |
-| Hook and timer signatures with `client` as first argument | all plugins with hooks or timers |
+| Hook, timer and button signatures with `client` as first argument | all plugins with hooks, timers or buttons |
 | `from nio import ...`, mostly for type hints | 14 plugins |
 
 Plugins in their own repositories may use more, e.g. `client.room_get_event()`: the compatibility layer covers the
 `AsyncClient` methods listed under [Compatibility](#compatibility).
 
-### Extensions
+### Principles of the new interface
 
-New types in `core/types.py`, implemented by the Rust module:
+- **Declarative:** commands, hooks, timers and handlers are declared with decorators next to the code they run; the plugin
+  loader reads the declarations instead of plugins calling into it at import time.
+- **Context objects:** every handler gets one typed context (`ctx`) offering what it may use: the room, the sender, the
+  event, replying, and the bot's services. Nothing of the core or the SDK is reachable from it.
+- **Typed values:** rooms, users, events and sent messages are immutable dataclasses or handles with methods, not
+  dictionaries or SDK objects. Plugins can be type-checked (`mypy`, PyCharm).
+- **Commands declare their arguments:** parsed and checked from the handler's signature, with usage lines and help
+  generated from it.
+- **Typed configuration and data:** a plugin declares its configuration as a dataclass, validated on start; its data
+  lives in a JSON store with schema versions and declared migrations, no jsonpickle.
+- **Dynamic registrations are data:** reactions to watch, timers set by users and buttons refer to declared handlers by
+  name and carry JSON-serialisable context, so the core persists them without pickling functions.
+- **Errors for users are exceptions:** `UserError("…")` raised in a handler is shown to the user as a notice, anything
+  else is logged and answered with a generic message.
+- **Testable:** `smith.testing` runs handlers against a fake bot, without a homeserver.
+- **Stable and versioned:** `smith` is the only public surface. Its version is checked against what a plugin declares
+  (`api="1"`), and changes follow deprecation rules.
+
+### The new interface
 
 ```python
-class Room:
-    room_id: str
-    name: str                    # display name, as computed by the SDK
-    version: str                 # room version
-    member_count: int            # joined members
-    is_direct: bool              # a direct chat: m.direct, or two members without a name
-    encrypted: bool
+from dataclasses import dataclass, field
+from datetime import timedelta
 
-class Member:
-    user_id: str
-    display_name: str | None
-    membership: str              # "join" or "invite"
-    power_level: int
+from smith import Plugin, CommandContext, EventContext, TimerContext, ButtonContext, Message, Reaction, Edit, UserError
 
-class Event:
-    event_id: str
-    room_id: str
-    sender: str
-    type: str                    # e.g. "m.room.message", "m.reaction"
-    timestamp: int               # origin_server_ts, in milliseconds
-    content: dict                # decrypted content
-    source: dict                 # the whole event
-    # shortcuts, None if the event doesn't have them
-    body: str | None
-    formatted_body: str | None
-    relates_to: dict | None      # content["m.relates_to"]
-    reacts_to: str | None        # event id a reaction refers to
-    reaction_key: str | None     # the reaction's emoji or text
 
-class Profile:
-    user_id: str
-    display_name: str | None
-    avatar_url: str | None
+@dataclass
+class Config:
+    check_interval: float = field(default=10, metadata={"help": "minutes between checks", "min": 1})
+    power_level: int = 50
+    room_list: list[str] = field(default_factory=list)
 
-class MatrixRequestError(Exception):    # the homeserver answered with an error
-    status: int
-    errcode: str | None
-    message: str
 
-class MatrixConnectionError(Exception):  # the homeserver couldn't be reached or didn't answer in time
-    ...
+plugin = Plugin(
+    "rss",
+    category="News",
+    description="Posts new items of RSS feeds",
+    config=Config,
+    data_version=2,
+)
+
+
+@plugin.command("rss_add", power_level=lambda config: config.power_level)
+async def rss_add(ctx: CommandContext, url: str, label: str = ""):
+    """subscribe this room to a feed"""
+    if not url.startswith("http"):
+        raise UserError("That's not a URL, Doc.")
+    feeds = await ctx.data.get("feeds", {})
+    feeds.setdefault(ctx.room.id, []).append({"url": url, "label": label, "added_by": ctx.sender.id})
+    await ctx.data.set("feeds", feeds)
+    await ctx.reply(f"Subscribed to {url}.")
+
+
+@plugin.every(lambda config: timedelta(minutes=config.check_interval))
+async def check_feeds(ctx: TimerContext):
+    for room_id in ctx.config.room_list:
+        if ctx.bot.is_in_room(room_id):
+            await ctx.send(room_id, "Great Scott, a new item!")
+
+
+@plugin.on(Message, rooms=lambda config: config.room_list)
+async def links(ctx: EventContext[Message]):
+    if "youtube.com" in ctx.event.body:
+        sent = await ctx.reply("Here's a friendlier frontend: …")
+        await sent.add_buttons({"🗑️": remove})
+        ctx.watch(Edit, of=ctx.event, handler=links_edited, expires=timedelta(hours=1), context={"reply": sent.id})
+
+
+@plugin.handler
+async def links_edited(ctx: EventContext[Edit]):
+    await ctx.room.message(ctx.context["reply"]).edit("Here's the updated one: …")
+
+
+@plugin.handler
+async def remove(ctx: ButtonContext):
+    await ctx.message.redact()
+
+
+@plugin.migration(from_version=1)
+def split_by_room(data: dict) -> dict:
+    return {"feeds": {room: feeds for room, feeds in data.items()}}
 ```
 
-New methods and attributes of `Plugin`:
+**Declarations** (decorators on the `Plugin` object):
 
-| New | Replaces |
+| Declaration | For |
 |---|---|
-| `plugin.bot_user_id: str` | `client.user_id`, `client.user` |
-| `plugin.bot_server_name: str` | splitting `client.user_id` |
-| `plugin.get_rooms() -> list[Room]` | `client.rooms.values()` |
-| `plugin.get_room(room_id) -> Room \| None` | `client.rooms.get(room_id)`, `command.room` |
-| `plugin.is_in_room(room_id) -> bool` | `room_id in client.rooms` |
-| `await plugin.get_members(room_id, invited=False) -> list[Member]` | `client.joined_members()`, `room.users`, `room.invited_users` |
-| `await plugin.get_display_name(room_id, user_id) -> str \| None` | `room.user_name()` |
-| `await plugin.get_profile(user_id) -> Profile` (raises `MatrixRequestError`, `MatrixConnectionError`) | `client.get_profile()`, `ProfileGetResponse`, `ProfileGetError` |
-| `await plugin.get_event(room_id, event_id) -> Event` (raises the same) | `client.room_get_event()` |
-| `await plugin.leave_room(room_id, forget=False) -> bool` | `client.room_leave()`, `client.room_forget()` |
+| `@plugin.command(name, power_level=, rooms=, aliases=, hidden=)` | a command; arguments from the signature (`str`, `int`, `float`, `bool`, `User`, `Room`, `*rest`), help text from the docstring, values may be read from the configuration (`lambda config: …`) |
+| `@plugin.on(EventType, rooms=, senders=, relates_to=)` | events: `Message`, `Notice`, `Edit`, `Reaction`, `Redaction`, `Membership`, `RoomEvent` (any type, by `type=`) |
+| `@plugin.every(interval)`, `@plugin.daily(at=)`, `@plugin.weekly(on=, at=)` | timers |
+| `@plugin.handler` | a handler dynamic registrations refer to (watches, scheduled calls, buttons, dynamic commands) |
+| `@plugin.on_room_upgrade` | `(ctx, old_room_id, new_room_id)` after the core moved its own references |
+| `@plugin.on_start`, `@plugin.on_stop` | lifecycle, e.g. opening and closing sessions to external services |
+| `@plugin.migration(from_version=)` | converting stored data to the next `data_version`, run once with a backup kept |
+| `Plugin(..., concurrent=True)` | opting out of running one handler of the plugin at a time |
 
-New attributes of `Command`:
+**Contexts:** `CommandContext`, `EventContext[T]`, `TimerContext`, `ButtonContext`, `UpgradeContext`, all sharing:
 
-| New | Replaces |
+| Member | Replaces |
 |---|---|
-| `command.room_id: str` | `command.room.room_id` |
-| `command.sender: str` | `command.event.sender` |
-| `command.event_id: str` | `command.event.event_id` |
-| `command.message: Event` | `command.event` |
+| `ctx.room: Room` with `id`, `name`, `version`, `is_direct`, `encrypted`, `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` | `command.room`, `MatrixRoom`, `get_user_power_level`, `is_user_id_in_room` |
+| `ctx.sender: User` with `id`, `server`, `await display_name()`, `link()`, `mention()` | `command.event.sender`, `link_user_by_id` |
+| `ctx.event` (event contexts): `Message`, `Edit`, `Reaction`, ... with typed fields (`body`, `formatted_body`, `key`, `relates_to`, `new_content`, `replaces`) and `content`/`source` for everything else | nio events, `get_new_content`, `get_replaced_event_id` |
+| `ctx.args`, `ctx.command` (command contexts, raw) | `command.args`, `command.command` |
+| `await ctx.reply(text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=) -> SentMessage` | `respond_notice`, `respond_message` |
+| `await ctx.send(room_id, text, …) -> SentMessage` | `send_notice`, `send_message` |
+| `SentMessage` with `id`, `await edit(text)`, `await redact(reason)`, `await react(key)`, `await add_buttons({key: handler})`, `await remove_buttons(keys)` | `replace_notice`, `replace_message`, `redact_message`, `send_reaction`, `add_buttons`, `del_buttons`, `get_buttons` |
+| `ctx.notices(keys, render) -> NoticeSet` | `update_notices` |
+| `await ctx.send_image(room_id, image, caption=)`, `await ctx.fetch_image(url)` | `send_image`, `fetch_image_from_url` |
+| `ctx.watch(EventType, of=, rooms=, handler=, expires=, max_messages=, context=)`, `ctx.unwatch(...)`, `ctx.watching(...)` | dynamic hooks, `set_hook_context`, `has_hook`, `del_hook` |
+| `ctx.schedule.at(when, handler, context=)`, `.every(interval, handler)`, `.cancel(handler)`, `.scheduled(handler)` | dynamic timers, `has_timer_for_method`, `del_timer` |
+| `ctx.commands.add(name, handler, …)`, `.remove(name)` | dynamic commands, `del_command` |
+| `ctx.users.find(room_id, name, strictness=, fuzziness=) -> Member | None`, `await ctx.users.profile(user_id)` | `is_user_in_room`, `get_mx_user_id`, `link_user`, `client.get_profile()` |
+| `ctx.bot`: `user_id`, `server_name`, `command_prefix`, `version`, `rooms()`, `is_in_room(room_id)`, `rate_limited`, `plugins()` (name, category, description, commands, documentation, read-only) | `client.user_id`, `client.rooms`, `command_prefix`, `VERSION`, `is_ratelimited`, `command.plugin_loader` |
+| `ctx.federation`: `servers(room_ids)`, `users_on(servers, room_ids)`, `rooms_on(server)` | `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` |
+| `await ctx.leave_room(room_id, forget=)`, `await ctx.request_room_upgrade(old, new)`, `ctx.resolve_room(room_id)` (manage_bot, admin rights declared with `Plugin(..., privileged=True)`) | `core.membership.leave`, `client.room_forget()`, `room_upgrader.request()`, `roommap.resolve` |
+| `ctx.config` (the plugin's `Config` instance), `ctx.documentation` | `read_config`, `add_config`, `doc_url` |
+| `ctx.data`: `await get(key, default)`, `await set(key, value)`, `await delete(key)`, `await backup()`, `transaction()` | `read_data`, `store_data`, `clear_data`, `backup_data` |
+| `ctx.context` (dynamic registrations), `ctx.log` (the plugin's logger) | hook contexts |
+| errors: `UserError`, `MatrixRequestError` (status, errcode), `MatrixConnectionError` | per-plugin error notices, nio responses |
 
-`Plugin` helpers no longer need a client. Every helper taking a `client` as its first argument also accepts being called
-without it, distinguished by the type of the first argument (room ids and event ids are strings, the client never is):
+**Configuration and data stay where they are:** `plugins/<name>/<name>.yaml` is read into the plugin's `Config`, unknown
+or missing required items are reported on start as today. `plugins/<name>/<name>.json` is read as the plugin's data:
+plain JSON as written by dates and quote already, jsonpickle data of plugins that haven't been converted is read once and
+converted by the plugin's migration. Admins don't have to change anything.
 
-```python
-await plugin.send_notice(command.client, command.room.room_id, "Hello, Gordon.")  # deprecated
-await plugin.send_notice(command.room_id, "Hello, Gordon.")                       # new
-```
-
-This covers `send_message`, `send_notice`, `replace_notice`, `update_notices`, `replace_message`, `send_image`,
-`redact_message`, `send_reaction`, `add_buttons`, `del_buttons`, `is_user_in_room`, `is_user_id_in_room`, `link_user`,
-`link_user_by_id`, `get_mx_user_id`, `get_rooms_for_server`, `get_connected_servers` and `get_users_on_servers`.
-`get_user_power_level(client, room, user_id)` becomes `get_user_power_level(room_id, user_id)`. `is_user_in_room()` and
-`is_user_id_in_room()` return a `Member`, which still has nio's `RoomMember` attributes used by plugins.
-
-Hooks and timers are called without a client if their method doesn't take one: the plugin loader checks the number of
-parameters once, when the hook or timer is added.
-
-```python
-async def xkcd_react(client, room_id: str, event, context):  # deprecated
-async def xkcd_react(room_id: str, event: Event, context):   # new
-
-async def check_feeds(client):  # deprecated
-async def check_feeds():        # new
-```
+**Packaging:** `smith/` in the repository, importable by plugins only. The core implements its services, the Rust
+module stays behind them. Plugins declare the interface version they use (`Plugin(..., api="1")`), the loader refuses
+plugins requiring a newer one with a clear message.
 
 ### Deprecations
 
-Deprecated, but working as before:
+The current interface is deprecated as a whole once the new one is released, and keeps working until it's removed in a
+later release announced in `docs/BREAKING.md`:
 
-- `command.client`, `command.room`, `command.event`, `plugin.get_client()`
-- passing a client to `Plugin` helpers, hooks and timers taking a client
-- the objects plugins got from nio: `AsyncClient`, `MatrixRoom`, `RoomMember`, nio's events and responses
-- `from nio import ...`
+- `core.plugin.Plugin`, `PluginCommand`, `core.bot_commands.Command` and every method and attribute listed under
+  [What plugins use today](#what-plugins-use-today)
+- `core.chat_functions`, `core.membership`, `core.roommap`, `core.version` used by plugins
+- everything from matrix-nio: `command.client`, `command.room`, `command.event`, `plugin.get_client()`, `AsyncClient`,
+  `MatrixRoom`, `RoomMember`, nio's events and responses, `from nio import ...`
 
-Each use of a deprecated part is logged once per plugin and part, as a warning naming the plugin, the file and line, and
-the replacement. The deprecations get an entry in `docs/BREAKING.md`, and `docs/STRUCTURE.md` and the sample plugin
-show the new interface. The compatibility layer is removed in a later release, announced in `docs/BREAKING.md` in
-advance.
+A plugin using the old interface is loaded with one warning naming the plugin, the interface and
+`docs/PLUGINS.md` (new: the guide to the new interface, with a table from each old call to its replacement). Uses of
+matrix-nio are logged once per plugin and part, as they stop working first when the compatibility layer goes. The
+deprecations get an entry in `docs/BREAKING.md`, and the sample plugin is rewritten for the new interface.
 
 ### Compatibility
 
-`core/compat/` rebuilds the deprecated interface on the new types, so it works without matrix-nio installed:
+`core/compat/` rebuilds the old interface on `smith`, so old plugins run unchanged and without matrix-nio installed:
 
+- `Plugin` (old) registers its commands, hooks, timers, buttons and room upgrade handlers as declarations of a `smith`
+  plugin, maps `add_config`/`read_config` to an untyped configuration and `store_data`/`read_data` to the data store
+  (keeping jsonpickle for plugins that still store objects), and persists dynamic registrations as before.
+- `Command` (old) wraps a `CommandContext`, its methods `respond_*`/`send_*`/... call the context's.
 - `CompatClient`: `rooms` (a read-only mapping of room ids to `CompatRoom`), `user_id`, `user`, `device_id`,
   `joined_members()`, `get_profile()`, `room_get_event()`, `room_leave()`, `room_forget()`, `room_send()`,
   `room_redact()`, returning nio-like responses (`ProfileGetResponse`/`ProfileGetError` with `transport_response.status`,
   `JoinedMembersResponse` with `members`, `RoomSendResponse`, ...).
 - `CompatRoom`: `Room` with nio's names: `display_name`, `room_version`, `users`, `invited_users`, `user_name()`,
   `is_group`, `member_count`.
-- Compat events: `Event` with nio's classes and attributes (`RoomMessageText`, `RoomMessageNotice`, `ReactionEvent` with
-  `key`, `UnknownEvent`, ...), so `isinstance()` checks keep working.
-- A module registered as `nio` in `sys.modules` before plugins are loaded, offering the names plugins import. Importing
-  it logs the deprecation warning. Names it doesn't offer make the plugin fail to load with a message naming them.
+- Compat events: `smith` events with nio's classes and attributes (`RoomMessageText`, `RoomMessageNotice`,
+  `ReactionEvent` with `key`, `UnknownEvent`, ...), so `isinstance()` checks keep working.
+- A module registered as `nio` in `sys.modules` before plugins are loaded, offering the names plugins import. Names it
+  doesn't offer make the plugin fail to load with a message naming them.
+
+Old and new plugins run side by side, so plugins can move one at a time.
 
 ### Bundled plugins
 
-The bundled plugins move to the new interface, plugin by plugin, so the bot logs no deprecation warnings with them.
-translate and cashup are deprecated themselves: they keep running on the compatibility layer without further changes.
+The bundled plugins are rewritten for the new interface one at a time, starting with sample (the reference) and echo,
+then the plugins using most of the interface (dates, quote, rss, manage_bot, federation_status), so gaps in the new
+interface show early. Their commands, messages, configuration and data stay the same, so `tests/release_tests.py`
+checks each conversion unchanged. translate and cashup are deprecated themselves: they keep running on the compatibility
+layer without further changes.
 
 ## Migration
 
@@ -318,8 +393,9 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
   with it, a bot whose store is lost keeps its identity and encrypted history.
 - **Logs:** messages of the SDK appear in the bot's log with the module `matrix_sdk...` instead of `nio...`. Plugins
   using deprecated parts of the plugin interface log a warning once per part.
-- **Plugins:** keep working. Plugins from other sources that use parts of matrix-nio the compatibility layer doesn't
-  offer fail to load, naming the missing parts.
+- **Plugins:** keep working, their configuration and data files stay as they are. Plugins still using the old interface
+  log a deprecation warning on start. Plugins from other sources that use parts of matrix-nio the compatibility layer
+  doesn't offer fail to load, naming the missing parts.
 - **Resources:** less CPU for encryption, faster restarts thanks to the persistent room state, a larger store on disk.
 - **Service setup:** unchanged, the bot is still started with `python main.py`.
 - **Later:** Matrix 2.0 features (OAuth login on homeservers using Matrix Authentication Service, Sliding Sync) become
@@ -327,7 +403,8 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 
 ## Phases
 
-1. **Spike (go/no-go):** a minimal Rust module, checking against the local Synapse of the test environment:
+1. **Spike (go/no-go), done:** a minimal Rust module, checking against the local Synapse of the test environment (see
+   [Spike results](#spike-results)):
    - password login, session restore and classic sync
    - pyo3-async-runtimes under uvloop
    - sending raw content with custom fields, receiving custom and unknown events with their full JSON
@@ -336,10 +413,10 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
    - in-room emoji verification started by matrix-js-sdk, in a direct chat only
    - identity-based key sharing matching `exclude_insecure_devices` (MSC4153)
    - power levels of room version 12, room previews
-   - abi3 manylinux wheels built on the Forgejo runner
-2. **Plugin interface:** `core/types.py`, the new `Plugin` and `Command` methods and the deprecations, implemented on
-   matrix-nio first. This doesn't depend on Rust and could be merged to `master` early, so plugins can move to the new
-   interface before the switch. Bundled plugins move to the new interface.
+   - abi3 manylinux wheels (built in a container, the Forgejo runner is left for phase 6)
+2. **Plugin interface:** `smith`, implemented on matrix-nio first, the old interface rebuilt on it in `core/compat/`,
+   `docs/PLUGINS.md`, the bundled plugins rewritten one at a time. This doesn't depend on Rust and could be merged to
+   `master` early, so plugins can move to the new interface before the switch.
 3. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
@@ -353,10 +430,47 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 8. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`.
 
+## Spike results
+
+Go: everything the plan relies on works with matrix-sdk 0.20.0. The spike is `rust/` (the module `smith_matrix`, values
+crossing the boundary as JSON for now) and `rust/spike.py`, which runs its checks against a separate test environment
+(`~/nio-smith-spike`, ports 8181/8182 and 8581/8582) with the bot running on matrix-nio at first, then moves the bot to the
+Rust client. All 27 checks pass, on Python 3.14 with uvloop, against Synapse 1.166.0.
+
+| Item | Result |
+|---|---|
+| Password login, session restore, classic sync | works |
+| pyo3-async-runtimes under uvloop | works: Rust calls are awaited like coroutines, events reach Python through an async queue |
+| Raw content with custom fields, custom event types with their full JSON | works, also in encrypted rooms |
+| Importing the bot's cross-signing private keys | works: `cross_signing.json` holds the seeds in the format the SDK imports (`import_secrets_bundle`). Users who verified the bot on matrix-nio keep trusting it, and see the new device as verified |
+| Room keys exported from matrix-nio's store | works: matrix-nio's `export_keys()` reads its vodozemac-based store, the SDK imports the file, and messages received before the switch are decrypted |
+| Secret storage and key backup with a recovery key | works: another device recovers the cross-signing keys and the backup key, downloads the room keys from the backup and decrypts messages from before the switch. The backup was written by the SDK itself, not by Element |
+| Emoji verification in direct chats, refused in other rooms | works, with rust-sdk on both sides, also against the bot on matrix-nio |
+| Identity-based key sharing (MSC4153) | works: devices that aren't cross-signed get no room keys |
+| Power levels of room version 12 | works: the creator has infinite power |
+| Room previews of invites | works |
+| abi3 manylinux wheel | a wheel for every Python ≥ 3.13 (`cp313-abi3`), 26 MB; the release build takes 2.5 minutes on 24 threads. Built in the maturin container (`ghcr.io/pyo3/maturin`) as `manylinux_2_28_x86_64`, which runs on glibc 2.28 and later. Not yet built on the Forgejo runner |
+
+Findings the implementation has to handle:
+
+- **Keys from an export or a backup can't be decrypted with the strict trust requirement.** The SDK marks them as coming
+  from an insecure source, and its `CrossSigned` trust requirement (the equivalent of `exclude_insecure_devices`) refuses
+  them. The bot decrypts events from every device instead, and decides by the sender's verification state, which comes
+  with each decrypted event: events from devices that aren't cross-signed (`UnsignedDevice`) are dropped, events from
+  imported keys (`InsecureSource`) are only accepted if they were sent before the switch.
+- **Verification requests sent together with a new direct chat are ignored** if the SDK doesn't know the sender's devices
+  yet, which is the case when a user creates the direct chat and requests verification right away. Querying the inviter's
+  keys before joining fixes it.
+- **Member counts:** the room summary's counts are 0 unless members are lazy-loaded, as Synapse only sends them then.
+  Counts are taken from the member list, or the sync uses lazy-loading.
+- **Logging at shutdown:** pyo3-log calls into Python from the SDK's threads, which crashes the interpreter if a
+  background task logs while Python shuts down (the spike script ends this way). The module needs an orderly shutdown (stopping the sync and the SDK's
+  tasks first), or a log bridge that queues records for the asyncio loop.
+- **Timing:** verification and trust updates arrive asynchronously, checks and code have to wait for the state instead of
+  reading it once.
+
 ## Open questions
 
 - Are wheels for 32-bit ARM (e.g. older Raspberry Pis) or Windows needed?
 - Should the old device be kept until the admin removes it, instead of being logged out?
-- Does matrix-nio's key export work with its vodozemac-based store, or does the migration have to read the store itself?
-  If neither works, key backup becomes required for the migration instead of optional.
 - The project's name refers to matrix-nio: keep it?

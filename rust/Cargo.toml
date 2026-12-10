@@ -1,0 +1,23 @@
+[package]
+name = "smith_matrix"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+name = "smith_matrix"
+crate-type = ["cdylib"]
+
+[dependencies]
+matrix-sdk = { version = "=0.20.0", features = ["bundled-sqlite"] }
+pyo3 = { version = "0.30", features = ["abi3-py313", "extension-module"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+pyo3-log = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde_json = "1"
+log = "0.4"
+anyhow = "1"
+matrix-sdk-base = "=0.20.0"
+futures-util = "0.3"
+# sends the SDK's tracing output to the log crate, and from there to Python's logging
+tracing = { version = "0.1", features = ["log"] }
