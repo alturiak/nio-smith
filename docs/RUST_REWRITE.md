@@ -377,7 +377,7 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 - **Installation:** the bot needs the `smith_matrix` wheel for the installed version, installed with
   `pip install -r requirements.txt` from the package registry on code.pack.rocks. Prebuilt wheels are provided for Linux
   x86_64 and aarch64 (glibc 2.28 or later, which includes Debian 11 and newer) and macOS on Apple silicon. Other platforms
-  (32-bit ARM, musl, Windows) build it from source, which needs a Rust toolchain from [rustup](https://rustup.rs), several
+  (32-bit ARM, musl, Windows) get no prebuilt wheels (decided 2026-12-11) and build it from source, which needs a Rust toolchain from [rustup](https://rustup.rs), several
   GB of RAM and some minutes.
 - **Deployments copying the checkout** (rsync, `git pull`) have to install the matching wheel in the bot's virtualenv as
   well, as its version is pinned to the bot's version.
@@ -475,6 +475,5 @@ Findings the implementation has to handle:
 
 ## Open questions
 
-- Are wheels for 32-bit ARM (e.g. older Raspberry Pis) or Windows needed?
 - Should the old device be kept until the admin removes it, instead of being logged out?
 - The project's name refers to matrix-nio: keep it?
