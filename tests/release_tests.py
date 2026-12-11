@@ -54,27 +54,53 @@ CLOCK_MARGIN_MS = 500
 # time to let replies to earlier commands arrive before sending the next one. Only needed if federation is involved,
 # as it delays them, otherwise replies arrive well within the time a check waits for further messages
 SETTLE_SECONDS = 1.5
-# time to wait for further messages after the expected number of replies arrived
-QUIET_SECONDS = 1.5
+# time to wait for further messages after the expected replies arrived
+QUIET_SECONDS = 0.75
 # time to wait for a reply from or over the other server
 FEDERATION_WAIT = 25
 # time to wait for the bot to join or leave: several invites at once hit the homeserver's rate limit for joins (Synapse:
 # 10 in a row, then one every 10 seconds), and the bot queues them
 MEMBERSHIP_WAIT = 120
+# time to wait for a reply that mustn't come: the bot answers commands within a second without the rate limit (see ADMIN),
+# longer over the other server. Replies the bot would only send after fetching something, e.g. friendly_frontends'
+# links, are waited for longer by their checks
+NO_REPLY_WAIT = 3
+NO_REPLY_WAIT_REMOTE = 6
+# an admin of hs1 set up by tests/testenv.py, its password is its name: messages aren't rate-limited in the test
+# environment, except the bot's in the check of how it copes with the rate limit, see message_rate_limit()
+ADMIN = "admin"
+# the number of commands sent at once to check the rate limit, more than Synapse lets a user send at once by default (10)
+RATE_LIMIT_BURST = 12
 
 
 class Check:
+    # how many of the checks taking longest the summary lists
+    SLOWEST = 15
+
     def __init__(self):
         self.results: list[tuple[str, bool, str]] = []
+        self.started: float = time.monotonic()
+        self.last: float = self.started
+        # the time since the previous check, by check: what it waited for, and the work before it
+        self.durations: list[tuple[float, str]] = []
 
     def __call__(self, name: str, ok: bool, detail: str = ""):
+        now: float = time.monotonic()
+        duration: float = now - self.last
+        self.last = now
         self.results.append((name, ok, detail))
+        self.durations.append((duration, name))
         detail = detail.replace("\n", " ⏎ ")
-        print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail[:300]}]" if detail else ""), flush=True)
+        elapsed: str = f"{int(now - self.started) // 60:02d}:{int(now - self.started) % 60:02d}"
+        print(f"{elapsed} {'PASS' if ok else 'FAIL'}  {name}  (+{duration:.1f}s)" + (f"  [{detail[:300]}]" if detail else ""), flush=True)
 
     def summary(self) -> bool:
         failed = [name for name, ok, _ in self.results if not ok]
-        print(f"\n{len(self.results) - len(failed)}/{len(self.results)} passed")
+        total: int = int(time.monotonic() - self.started)
+        print(f"\n{len(self.results) - len(failed)}/{len(self.results)} passed in {total // 60}:{total % 60:02d}")
+        print("Taking longest, with the work before them:")
+        for duration, name in sorted(self.durations, reverse=True)[: self.SLOWEST]:
+            print(f"  {duration:6.1f}s  {name}")
         for name in failed:
             print(f"  FAILED: {name}")
         return not failed
@@ -211,13 +237,24 @@ class User:
         self.last_sent = getattr(response, "event_id", "")
         return self.last_sent
 
-    async def ask(self, room_id: str, text: str, wait: float = 15, count: int = 1, content: dict | None = None, encrypt: bool = True) -> list:
+    async def ask(
+        self,
+        room_id: str,
+        text: str,
+        wait: float = 15,
+        count: int = 1,
+        content: dict | None = None,
+        encrypt: bool = True,
+        until: Callable[[list], bool] | None = None,
+    ) -> list:
         """
         Send a message and collect what the bot sends to the room in response: messages sent after it and reactions to it
         :param count: number of events to wait for, further ones arriving within QUIET_SECONDS are included
         :param wait: maximum time to wait for count events
         :param content: the message's content, instead of a text message with the text
         :param encrypt: False to send it unencrypted even to an encrypted room
+        :param until: also wait until this is true for the events collected, e.g. until the expected reply is complete when
+                      other messages arrive in between, like reminders posted by timers
         """
 
         if self.remote or room_id in User.remote_asked:
@@ -245,7 +282,7 @@ class User:
 
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
-            if len(collect()) >= count:
+            if len(events := collect()) >= count and (until is None or until(events)):
                 await asyncio.sleep(QUIET_SECONDS)
                 break
             await asyncio.sleep(0.2)
@@ -716,6 +753,34 @@ async def wait_for(predicate: Callable[[], Awaitable[bool]], wait: float = 20) -
     return False
 
 
+async def message_rate_limit(args, limited: bool):
+    """
+    Give the bot a rate limit for messages, or remove it again. Synapse's default is 10 at once, then one every 5 seconds,
+    but the admin API only takes whole messages per second: 10 at once, then one a second
+    """
+
+    async with ClientSession() as session:
+        async with session.post(
+            f"{args.hs1}/_matrix/client/v3/login",
+            json={"type": "m.login.password", "identifier": {"type": "m.id.user", "user": ADMIN}, "password": ADMIN},
+        ) as response:
+            token: str | None = (await response.json()).get("access_token")
+        if not token:
+            raise RuntimeError(f"Could not log in as {ADMIN} on {args.hs1}: set up the test environment again with tests/testenv.py setup")
+        headers: dict[str, str] = {"Authorization": f"Bearer {token}"}
+        url: str = f"{args.hs1}/_synapse/admin/v1/users/{quote(args.bot, safe='')}/override_ratelimit"
+        try:
+            if limited:
+                async with session.post(url, json={"messages_per_second": 1, "burst_count": 10}, headers=headers) as response:
+                    response.raise_for_status()
+            else:
+                async with session.delete(url, headers=headers) as response:
+                    response.raise_for_status()
+        finally:
+            async with session.post(f"{args.hs1}/_matrix/client/v3/logout", json={}, headers=headers):
+                pass
+
+
 async def run(args) -> bool:
     check = Check()
     p = args.prefix
@@ -739,7 +804,7 @@ async def run(args) -> bool:
         await user.start(user.name.split("-")[0])
 
     async def expect(name: str, user: User, room: str, command: str, pattern: str, wait: float = 15, count: int = 1) -> list:
-        events = await user.ask(room, f"{p}{command}", wait=wait, count=count)
+        events = await user.ask(room, f"{p}{command}", wait=wait, count=count, until=lambda events: bool(re.search(pattern, text(events), re.S)))
         check(name, bool(re.search(pattern, text(events), re.S)), text(events))
         return events
 
@@ -797,9 +862,9 @@ async def run(args) -> bool:
         device_keys: list[dict] = [payload["sender_device_keys"] for payload in alice.olm_payloads if "sender_device_keys" in payload]
         ok = any(keys.get("user_id") == bot and len(keys.get("signatures", {}).get(bot, {})) >= 2 for keys in device_keys)
         check("bot's encrypted to-device messages contain its device keys", ok, str([payload.get("type") for payload in alice.olm_payloads]))
-        events = await alice_unsigned.ask(main, f"{p}echo unsigned", wait=10)
+        events = await alice_unsigned.ask(main, f"{p}echo unsigned", wait=NO_REPLY_WAIT)
         check("command from a device that isn't cross-signed ignored in encrypted room", not events, text(events))
-        events = await alice.ask(main, f"{p}echo plaintext", wait=10, encrypt=False)
+        events = await alice.ask(main, f"{p}echo plaintext", wait=NO_REPLY_WAIT, encrypt=False)
         check("unencrypted command in encrypted room ignored", not events, text(events))
         await expect("echo in encrypted room from other server", bob, main, "echo hello bob", r"hello bob", wait=FEDERATION_WAIT)
         await expect("echo in unencrypted room", alice, plain, "echo plain", r"plain")
@@ -827,10 +892,19 @@ async def run(args) -> bool:
         events = await alice.ask(main, f"{p} echo spaced")
         check("space after the prefix", "spaced" in text(events), text(events))
         await expect("several commands in one message", alice, main, f"echo one\n\n{p}echo two", r"one.*two|two.*one", count=2)
-        events = await alice.ask(main, f"{p}doesnotexist", wait=6)
+        # the only check with the rate limit for the bot's messages: hs1 delays the answers after the first 10
+        await message_rate_limit(args, limited=True)
+        try:
+            burst: str = "\n\n".join(f"{p}echo rate {n}" for n in range(RATE_LIMIT_BURST))
+            events = await alice.ask(main, burst, wait=60, count=RATE_LIMIT_BURST)
+            answered = {n for n in range(RATE_LIMIT_BURST) if re.search(rf"(^| ‖ )rate {n}($| ‖ )", text(events))}
+            check("bot answers all commands despite the rate limit", len(answered) == RATE_LIMIT_BURST, text(events))
+        finally:
+            await message_rate_limit(args, limited=False)
+        events = await alice.ask(main, f"{p}doesnotexist", wait=NO_REPLY_WAIT)
         check("unknown command ignored", not events, text(events))
         original = await alice.send(main, "Roads? Where we're going, we don't need roads.")
-        events = await alice.ask(main, "", wait=6, content=edit(original, f"{p}echo edit"))
+        events = await alice.ask(main, "", wait=NO_REPLY_WAIT, content=edit(original, f"{p}echo edit"))
         check("edits don't trigger commands", not events, text(events))
         events = await alice.ask(main, f"* flux capacitor\n\n{p}echo fluxing")
         check("message starting with * isn't an edit", text(events) == "fluxing", text(events))
@@ -1023,7 +1097,8 @@ async def run(args) -> bool:
             alice,
             reminders,
             "date_next",
-            r"^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+$",
+            # the reminders and the birthday may be posted before or after the reply
+            r"(^| ‖ )📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+( ‖ |$)",
         )
         await expect(
             "date_add without a time of day",
@@ -1078,7 +1153,7 @@ async def run(args) -> bool:
             count=2,
         )
         # the test environment celebrates every time (celebration_interval: 0), instead of at most once an hour
-        events = await alice.ask(birthdays, "The carolers are singing", wait=6)
+        events = await alice.ask(birthdays, "The carolers are singing", wait=NO_REPLY_WAIT)
         check("birthday person not celebrated for their name within a word", not effects_sent(events), text(events))
         events = await alice.ask(birthdays, "Have you tried turning it off and on again, carol?")
         sent = effects_sent(events)
@@ -1476,11 +1551,11 @@ async def run(args) -> bool:
         check("button clicked from other server", "Button 🅰️ clicked by " + bob.user_id in text(events), text(events))
         click = bob.last_reaction
         check("bot removes the click from other server", await wait_for(lambda: as_awaitable(bob.redacted(click)), wait=FEDERATION_WAIT), click)
-        events = await alice.react(main, buttons_id, "👍", wait=6)
+        events = await alice.react(main, buttons_id, "👍", wait=NO_REPLY_WAIT)
         check("other reactions are no clicks", not events and not alice.redacted(alice.last_reaction), text(events))
         events = await alice.react(main, buttons_id, "🅱️")
         check("button removing the buttons", "Buttons removed" in text(events), text(events))
-        events = await carol.react(main, buttons_id, "🅰️", wait=6)
+        events = await carol.react(main, buttons_id, "🅰️", wait=NO_REPLY_WAIT)
         check("removed buttons aren't clicked", not events, text(events))
 
         # --- edits: hooks for the edits of a message receive those of its sender, for a while, with what the plugin has stored
@@ -1491,12 +1566,12 @@ async def run(args) -> bool:
         answer_id = events[0].event_id if events else ""
         events = await alice.ask(main, "", content=edit(watched_id, f"{p}sample_watch_edits {watch_seconds} Who you gonna call?"))
         check("hook receives edits", edits_of(events, answer_id) == [f"Edit 1: {p}sample_watch_edits {watch_seconds} Who you gonna call?"], text(events))
-        events = await bob.ask(main, "", wait=10, content=edit(watched_id, "I ain't afraid of no ghost"))
+        events = await bob.ask(main, "", wait=NO_REPLY_WAIT_REMOTE, content=edit(watched_id, "I ain't afraid of no ghost"))
         check("edits by others than the sender ignored", not events, text(events))
         events = await alice.ask(main, "", content=edit(watched_id, "Ghostbusters!"))
         check("hook keeps what the plugin has stored", edits_of(events, answer_id) == ["Edit 2: Ghostbusters!"], text(events))
         await asyncio.sleep(max(0.0, watch_start + watch_seconds + 2 - time.monotonic()))
-        events = await alice.ask(main, "", wait=6, content=edit(watched_id, "Ray, when someone asks you if you're a god, you say yes!"))
+        events = await alice.ask(main, "", wait=NO_REPLY_WAIT, content=edit(watched_id, "Ray, when someone asks you if you're a god, you say yes!"))
         check("edits after the hook's lifetime ignored", not events, text(events))
 
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
@@ -1554,101 +1629,113 @@ async def run(args) -> bool:
         check("bot_rooms_list: sorted by member count", bool(counts) and all(c == sorted(c, reverse=True) for c in counts), str(counts))
         await expect("bot_rooms_list with too low power level", carol, main, "bot_rooms_list", r"Required power level for command bot_rooms_list not met")
 
-        # --- late checks, time-dependent
-        remaining = 90 - (time.monotonic() - reminder_sent)
+        # --- late checks, time-dependent: they wait for timers of different plugins, so they run at the same time. Their
+        # lines are printed as they finish, interleaved
+        async def late_dates():
+            remaining = 90 - (time.monotonic() - reminder_sent)
 
-        def posted(pattern: str) -> Callable[[], Awaitable[bool]]:
-            async def predicate() -> bool:
-                return any(r == reminders and re.search(pattern, text([e])) for r, e in alice.received)
+            def posted(pattern: str) -> Callable[[], Awaitable[bool]]:
+                async def predicate() -> bool:
+                    return any(r == reminders and re.search(pattern, text([e])) for r, e in alice.received)
 
-            return predicate
+                return predicate
 
-        # posted right after adding a date for today, while the bot is busy answering the other commands
-        check("date reminder posted for a date today", await wait_for(posted(r"^⏰ soon is today · \d\d:\d\d · Reminder test$"), wait=1))
-        check(
-            "date reminder posted for a date without a time of day",
-            await wait_for(posted(r"^⏰ second_breakfast is today · Don't you know about second breakfast\?$"), wait=1),
-        )
-        check("date reminder posted for a yearly date", await wait_for(posted(r"^⏰ elevenses is today$"), wait=1))
-        ok = await wait_for(posted(r"^🔔 soon is now · Reminder test$"), wait=max(remaining, 1))
-        check("date reminder posted at the time of the event", ok)
-        announcements = announced(reminders, "alice")
-        ok = bool(announcements) and announcements[0].source["content"].get("m.mentions") == {"user_ids": [alice.user_id], "room": True}
-        check("birthday announced, mentioning the room", ok, str([e.source["content"].get("m.mentions") for e in announcements]))
-        events = await alice.ask(reminders, "Great Scott!")
-        sent = effects_sent(events)
-        check("birthday person celebrated with a chat effect", len(sent) == 1 and CHAT_EFFECTS.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
-        await expect("date added while the bot posted reminders is kept", alice, birthdays, "date_list", r"📅 panucci_pizza · ")
-        announcements = announced(birthdays, "carol")
-        check("birthday added again isn't announced again", len(announcements) == 1, text(announcements))
-        # direct chats aren't affected: the bot defers the rejection of unauthorised invites for 60s, it might be a room upgrade
-        ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
-        check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")
+            # posted right after adding a date for today, while the bot is busy answering the other commands
+            check("date reminder posted for a date today", await wait_for(posted(r"^⏰ soon is today · \d\d:\d\d · Reminder test$"), wait=1))
+            check(
+                "date reminder posted for a date without a time of day",
+                await wait_for(posted(r"^⏰ second_breakfast is today · Don't you know about second breakfast\?$"), wait=1),
+            )
+            check("date reminder posted for a yearly date", await wait_for(posted(r"^⏰ elevenses is today$"), wait=1))
+            ok = await wait_for(posted(r"^🔔 soon is now · Reminder test$"), wait=max(remaining, 1))
+            check("date reminder posted at the time of the event", ok)
+            announcements = announced(reminders, "alice")
+            ok = bool(announcements) and announcements[0].source["content"].get("m.mentions") == {"user_ids": [alice.user_id], "room": True}
+            check("birthday announced, mentioning the room", ok, str([e.source["content"].get("m.mentions") for e in announcements]))
+            events = await alice.ask(reminders, "Great Scott!")
+            sent = effects_sent(events)
+            check("birthday person celebrated with a chat effect", len(sent) == 1 and CHAT_EFFECTS.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
+            await expect("date added while the bot posted reminders is kept", alice, birthdays, "date_list", r"📅 panucci_pizza · ")
+            announcements = announced(birthdays, "carol")
+            check("birthday added again isn't announced again", len(announcements) == 1, text(announcements))
 
-        async def feed_posted() -> bool:
-            pattern = rf"^\*\*\[Test feed\]\(.*\)\*\*: 1 new item\n\n\*\*\[New item {re.escape(stamp)}\]\(.*\)\*\*  \nPreview of the new item  \n\*[\d: -]+\*$"
-            return any(r == feeds and re.search(pattern, text([e])) for r, e in alice.received)
+        async def late_invite():
+            # direct chats aren't affected: the bot defers the rejection of unauthorised invites for 60s, it might be a room upgrade
+            ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
+            check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")
 
-        ok = await wait_for(feed_posted, wait=max(150 - (time.monotonic() - feed_item_added), 1))
-        check("rss posts new items", ok, " | ".join(text([e]) for r, e in alice.received if r == feeds))
-        # right after the timer has posted the last item, so that it doesn't check the feed in the meantime. Two new items,
-        # posted newest first, and an old one with an unknown guid, which isn't posted
-        now = time.time()
-        feed_server.items[0:0] = [
-            (f"Checked item 2 {stamp}", "<p>The second checked item</p>", now + 1),
-            (f"Checked item 1 {stamp}", "<p>The first checked item</p>", now),
-        ]
-        feed_server.items.append((f"Old item {stamp}", "<p>An old item</p>", now - 86400))
-        date = r"  \n\*[\d: -]+\*"
-        await expect(
-            "rss_check posts new items, newest first",
-            alice,
-            feeds,
-            "rss_check",
-            rf"^\*\*\[Test feed\]\(.*\)\*\*: 2 new items\n\n\*\*\[Checked item 2 {re.escape(stamp)}\]\(.*\)\*\*  \nThe second checked item{date}\n\n"
-            rf"\*\*\[Checked item 1 {re.escape(stamp)}\]\(.*\)\*\*  \nThe first checked item{date} ‖ Checked 1 feed: 2 new items\.$",
-            count=2,
-        )
-        await expect("rss_remove", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
-        await expect("rss_list without feeds", alice, feeds, "rss_list", r"^This room isn't subscribed to any feeds\.")
+        async def late_rss():
+            async def feed_posted() -> bool:
+                pattern = (
+                    rf"^\*\*\[Test feed\]\(.*\)\*\*: 1 new item\n\n\*\*\[New item {re.escape(stamp)}\]\(.*\)\*\*  \nPreview of the new item  \n\*[\d: -]+\*$"
+                )
+                return any(r == feeds and re.search(pattern, text([e])) for r, e in alice.received)
 
-        def status_posted(pattern: str) -> Callable[[], Awaitable[bool]]:
-            async def predicate() -> bool:
-                return any(r == status and re.search(pattern, text([e])) for r, e in alice.received)
+            ok = await wait_for(feed_posted, wait=max(150 - (time.monotonic() - feed_item_added), 1))
+            check("rss posts new items", ok, " | ".join(text([e]) for r, e in alice.received if r == feeds))
+            # right after the timer has posted the last item, so that it doesn't check the feed in the meantime. Two new items,
+            # posted newest first, and an old one with an unknown guid, which isn't posted
+            now = time.time()
+            feed_server.items[0:0] = [
+                (f"Checked item 2 {stamp}", "<p>The second checked item</p>", now + 1),
+                (f"Checked item 1 {stamp}", "<p>The first checked item</p>", now),
+            ]
+            feed_server.items.append((f"Old item {stamp}", "<p>An old item</p>", now - 86400))
+            date = r"  \n\*[\d: -]+\*"
+            await expect(
+                "rss_check posts new items, newest first",
+                alice,
+                feeds,
+                "rss_check",
+                rf"^\*\*\[Test feed\]\(.*\)\*\*: 2 new items\n\n\*\*\[Checked item 2 {re.escape(stamp)}\]\(.*\)\*\*  \nThe second checked item{date}\n\n"
+                rf"\*\*\[Checked item 1 {re.escape(stamp)}\]\(.*\)\*\*  \nThe first checked item{date} ‖ Checked 1 feed: 2 new items\.$",
+                count=2,
+            )
+            await expect("rss_remove", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
+            await expect("rss_list without feeds", alice, feeds, "rss_list", r"^This room isn't subscribed to any feeds\.")
 
-            return predicate
+        async def late_uptimerobot():
+            def status_posted(pattern: str) -> Callable[[], Awaitable[bool]]:
+                async def predicate() -> bool:
+                    return any(r == status and re.search(pattern, text([e])) for r, e in alice.received)
 
-        def status_messages() -> str:
-            return " | ".join(text([e]) for r, e in alice.received if r == status)
+                return predicate
 
-        since = r" · since [\d: -]+"
-        ok = await wait_for(
-            status_posted(rf"^Test Status\n● Website is Down · 503 Service Unavailable{since}\n● Some systems down$"),
-            wait=max(150 - (time.monotonic() - outage_started), 1),
-        )
-        check("uptimerobot posts outages", ok, status_messages())
-        check("uptimerobot posts no outages during a downtime", not await status_posted(r"Backup is Down")(), status_messages())
-        added = await wait_for(status_posted(r"^Quiet Status\n➕ Archive added\n● Some systems down$"), wait=15)
-        check("uptimerobot posts added monitors", added, status_messages())
-        status_server.pages["quietstatus"]["monitors"].pop()
-        # right after the timer has posted the outage, so that it doesn't check the status pages in the meantime
-        status_server.set_status("teststatus", "Website", "success")
-        await expect("uptime_downtime off", alice, status, "uptime_downtime 2 off", r"^Removed the downtime of Quiet Status, all outages will be posted\.$")
-        recovered = await wait_for(
-            status_posted(r"^Test Status\n● Website is Up again · down for (\d+ min|less than a minute)\n● All systems Operational$"), wait=150
-        )
-        check("uptimerobot posts recoveries", recovered, status_messages())
-        ok = await wait_for(
-            status_posted(rf"^Quiet Status\n● Backup is Down · 503 Service Unavailable{since}\n● All systems Down$"), wait=1 if recovered else 90
-        )
-        check("uptimerobot posts outages lasting beyond a downtime", ok, status_messages())
-        # two checks in a row have to miss the monitor
-        removed = await wait_for(status_posted(r"^Quiet Status\n➖ Archive removed\n● All systems Down$"), wait=150)
-        check("uptimerobot posts removed monitors", removed, status_messages())
-        await expect("uptime_remove", alice, status, "uptime_remove 2", r"^Stopped monitoring Quiet Status\.$")
-        await expect("uptime_remove by url", alice, status, f"uptime_remove {base}/teststatus", r"^Stopped monitoring Test Status\.$")
-        await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
-        await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
+            def status_messages() -> str:
+                return " | ".join(text([e]) for r, e in alice.received if r == status)
+
+            since = r" · since [\d: -]+"
+            ok = await wait_for(
+                status_posted(rf"^Test Status\n● Website is Down · 503 Service Unavailable{since}\n● Some systems down$"),
+                wait=max(150 - (time.monotonic() - outage_started), 1),
+            )
+            check("uptimerobot posts outages", ok, status_messages())
+            check("uptimerobot posts no outages during a downtime", not await status_posted(r"Backup is Down")(), status_messages())
+            added = await wait_for(status_posted(r"^Quiet Status\n➕ Archive added\n● Some systems down$"), wait=15)
+            check("uptimerobot posts added monitors", added, status_messages())
+            status_server.pages["quietstatus"]["monitors"].pop()
+            # right after the timer has posted the outage, so that it doesn't check the status pages in the meantime
+            status_server.set_status("teststatus", "Website", "success")
+            await expect("uptime_downtime off", alice, status, "uptime_downtime 2 off", r"^Removed the downtime of Quiet Status, all outages will be posted\.$")
+            recovered = await wait_for(
+                status_posted(r"^Test Status\n● Website is Up again · down for (\d+ min|less than a minute)\n● All systems Operational$"), wait=150
+            )
+            check("uptimerobot posts recoveries", recovered, status_messages())
+            ok = await wait_for(
+                # the timer posting the recovery may have started before the downtime was removed, then the next one posts the outage
+                status_posted(rf"^Quiet Status\n● Backup is Down · 503 Service Unavailable{since}\n● All systems Down$"),
+                wait=90,
+            )
+            check("uptimerobot posts outages lasting beyond a downtime", ok, status_messages())
+            # two checks in a row have to miss the monitor
+            removed = await wait_for(status_posted(r"^Quiet Status\n➖ Archive removed\n● All systems Down$"), wait=150)
+            check("uptimerobot posts removed monitors", removed, status_messages())
+            await expect("uptime_remove", alice, status, "uptime_remove 2", r"^Stopped monitoring Quiet Status\.$")
+            await expect("uptime_remove by url", alice, status, f"uptime_remove {base}/teststatus", r"^Stopped monitoring Test Status\.$")
+            await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
+            await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
+
+        await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot())
 
         # alice-unsigned doesn't get the room keys (MSC4153)
         undecryptable = [

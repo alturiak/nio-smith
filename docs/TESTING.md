@@ -99,12 +99,15 @@ federation_domain_whitelist: ['localhost:8481', 'localhost:8482']
 trusted_key_servers: []
 suppress_key_server_warning: true
 # each run of the scripted tests invites the test users again, by default a user may receive 5 invites in a row, then
-# one every ~5 minutes. Don't raise the limits for joins (rc_joins) and messages (rc_message): the bot has to cope with
-# them, and the tests should show it does.
+# one every ~5 minutes. Don't raise the limit for joins (rc_joins): the bot has to cope with it, and the tests should
+# show it does.
 rc_invites:
   per_room: {per_second: 10, burst_count: 1000}
   per_user: {per_second: 10, burst_count: 1000}
   per_issuer: {per_second: 10, burst_count: 1000}
+# by default 10 messages at once, then one every 5 seconds, which would delay most checks by 5 seconds, the test users'
+# commands as well as the bot's answers. The release tests give the bot a rate limit in one check.
+rc_message: {per_second: 1000, burst_count: 1000}
 ```
 
 Both generated log configs (`hs<i>/localhost:848<i>.log.config`) write to `~/nio-smith-test/homeserver.log`. Change
@@ -125,7 +128,11 @@ synapse-venv/bin/register_new_matrix_user -c hs1/homeserver.yaml -u bot   -p bot
 synapse-venv/bin/register_new_matrix_user -c hs1/homeserver.yaml -u alice -p alice --no-admin http://localhost:8081
 synapse-venv/bin/register_new_matrix_user -c hs1/homeserver.yaml -u carol -p carol --no-admin http://localhost:8081
 synapse-venv/bin/register_new_matrix_user -c hs2/homeserver.yaml -u bob   -p bob   --no-admin http://localhost:8082
+synapse-venv/bin/register_new_matrix_user -c hs1/homeserver.yaml -u admin -p admin --admin    http://localhost:8081
 ```
+
+The admin gives the bot a rate limit for messages in
+[one check](#bot-answers-all-commands-despite-the-rate-limit) of how the bot copes with it, and removes it again.
 
 To reset, stop the servers and delete `hs1/` and `hs2/` (except `homeserver.yaml`, the signing key and the TLS files),
 plus the bot's `store/`.
@@ -233,17 +240,22 @@ repeated runs don't hit the homeserver's rate limit for logins), and a second de
 bob and carol set up cross-signing with the bot's own implementation (`core/crosssigning.py`), as the bot excludes
 devices that aren't cross-signed by their owner. `alice-unsigned` doesn't, for the checks of this. Then the script
 creates new rooms and runs the checks below in the order listed. The users send reactions encrypted in encrypted rooms, as
-clients like Element do: matrix-nio sends them unencrypted, which the bot ignores there. It prints one line per check, `PASS  <check>` or `FAIL  <check>  [<what the bot sent>]`, then
-`<passed>/<total> passed` and the failed checks, and exits with 1 if a check failed. A run takes about 11 minutes: the bot's
-answers are slowed down by the homeserver's rate limit for messages, and some checks wait for timers. Options
+clients like Element do: matrix-nio sends them unencrypted, which the bot ignores there. It prints one line per check,
+`<mm:ss> PASS  <check>  (+<seconds>s)` or `<mm:ss> FAIL  <check>  (+<seconds>s)  [<what the bot sent>]`, with the time since
+the start and since the previous check, then `<passed>/<total> passed in <m:ss>`, the checks that took longest (with the
+work done before them) and the failed checks, and exits with 1 if a check failed. Most of a run's time is spent waiting
+for timers and for the time checks of missing answers allow: 3s for an answer the bot would send right away, 6s over
+the other server, longer for answers it would only send after fetching something. Options
 (`--help`) allow other server names, ports and command prefixes.
 
 The script matches replies by time, as the bot doesn't mark its answers as replies: a reply arriving late, after the
-next command, is counted for that one. Run the tests again before treating a single failure as a bug.
+next command, is counted for that one. A check of a reply waits until the reply matches, or its time is up, so messages
+the bot posts in between, e.g. reminders, don't end it early. Run the tests again before treating a single failure as a
+bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the last line is `157/157 passed`.
+1. All checks print `PASS`, and the summary says `226/226 passed in <m:ss>`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -268,8 +280,8 @@ next command, is counted for that one. Run the tests again before treating a sin
 
 ### Log lines allowed anywhere
 
-The homeserver rate-limits the bot's messages and reactions (Synapse: 10 in a row, then one every 5 seconds), so after
-the first few checks most replies are delayed by a few seconds. The bot sends one event after another and waits as
+In [`bot answers all commands despite the rate limit`](#bot-answers-all-commands-despite-the-rate-limit), the homeserver
+rate-limits the bot's messages (10 in a row, then one a second), so the last answers are delayed. The bot sends one event after another and waits as
 asked, as long as the `Retry-After` header says (MSC4041; Synapse rounds it up to whole seconds), shown in parentheses
 (`retry_after_ms` or `default` would mean the header is missing):
 
@@ -588,7 +600,7 @@ The room key the bot sends to alice's device with `echo in encrypted room`
 
 - Log, once per device and start of the bot:
   `core.devicetrust [INFO] Ignoring events in encrypted rooms like {main} from device {device} of @alice:localhost:8481, as it isn't cross-signed by its owner (MSC4153). ...`
-- Check: no reply within 10s.
+- Check: no reply within 3s.
 
 #### `unencrypted command in encrypted room ignored`
 
@@ -598,7 +610,7 @@ cross-signed.
 
 - Log, once per user and start of the bot:
   `core.devicetrust [INFO] Ignoring unencrypted events in encrypted rooms like {main} from @alice:localhost:8481, as their device can't be checked (MSC4153).`
-- Check: no reply within 10s.
+- Check: no reply within 3s.
 
 #### `command from a device that isn't cross-signed answered in unencrypted room`
 
@@ -660,13 +672,25 @@ alice in main, one message with two commands separated by an empty line:
 - Reply: two `m.text` messages, `one` and `two`, in either order.
 - Check: `one.*two|two.*one`
 
+#### `bot answers all commands despite the rate limit`
+
+The admin gives the bot a rate limit for messages, 10 at once, then one a second
+(`POST /_synapse/admin/v1/users/@bot:localhost:8481/override_ratelimit` with
+`{"messages_per_second": 1, "burst_count": 10}`: Synapse's default is one every 5 seconds, but the admin API only takes
+whole numbers), then alice in main sends one message with 12 commands `!echo rate 0` to `!echo rate 11`, separated by empty lines. The
+admin removes the bot's rate limit again afterwards (`DELETE` of the same url).
+
+- Reply: twelve `m.text` messages `rate 0` to `rate 11`, the first 10 at once, the others delayed by the rate limit,
+  which the bot waits for and tries again (`core.membership`).
+- Check: all twelve within 60s.
+
 #### `unknown command ignored`
 
 alice in main: `!doesnotexist`
 
 - Log: `core.pluginloader [DEBUG] Running Command doesnotexist with args []`
 - Reply: none.
-- Check: no event from the bot within 6s.
+- Check: no event from the bot within 3s.
 
 #### `edits don't trigger commands`
 
@@ -678,7 +702,7 @@ to the first one with `rel_type` `m.replace`, its new content in `m.new_content`
 - Log: no `Running Command` line, the edit is only passed to the hooks for edits after logging it
   (`core.callbacks [DEBUG] Message in ...`), none of which apply to main's messages here.
 - Reply: none.
-- Check: no event from the bot within 6s.
+- Check: no event from the bot within 3s.
 
 #### `message starting with * isn't an edit`
 
@@ -1105,7 +1129,8 @@ The birthday is today: the bot announces it, checked [at the end](#birthday-anno
   📅 soon · today {HH:MM} · in 1 min · Reminder test
   🎂 alice · today · turns {n}
   ```
-- Check: `^📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+$`
+- Check: `(^| ‖ )📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+( ‖ |$)`, as one of
+  the replies: the reminders and the birthday may be posted before or after it.
 
 #### `date_add without a time of day`
 
@@ -1164,7 +1189,7 @@ That it isn't announced again is checked [at the end](#birthday-added-again-isnt
 alice in birthdays: `The carolers are singing`, carol's display name as part of a word.
 
 - Reply: none.
-- Check: no chat effect within 6s.
+- Check: no chat effect within 3s.
 
 #### `birthday person celebrated for their display name`
 
@@ -2032,7 +2057,7 @@ bob reacts to the message with 🅰️.
 
 alice reacts to the message with 👍.
 
-- Reply: none within 6s, and the reaction isn't redacted.
+- Reply: none within 3s, and the reaction isn't redacted.
 
 #### `button removing the buttons`
 
@@ -2046,7 +2071,7 @@ alice reacts to the message with 🅱️.
 
 carol reacts to the message with 🅰️.
 
-- Reply: none within 6s.
+- Reply: none within 3s.
 
 Redactions are no replies: the script collects them separately, and the checks of replies ignore them.
 
@@ -2077,7 +2102,7 @@ messages, and show such edits as messages of their own.
 
 - Log: `core.pluginloader [INFO] Ignoring edit {edit} of {command} in {main}: @bob:localhost:8482 isn't the sender of
   the edited message`
-- Reply: none within 10s
+- Reply: none within 6s
 
 #### `hook keeps what the plugin has stored`
 
@@ -2091,7 +2116,7 @@ alice edits the command to `Ghostbusters!`
 
 40 seconds after the command, alice edits it to `Ray, when someone asks you if you're a god, you say yes!`
 
-- Reply: none within 6s
+- Reply: none within 3s
 
 ### Room upgrade
 
@@ -2236,6 +2261,11 @@ carol in main: `!bot_rooms_list`
 - Check: `Required power level for command bot_rooms_list not met`
 
 ### Timers and end of run
+
+The checks of this section wait for timers of different plugins, so the script runs four groups of them at the same time:
+the dates reminders, the rejection of carol's invite, rss and uptimerobot. Within a group, the checks run in the order
+listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
+The last check, `all of the bot's messages could be decrypted`, runs after all of them.
 
 #### `date reminder posted for a date today`
 
@@ -2430,7 +2460,8 @@ Posted in status by the timer, within 30 seconds. The script waits for it up to 
 
 #### `uptimerobot posts outages lasting beyond a downtime`
 
-Posted by the same check as the recovery, as Backup is still down after its downtime has been removed:
+Posted by the same check as the recovery, as Backup is still down after its downtime has been removed, or by the next
+one if that check started before the downtime was removed. The script waits for it up to 90s:
 
 - Message: `m.notice`. The plain text version:
   ```

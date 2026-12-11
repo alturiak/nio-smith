@@ -50,6 +50,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SYNAPSE_VERSION = "1.166.0"
 SETTINGS_FILE = "testenv.json"
 USERS = {1: ["bot", "alice", "carol"], 2: ["bob"]}
+# an admin of hs1, which the release tests use to give the bot a rate limit for messages in one check.
+# Like the test users, its password is its name
+ADMIN = "admin"
 START_TIMEOUT = 90  # seconds
 
 # plugins which need further packages, listed in their requirements.txt, and the modules these provide
@@ -182,6 +185,7 @@ class Environment:
             for i, names in USERS.items():
                 for name in names:
                     self.__register(i, name)
+            self.__register(1, ADMIN, admin=True)
         finally:
             if started:
                 self.stop_homeservers()
@@ -292,9 +296,13 @@ class Environment:
                 "federation_domain_whitelist": [self.server_name(1), self.server_name(2)],
                 "trusted_key_servers": [],
                 "suppress_key_server_warning": True,
-                # each run of the release tests invites the test users again. Joins (rc_joins) and messages (rc_message) keep
-                # their defaults: the bot has to cope with them, and the tests should show it does
+                # each run of the release tests invites the test users again. Joins (rc_joins) keep their defaults: the bot
+                # has to cope with them, and the tests should show it does
                 "rc_invites": {kind: {"per_second": 10, "burst_count": 1000} for kind in ("per_room", "per_user", "per_issuer")},
+                # by default 10 messages at once, then one every 5 seconds, which would delay most checks by 5 seconds, the
+                # test users' commands as well as the bot's answers. The release tests give the bot a rate limit in
+                # one check of how it copes with the limit, through an admin's override (see ADMIN)
+                "rc_message": {"per_second": 1000, "burst_count": 1000},
             }
         )
         with open(config_path, "w") as f:
@@ -433,7 +441,7 @@ class Environment:
                     if not os.path.exists(config):
                         shutil.copy2(os.path.join(target_dir, name), config)
 
-    def __register(self, i: int, name: str):
+    def __register(self, i: int, name: str, admin: bool = False):
         user_id = f"@{name}:{self.server_name(i)}"
         result = subprocess.run(
             [
@@ -444,7 +452,7 @@ class Environment:
                 name,
                 "-p",
                 name,
-                "--no-admin",
+                "--admin" if admin else "--no-admin",
                 self.client_url(i),
             ],
             capture_output=True,
