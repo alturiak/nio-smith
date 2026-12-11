@@ -283,8 +283,10 @@ plugins/rss/                       config.yaml                                 s
 - **Data folder:** the store, the log file, and `plugins/<name>/` with the plugin's data (`<name>.json`), the state of its
   dynamic registrations (`<name>_state.json`) and any other files it writes. Relative paths in `config.yaml`
   (`storage.store_filepath`, `logging.file_logging.filepath`) are resolved against it.
-- **Plugin folders:** `plugins/` next to the bot, plus further folders for plugins from other sources (e.g. `/plugins`,
-  mounted read-only), as `main.py` already accepts one today. The bot never writes to plugin folders, see
+- **Plugin folders:** `plugins/` next to the bot (the bundled plugins, in the image), plus further folders for plugins
+  from other sources (e.g. `/plugins`, mounted read-only), set by `--plugin-dir` (repeatable) or `NIO_SMITH_PLUGIN_DIRS`
+  (folders separated by `:`), searched in the order given after `plugins/`. The plugin folder given as the second
+  argument of `main.py` keeps working as one more of them. The bot never writes to plugin folders, see
   [Plugin loader](#plugin-loader) for how plugins are found in them.
 - **Set by** `--config-dir`/`--data-dir` or `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`. Both default to the bot's
   folder, where all three places coincide: today's layout, so existing installations don't move a file. The config file
@@ -292,7 +294,10 @@ plugins/rss/                       config.yaml                                 s
 - **Moving to separate folders:** if a plugin's configuration or data isn't found in the new folder but in its old place
   next to the code, it's read from there with a warning naming the file and where it belongs.
 - **Container:** two volumes, e.g. `-v ./config:/config:ro -v ./data:/data` with `NIO_SMITH_CONFIG_DIR=/config` and
-  `NIO_SMITH_DATA_DIR=/data` set in the image. An image itself isn't part of this plan, the layout only makes it possible.
+  `NIO_SMITH_DATA_DIR=/data` set in the image, and a third, optional one for plugins that aren't bundled,
+  `-v ./plugins:/plugins:ro` with `NIO_SMITH_PLUGIN_DIRS=/plugins`. Such a plugin's code is in `/plugins/<name>/`, its
+  configuration in `/config/plugins/<name>/` and its data in `/data/plugins/<name>/`, just like a bundled one's. An image
+  itself isn't part of this plan, the layout only makes it possible.
 
 Plugins never build paths themselves, the core resolves them:
 
@@ -374,8 +379,11 @@ it, which the new interface is meant to get rid of, and the flip would get harde
 events to the loader, which dispatches them to commands, handlers, watches and buttons without knowing the backend. Only
 the adapter of the old interface turns them into nio-like events (see [Compatibility](#compatibility)).
 
-**Finding plugins:** for each plugin folder in order (`plugins/` first, then the folders given to `main.py`), each
-subfolder with a `<name>.py` is a plugin named after it.
+**Finding plugins:** a plugin's code, configuration and data may be in three different places (see
+[Where plugins keep their files](#where-plugins-keep-their-files)): its code in one of the plugin folders, read-only e.g.
+in a container image or a volume, its configuration in the configuration folder, its data in the data folder. The loader
+joins them by the plugin's name, nothing depends on which plugin folder the code is in. For each plugin folder in order
+(`plugins/` first, then the further ones), each subfolder with a `<name>.py` is a plugin named after it.
 
 - The loader imports `<folder>/<name>/<name>.py` as `plugins.<name>.<name>`, whichever folder it's in: it adds every plugin
   folder to the search path of the namespace package `plugins`. Plugins importing their own modules
@@ -500,6 +508,8 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 - New, optional: `timezone`, the time zone of daily and weekly timers (`at=`), the system's if not set, see
   [Timers](#timers).
 - New, during the transition only: `matrix.backend: nio|rust`, see [Phases](#phases).
+- New: further plugin folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), see
+  [Where plugins keep their files](#where-plugins-keep-their-files).
 - New: the configuration and data folders (`--config-dir`/`--data-dir`, `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`),
   both defaulting to the bot's folder, see [Where plugins keep their files](#where-plugins-keep-their-files).
 
@@ -554,7 +564,7 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    ported), next:
    - the plugin loader running smith declarations itself, the old interface as its adapter (see
      [Plugin loader](#plugin-loader)), before the parts of `smith` that store something
-   - finding plugins in several folders, one lock per plugin, the index of commands and handlers, the lifecycle steps
+   - finding plugins in several folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), one lock per plugin, the index of commands and handlers, the lifecycle steps
    - the scheduler (see [Timers](#timers))
    - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files))
 3. **Bundled plugins:** rewritten for `smith` one at a time, see [Bundled plugins](#bundled-plugins).
