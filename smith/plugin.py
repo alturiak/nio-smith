@@ -1,0 +1,161 @@
+"""The plugin object and its declarations"""
+
+import inspect
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+from smith import arguments
+from smith.errors import DeclarationError
+from smith.types import Edit, Event, Message, Reaction
+
+# the version of the interface, see Plugin(api=)
+API_VERSION: int = 1
+
+COMMAND_NAME = re.compile(r"^\w+$")
+
+# a value given directly, or read from the plugin's configuration when it's loaded
+type Configurable[T] = T | Callable[[Any], T]
+
+
+@dataclass(frozen=True)
+class CommandDeclaration:
+    name: str
+    handler: Callable
+    parameters: list[arguments.Parameter]
+    help: str
+    power_level: Configurable[int]
+    rooms: Configurable[list[str] | None]
+
+    def usage(self) -> str:
+        """The usage line, without the command prefix"""
+        return arguments.usage(self.name, self.parameters)
+
+
+@dataclass(frozen=True)
+class EventDeclaration:
+    event_type: type[Event]
+    handler: Callable
+    rooms: Configurable[list[str] | None]
+
+
+@dataclass(frozen=True)
+class TimerDeclaration:
+    handler: Callable
+    # an interval, or "daily"/"weekly": once a day roughly at midnight, once a week roughly at Monday, 00:00
+    frequency: Configurable[timedelta] | str
+
+
+def resolve[T](value: Configurable[T], config: Any) -> T:
+    """The value of a declaration's option, read from the configuration if it's given as a function of it"""
+
+    return value(config) if callable(value) else value
+
+
+def check_handler(handler: Callable, what: str) -> None:
+    if not inspect.iscoroutinefunction(handler):
+        raise DeclarationError(f"{what} {getattr(handler, '__qualname__', handler)} has to be a coroutine function (`async def`)")
+
+
+class Plugin:
+    """
+    A plugin: the module-level object `plugin` of `plugins/<name>/<name>.py`, its handlers declared with its decorators
+
+    :param name: the plugin's name, which is also the name of its folder and files
+    :param category: where help lists it, e.g. `General`
+    :param description: one line about what it does, shown by help
+    :param config: a dataclass describing the plugin's configuration, read from `<name>.yaml`; its fields are the items,
+                   those without a default are required
+    :param api: the version of the interface the plugin is written for, newer ones are refused
+    """
+
+    def __init__(self, name: str, *, category: str, description: str, config: type | None = None, api: int = API_VERSION):
+        if api > API_VERSION:
+            raise DeclarationError(f"Plugin {name} needs version {api} of the plugin interface, the bot offers version {API_VERSION}")
+        if config is not None and not hasattr(config, "__dataclass_fields__"):
+            raise DeclarationError(f"Plugin {name}: config has to be a dataclass")
+        self.name: str = name
+        self.category: str = category
+        self.description: str = description
+        self.config_class: type | None = config
+        self.api: int = api
+        self.commands: list[CommandDeclaration] = []
+        self.events: list[EventDeclaration] = []
+        self.timers: list[TimerDeclaration] = []
+
+    def command(self, name: str | None = None, *, power_level: Configurable[int] = 0, rooms: Configurable[list[str] | None] = None) -> Callable:
+        """
+        Declare a command. Its arguments are the handler's parameters after the context (see smith.arguments), its help
+        text the first paragraph of the handler's docstring
+
+        :param name: the command's name, without the prefix, the handler's name if not given
+        :param power_level: the power level users need in the room to use the command
+        :param rooms: the rooms the command is offered in, all if not given
+        """
+
+        def declare(handler: Callable) -> Callable:
+            check_handler(handler, "Command")
+            command_name: str = (name or handler.__name__).lower()
+            if not COMMAND_NAME.match(command_name):
+                raise DeclarationError(f"Command {command_name!r} of plugin {self.name}: names consist of letters, digits and underscores")
+            if any(declaration.name == command_name for declaration in self.commands):
+                raise DeclarationError(f"Command {command_name!r} of plugin {self.name} is declared twice")
+            doc: str = inspect.getdoc(handler) or ""
+            self.commands.append(
+                CommandDeclaration(command_name, handler, arguments.parameters(handler), doc.split("\n\n")[0].replace("\n", " "), power_level, rooms)
+            )
+            return handler
+
+        return declare
+
+    def on(self, event_type: type[Event], *, rooms: Configurable[list[str] | None] = None) -> Callable:
+        """
+        Declare a handler of events
+
+        :param event_type: Message (messages that don't contain commands), Reaction, or Edit (edits of messages by their
+                           sender that don't contain commands, of the room's latest message or one the plugin stored a
+                           context for)
+        :param rooms: the rooms the handler gets events of, all if not given
+        """
+
+        if event_type not in (Message, Reaction, Edit):
+            raise DeclarationError(f"Plugin {self.name}: events of type {getattr(event_type, '__name__', event_type)} aren't supported")
+
+        def declare(handler: Callable) -> Callable:
+            check_handler(handler, "Event handler")
+            self.events.append(EventDeclaration(event_type, handler, rooms))
+            return handler
+
+        return declare
+
+    def every(self, interval: Configurable[timedelta]) -> Callable:
+        """
+        Declare a timer, run at an interval. Timers are checked about every 30 seconds
+
+        :param interval: the time between two runs
+        """
+
+        def declare(handler: Callable) -> Callable:
+            check_handler(handler, "Timer")
+            self.timers.append(TimerDeclaration(handler, interval))
+            return handler
+
+        return declare
+
+    def daily(self) -> Callable:
+        """Declare a timer, run once a day, roughly at midnight"""
+        return self.__fixed_timer("daily")
+
+    def weekly(self) -> Callable:
+        """Declare a timer, run once a week, roughly at Monday, 00:00"""
+        return self.__fixed_timer("weekly")
+
+    def __fixed_timer(self, frequency: str) -> Callable:
+        def declare(handler: Callable) -> Callable:
+            check_handler(handler, "Timer")
+            self.timers.append(TimerDeclaration(handler, frequency))
+            return handler
+
+        return declare

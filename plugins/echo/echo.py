@@ -1,16 +1,9 @@
-from core.plugin import Plugin
+from smith import CommandContext, Plugin
 
-plugin = Plugin("echo", "General", "A very simple Echo plugin")
-
-
-def setup():
-    plugin.add_command("echo", echo, "make someone agree with you for once")
+plugin = Plugin("echo", category="General", description="A very simple Echo plugin")
 
 
-async def echo(command):
-    """Echo back the command's arguments"""
-    response = " ".join(command.args)
-    await plugin.respond_message(command, response)
-
-
-setup()
+@plugin.command()
+async def echo(ctx: CommandContext, *words: str):
+    """make someone agree with you for once"""
+    await ctx.reply(" ".join(words), notice=False)

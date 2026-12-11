@@ -119,6 +119,14 @@ Saves matrix-nio's in-memory room state (`client.rooms`) and the matching sync t
 Without it, the bot has to request the full state of all rooms from the homeserver on every start.
 If the file is missing, corrupt or from a different matrix-nio version, the bot falls back to a full state sync.
 
+#### `core/smith_host.py`
+
+Runs plugins written for the new plugin interface `smith` on matrix-nio: `NioHost` implements the services `smith`
+offers plugins, `SmithPlugin` registers a plugin's declared commands, event handlers and timers with the plugin loader as
+commands, hooks and timers of `core/plugin.py`. Their methods create the contexts, parse the arguments of commands from
+the handlers' signatures, and post a `UserError` raised by a handler to the room. Both kinds of plugins share how
+commands are found, power levels checked, rooms upgraded and the handlers of one plugin run one after another.
+
 #### `core/roommap.py`
 
 Knows which rooms have been replaced by which, to translate old room ids in plugin configurations.
@@ -143,6 +151,20 @@ so the emoji are also posted in its replacement.
 #### `core/timer.py`
 Timers are used to by plugins to call recurring methods. 
 
+
+#### `smith/`
+
+The new plugin interface, independent of matrix-nio and the core, which implement the services it offers
+(`smith/host.py`):
+
+- `smith/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`, `daily`,
+  `weekly`
+- `smith/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, with `reply()`, `send()`,
+  the room, the sender and the plugin's configuration
+- `smith/types.py`: rooms, users, events and sent messages
+- `smith/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line
+- `smith/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
+- `smith/errors.py`: `UserError` for messages to users, errors of requests to the homeserver
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of

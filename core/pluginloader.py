@@ -5,6 +5,8 @@ from nio import UnknownEvent, RoomMessageText, RoomMessageNotice, AsyncClient, R
 
 from core.chat_functions import get_replaced_event_id, is_replacement, redact_event, send_text_to_room
 from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
+from core.smith_host import SmithPlugin
+import smith
 from core.timer import Timer
 from core import roommap
 from core.config import Config
@@ -78,10 +80,15 @@ class PluginLoader:
         # get all loaded plugins from sys.modules and make them available as plugin_list
         self.__plugin_list: dict[str, Plugin] = {}
 
-        for key in modules.keys():
+        for key in list(modules.keys()):
             if match(r"^plugins\.\w*(\.\w*)?", key):
                 if hasattr(modules[key], "plugin") and isinstance(modules[key].plugin, Plugin):
                     self.__plugin_list[modules[key].plugin.name] = modules[key].plugin
+                elif hasattr(modules[key], "plugin") and isinstance(modules[key].plugin, smith.Plugin):
+                    try:
+                        self.__plugin_list[modules[key].plugin.name] = SmithPlugin(modules[key].plugin, client, self.config.command_prefix)
+                    except smith.ConfigError as err:
+                        logger.error(f"Skipping plugin {modules[key].plugin.name}: {err}")
 
         for plugin in self.__plugin_list.values():
             """Set the bot's client instance"""
