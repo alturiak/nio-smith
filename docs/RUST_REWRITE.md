@@ -409,7 +409,7 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 ## Phases
 
 Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-smith/milestones) on code.pack.rocks:
-#62 lists the phases, #52 to #60 hold their steps (one issue per phase, in this order), #61 the open questions.
+#62 lists the phases, #52 to #60 hold their steps (one issue per phase, in this order), #61 the questions decided while planning, see [Decisions](#decisions).
 
 1. **Spike (go/no-go), done:** a minimal Rust module, checking against the local Synapse of the test environment (see
    [Spike results](#spike-results)):
@@ -478,6 +478,12 @@ Findings the implementation has to handle:
 - **Timing:** verification and trust updates arrive asynchronously, checks and code have to wait for the state instead of
   reading it once.
 
-## Open questions
+## Decisions
 
-- The project's name refers to matrix-nio: keep it?
+Questions answered while planning (2026-12-11, #61):
+
+- No prebuilt wheels for 32-bit ARM or Windows, they build the module from source.
+- The old device is logged out right away, after a last sync, see [Migration](#migration).
+- The project keeps its name `nio-smith` for now, although it refers to matrix-nio. `construct` and `operator` are
+  taken in the Matrix ecosystem (a homeserver and its GitHub organization, Kubernetes operators for Synapse) and
+  `operator` is a module of Python's standard library; `smith` is free on GitHub but taken on PyPI.
