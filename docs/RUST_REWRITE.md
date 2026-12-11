@@ -321,19 +321,24 @@ layer without further changes.
 The bot moves its matrix-nio device to the Rust client on its first start with the Rust client, without the admin's help,
 and only once:
 
-1. The bot's matrix-nio store is read by the Python side while nio is still installed, or by a small reader for its
+1. matrix-nio syncs the old device one last time, without handling events, to receive the room keys of messages sent
+   while the bot was down: senders shared them only with the old device, and logging it out deletes them on the server.
+   Skipped with a warning if matrix-nio isn't installed anymore, those messages then can't be decrypted.
+2. The bot's matrix-nio store is read by the Python side while nio is still installed, or by a small reader for its
    SQLite file: the cross-signing private keys (`<store>/cross_signing.json`) and the room keys, exported in the
    standard key export format.
-2. The Rust client logs in with the configured password as a new device: matrix-nio stores its encryption state in a
+3. The Rust client logs in with the configured password as a new device: matrix-nio stores its encryption state in a
    format the SDK can't import, so the device can't be kept.
-3. It imports the cross-signing keys and signs the new device with them. Users who verified the bot keep trusting it,
+4. It imports the cross-signing keys and signs the new device with them. Users who verified the bot keep trusting it,
    as they verified its master key, not its device.
-4. It imports the room keys, so the bot can still read encrypted messages sent before the switch (needed e.g. for
+5. It imports the room keys, so the bot can still read encrypted messages sent before the switch (needed e.g. for
    replies to older messages).
-5. It logs out the old device and marks the store as migrated. The old store stays untouched, so the bot can go back to
-   an earlier version, which logs in as yet another device.
+6. It logs out the old device right away and marks the store as migrated. The old store stays untouched, so the bot can
+   go back to an earlier version, which logs in as yet another device. Keeping the old device would let it go back
+   without losing keys, but senders would keep encrypting for a device nobody reads, and a copy of the old store could
+   read new messages (decided 2026-12-11).
 
-If the bot backs up its keys already (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)), steps 1, 3 and 4 can
+If the bot backs up its keys already (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)), steps 2, 4 and 5 can
 be done with the recovery key instead: the Rust client reads the cross-signing keys and the backup key from secret
 storage and downloads the room keys from the backup. This is the fallback if the room keys can't be exported from
 matrix-nio's store, and the only way if the store is lost.
@@ -475,5 +480,4 @@ Findings the implementation has to handle:
 
 ## Open questions
 
-- Should the old device be kept until the admin removes it, instead of being logged out?
 - The project's name refers to matrix-nio: keep it?
