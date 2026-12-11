@@ -44,6 +44,27 @@ type Dashboard = dict[str, Any]
 type Monitor = dict[str, Any]
 
 
+def check_interval() -> float:
+    """
+    :return: the minutes between checks of the status pages, at least 0.5
+    """
+
+    return max(float(plugin.read_config("check_interval")), 0.5)
+
+
+def interval_text() -> str:
+    """
+    :return: how often the status pages are checked, e.g. "every minute", "every 30 seconds"
+    """
+
+    minutes: float = check_interval()
+    if minutes == 1:
+        return "every minute"
+    if minutes < 1:
+        return f"every {round(minutes * 60)} seconds"
+    return f"every {minutes:g} minutes"
+
+
 def setup():
     plugin.add_config("check_interval", default_value=1)
     plugin.add_config("power_level", default_value=50)
@@ -62,7 +83,8 @@ def setup():
         "`uptime_downtime [number or url] <HH:MM-HH:MM|off>` - don't post outages during a daily downtime",
         power_level=power_level,
     )
-    plugin.add_timer(check_dashboards, frequency=datetime.timedelta(minutes=max(float(plugin.read_config("check_interval")), 1)))
+    # the plugin loader runs timers at most every 30 seconds
+    plugin.add_timer(check_dashboards, frequency=datetime.timedelta(minutes=check_interval()))
     plugin.add_room_upgrade_handler(migrate_room)
 
 
@@ -702,8 +724,7 @@ async def uptime_list(command: Command):
         await reply(command, "This room doesn't monitor any status pages. Moderators can add one with <code>uptime_add &lt;url&gt;</code>.")
         return
 
-    interval = plugin.read_config("check_interval")
-    lines: list[str] = [f"<b>Status pages of this room</b> (checked every {'minute' if interval == 1 else f'{interval} minutes'})"]
+    lines: list[str] = [f"<b>Status pages of this room</b> (checked {interval_text()})"]
     for number, dashboard in enumerate(room_dashboards.values(), start=1):
         count: int = len(dashboard.get("monitors") or {})
         line: str = f"{number}. {link(name(dashboard), page_url(dashboard['key']))} · {count} monitor{'s' if count != 1 else ''}"

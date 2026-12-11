@@ -179,7 +179,9 @@ The plugins' sample configurations are used as they are, except for:
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
-  UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run).
+  UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run), and
+  `check_interval: 0.5`, the shortest interval the plugin loader runs timers at, so that outages and recoveries are
+  posted within 30 seconds.
 - `plugins/federation_status/federation_status.yaml`: `verify_certificates: false`, as the homeservers' certificates
   are self-signed, and `federation_tester_url: http://127.0.0.1:8492`, where the script serves the API of the
   federation tester (`--federation-tester-port`, the port has to be free while the tests run), as the public one can't
@@ -361,7 +363,7 @@ core.pluginloader [INFO] Loaded plugin translate:
 core.pluginloader [INFO]   Commands: translate
 core.pluginloader [INFO] Loaded plugin uptimerobot:
 core.pluginloader [INFO]   Commands: uptime, uptime_list, uptime_add, uptime_remove, uptime_downtime
-core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (0:01:00)
+core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (0:00:30)
 core.pluginloader [INFO] Loaded plugin wiki:
 core.pluginloader [INFO]   Commands: w, wd, wiki
 core.pluginloader [INFO] Loaded plugin wissen:
@@ -1385,7 +1387,7 @@ alice in status: `!uptime_list`
 
 - Reply: `m.notice`, the titles linking to the status pages. The plain text version:
   ```
-  Status pages of this room (checked every minute)
+  Status pages of this room (checked every 30 seconds)
   1. Test Status · 3 monitors
   2. Quiet Status · 1 monitor · outages aren't posted {start}–{end}
   ```
@@ -2369,7 +2371,7 @@ alice in feeds: `!rss_list`
 
 #### `uptimerobot posts outages`
 
-Posted in status by the timer `uptimerobot.check_dashboards`, within a minute after Website went down
+Posted in status by the timer `uptimerobot.check_dashboards`, within 30 seconds after Website went down
 ([`uptime of the room's status pages`](#uptime-of-the-rooms-status-pages)). The script waits for it up to 150s.
 
 - Message: `m.notice`, without link previews, styled like the overview. The plain text version:
@@ -2414,7 +2416,7 @@ alice in status: `!uptime_downtime 2 off`
 
 #### `uptimerobot posts recoveries`
 
-Posted in status by the timer, within a minute. The script waits for it up to 150s.
+Posted in status by the timer, within 30 seconds. The script waits for it up to 150s.
 
 - Message: `m.notice`. The plain text version:
   ```

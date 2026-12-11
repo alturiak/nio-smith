@@ -366,7 +366,9 @@ class Environment:
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
-        configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}"})
+        # checked every 30 seconds, the shortest interval the plugin loader runs timers at, so the checks of outages and
+        # recoveries wait less
+        configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}", "check_interval": 0.5})
         # the homeservers' certificates are self-signed, as for federation between them. The tests serve the federation
         # tester, release_tests.py --federation-tester-port
         configure("federation_status", {"verify_certificates": False, "federation_tester_url": f"http://127.0.0.1:{FEDERATION_TESTER_PORT}"})

@@ -1194,7 +1194,7 @@ async def run(args) -> bool:
             alice,
             status,
             "uptime_list",
-            rf"^Status pages of this room \(checked every minute\)\n1\. Test Status · 3 monitors\n"
+            rf"^Status pages of this room \(checked every 30 seconds\)\n1\. Test Status · 3 monitors\n"
             rf"2\. Quiet Status · 1 monitor · outages aren't posted {window_start}–{window_end}$",
         )
         # posted with the next check of the status pages, Backup's outage only after its downtime has been removed
