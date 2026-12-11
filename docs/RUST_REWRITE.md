@@ -1,8 +1,9 @@
 Rewriting the core in Rust
 ===
 
-Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. Nothing of it
-is implemented yet.
+Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. The spike
+(phase 1) is done, see [Spike results](#spike-results). Phase 2 has started on `master`: the package `smith` and
+`core/smith_host.py`, which runs smith plugins on the old interface for now (see [Plugin loader](#plugin-loader)).
 
 ## Goals
 
@@ -67,10 +68,10 @@ every Python version from 3.13 on.
 | Component | Change |
 |---|---|
 | `main.py` | starts the Rust client instead of nio's, otherwise unchanged |
-| `core/callbacks.py` | receives `core.types.Event` objects from the Rust client, dispatching to commands and hooks stays as it is |
+| `core/callbacks.py` | receives `core.types.Event` objects from the Rust client, dispatching to commands and hooks stays as it is; on matrix-nio, it converts nio's events to them before handing them to the plugin loader |
 | `core/bot_commands.py`, `core/plugin.py` | move to `core/compat/` as the old interface, rebuilt on `smith` |
-| `core/pluginloader.py` | loads plugins of both interfaces, reads the declarations of new ones, runs handlers with their contexts |
-| `core/timer.py` | runs the timers of both interfaces, persists scheduled calls as data |
+| `core/pluginloader.py` | loads plugins of both interfaces from all plugin folders, reads the declarations of new ones, runs handlers with their contexts, see [Plugin loader](#plugin-loader) |
+| `core/timer.py` | rewritten as a scheduler: runs the timers of both interfaces at computed times, persists scheduled calls as data, see [Timers](#timers) |
 | `core/chat_functions.py` | keeps building message content (Markdown, HTML, mentions, link previews), sends through the Rust client |
 | `core/roomupgrade.py` | the Rust client reports tombstones and joins the replacement room, checking the upgrade's legitimacy and moving plugin data stays Python |
 | `core/config.py` | new options (see [Configuration](#configuration)), nio's log filtering is replaced |
@@ -283,7 +284,8 @@ plugins/rss/                       config.yaml                                 s
   dynamic registrations (`<name>_state.json`) and any other files it writes. Relative paths in `config.yaml`
   (`storage.store_filepath`, `logging.file_logging.filepath`) are resolved against it.
 - **Plugin folders:** `plugins/` next to the bot, plus further folders for plugins from other sources (e.g. `/plugins`,
-  mounted read-only), as `main.py` already accepts one today.
+  mounted read-only), as `main.py` already accepts one today. The bot never writes to plugin folders, see
+  [Plugin loader](#plugin-loader) for how plugins are found in them.
 - **Set by** `--config-dir`/`--data-dir` or `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`. Both default to the bot's
   folder, where all three places coincide: today's layout, so existing installations don't move a file. The config file
   given as the first argument of `main.py` keeps working, and sets the configuration folder to its own.
@@ -346,6 +348,87 @@ deprecations get an entry in `docs/BREAKING.md`, and the sample plugin is rewrit
   doesn't offer make the plugin fail to load with a message naming them.
 
 Old and new plugins run side by side, so plugins can move one at a time.
+
+### Plugin loader
+
+**Today (phase 2, interim):** `core/smith_host.py` registers each smith plugin with the plugin loader as a plugin of the
+old interface (`SmithPlugin`, a `core.plugin.Plugin`), whose commands, hooks and timers create the contexts and call the
+handlers. `NioHost`, the plugins' services, sends, edits and redacts through the old `Plugin` methods. This is the
+inverse of the plan and only meant to get the first plugins (echo) running.
+
+**Flipping it:** before the parts of `smith` that store something are built (`ctx.watch`, `ctx.schedule`, buttons,
+`ctx.data`, dynamic commands), the loader runs smith declarations itself, and the old interface becomes the adapter in
+`core/compat/`. Built on `SmithPlugin`, these parts would inherit the old interface's jsonpickle state with functions in
+it, which the new interface is meant to get rid of, and the flip would get harder with each of them.
+
+**Two boundaries:**
+
+- `smith.host.Host`: what plugins see, one instance per plugin, carrying the plugin's name, configuration and data.
+- `core.backend.Backend` (phase 5): what the core sees of the Matrix client, one instance for the bot, implemented with
+  matrix-nio and later with the Rust module. Every `Host` is built on it, as are the plugin loader, callbacks, room
+  upgrades and membership. Besides sending, editing, redacting and reacting, the loader itself needs: fetching an event
+  (checking that an edit is by the edited message's sender, and its age), redacting the click on a button with the
+  homeserver's `M_FORBIDDEN` reported as such, and a user's power level in a room.
+
+**Events are converted once, at the boundary:** the callbacks (on matrix-nio) or the Rust module hand `smith.types`
+events to the loader, which dispatches them to commands, handlers, watches and buttons without knowing the backend. Only
+the adapter of the old interface turns them into nio-like events (see [Compatibility](#compatibility)).
+
+**Finding plugins:** for each plugin folder in order (`plugins/` first, then the folders given to `main.py`), each
+subfolder with a `<name>.py` is a plugin named after it.
+
+- The loader imports `<folder>/<name>/<name>.py` as `plugins.<name>.<name>`, whichever folder it's in: it adds every plugin
+  folder to the search path of the namespace package `plugins`. Plugins importing their own modules
+  (`from plugins.<name> import …`) keep working, and so does a folder of plugins mounted at `/plugins` in a container.
+  Today a plugin folder given to `main.py` only works if it's named `plugins` and found on `sys.path`.
+- A plugin's name identifies it everywhere: allow and deny lists, its configuration in `<config>/plugins/<name>/` and its
+  data in `<data>/plugins/<name>/`. A second plugin of the same name in a later folder is skipped with a warning naming
+  both folders, as both would use the same configuration and data. The same goes for two plugins declaring the same
+  command: the first one keeps it, the other is named in the warning.
+- The loader takes `module.plugin` from the imported module, instead of scanning `sys.modules` for it.
+- Errors while loading name the plugin and the folder it's in: a missing requirement (pointing to the plugin's
+  `requirements.txt` there), a `DeclarationError` (e.g. a plugin needing a newer `api` than the bot offers) and a
+  `ConfigError` with their own messages, anything else with its traceback in the log.
+- Plugin folders may be read-only: the bot never writes there. Python's bytecode cache is skipped by Python itself if it
+  can't write it, an image can set `PYTHONDONTWRITEBYTECODE` or ship the cache compiled.
+
+**Running handlers:**
+
+- **One lock per plugin,** not per Python module: handlers of a plugin with several modules still run one after another,
+  and `Plugin(..., concurrent=True)` turns the lock off for one plugin. The old interface's methods map to their plugin
+  through the adapter, so they don't need `functools.wraps` to share its lock.
+- **An index of commands and handlers,** built when plugins are loaded and updated when a dynamic registration changes,
+  instead of collecting (and deep-copying) every plugin's commands and hooks for each event.
+- **Fuzzy matching of commands** considers only commands available in the room, so a close match the user may use isn't
+  lost to a better one restricted to other rooms. Power levels are checked afterwards, as today.
+- **Errors** are logged with their traceback through the bot's logger, `UserError` is posted as described above.
+
+**Lifecycle:** the loader has explicit steps, which `main.py` calls in this order:
+
+1. `load()`: find and import plugins, read their declarations and configuration.
+2. `start()`: load data and state of dynamic registrations from the data folder (migrating data to its `data_version`),
+   apply the room map, run `on_start` handlers, start the scheduler.
+3. Events are dispatched while the bot syncs.
+4. `stop()`: stop the scheduler, stop dispatching, cancel running handlers after a grace period and wait for them, run
+   `on_stop` handlers, save the state of dynamic registrations. It runs before the Rust client shuts down, which needs an
+   orderly shutdown of its own (see [Spike results](#spike-results)), and on matrix-nio as well.
+
+### Timers
+
+`core/timer.py` checks every 30 seconds whether a timer's day or week (by the server's local time) differs from its last
+run. It can't run anything at a given time, as `daily(at=)`, `weekly(on=, at=)` and `ctx.schedule.at()` need, and it
+skips runs: `daily` compares only the day of the month (a timer last run on 11 November doesn't run on 11 December),
+`weekly` only the week number (a year later, it doesn't run in the same week).
+
+It's replaced by a scheduler:
+
+- Every timer and scheduled call has its next run time, computed from its last one: intervals add to it, daily and weekly
+  timers take the next matching time. Times are kept in UTC, `at=` is read in the bot's time zone (new option
+  `timezone`, the system's if not set).
+- A timer that was due while the bot was down runs once after the start, not once for every missed run.
+- The scheduler sleeps until the next run time instead of polling, and wakes up when a registration changes.
+- Last and next run times are stored as JSON with the plugin's state in `<data>/plugins/<name>/<name>_state.json`, with
+  handlers referred to by name. The old interface's timers are stored the same way.
 
 ### Bundled plugins
 
@@ -414,6 +497,8 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 - New, optional: `storage.store_passphrase`, encrypting the SDK's SQLite store.
 - New, optional: `matrix.recovery_key`, the recovery key of secret storage and the key backup, if it isn't in the
   store (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)).
+- New, optional: `timezone`, the time zone of daily and weekly timers (`at=`), the system's if not set, see
+  [Timers](#timers).
 - New, during the transition only: `matrix.backend: nio|rust`, see [Phases](#phases).
 - New: the configuration and data folders (`--config-dir`/`--data-dir`, `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`),
   both defaulting to the bot's folder, see [Where plugins keep their files](#where-plugins-keep-their-files).
@@ -464,14 +549,21 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - power levels of room version 12, room previews
    - abi3 manylinux wheels (built in a container, the Forgejo runner is left for phase 7)
 2. **Plugin interface:** `smith`, implemented on matrix-nio first, the old interface rebuilt on it in `core/compat/`,
-   `docs/PLUGINS.md`. This doesn't depend on Rust and could be merged to `master` early, so plugins can move to the new
-   interface before the switch.
+   `docs/PLUGINS.md`. This doesn't depend on Rust and is developed on `master`, so plugins can move to the new interface
+   before the switch. Started with `smith` and `core/smith_host.py` (commands, events, timers, typed configuration, echo
+   ported), next:
+   - the plugin loader running smith declarations itself, the old interface as its adapter (see
+     [Plugin loader](#plugin-loader)), before the parts of `smith` that store something
+   - finding plugins in several folders, one lock per plugin, the index of commands and handlers, the lifecycle steps
+   - the scheduler (see [Timers](#timers))
+   - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files))
 3. **Bundled plugins:** rewritten for `smith` one at a time, see [Bundled plugins](#bundled-plugins).
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
-5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface, implemented with
-   matrix-nio.
+5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface (`core.backend.Backend`),
+   implemented with matrix-nio: the callbacks convert events to `smith.types` there, every plugin's `Host` is built on
+   it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)).
 6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
 7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
