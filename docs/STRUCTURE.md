@@ -36,8 +36,8 @@ runs when the bot receives an invite to the room.
 
 The message callback function, `message`, checks if the message was for the
 bot, and whether it was a command. If both of those are true, the bot will
-process that command. Messages, reactions and edits are converted to the types of `smith` before they're passed to the
-plugin loader.
+process that command. Messages, reactions and edits are converted to the types of `smith_api` before they're passed to
+the plugin loader.
 
 The invite callback function, `invite`, processes invites and decides whether to
 join the room. Invites by botmasters (or by anyone, if there are none), to direct
@@ -102,11 +102,11 @@ The class used by all plugins, providing plugins with interface methods as descr
 #### `core/pluginloader.py`
 
 Handles dynamic (at startup) loading of any plugins in the `plugins`-directory: the object `plugin` of
-`plugins/<name>/<name>.py`, a plugin of the new interface `smith` or of the old one (`core/plugin.py`).
+`plugins/<name>/<name>.py`, a plugin of the new interface `smith_api` or of the old one (`core/plugin.py`).
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
-It receives events as the types of `smith` (converted by `core/callbacks.py`), finds the commands, handlers, buttons and
-timers of the plugins they're for and runs them as background tasks, so that a long-running one doesn't delay the
+It receives events as the types of `smith_api` (converted by `core/callbacks.py`), finds the commands, handlers, buttons
+and timers of the plugins they're for and runs them as background tasks, so that a long-running one doesn't delay the
 processing of further events. Those of different plugins run concurrently, those of the same plugin one after another.
 It sees plugins of both interfaces the same way, through `core/loadedplugin.py`.
 
@@ -118,11 +118,11 @@ calls the loader runs. matrix-nio's room and event come along with each event (`
 
 #### `core/smith_runtime.py`
 
-Runs plugins written for the new plugin interface `smith` (`SmithPlugin`): reads their configuration from
+Runs plugins written for the new plugin interface `smith_api` (`SmithPlugin`): reads their configuration from
 `plugins/<name>/<name>.yaml` into the dataclass they declare, creates the contexts of their handlers, parses the
 arguments of commands from the handlers' signatures, and posts a `UserError` raised by a handler to the room. The last
 runs of their timers are kept in `plugins/<name>/<name>_state.json` as JSON. A state file of the old interface found
-there, e.g. of a plugin that has been rewritten for `smith`, is moved to `<name>_state.json.old`.
+there, e.g. of a plugin that has been rewritten for `smith_api`, is moved to `<name>_state.json.old`.
 
 #### `core/compat/legacy.py`
 
@@ -145,8 +145,8 @@ If the file is missing, corrupt or from a different matrix-nio version, the bot 
 
 #### `core/smith_host.py`
 
-The services `smith` offers plugins, on matrix-nio (`NioHost`): sending, editing, redacting, reacting, names and power
-levels. Also converts matrix-nio's events to the types of `smith` (`Message`, `Reaction`, `Edit`).
+The services `smith_api` offers plugins, on matrix-nio (`NioHost`): sending, editing, redacting, reacting, names and
+power levels. Also converts matrix-nio's events to the types of `smith_api` (`Message`, `Reaction`, `Edit`).
 
 #### `core/roommap.py`
 
@@ -173,19 +173,19 @@ so the emoji are also posted in its replacement.
 Timers are used to by plugins to call recurring methods. 
 
 
-#### `smith/`
+#### `smith_api/`
 
 The new plugin interface, independent of matrix-nio and the core, which implement the services it offers
-(`smith/host.py`):
+(`smith_api/host.py`):
 
-- `smith/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`, `daily`,
-  `weekly`
-- `smith/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, with `reply()`, `send()`,
+- `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
+  `daily`, `weekly`
+- `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, with `reply()`, `send()`,
   the room, the sender and the plugin's configuration
-- `smith/types.py`: rooms, users, events and sent messages
-- `smith/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line
-- `smith/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
-- `smith/errors.py`: `UserError` for messages to users, errors of requests to the homeserver
+- `smith_api/types.py`: rooms, users, events and sent messages
+- `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line
+- `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
+- `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of

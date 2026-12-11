@@ -14,7 +14,7 @@ from core.bot_commands import Command
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
 from core.timer import Timer
-from smith.types import Edit, Message, Reaction
+from smith_api.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
 

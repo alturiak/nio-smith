@@ -5,7 +5,7 @@ import types
 import typing
 from typing import Any
 
-from smith.errors import ConfigError
+from smith_api.errors import ConfigError
 
 # items every plugin may have, read by the bot itself
 COMMON_ITEMS: set[str] = {"doc_url"}

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from smith.host import Host, SendOptions
+from smith_api.host import Host, SendOptions
 
 
 class User:

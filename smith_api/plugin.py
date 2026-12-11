@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from smith import arguments
-from smith.errors import DeclarationError
-from smith.types import Edit, Event, Message, Reaction
+from smith_api import arguments
+from smith_api.errors import DeclarationError
+from smith_api.types import Edit, Event, Message, Reaction
 
 # the version of the interface, see Plugin(api=)
 API_VERSION: int = 1
@@ -87,7 +87,7 @@ class Plugin:
 
     def command(self, name: str | None = None, *, power_level: Configurable[int] = 0, rooms: Configurable[list[str] | None] = None) -> Callable:
         """
-        Declare a command. Its arguments are the handler's parameters after the context (see smith.arguments), its help
+        Declare a command. Its arguments are the handler's parameters after the context (see smith_api.arguments), its help
         text the first paragraph of the handler's docstring
 
         :param name: the command's name, without the prefix, the handler's name if not given

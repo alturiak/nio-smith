@@ -13,7 +13,7 @@ from typing import Any
 
 from nio import AsyncClient, RoomGetEventResponse
 
-import smith
+import smith_api
 from core import fuzzy, roommap
 from core.chat_functions import redact_event, send_text_to_room
 from core.compat.legacy import LegacyPlugin
@@ -23,7 +23,7 @@ from core.plugin import Plugin
 from core.powerlevels import get_user_level
 from core.smith_runtime import SmithPlugin
 from core.timer import Timer
-from smith.types import Edit, Message, Reaction
+from smith_api.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ NO_REDACTIONS_RETRY_SECONDS = 3600
 class PluginLoader:
     def __init__(self, config: Config, client: AsyncClient, plugins_dir: str = "plugins"):
         """
-        Imports plugins and runs them: plugins of the new interface `smith` directly (core/smith_runtime.py), those of the old
+        Imports plugins and runs them: plugins of the new interface `smith_api` directly (core/smith_runtime.py), those of the old
         one through their adapter (core/compat/legacy.py)
         :param config (Config): Bot configuration parameters
         :param client (AsyncClient): the bot's client instance
@@ -101,7 +101,7 @@ class PluginLoader:
             )
         except KeyError:
             logger.error(f"Error importing {module_name} due to missing configuration items. Skipping.")
-        except smith.DeclarationError as err:
+        except smith_api.DeclarationError as err:
             logger.error(f"Skipping plugin {module_name}: {err}")
         except Exception:
             logger.error(f"Error importing {module_name} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
@@ -117,10 +117,10 @@ class PluginLoader:
         plugin: Any = getattr(module, "plugin", None)
         if isinstance(plugin, Plugin):
             return LegacyPlugin(plugin, self.__client, self.config, self)
-        if isinstance(plugin, smith.Plugin):
+        if isinstance(plugin, smith_api.Plugin):
             try:
                 return SmithPlugin(plugin, self.__client, self.config.command_prefix, plugins_dir)
-            except smith.ConfigError as err:
+            except smith_api.ConfigError as err:
                 logger.error(f"Skipping plugin {plugin.name}: {err}")
                 return None
         logger.warning(f"Skipping plugin {module_name}: plugins/{module_name}/{module_name}.py doesn't define `plugin`.")

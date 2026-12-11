@@ -1,6 +1,6 @@
 """
-The services of the bot for plugins written for the plugin interface `smith`, on matrix-nio, and the conversion of
-matrix-nio's events to the types of `smith`. core/smith_runtime.py runs the plugins.
+The services of the bot for plugins written for the plugin interface `smith_api`, on matrix-nio, and the conversion of
+matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the plugins.
 """
 
 import logging
@@ -10,9 +10,9 @@ from nio import AsyncClient, MatrixRoom, ProfileGetResponse, ReactionEvent, Room
 
 from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
 from core.powerlevels import get_user_level
-from smith.errors import MatrixRequestError
-from smith.host import Host, SendOptions
-from smith.types import Edit, Message, Reaction
+from smith_api.errors import MatrixRequestError
+from smith_api.host import Host, SendOptions
+from smith_api.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
 

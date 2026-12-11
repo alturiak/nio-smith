@@ -1,6 +1,6 @@
 """
 What the plugin loader knows about a loaded plugin, whichever interface it's written for: plugins of the new interface
-`smith` are run by core/smith_runtime.py, those of the old one (core/plugin.py) through the adapter in
+`smith_api` are run by core/smith_runtime.py, those of the old one (core/plugin.py) through the adapter in
 core/compat/legacy.py. The loader finds commands, events, buttons and timers for the plugins and runs what they return
 one after another per plugin, logging exceptions.
 """
@@ -13,7 +13,7 @@ from typing import Any
 from nio import MatrixRoom
 
 from core.timer import Timer
-from smith.types import Edit, Message, Reaction
+from smith_api.types import Edit, Message, Reaction
 
 
 @dataclass(frozen=True)

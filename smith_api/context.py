@@ -3,8 +3,8 @@
 import logging
 from typing import Any
 
-from smith.host import Host, SendOptions
-from smith.types import Event, Message, Room, SentMessage, User
+from smith_api.host import Host, SendOptions
+from smith_api.types import Event, Message, Room, SentMessage, User
 
 
 class Bot:

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from smith.errors import DeclarationError
+from smith_api.errors import DeclarationError
 
 TYPES: dict[type, str] = {str: "text", int: "a whole number", float: "a number", bool: "yes or no"}
 TRUE: set[str] = {"yes", "y", "true", "on", "1"}

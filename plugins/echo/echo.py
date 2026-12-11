@@ -1,4 +1,4 @@
-from smith import CommandContext, Plugin
+from smith_api import CommandContext, Plugin
 
 plugin = Plugin("echo", category="General", description="A very simple Echo plugin")
 

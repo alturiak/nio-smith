@@ -1,5 +1,5 @@
 """
-Runs plugins written for the plugin interface `smith`: reads their configuration, creates the contexts of their
+Runs plugins written for the plugin interface `smith_api`: reads their configuration, creates the contexts of their
 handlers, parses the arguments of commands and keeps the last runs of their timers. The plugin loader finds what to run,
 core/smith_host.py offers the bot's services on matrix-nio.
 """
@@ -22,12 +22,12 @@ from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlu
 from core.plugin import DEFAULT_REPLACE_LIFETIME, write_file_atomically
 from core.smith_host import NioHost
 from core.timer import Timer
-from smith import config as smith_config
-from smith.arguments import ArgumentError, parse
-from smith.context import CommandContext, Context, EventContext, RoomContext, TimerContext
-from smith.errors import ConfigError, MatrixRequestError, UserError
-from smith.plugin import CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
-from smith.types import Edit, Event, Message, Reaction
+from smith_api import config as smith_config
+from smith_api.arguments import ArgumentError, parse
+from smith_api.context import CommandContext, Context, EventContext, RoomContext, TimerContext
+from smith_api.errors import ConfigError, MatrixRequestError, UserError
+from smith_api.plugin import CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
+from smith_api.types import Edit, Event, Message, Reaction
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 EVENT_TYPES: dict[type[Event], str] = {Message: "m.room.message", Reaction: "m.reaction", Edit: "m.replace"}
 
 # marks the state files written for plugins of this interface, see SmithPlugin.load_state()
-STATE_FORMAT: str = "smith"
+STATE_FORMAT: str = "smith_api"
 STATE_VERSION: int = 1
 
 
@@ -45,7 +45,7 @@ def replaced(room_ids: list[str], old_room_id: str, new_room_id: str) -> list[st
 
 
 class SmithPlugin(LoadedPlugin):
-    """A plugin written for smith, as the plugin loader sees it"""
+    """A plugin written for smith_api, as the plugin loader sees it"""
 
     def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, plugins_dir: str = "plugins"):
         """

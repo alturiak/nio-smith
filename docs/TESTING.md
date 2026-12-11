@@ -546,8 +546,8 @@ The rejection of the invite to carol's group room is checked [at the end](#invit
 
 ### Commands
 
-echo is written for the new plugin interface `smith` (see `core/smith_runtime.py`), the other commands checked here for the
-current one, so these checks cover commands of both. Each command is logged when it's run:
+echo is written for the new plugin interface `smith_api` (see `core/smith_runtime.py`), the other commands checked here
+for the current one, so these checks cover commands of both. Each command is logged when it's run:
 
 ```
 core.pluginloader [DEBUG] Running Command {command line without the prefix} with args {arguments as a Python list}
