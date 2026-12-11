@@ -1139,7 +1139,8 @@ The bot posts reminders about every 30 seconds, the script waits for the announc
 
 #### `date_add while the bot posts reminders`
 
-alice in birthdays, right after the announcement, while the bot waits 15s before storing that it has been posted:
+alice in birthdays, right after the announcement, while the bot may still be reacting to it before storing that it has
+been posted:
 `!date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"`
 
 - Reply: `m.notice` `Date panucci_pizza added for {date} {HH:MM}.` and reaction ✅.
