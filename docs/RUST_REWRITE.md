@@ -262,10 +262,49 @@ def split_by_room(data: dict) -> dict:
 | `ctx.context` (dynamic registrations), `ctx.log` (the plugin's logger) | hook contexts |
 | errors: `UserError`, `MatrixRequestError` (status, errcode), `MatrixConnectionError` | per-plugin error notices, nio responses |
 
-**Configuration and data stay where they are:** `plugins/<name>/<name>.yaml` is read into the plugin's `Config`, unknown
-or missing required items are reported on start as today. `plugins/<name>/<name>.json` is read as the plugin's data:
-plain JSON as written by dates and quote already, jsonpickle data of plugins that haven't been converted is read once and
-converted by the plugin's migration. Admins don't have to change anything.
+### Where plugins keep their files
+
+Each plugin keeps its own folder, with its configuration and data side by side, but in two places apart from its code,
+so the bot can run in a container with its code in the image and its configuration and data in volumes:
+
+```
+code (read-only, e.g. the image)   configuration (/config, may be read-only)   data (/data, writable)
+plugins/rss/                       config.yaml                                 store/
+  rss.py                           plugins/rss/                                bot.log
+  rss.sample.yaml                    rss.yaml                                  plugins/rss/
+  README.md                                                                      rss.json
+                                                                                 rss_state.json
+                                                                                 (files the plugin writes)
+```
+
+- **Configuration folder:** the bot's `config.yaml` and `plugins/<name>/<name>.yaml`. The bot never writes there, so it
+  can be mounted read-only.
+- **Data folder:** the store, the log file, and `plugins/<name>/` with the plugin's data (`<name>.json`), the state of its
+  dynamic registrations (`<name>_state.json`) and any other files it writes. Relative paths in `config.yaml`
+  (`storage.store_filepath`, `logging.file_logging.filepath`) are resolved against it.
+- **Plugin folders:** `plugins/` next to the bot, plus further folders for plugins from other sources (e.g. `/plugins`,
+  mounted read-only), as `main.py` already accepts one today.
+- **Set by** `--config-dir`/`--data-dir` or `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`. Both default to the bot's
+  folder, where all three places coincide: today's layout, so existing installations don't move a file. The config file
+  given as the first argument of `main.py` keeps working, and sets the configuration folder to its own.
+- **Moving to separate folders:** if a plugin's configuration or data isn't found in the new folder but in its old place
+  next to the code, it's read from there with a warning naming the file and where it belongs.
+- **Container:** two volumes, e.g. `-v ./config:/config:ro -v ./data:/data` with `NIO_SMITH_CONFIG_DIR=/config` and
+  `NIO_SMITH_DATA_DIR=/data` set in the image. An image itself isn't part of this plan, the layout only makes it possible.
+
+Plugins never build paths themselves, the core resolves them:
+
+- `ctx.config`: read from `<config>/plugins/<name>/<name>.yaml` into the plugin's `Config`, unknown or missing required
+  items are reported on start as today.
+- `ctx.data`: `<data>/plugins/<name>/<name>.json`, plain JSON as written by dates and quote already; jsonpickle data of
+  plugins that haven't been converted is read once and converted by the plugin's migration.
+- `ctx.files`: the plugin's folder in the data folder (a `pathlib.Path`, created on first use), for caches, downloads
+  and other files the plugin writes.
+- `plugin.resource(name)`: files shipped with the plugin, read-only, e.g. `spruchdb.txt` of spruch and `wissen.txt` of
+  wissen, which read them next to their code today. Works the same if plugins are ever installed as packages.
+
+The compatibility layer takes its paths (`config_items_filename`, the data and state files) from the same place, so old
+plugins work with separate folders too, unless they write files next to their code: `docs/PLUGINS.md` points this out.
 
 **Packaging:** `smith/` in the repository, importable by plugins only. The core implements its services, the Rust
 module stays behind them. Plugins declare the interface version they use (`Plugin(..., api="1")`), the loader refuses
@@ -376,6 +415,8 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 - New, optional: `matrix.recovery_key`, the recovery key of secret storage and the key backup, if it isn't in the
   store (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)).
 - New, during the transition only: `matrix.backend: nio|rust`, see [Phases](#phases).
+- New: the configuration and data folders (`--config-dir`/`--data-dir`, `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`),
+  both defaulting to the bot's folder, see [Where plugins keep their files](#where-plugins-keep-their-files).
 
 ## What switching means for admins
 
