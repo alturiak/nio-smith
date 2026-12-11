@@ -2,8 +2,8 @@ Rewriting the core in Rust
 ===
 
 Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. The spike
-(phase 1) is done, see [Spike results](#spike-results). Phase 2 has started on `master`: the package `smith` and
-`core/smith_host.py`, which runs smith plugins on the old interface for now (see [Plugin loader](#plugin-loader)).
+(phase 1) is done, see [Spike results](#spike-results). Phase 2 has started on `master`: the package `smith`, run by the
+plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)).
 
 ## Goals
 
@@ -356,15 +356,18 @@ Old and new plugins run side by side, so plugins can move one at a time.
 
 ### Plugin loader
 
-**Today (phase 2, interim):** `core/smith_host.py` registers each smith plugin with the plugin loader as a plugin of the
-old interface (`SmithPlugin`, a `core.plugin.Plugin`), whose commands, hooks and timers create the contexts and call the
-handlers. `NioHost`, the plugins' services, sends, edits and redacts through the old `Plugin` methods. This is the
-inverse of the plan and only meant to get the first plugins (echo) running.
+**Done (phase 2):** the plugin loader sees plugins of both interfaces through one interface, `LoadedPlugin`
+(`core/loadedplugin.py`): their commands, their handlers of an event, buttons, timers, state and the rooms they're
+restricted to, with handlers returned as calls the loader runs under the plugin's lock. `core/smith_runtime.py` runs the
+declarations of smith plugins, `core/compat/legacy.py` adapts plugins of the old interface, which still get matrix-nio's
+room and event (`Origin`) that come along with each event, and shows smith plugins to them (`PluginView`, e.g. for
+help). The callbacks convert events to `smith.types` once. The last runs of smith timers are stored as JSON in
+`<name>_state.json`, a state file of the old interface found there is moved to `<name>_state.json.old`, so a plugin
+rewritten for `smith` starts without the dynamic registrations of the old interface, until they're migrated (phase 3).
 
-**Flipping it:** before the parts of `smith` that store something are built (`ctx.watch`, `ctx.schedule`, buttons,
-`ctx.data`, dynamic commands), the loader runs smith declarations itself, and the old interface becomes the adapter in
-`core/compat/`. Built on `SmithPlugin`, these parts would inherit the old interface's jsonpickle state with functions in
-it, which the new interface is meant to get rid of, and the flip would get harder with each of them.
+**Next:** the parts of `smith` that store something (`ctx.watch`, `ctx.schedule`, buttons, `ctx.data`, dynamic commands)
+are built on `LoadedPlugin` directly, as JSON without functions in it. Rebuilding `core/plugin.py` itself on `smith`
+(moving it to `core/compat/`) follows once they exist.
 
 **Two boundaries:**
 
@@ -563,7 +566,7 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    before the switch. Started with `smith` and `core/smith_host.py` (commands, events, timers, typed configuration, echo
    ported), next:
    - the plugin loader running smith declarations itself, the old interface as its adapter (see
-     [Plugin loader](#plugin-loader)), before the parts of `smith` that store something
+     [Plugin loader](#plugin-loader)), before the parts of `smith` that store something: done
    - finding plugins in several folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), one lock per plugin, the index of commands and handlers, the lifecycle steps
    - the scheduler (see [Timers](#timers))
    - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files))
