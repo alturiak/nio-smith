@@ -2,14 +2,14 @@ Rewriting the core in Rust
 ===
 
 Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. The spike
-(phase 1) is done, see [Spike results](#spike-results). Phase 2 has started on `master`: the package `smith`, run by the
-plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)).
+(phase 1) is done, see [Spike results](#spike-results). Phase 2 has started on `master`: the package `smith_api`, run by
+the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)).
 
 ## Goals
 
 - Run on a well-maintained Matrix SDK: matrix-nio implements none of Matrix 2.0, and the bot needs workarounds for
   cross-signing, in-room verification, room summaries, room version 12 and bugs in its device store.
-- A new plugin interface (`smith`): typed, declarative and independent of the core and the SDK, covering everything
+- A new plugin interface (`smith_api`): typed, declarative and independent of the core and the SDK, covering everything
   plugins use today.
 - Keep the current plugin interface working: every plugin, bundled or not, keeps working without changes, on a
   compatibility layer, until the old interface is removed in a later release.
@@ -69,7 +69,7 @@ every Python version from 3.13 on.
 |---|---|
 | `main.py` | starts the Rust client instead of nio's, otherwise unchanged |
 | `core/callbacks.py` | receives `core.types.Event` objects from the Rust client, dispatching to commands and hooks stays as it is; on matrix-nio, it converts nio's events to them before handing them to the plugin loader |
-| `core/bot_commands.py`, `core/plugin.py` | move to `core/compat/` as the old interface, rebuilt on `smith` |
+| `core/bot_commands.py`, `core/plugin.py` | move to `core/compat/` as the old interface, rebuilt on `smith_api` |
 | `core/pluginloader.py` | loads plugins of both interfaces from all plugin folders, reads the declarations of new ones, runs handlers with their contexts, see [Plugin loader](#plugin-loader) |
 | `core/timer.py` | rewritten as a scheduler: runs the timers of both interfaces at computed times, persists scheduled calls as data, see [Timers](#timers) |
 | `core/chat_functions.py` | keeps building message content (Markdown, HTML, mentions, link previews), sends through the Rust client |
@@ -83,14 +83,14 @@ configuration, and all plugins.
 
 ### New in Python
 
-- `smith/`: the new plugin interface (see [Plugin interface](#plugin-interface)), implemented by the core.
-- `core/compat/`: the old plugin interface and the parts of matrix-nio plugins use, rebuilt on `smith` (see
+- `smith_api/`: the new plugin interface (see [Plugin interface](#plugin-interface)), implemented by the core.
+- `core/compat/`: the old plugin interface and the parts of matrix-nio plugins use, rebuilt on `smith_api` (see
   [Compatibility](#compatibility)).
 - `docs/PLUGINS.md`: the guide to the new interface.
 
 ## Plugin interface
 
-The plugin interface is rewritten from scratch as `smith`, a package of its own with a typed, declarative API that
+The plugin interface is rewritten from scratch as `smith_api`, a package of its own with a typed, declarative API that
 doesn't expose the core or the SDK. The current interface (`core.plugin.Plugin`, `Command`, and everything plugins get
 from matrix-nio) keeps working unchanged, rebuilt on top of the new one, and is deprecated as a whole.
 
@@ -155,9 +155,9 @@ Plugins in their own repositories may use more, e.g. `client.room_get_event()`: 
   name and carry JSON-serialisable context, so the core persists them without pickling functions.
 - **Errors for users are exceptions:** `UserError("…")` raised in a handler is shown to the user as a notice, anything
   else is logged and answered with a generic message.
-- **Testable:** `smith.testing` runs handlers against a fake bot, without a homeserver.
-- **Stable and versioned:** `smith` is the only public surface. Its version is checked against what a plugin declares
-  (`api="1"`), and changes follow deprecation rules.
+- **Testable:** `smith_api.testing` runs handlers against a fake bot, without a homeserver.
+- **Stable and versioned:** `smith_api` is the only public surface. Its version is checked against what a plugin
+  declares (`api="1"`), and changes follow deprecation rules.
 
 ### The new interface
 
@@ -165,7 +165,7 @@ Plugins in their own repositories may use more, e.g. `client.room_get_event()`: 
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from smith import Plugin, CommandContext, EventContext, TimerContext, ButtonContext, Message, Reaction, Edit, UserError
+from smith_api import Plugin, CommandContext, EventContext, TimerContext, ButtonContext, Message, Reaction, Edit, UserError
 
 
 @dataclass
@@ -313,7 +313,7 @@ Plugins never build paths themselves, the core resolves them:
 The compatibility layer takes its paths (`config_items_filename`, the data and state files) from the same place, so old
 plugins work with separate folders too, unless they write files next to their code: `docs/PLUGINS.md` points this out.
 
-**Packaging:** `smith/` in the repository, importable by plugins only. The core implements its services, the Rust
+**Packaging:** `smith_api/` in the repository, importable by plugins only. The core implements its services, the Rust
 module stays behind them. Plugins declare the interface version they use (`Plugin(..., api="1")`), the loader refuses
 plugins requiring a newer one with a clear message.
 
@@ -335,11 +335,11 @@ deprecations get an entry in `docs/BREAKING.md`, and the sample plugin is rewrit
 
 ### Compatibility
 
-`core/compat/` rebuilds the old interface on `smith`, so old plugins run unchanged and without matrix-nio installed:
+`core/compat/` rebuilds the old interface on `smith_api`, so old plugins run unchanged and without matrix-nio installed:
 
-- `Plugin` (old) registers its commands, hooks, timers, buttons and room upgrade handlers as declarations of a `smith`
-  plugin, maps `add_config`/`read_config` to an untyped configuration and `store_data`/`read_data` to the data store
-  (keeping jsonpickle for plugins that still store objects), and persists dynamic registrations as before.
+- `Plugin` (old) registers its commands, hooks, timers, buttons and room upgrade handlers as declarations of a
+  `smith_api` plugin, maps `add_config`/`read_config` to an untyped configuration and `store_data`/`read_data` to the
+  data store (keeping jsonpickle for plugins that still store objects), and persists dynamic registrations as before.
 - `Command` (old) wraps a `CommandContext`, its methods `respond_*`/`send_*`/... call the context's.
 - `CompatClient`: `rooms` (a read-only mapping of room ids to `CompatRoom`), `user_id`, `user`, `device_id`,
   `joined_members()`, `get_profile()`, `room_get_event()`, `room_leave()`, `room_forget()`, `room_send()`,
@@ -347,7 +347,7 @@ deprecations get an entry in `docs/BREAKING.md`, and the sample plugin is rewrit
   `JoinedMembersResponse` with `members`, `RoomSendResponse`, ...).
 - `CompatRoom`: `Room` with nio's names: `display_name`, `room_version`, `users`, `invited_users`, `user_name()`,
   `is_group`, `member_count`.
-- Compat events: `smith` events with nio's classes and attributes (`RoomMessageText`, `RoomMessageNotice`,
+- Compat events: `smith_api` events with nio's classes and attributes (`RoomMessageText`, `RoomMessageNotice`,
   `ReactionEvent` with `key`, `UnknownEvent`, ...), so `isinstance()` checks keep working.
 - A module registered as `nio` in `sys.modules` before plugins are loaded, offering the names plugins import. Names it
   doesn't offer make the plugin fail to load with a message naming them.
@@ -359,26 +359,27 @@ Old and new plugins run side by side, so plugins can move one at a time.
 **Done (phase 2):** the plugin loader sees plugins of both interfaces through one interface, `LoadedPlugin`
 (`core/loadedplugin.py`): their commands, their handlers of an event, buttons, timers, state and the rooms they're
 restricted to, with handlers returned as calls the loader runs under the plugin's lock. `core/smith_runtime.py` runs the
-declarations of smith plugins, `core/compat/legacy.py` adapts plugins of the old interface, which still get matrix-nio's
-room and event (`Origin`) that come along with each event, and shows smith plugins to them (`PluginView`, e.g. for
-help). The callbacks convert events to `smith.types` once. The last runs of smith timers are stored as JSON in
-`<name>_state.json`, a state file of the old interface found there is moved to `<name>_state.json.old`, so a plugin
-rewritten for `smith` starts without the dynamic registrations of the old interface, until they're migrated (phase 3).
+declarations of smith_api plugins, `core/compat/legacy.py` adapts plugins of the old interface, which still get
+matrix-nio's room and event (`Origin`) that come along with each event, and shows smith_api plugins to them
+(`PluginView`, e.g. for help). The callbacks convert events to `smith_api.types` once. The last runs of smith_api timers
+are stored as JSON in `<name>_state.json`, a state file of the old interface found there is moved to
+`<name>_state.json.old`, so a plugin rewritten for `smith_api` starts without the dynamic registrations of the old
+interface, until they're migrated (phase 3).
 
-**Next:** the parts of `smith` that store something (`ctx.watch`, `ctx.schedule`, buttons, `ctx.data`, dynamic commands)
-are built on `LoadedPlugin` directly, as JSON without functions in it. Rebuilding `core/plugin.py` itself on `smith`
-(moving it to `core/compat/`) follows once they exist.
+**Next:** the parts of `smith_api` that store something (`ctx.watch`, `ctx.schedule`, buttons, `ctx.data`, dynamic
+commands) are built on `LoadedPlugin` directly, as JSON without functions in it. Rebuilding `core/plugin.py` itself on
+`smith_api` (moving it to `core/compat/`) follows once they exist.
 
 **Two boundaries:**
 
-- `smith.host.Host`: what plugins see, one instance per plugin, carrying the plugin's name, configuration and data.
+- `smith_api.host.Host`: what plugins see, one instance per plugin, carrying the plugin's name, configuration and data.
 - `core.backend.Backend` (phase 5): what the core sees of the Matrix client, one instance for the bot, implemented with
   matrix-nio and later with the Rust module. Every `Host` is built on it, as are the plugin loader, callbacks, room
   upgrades and membership. Besides sending, editing, redacting and reacting, the loader itself needs: fetching an event
   (checking that an edit is by the edited message's sender, and its age), redacting the click on a button with the
   homeserver's `M_FORBIDDEN` reported as such, and a user's power level in a room.
 
-**Events are converted once, at the boundary:** the callbacks (on matrix-nio) or the Rust module hand `smith.types`
+**Events are converted once, at the boundary:** the callbacks (on matrix-nio) or the Rust module hand `smith_api.types`
 events to the loader, which dispatches them to commands, handlers, watches and buttons without knowing the backend. Only
 the adapter of the old interface turns them into nio-like events (see [Compatibility](#compatibility)).
 
@@ -561,22 +562,22 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - identity-based key sharing matching `exclude_insecure_devices` (MSC4153)
    - power levels of room version 12, room previews
    - abi3 manylinux wheels (built in a container, the Forgejo runner is left for phase 7)
-2. **Plugin interface:** `smith`, implemented on matrix-nio first, the old interface rebuilt on it in `core/compat/`,
-   `docs/PLUGINS.md`. This doesn't depend on Rust and is developed on `master`, so plugins can move to the new interface
-   before the switch. Started with `smith` and `core/smith_host.py` (commands, events, timers, typed configuration, echo
-   ported), next:
-   - the plugin loader running smith declarations itself, the old interface as its adapter (see
-     [Plugin loader](#plugin-loader)), before the parts of `smith` that store something: done
+2. **Plugin interface:** `smith_api`, implemented on matrix-nio first, the old interface rebuilt on it in
+   `core/compat/`, `docs/PLUGINS.md`. This doesn't depend on Rust and is developed on `master`, so plugins can move to
+   the new interface before the switch. Started with `smith_api` and `core/smith_host.py` (commands, events, timers,
+   typed configuration, echo ported), next:
+   - the plugin loader running smith_api declarations itself, the old interface as its adapter (see
+     [Plugin loader](#plugin-loader)), before the parts of `smith_api` that store something: done
    - finding plugins in several folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), one lock per plugin, the index of commands and handlers, the lifecycle steps
    - the scheduler (see [Timers](#timers))
    - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files))
-3. **Bundled plugins:** rewritten for `smith` one at a time, see [Bundled plugins](#bundled-plugins).
+3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins).
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
 5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface (`core.backend.Backend`),
-   implemented with matrix-nio: the callbacks convert events to `smith.types` there, every plugin's `Host` is built on
-   it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)).
+   implemented with matrix-nio: the callbacks convert events to `smith_api.types` there, every plugin's `Host` is built
+   on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)).
 6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
 7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
@@ -633,3 +634,6 @@ Questions answered while planning (2026-12-11, #61):
 - The project keeps its name `nio-smith` for now, although it refers to matrix-nio. `construct` and `operator` are
   taken in the Matrix ecosystem (a homeserver and its GitHub organization, Kubernetes operators for Synapse) and
   `operator` is a module of Python's standard library; `smith` is free on GitHub but taken on PyPI.
+- The plugin interface is named `smith_api` (renamed from `smith`, 2026-12-11): `smith` is taken on PyPI, where a
+  dependency of a plugin could bring a module of the same name, and was easily mistaken for the bot itself. `api` alone
+  was too generic, next to the web APIs many plugins use.
