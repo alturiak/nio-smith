@@ -142,8 +142,7 @@ class PluginLoader:
             try:
                 await method(*args)
             except Exception:
-                logger.critical(error_message)
-                traceback.print_exc()
+                logger.critical(error_message, exc_info=True)
 
     async def __run_timer(self, client, timer: Timer) -> None:
         """
@@ -166,8 +165,7 @@ class PluginLoader:
                         if plugin:
                             plugin._save_state()
                 except Exception:
-                    logger.critical(f"Plugin failed to catch exception caused by timer {timer.name}:")
-                    traceback.print_exc()
+                    logger.critical(f"Plugin failed to catch exception caused by timer {timer.name}:", exc_info=True)
         finally:
             self.__running_timers.discard(timer.name)
 
@@ -214,8 +212,7 @@ class PluginLoader:
                     try:
                         notes += await handler(plugin.client, old_room_id, new_room_id) or []
                     except Exception:
-                        logger.critical(f"Plugin {plugin.name} failed to move its data from {old_room_id} to {new_room_id}:")
-                        traceback.print_exc()
+                        logger.critical(f"Plugin {plugin.name} failed to move its data from {old_room_id} to {new_room_id}:", exc_info=True)
                         notes.append(f"Plugin `{plugin.name}` failed to move its data, see the bot's log.")
         return notes
 
@@ -493,8 +490,7 @@ class PluginLoader:
             try:
                 await hook.method(client, room_id, event, context)
             except Exception:
-                logger.critical(f"Plugin failed to catch exception caused by hook {hook.method} on {room_id} for {event}:")
-                traceback.print_exc()
+                logger.critical(f"Plugin failed to catch exception caused by hook {hook.method} on {room_id} for {event}:", exc_info=True)
 
     async def run_buttons(self, client: AsyncClient, room, event: ReactionEvent):
         """
@@ -555,8 +551,7 @@ class PluginLoader:
                             self.__running_timers.add(timer.name)
                             self.__start_task(self.__run_timer(client, timer))
                     except Exception:
-                        logger.critical(f"Could not check timer {timer.name}:")
-                        traceback.print_exc()
+                        logger.critical(f"Could not check timer {timer.name}:", exc_info=True)
 
             return time()
         else:

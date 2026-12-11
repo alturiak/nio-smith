@@ -305,7 +305,7 @@ core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
 - `core.chat_functions [WARNING] Not sending {type} to {room}: the event is too large ({n} bytes of content). The event is lost!`:
   a message has been rejected by the homeserver as larger than it accepts, a plugin has to send less
 - `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
-  logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` followed by a traceback
+  logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` with its traceback
 - `core.callbacks [ERROR] Error joining room {room}: {error}` and `core.membership [ERROR] Could not leave {room}: {error}`
 - `__main__ [ERROR] Error while connected to the homeserver, logging in again in 15s` with a traceback, and
   `__main__ [WARNING] Unable to connect to homeserver, retrying in 15s...` while the homeservers are running: the bot
