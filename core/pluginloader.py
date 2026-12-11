@@ -1,28 +1,29 @@
 import asyncio
-import copy
-
-from nio import UnknownEvent, RoomMessageText, RoomMessageNotice, AsyncClient, ReactionEvent, RoomGetEventResponse
-
-from core.chat_functions import get_replaced_event_id, is_replacement, redact_event, send_text_to_room
-from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
-from core.smith_host import SmithPlugin
-import smith
-from core.timer import Timer
-from core import roommap
-from core.config import Config
-from core.powerlevels import get_user_level
-from sys import modules
-from re import match
-from time import time
-import operator
-from typing import Any
-from collections.abc import Callable, Coroutine
+import functools
 import glob
-from os.path import basename, isdir
 import importlib
-from core import fuzzy
 import logging
+import operator
 import traceback
+from collections.abc import Coroutine
+from os.path import basename, isdir
+from time import time
+from types import ModuleType
+from typing import Any
+
+from nio import AsyncClient, RoomGetEventResponse
+
+import smith
+from core import fuzzy, roommap
+from core.chat_functions import redact_event, send_text_to_room
+from core.compat.legacy import LegacyPlugin
+from core.config import Config
+from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
+from core.plugin import Plugin
+from core.powerlevels import get_user_level
+from core.smith_runtime import SmithPlugin
+from core.timer import Timer
+from smith.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,8 @@ NO_REDACTIONS_RETRY_SECONDS = 3600
 class PluginLoader:
     def __init__(self, config: Config, client: AsyncClient, plugins_dir: str = "plugins"):
         """
-        Handles importing and running plugins
+        Imports plugins and runs them: plugins of the new interface `smith` directly (core/smith_runtime.py), those of the old
+        one through their adapter (core/compat/legacy.py)
         :param config (Config): Bot configuration parameters
         :param client (AsyncClient): the bot's client instance
         :param plugins_dir: (str) Directory containing the plugins
@@ -49,63 +51,80 @@ class PluginLoader:
         self.__tasks: set[asyncio.Task] = set()
         # rooms in which the bot isn't allowed to remove the clicks on buttons, and when it has found out
         self.__no_redactions: dict[str, float] = {}
-        # one lock per plugin module, see __run_locked()
+        # one lock per plugin, see __run_locked()
         self.__plugin_locks: dict[str, asyncio.Lock] = {}
         # names of timers which have been started and are not done yet
         self.__running_timers: set[str] = set()
-        # import all plugins
-        module_all = glob.glob(f"{plugins_dir}/*")
-        module_all.sort()
-        module_dirs: list[str] = [basename(d) for d in module_all if isdir(d) and not d.endswith("__pycache__")]
+        self.__plugins: dict[str, LoadedPlugin] = {}
 
         if self.config.plugins_allowlist:
             logger.info(f"Plugin allowlist: {self.config.plugins_allowlist}")
         if self.config.plugins_denylist:
             logger.info(f"Plugin denylist: {self.config.plugins_denylist}")
 
-        for module in module_dirs:
-            if self.is_allowed_plugin(module):
-                try:
-                    globals()[module] = importlib.import_module(f"plugins.{module}.{module}")
-                except ModuleNotFoundError as err:
-                    # usually an optional requirement of the plugin that isn't installed
-                    logger.warning(f"Skipping plugin {module}, module {err.name} is missing. Its requirements are listed in plugins/{module}/requirements.txt.")
-                except KeyError:
-                    logger.error(f"Error importing {module} due to missing configuration items. Skipping.")
-                except Exception:
-                    logger.error(f"Error importing {module} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
-            else:
-                logger.info(f"Skipping plugin {module} as it hasn't been allowed by configuration.")
+        module_all = glob.glob(f"{plugins_dir}/*")
+        module_all.sort()
+        module_dirs: list[str] = [basename(d) for d in module_all if isdir(d) and not d.endswith("__pycache__")]
+        for module_name in module_dirs:
+            if not self.is_allowed_plugin(module_name):
+                logger.info(f"Skipping plugin {module_name} as it hasn't been allowed by configuration.")
+                continue
+            if (module := self.__import(module_name)) and (plugin := self.__load(module_name, module, plugins_dir)):
+                if plugin.name in self.__plugins:
+                    logger.warning(f"Skipping plugin {module_name}: a plugin named {plugin.name} has been loaded already.")
+                else:
+                    self.__plugins[plugin.name] = plugin
 
-        # get all loaded plugins from sys.modules and make them available as plugin_list
-        self.__plugin_list: dict[str, Plugin] = {}
-
-        for key in list(modules.keys()):
-            if match(r"^plugins\.\w*(\.\w*)?", key):
-                if hasattr(modules[key], "plugin") and isinstance(modules[key].plugin, Plugin):
-                    self.__plugin_list[modules[key].plugin.name] = modules[key].plugin
-                elif hasattr(modules[key], "plugin") and isinstance(modules[key].plugin, smith.Plugin):
-                    try:
-                        self.__plugin_list[modules[key].plugin.name] = SmithPlugin(modules[key].plugin, client, self.config.command_prefix)
-                    except smith.ConfigError as err:
-                        logger.error(f"Skipping plugin {modules[key].plugin.name}: {err}")
-
-        for plugin in self.__plugin_list.values():
-            """Set the bot's client instance"""
-            plugin._set_client(client)
-            plugin.command_prefix = self.config.command_prefix
-
+        for plugin in self.__plugins.values():
             """Display details about the loaded plugins, this does nothing else"""
             logger.info(f"Loaded plugin {plugin.name}:")
-            if plugin._get_commands() != {}:
-                logger.info(f"  Commands: {', '.join([*plugin._get_commands().keys()])}")
-            if plugin._get_hooks() != {}:
-                logger.info(f"  Hooks:    {', '.join([*plugin._get_hooks().keys()])}")
-            if plugin._get_timers():
-                timers: list[str] = []
-                for timer in plugin._get_timers():
-                    timers.append(f"{timer.name} ({timer.frequency})")
-                logger.info(f"  Timers:   {', '.join(timers)}")
+            if commands := plugin.commands():
+                logger.info(f"  Commands: {', '.join(commands)}")
+            if event_types := plugin.event_types():
+                logger.info(f"  Hooks:    {', '.join(event_types)}")
+            if timers := plugin.timers():
+                logger.info(f"  Timers:   {', '.join(f'{timer.name} ({timer.frequency})' for timer in timers)}")
+
+    @staticmethod
+    def __import(module_name: str) -> ModuleType | None:
+        """
+        :param module_name: the name of a plugin's folder
+        :return: its module plugins/<name>/<name>.py, None if it couldn't be imported
+        """
+
+        try:
+            return importlib.import_module(f"plugins.{module_name}.{module_name}")
+        except ModuleNotFoundError as err:
+            # usually an optional requirement of the plugin that isn't installed
+            logger.warning(
+                f"Skipping plugin {module_name}, module {err.name} is missing. Its requirements are listed in plugins/{module_name}/requirements.txt."
+            )
+        except KeyError:
+            logger.error(f"Error importing {module_name} due to missing configuration items. Skipping.")
+        except smith.DeclarationError as err:
+            logger.error(f"Skipping plugin {module_name}: {err}")
+        except Exception:
+            logger.error(f"Error importing {module_name} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
+        return None
+
+    def __load(self, module_name: str, module: ModuleType, plugins_dir: str) -> LoadedPlugin | None:
+        """
+        :param module_name: the name of a plugin's folder
+        :param module: its imported module
+        :return: the plugin defined by the module, None if it doesn't define one or it couldn't be loaded
+        """
+
+        plugin: Any = getattr(module, "plugin", None)
+        if isinstance(plugin, Plugin):
+            return LegacyPlugin(plugin, self.__client, self.config, self)
+        if isinstance(plugin, smith.Plugin):
+            try:
+                return SmithPlugin(plugin, self.__client, self.config.command_prefix, plugins_dir)
+            except smith.ConfigError as err:
+                logger.error(f"Skipping plugin {plugin.name}: {err}")
+                return None
+        logger.warning(f"Skipping plugin {module_name}: plugins/{module_name}/{module_name}.py doesn't define `plugin`.")
+        return None
 
     def __start_task(self, coroutine: Coroutine) -> None:
         """
@@ -118,52 +137,50 @@ class PluginLoader:
         self.__tasks.add(task)
         task.add_done_callback(self.__tasks.discard)
 
-    def __get_lock(self, method: Callable) -> asyncio.Lock:
+    def __get_lock(self, plugin: LoadedPlugin) -> asyncio.Lock:
         """
-        :param method: a method of a plugin
-        :return: the lock of the plugin the method belongs to
+        :param plugin: a plugin
+        :return: its lock
         """
 
-        return self.__plugin_locks.setdefault(method.__module__, asyncio.Lock())
+        return self.__plugin_locks.setdefault(plugin.name, asyncio.Lock())
 
-    async def __run_locked(self, method: Callable, args: tuple, error_message: str) -> None:
+    async def __run_locked(self, plugin: LoadedPlugin, call: Call) -> None:
         """
-        Run a plugin's method. Methods of different plugins run concurrently, methods of the same plugin one after another
+        Run a handler of a plugin. Handlers of different plugins run concurrently, those of the same plugin one after another
         in the order they've been started. This keeps a plugin from overwriting its own changes when it reads, modifies and
         stores data.
-        :param method: the method to run
-        :param args: arguments of the method
-        :param error_message: message to log if the method raises an exception
+        :param plugin: the plugin
+        :param call: its handler
         :return:
         """
 
-        async with self.__get_lock(method):
+        async with self.__get_lock(plugin):
             # Make sure, exceptions raised by plugins do not kill the bot
             try:
-                await method(*args)
+                await call.run()
             except Exception:
-                logger.critical(error_message, exc_info=True)
+                logger.critical(f"Plugin failed to catch exception caused by {call.what}:", exc_info=True)
 
-    async def __run_timer(self, client, timer: Timer) -> None:
+    async def __run_timer(self, client, plugin: LoadedPlugin, timer: Timer) -> None:
         """
         Run a timer which is due and save the state of its plugin afterwards
         :param client:
+        :param plugin: the timer's plugin
         :param timer:
         :return:
         """
 
         try:
-            async with self.__get_lock(timer.method):
+            async with self.__get_lock(plugin):
                 # the timer may have been removed while we've been waiting for the lock
-                if timer not in self.get_timers():
+                if timer not in plugin.timers():
                     return
 
                 try:
                     if await timer.trigger(client):
                         logger.debug(f"Timer {timer.name} triggered")
-                        plugin: Plugin = self.get_plugin_by_name(timer.name.split(".")[0])
-                        if plugin:
-                            plugin._save_state()
+                        plugin.save_state()
                 except Exception:
                     logger.critical(f"Plugin failed to catch exception caused by timer {timer.name}:", exc_info=True)
         finally:
@@ -177,7 +194,7 @@ class PluginLoader:
         """
 
         # the level may be None if it's missing in a plugin's configuration, which isn't a level the upgrade could grant
-        return {command.power_level or 0 for command in self.get_commands().values() if command.room_id and room_id in command.room_id}
+        return {command.power_level or 0 for plugin, command in self.__commands().values() if command.rooms and room_id in command.rooms}
 
     def apply_room_map(self):
         """
@@ -185,16 +202,10 @@ class PluginLoader:
         :return:
         """
 
-        for plugin in self.get_plugins().values():
-            room_ids: set[str] = set(plugin.rooms)
-            for command in plugin.commands.values():
-                room_ids.update(command.room_id or [])
-            for hooks in plugin.hooks.values():
-                for hook in hooks:
-                    room_ids.update(hook.room_id_list or [])
-            for room_id in room_ids:
+        for plugin in self.__plugins.values():
+            for room_id in plugin.room_ids():
                 if roommap.resolve(room_id) != room_id:
-                    plugin._migrate_room(room_id, roommap.resolve(room_id))
+                    plugin.migrate_room(room_id, roommap.resolve(room_id))
 
     async def migrate_room(self, old_room_id: str, new_room_id: str) -> list[str]:
         """
@@ -205,12 +216,12 @@ class PluginLoader:
         """
 
         notes: list[str] = []
-        for plugin in self.get_plugins().values():
-            plugin._migrate_room(old_room_id, new_room_id)
-            for handler in plugin.room_upgrade_handlers:
-                async with self.__get_lock(handler):
+        for plugin in self.__plugins.values():
+            plugin.migrate_room(old_room_id, new_room_id)
+            for call in plugin.room_upgrade_calls(old_room_id, new_room_id):
+                async with self.__get_lock(plugin):
                     try:
-                        notes += await handler(plugin.client, old_room_id, new_room_id) or []
+                        notes += await call.run() or []
                     except Exception:
                         logger.critical(f"Plugin {plugin.name} failed to move its data from {old_room_id} to {new_room_id}:", exc_info=True)
                         notes.append(f"Plugin `{plugin.name}` failed to move its data, see the bot's log.")
@@ -233,10 +244,10 @@ class PluginLoader:
             return set()
 
         references: list[tuple[str, str]] = []
-        for plugin in self.get_plugins().values():
+        for plugin in self.__plugins.values():
             if isinstance(plugin.configuration, dict):
                 for key, value in plugin.configuration.items():
-                    references += [(f"`{plugin.config_items_filename}`, `{key}`", old_room_id) for old_room_id in sorted(find(value))]
+                    references += [(f"`{plugin.config_filename}`, `{key}`", old_room_id) for old_room_id in sorted(find(value))]
         return references
 
     def is_allowed_plugin(self, plugin: str):
@@ -252,8 +263,8 @@ class PluginLoader:
 
     async def load_plugin_data(self):
 
-        for plugin in self.__plugin_list.values():
-            plugin.plugin_data = await plugin._load_data_from_file()
+        for plugin in self.__plugins.values():
+            await plugin.load_data()
 
     async def load_plugin_state(self):
         """
@@ -261,89 +272,54 @@ class PluginLoader:
         :return:
         """
 
-        for plugin in self.get_plugins().values():
-            plugin._load_state()
+        for plugin in self.__plugins.values():
+            plugin.load_state()
 
-    def get_plugins(self) -> dict[str, Plugin]:
-
-        return self.__plugin_list
-
-    def get_plugin_by_name(self, name: str) -> Plugin | None:
-        """Try to find a plugin by the name provided and return it"""
-
-        try:
-            return self.get_plugins()[name]
-        except KeyError:
-            return None
-
-    def get_hooks(self) -> dict[str, list[PluginHook]]:
+    def get_plugins(self) -> dict[str, Any]:
         """
-        Get all hooks currently registered by all plugins
-        :return: Dict of event_type and list of PluginHooks for the event_type
+        :return: the loaded plugins by name, as plugins of the old interface know them (core.plugin.Plugin, or
+                 core.compat.legacy.PluginView for plugins of the new interface)
         """
 
-        all_plugin_hooks: dict[str, list[PluginHook]] = {}
-        plugin: Plugin
+        return {name: plugin.view for name, plugin in self.__plugins.items()}
 
-        for plugin in self.get_plugins().values():
-            for event_type, current_plugin_hooks in plugin._get_hooks().items():
-                if event_type in all_plugin_hooks.keys():
-                    for plugin_hook in current_plugin_hooks:
-                        all_plugin_hooks[event_type].append(plugin_hook)
-                else:
-                    all_plugin_hooks[event_type] = copy.deepcopy(current_plugin_hooks)
+    def get_plugin_by_name(self, name: str) -> Any | None:
+        """Try to find a plugin by the name provided and return it, see get_plugins()"""
 
-        return all_plugin_hooks
+        plugin: LoadedPlugin | None = self.__plugins.get(name)
+        return plugin.view if plugin else None
 
-    def get_commands(self) -> dict[str, PluginCommand]:
+    def __commands(self) -> dict[str, tuple[LoadedPlugin, CommandInfo]]:
         """
-        Get all commands curently registered by all plugins
-        :return: Dict of command-string and the corresponding PluginCommand
+        :return: the commands of all plugins, by name, with their plugins
         """
 
-        plugin_commands: dict[str, PluginCommand] = {}
-        plugin: Plugin
+        return {name: (plugin, command) for plugin in self.__plugins.values() for name, command in plugin.commands().items()}
 
-        for plugin in self.get_plugins().values():
-            plugin_commands.update(plugin._get_commands())
-
-        return plugin_commands
-
-    def get_timers(self) -> list[Timer]:
+    async def run_command(self, line: str, message: Message, origin: Origin) -> int:
         """
-        Return a list of all active timers of all plugins
-        :return:
-        """
-
-        all_plugin_timers: list[Timer] = []
-        plugin: Plugin
-
-        for plugin in self.get_plugins().values():
-            all_plugin_timers += plugin._get_timers()
-
-        return all_plugin_timers
-
-    async def run_command(self, command) -> int:
-        """
-
-        :param command:
+        Start a command
+        :param line: the command line, without the prefix
+        :param message: the message containing it
+        :param origin: matrix-nio's room and event of the message
         :return:    0 if command was found and started
                     1 if command was not found (or not valid for room)
                     2 if command was found, but required power_level was not met
         """
 
-        logger.debug(f"Running Command {command.command} with args {command.args}")
+        logger.debug(f"Running Command {line} with args {line.split()[1:]}")
 
-        command_start = command.command.split()[0].lower()
+        commands: dict[str, tuple[LoadedPlugin, CommandInfo]] = self.__commands()
+        command_start = line.split()[0].lower()
         run_command: str = ""
 
-        if command_start in self.get_commands().keys():
+        if command_start in commands:
             run_command = command_start
 
         # Command not found, try fuzzy matching, if available
         elif fuzzy.AVAILABLE:
             ratios: dict[str, int] = {}
-            for key in self.get_commands().keys():
+            for key in commands:
                 if (score := fuzzy.ratio(command_start, key)) > 60:
                     ratios[key] = score
 
@@ -352,178 +328,128 @@ class PluginLoader:
                 run_command = sorted(ratios.items(), key=operator.itemgetter(1), reverse=True)[0][0]
 
         # check if we did actually find a matching command
-        if run_command != "":
-            if not self.get_commands()[run_command].room_id or command.room.room_id in self.get_commands()[run_command].room_id:
+        if run_command == "":
+            return 1
+        plugin, command = commands[run_command]
+        if not command.is_offered_in(message.room_id):
+            return 1
+        if command.power_level is None:
+            logger.error(f"Not running {run_command}: plugin {plugin.name} has no power level for it, its configuration may lack it.")
+            return 2
 
-                # check if the user's power_level matches the command's requirement
-                required_level: int = self.get_commands()[run_command].power_level
-                user_level: int = command.room.power_levels.get_user_level(command.event.sender)
-                if user_level < required_level:
-                    # the user may be a creator of the room, which may require a request to the server to find out
-                    user_level = await get_user_level(command.client, command.room, command.event.sender)
+        # check if the user's power_level matches the command's requirement
+        user_level: int = origin.room.power_levels.get_user_level(message.sender)
+        if user_level < command.power_level:
+            # the user may be a creator of the room, which may require a request to the server to find out
+            user_level = await get_user_level(self.__client, origin.room, message.sender)
 
-                if user_level >= required_level:
+        if user_level >= command.power_level:
+            self.__start_task(self.__run_locked(plugin, plugin.command_call(run_command, line, message, origin)))
+            return 0
+        else:
+            await send_text_to_room(
+                self.__client,
+                message.room_id,
+                f"Required power level for command {line} not met",
+            )
+            return 2
 
-                    method: Callable = self.get_commands()[run_command].method
-                    self.__start_task(self.__run_locked(method, (command,), f"Plugin failed to catch exception caused by {command_start}:"))
-                    return 0
-                else:
-                    await send_text_to_room(
-                        command.client,
-                        command.room.room_id,
-                        f"Required power level for command {command.command} not met",
-                    )
-                    return 2
-            else:
-                return 1
-
-    def count_message(self, room_id: str, event: RoomMessageText | RoomMessageNotice):
+    def count_message(self, room_id: str, event_id: str, sender: str, is_edit: bool):
         """
         Count a new message or notice towards the plugins' hooks expiring after a number of messages, see Plugin.add_hook().
         Edits don't count. Also remember the most recent message of each room that isn't the bot's own
         :param room_id: the room the message has been posted to
-        :param event: the message or notice, by anyone including the bot
+        :param event_id: the message or notice
+        :param sender: its sender, anyone including the bot
+        :param is_edit: whether it's an edit
         :return:
         """
 
-        if is_replacement(event):
+        if is_edit:
             return
-        if event.sender != self.__client.user_id:
-            self.__latest_messages[room_id] = event.event_id
-        for plugin in self.get_plugins().values():
-            plugin._count_message(room_id, event.event_id)
+        if sender != self.__client.user_id:
+            self.__latest_messages[room_id] = event_id
+        for plugin in self.__plugins.values():
+            plugin.count_message(room_id, event_id)
 
-    async def run_hooks(self, client, event_type: str, room, event: UnknownEvent | RoomMessageText):
+    async def run_hooks(self, event: Message | Reaction, origin: Origin):
         """
-        Run all applicable hooks for the event_type
-        :param client:
-        :param event_type:
-        :param room:
-        :param event:
+        Run the plugins' handlers of a message without commands or a reaction
+        :param event: the event
+        :param origin: matrix-nio's room and event
         :return:
         """
 
-        if event_type in self.get_hooks().keys():
+        for plugin in self.__plugins.values():
+            for call in plugin.event_calls(event, origin):
+                self.__start_task(self.__run_locked(plugin, call))
 
-            plugin_hooks: list[PluginHook] = self.get_hooks()[event_type]
-            plugin_hook: PluginHook
-
-            for plugin_hook in plugin_hooks:
-                if (not plugin_hook.room_id_list or room.room_id in plugin_hook.room_id_list) and (
-                    not plugin_hook.event_ids
-                    or ((event_id := event.source["content"]["m.relates_to"]["event_id"]) in plugin_hook.event_ids and not plugin_hook.is_expired(event_id))
-                ):
-                    # plugin_hook is valid for room of the current event and
-                    # event relates to a specified event_id, which hasn't expired
-
-                    self.__start_task(
-                        self.__run_locked(
-                            plugin_hook.method,
-                            (client, room.room_id, event),
-                            f"Plugin failed to catch exception caused by hook {plugin_hook.method} on {room} for {event}:",
-                        )
-                    )
-
-    def run_replace_hooks(self, client: AsyncClient, room, event: RoomMessageText, has_commands: bool):
+    def run_replace_hooks(self, edit: Edit, origin: Origin, has_commands: bool):
         """
-        Run the "m.replace"-hooks applicable to an edit, see Plugin.add_hook(). The edited message is requested first, to make
-        sure that the edit is by its sender and to check its age, in the background, so that it doesn't delay the processing
-        of further events. Hooks without event ids only receive edits of messages without a context, which they haven't
-        handled, if the edited message has been the most recent one in the room when the edit arrived, not counting the
-        bot's own. Which one that is isn't known for messages from before the bot's start.
-        :param client:
-        :param room: the room of the edit
-        :param event: the edit, by someone else than the bot
+        Run the plugins' handlers of an edit, see the "m.replace"-hooks of Plugin.add_hook(). The edited message is requested
+        first, to make sure that the edit is by its sender and to check its age, in the background, so that it doesn't delay
+        the processing of further events. Hooks without event ids only receive edits of messages without a context, which
+        they haven't handled, if the edited message has been the most recent one in the room when the edit arrived, not
+        counting the bot's own. Which one that is isn't known for messages from before the bot's start.
+        :param edit: the edit, by someone else than the bot
+        :param origin: matrix-nio's room and event
         :param has_commands: whether the new content contains commands, which only hooks for specific event ids receive
         :return:
         """
 
-        original_id: str | None = get_replaced_event_id(event)
-        hooks: list[tuple[Plugin, PluginHook]] = [
-            (plugin, hook)
-            for plugin in self.get_plugins().values()
-            for hook in plugin.hooks.get("m.replace", [])
-            if (not hook.room_id_list or room.room_id in hook.room_id_list)
-            and ((original_id in hook.event_ids and not hook.is_expired(original_id)) if hook.event_ids else not has_commands)
+        calls: list[tuple[LoadedPlugin, EditCall]] = [
+            (plugin, call) for plugin in self.__plugins.values() for call in plugin.edit_calls(edit, origin, has_commands)
         ]
-        if original_id and hooks:
+        if edit.replaces and calls:
             # before any further messages arrive
-            latest: bool = self.__latest_messages.get(room.room_id) == original_id
-            self.__start_task(self.__run_replace_hooks(client, room.room_id, event, original_id, hooks, latest))
+            latest: bool = self.__latest_messages.get(edit.room_id) == edit.replaces
+            self.__start_task(self.__run_replace_hooks(edit, calls, latest))
 
-    async def __run_replace_hooks(
-        self, client: AsyncClient, room_id: str, event: RoomMessageText, original_id: str, hooks: list[tuple[Plugin, PluginHook]], latest: bool
-    ):
+    async def __run_replace_hooks(self, edit: Edit, calls: list[tuple[LoadedPlugin, EditCall]], latest: bool):
         """
-        Check the edit against the edited message, then start the hooks for which the message isn't too old
+        Check the edit against the edited message, then start the handlers for which the message isn't too old
         """
 
-        response = await client.room_get_event(room_id, original_id)
+        response = await self.__client.room_get_event(edit.room_id, edit.replaces)
         if not isinstance(response, RoomGetEventResponse):
-            logger.warning(f"Could not get {original_id} in {room_id} to check its edit {event.event_id}: {response}")
+            logger.warning(f"Could not get {edit.replaces} in {edit.room_id} to check its edit {edit.id}: {response}")
             return
         # sender and timestamp aren't encrypted, the original doesn't have to be decrypted
-        if response.event.sender != event.sender:
-            logger.info(f"Ignoring edit {event.event_id} of {original_id} in {room_id}: {event.sender} isn't the sender of the edited message")
+        if response.event.sender != edit.sender:
+            logger.info(f"Ignoring edit {edit.id} of {edit.replaces} in {edit.room_id}: {edit.sender} isn't the sender of the edited message")
             return
         age: float = time() - response.event.server_timestamp / 1000
-        for plugin, hook in hooks:
-            if age <= hook.lifetime():
-                self.__start_task(self.__run_replace_hook(client, room_id, event, original_id, plugin, hook, latest))
+        for plugin, call in calls:
+            if age <= call.lifetime:
+                self.__start_task(self.__run_locked(plugin, Call(call.what, functools.partial(call.run, latest))))
 
-    async def __run_replace_hook(
-        self, client: AsyncClient, room_id: str, event: RoomMessageText, original_id: str, plugin: Plugin, hook: PluginHook, latest: bool
-    ):
-        """
-        Call the method of an "m.replace"-hook with the context stored for the edited message, see Plugin.set_hook_context()
-        """
-
-        async with self.__get_lock(hook.method):
-            # the hook may have been removed while waiting for the lock, and the context changed, e.g. by the hook handling
-            # the original message
-            if hook not in plugin.hooks.get("m.replace", []):
-                return
-            context: Any = hook.get_context(original_id)
-            if not hook.event_ids and context is None and not latest:
-                logger.debug(f"Not passing edit {event.event_id} to {hook.method}: {original_id} isn't the most recent message in {room_id}")
-                return
-            try:
-                await hook.method(client, room_id, event, context)
-            except Exception:
-                logger.critical(f"Plugin failed to catch exception caused by hook {hook.method} on {room_id} for {event}:", exc_info=True)
-
-    async def run_buttons(self, client: AsyncClient, room, event: ReactionEvent):
+    async def run_buttons(self, reaction: Reaction, origin: Origin):
         """
         Run the method of the button clicked by a reaction, if the reaction is one, see Plugin.add_buttons()
-        :param client:
-        :param room: the room of the reaction
-        :param event: the reaction
+        :param reaction: the reaction
+        :param origin: matrix-nio's room and event
         :return:
         """
 
-        for plugin in self.get_plugins().values():
-            if button := plugin._get_button(room.room_id, event.reacts_to, event.key):
-                self.__start_task(self.__click_button(client, room, event, button))
+        for plugin in self.__plugins.values():
+            if button := plugin.button_call(reaction, origin):
+                self.__start_task(self.__click_button(plugin, reaction, button))
 
-    async def __click_button(self, client: AsyncClient, room, event: ReactionEvent, button: PluginButton):
+    async def __click_button(self, plugin: LoadedPlugin, reaction: Reaction, button: ButtonCall):
         """
         Call a button's method, then remove the user's reaction, if the button wants that and the bot may redact it
         """
 
-        await self.__run_locked(
-            button.method,
-            (client, room.room_id, button.event_id, button.key, event.sender),
-            f"Plugin failed to catch exception caused by button {button.key} of {button.event_id} in {room.room_id}:",
-        )
-        if not button.remove_clicks or time() - self.__no_redactions.get(room.room_id, 0) < NO_REDACTIONS_RETRY_SECONDS:
+        await self.__run_locked(plugin, button)
+        if not button.remove_clicks or time() - self.__no_redactions.get(reaction.room_id, 0) < NO_REDACTIONS_RETRY_SECONDS:
             return
         # the homeserver decides whether the bot may redact the click: matrix-nio's copy of the room's power levels may
         # be outdated
-        response = await redact_event(client, room.room_id, event.event_id, log_forbidden=False)
+        response = await redact_event(self.__client, reaction.room_id, reaction.id, log_forbidden=False)
         if getattr(response, "status_code", None) == "M_FORBIDDEN":
-            self.__no_redactions[room.room_id] = time()
+            self.__no_redactions[reaction.room_id] = time()
             logger.info(
-                f"Not allowed to remove clicks on buttons in {room.room_id}, not trying again for {NO_REDACTIONS_RETRY_SECONDS // 60} minutes: "
+                f"Not allowed to remove clicks on buttons in {reaction.room_id}, not trying again for {NO_REDACTIONS_RETRY_SECONDS // 60} minutes: "
                 f"{getattr(response, 'message', response)}"
             )
 
@@ -538,20 +464,19 @@ class PluginLoader:
         """Do not run timers more often than every 30s"""
         if time() >= timestamp + 30:
 
-            timer: Timer
-
-            for plugin in self.get_plugins().values():
-                plugin._expire_hooks()
+            for plugin in self.__plugins.values():
+                plugin.expire()
 
             # check all timers for execution
-            for timer in self.get_timers():
-                if timer.name not in self.__running_timers:
-                    try:
-                        if await timer.should_trigger():
-                            self.__running_timers.add(timer.name)
-                            self.__start_task(self.__run_timer(client, timer))
-                    except Exception:
-                        logger.critical(f"Could not check timer {timer.name}:", exc_info=True)
+            for plugin in self.__plugins.values():
+                for timer in plugin.timers():
+                    if timer.name not in self.__running_timers:
+                        try:
+                            if await timer.should_trigger():
+                                self.__running_timers.add(timer.name)
+                                self.__start_task(self.__run_timer(client, plugin, timer))
+                        except Exception:
+                            logger.critical(f"Could not check timer {timer.name}:", exc_info=True)
 
             return time()
         else:

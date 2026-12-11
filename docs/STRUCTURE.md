@@ -36,7 +36,8 @@ runs when the bot receives an invite to the room.
 
 The message callback function, `message`, checks if the message was for the
 bot, and whether it was a command. If both of those are true, the bot will
-process that command.
+process that command. Messages, reactions and edits are converted to the types of `smith` before they're passed to the
+plugin loader.
 
 The invite callback function, `invite`, processes invites and decides whether to
 join the room. Invites by botmasters (or by anyone, if there are none), to direct
@@ -100,11 +101,34 @@ The class used by all plugins, providing plugins with interface methods as descr
 
 #### `core/pluginloader.py`
 
-Handles dynamic (at startup) loading of any plugins in the `plugins`-directory.
+Handles dynamic (at startup) loading of any plugins in the `plugins`-directory: the object `plugin` of
+`plugins/<name>/<name>.py`, a plugin of the new interface `smith` or of the old one (`core/plugin.py`).
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
-They are run as background tasks, so that a long-running one doesn't delay the processing of further events. Those of
-different plugins run concurrently, those of the same plugin one after another.
+It receives events as the types of `smith` (converted by `core/callbacks.py`), finds the commands, handlers, buttons and
+timers of the plugins they're for and runs them as background tasks, so that a long-running one doesn't delay the
+processing of further events. Those of different plugins run concurrently, those of the same plugin one after another.
+It sees plugins of both interfaces the same way, through `core/loadedplugin.py`.
+
+#### `core/loadedplugin.py`
+
+What the plugin loader knows about a loaded plugin, whichever interface it's written for (`LoadedPlugin`): its commands,
+its handlers of an event, its buttons and timers, its state, and the rooms it's restricted to. Handlers are returned as
+calls the loader runs. matrix-nio's room and event come along with each event (`Origin`), only for the old interface.
+
+#### `core/smith_runtime.py`
+
+Runs plugins written for the new plugin interface `smith` (`SmithPlugin`): reads their configuration from
+`plugins/<name>/<name>.yaml` into the dataclass they declare, creates the contexts of their handlers, parses the
+arguments of commands from the handlers' signatures, and posts a `UserError` raised by a handler to the room. The last
+runs of their timers are kept in `plugins/<name>/<name>_state.json` as JSON. A state file of the old interface found
+there, e.g. of a plugin that has been rewritten for `smith`, is moved to `<name>_state.json.old`.
+
+#### `core/compat/legacy.py`
+
+The adapter between the plugin loader and plugins of the old interface (`LegacyPlugin`): runs their commands, hooks,
+buttons and timers with matrix-nio's objects, as they expect them. `PluginView` shows plugins of the new interface to
+those of the old one, e.g. to help, as they know plugins.
 
 #### `core/powerlevels.py`
 
@@ -121,11 +145,8 @@ If the file is missing, corrupt or from a different matrix-nio version, the bot 
 
 #### `core/smith_host.py`
 
-Runs plugins written for the new plugin interface `smith` on matrix-nio: `NioHost` implements the services `smith`
-offers plugins, `SmithPlugin` registers a plugin's declared commands, event handlers and timers with the plugin loader as
-commands, hooks and timers of `core/plugin.py`. Their methods create the contexts, parse the arguments of commands from
-the handlers' signatures, and post a `UserError` raised by a handler to the room. Both kinds of plugins share how
-commands are found, power levels checked, rooms upgraded and the handlers of one plugin run one after another.
+The services `smith` offers plugins, on matrix-nio (`NioHost`): sending, editing, redacting, reacting, names and power
+levels. Also converts matrix-nio's events to the types of `smith` (`Message`, `Reaction`, `Edit`).
 
 #### `core/roommap.py`
 
