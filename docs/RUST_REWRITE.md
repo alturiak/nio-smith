@@ -2,8 +2,10 @@ Rewriting the core in Rust
 ===
 
 Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. The spike
-(phase 1) is done, see [Spike results](#spike-results). Phase 2 has started on `master`: the package `smith_api`, run by
-the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)).
+(phase 1) is done, see [Spike results](#spike-results). Phase 2 is under way on `master`: the package `smith_api`, run by
+the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)), its
+data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
+`docs/PLUGINS.md`.
 
 ## Goals
 
@@ -286,13 +288,16 @@ plugins/rss/                       config.yaml                                 s
 - **Plugin folders:** `plugins/` next to the bot (the bundled plugins, in the image), plus further folders for plugins
   from other sources (e.g. `/plugins`, mounted read-only), set by `--plugin-dir` (repeatable) or `NIO_SMITH_PLUGIN_DIRS`
   (folders separated by `:`), searched in the order given after `plugins/`. The plugin folder given as the second
-  argument of `main.py` keeps working as one more of them. The bot never writes to plugin folders, see
+  argument of `main.py` keeps working as one more of them (done: it no longer replaces `plugins/`, an entry in
+  `docs/BREAKING.md`). The bot never writes to plugin folders, see
   [Plugin loader](#plugin-loader) for how plugins are found in them.
-- **Set by** `--config-dir`/`--data-dir` or `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`. Both default to the bot's
-  folder, where all three places coincide: today's layout, so existing installations don't move a file. The config file
-  given as the first argument of `main.py` keeps working, and sets the configuration folder to its own.
+- **Set by** `--config-dir`/`--data-dir` or `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`. Both default to the working
+  directory, where the files are today (also in the test environment, which runs the bot from its own folder): today's
+  layout, so existing installations don't move a file. The config file given as the first argument of `main.py` keeps
+  working, and sets the configuration folder to its own. Done: `core/paths.py`.
 - **Moving to separate folders:** if a plugin's configuration or data isn't found in the new folder but in its old place
-  next to the code, it's read from there with a warning naming the file and where it belongs.
+  next to the code (or `plugins/<name>/` in the working directory), it's read from there with a warning naming the file
+  and where it belongs.
 - **Container:** two volumes, e.g. `-v ./config:/config:ro -v ./data:/data` with `NIO_SMITH_CONFIG_DIR=/config` and
   `NIO_SMITH_DATA_DIR=/data` set in the image, and a third, optional one for plugins that aren't bundled,
   `-v ./plugins:/plugins:ro` with `NIO_SMITH_PLUGIN_DIRS=/plugins`. Such a plugin's code is in `/plugins/<name>/`, its
@@ -366,9 +371,14 @@ are stored as JSON in `<name>_state.json`, a state file of the old interface fou
 `<name>_state.json.old`, so a plugin rewritten for `smith_api` starts without the dynamic registrations of the old
 interface, until they're migrated (phase 3).
 
-**Next:** the parts of `smith_api` that store something (`ctx.watch`, `ctx.schedule`, buttons, `ctx.data`, dynamic
-commands) are built on `LoadedPlugin` directly, as JSON without functions in it. Rebuilding `core/plugin.py` itself on
-`smith_api` (moving it to `core/compat/`) follows once they exist.
+**Done (phase 2), too:** the parts of `smith_api` that store something are built on `LoadedPlugin` directly, as JSON
+without functions in it: `ctx.data` (`core/smith_data.py`), watches, buttons, dynamic commands and scheduled calls
+(`core/smith_registry.py`). The old interface has moved to `core/compat/plugin.py`, `core/plugin.py` re-exports it and
+its classes keep their module name in the jsonpickle state. Finding plugins, running handlers and the lifecycle below are
+done as described, except that the scheduler starts with the first sync instead of in `start()`, as timers need the
+client to be connected.
+
+**Next:** rebuilding the internals of `core/compat/plugin.py` on `smith_api`, see [Phases](#phases).
 
 **Two boundaries:**
 
@@ -441,6 +451,13 @@ It's replaced by a scheduler:
 - The scheduler sleeps until the next run time instead of polling, and wakes up when a registration changes.
 - Last and next run times are stored as JSON with the plugin's state in `<data>/plugins/<name>/<name>_state.json`, with
   handlers referred to by name. The old interface's timers are stored the same way.
+
+Done (`core/scheduler.py`), with these differences: the old interface's timers keep being stored in its jsonpickle state
+(their last runs as before), until its internals are rebuilt on `smith_api`. The scheduler is woken up after every handler
+of a plugin, as the old interface doesn't report changes of its timers, and also wakes up every 30 seconds to expire hooks
+and watches. Timers of the old interface without a frequency run every 30 seconds, those raising an exception are tried
+again after 30 seconds, as before. `daily()`/`weekly()` of `smith_api` first run at the next matching time, the old
+interface's `"daily"`/`"weekly"` right away, as before.
 
 ### Bundled plugins
 
@@ -565,12 +582,17 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 2. **Plugin interface:** `smith_api`, implemented on matrix-nio first, the old interface rebuilt on it in
    `core/compat/`, `docs/PLUGINS.md`. This doesn't depend on Rust and is developed on `master`, so plugins can move to
    the new interface before the switch. Started with `smith_api` and `core/smith_host.py` (commands, events, timers,
-   typed configuration, echo ported), next:
+   typed configuration, echo ported), then:
    - the plugin loader running smith_api declarations itself, the old interface as its adapter (see
      [Plugin loader](#plugin-loader)), before the parts of `smith_api` that store something: done
-   - finding plugins in several folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), one lock per plugin, the index of commands and handlers, the lifecycle steps
-   - the scheduler (see [Timers](#timers))
-   - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files))
+   - the parts that store something: `ctx.data` with migrations, watches, buttons, dynamic commands: done
+   - finding plugins in several folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), one lock per plugin, the index of commands, the lifecycle steps: done
+   - the scheduler (see [Timers](#timers)) and `ctx.schedule`: done
+   - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files)), `ctx.files`, `plugin.resource()`: done
+   - `docs/PLUGINS.md`: done; the old interface moved to `core/compat/plugin.py`: done
+   - still missing: `Member`/`ctx.users`, `NoticeSet`, the rest of `ctx.bot`, `ctx.federation`, images, privileged
+     services, `smith_api.testing`, `User`/`Room` arguments, the old interface's internals rebuilt on `smith_api`,
+     deprecation warnings
 3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins).
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
