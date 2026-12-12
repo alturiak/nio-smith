@@ -6,10 +6,12 @@ matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the 
 import datetime
 import logging
 from asyncio import sleep
+from pathlib import Path
 from typing import Any
 
 from nio import AsyncClient, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
 
+from core import paths
 from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
 from core.powerlevels import get_user_level
 from smith_api.data import Data
@@ -45,6 +47,10 @@ class NioHost(Host):
     @property
     def timezone(self) -> datetime.tzinfo:
         return self.__timezone
+
+    @property
+    def files(self) -> Path:
+        return Path(paths.plugin_data(self.plugin_name)).absolute()
 
     async def send(self, room_id: str, text: str, options: SendOptions) -> str:
         if options.delay > 0 and not options.notice:

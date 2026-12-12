@@ -128,7 +128,7 @@ calls the loader runs. matrix-nio's room and event come along with each event (`
 #### `core/smith_runtime.py`
 
 Runs plugins written for the new plugin interface `smith_api` (`SmithPlugin`): reads their configuration from
-`plugins/<name>/<name>.yaml` into the dataclass they declare, creates the contexts of their handlers, parses the
+`plugins/<name>/<name>.yaml` in the configuration folder into the dataclass they declare, creates the contexts of their handlers, parses the
 arguments of commands from the handlers' signatures, and posts a `UserError` raised by a handler to the room. The last
 runs of their timers and their dynamic registrations (`core/smith_registry.py`) are kept in
 `plugins/<name>/<name>_state.json` as JSON. `PluginHost` adds the registrations to the services of `core/smith_host.py`. A state file of the old interface found
@@ -191,6 +191,14 @@ client's device list, are refused. The bot posts the emoji it calculated and con
 compares them with their client. Clients may still start the verification in the old room of an upgraded direct chat,
 so the emoji are also posted in its replacement.
 
+#### `core/paths.py`
+
+Where the bot and its plugins keep their files: the configuration folder (`config.yaml`, `plugins/<name>/<name>.yaml`)
+and the data folder (the store, the log file, `plugins/<name>/` with the plugins' data, state and other files), set by
+`--config-dir`/`--data-dir` or `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`, the working directory by default. Files of
+plugins not found there are read from their old places, `plugins/<name>/` in the working directory or next to the
+plugin's code, with a warning.
+
 #### `core/scheduler.py`
 
 Runs the timers and scheduled calls of the plugins of both interfaces. Each has its next run time, computed from its last
@@ -209,10 +217,11 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 (`smith_api/host.py`):
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
-  `daily(at=)`, `weekly(on=, at=)`, `handler` (for dynamic registrations), `migration`
+  `daily(at=)`, `weekly(on=, at=)`, `handler` (for dynamic registrations), `migration`, `on_start`, `on_stop`,
+  `on_room_upgrade`; `resource()` for files shipped with the plugin
 - `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, `ButtonContext`, with
   `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data, its dynamic commands and
-  its scheduled calls (`ctx.schedule`)
+  its scheduled calls (`ctx.schedule`), and its folder for other files (`ctx.files`)
 - `smith_api/data.py`: the plugin's data (`ctx.data`), values stored under keys as JSON, with transactions
 - `smith_api/types.py`: rooms, users, events and sent messages, which offer buttons
 - `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line

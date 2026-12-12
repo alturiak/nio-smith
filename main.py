@@ -33,6 +33,7 @@ from core.roomcache import RoomCache
 from core.roomupgrade import RoomUpgrader
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
 
+from core import paths
 from core.pluginloader import PLUGIN_DIRS_VARIABLE, PluginLoader, plugin_folders
 
 logger = logging.getLogger(__name__)
@@ -56,13 +57,23 @@ async def run_plugins(response):
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="nio-smith, a modular Matrix bot")
-    parser.add_argument("config", nargs="?", default="config.yaml", help="the configuration file (default: %(default)s)")
+    parser.add_argument("config", nargs="?", help="the configuration file (default: config.yaml in the configuration folder)")
     parser.add_argument("plugins", nargs="?", help="a further folder of plugins, searched after the bundled ones")
     parser.add_argument(
         "--plugin-dir",
         action="append",
         default=[],
         help=f"a further folder of plugins, searched after the bundled ones in the order given; replaces {PLUGIN_DIRS_VARIABLE} (folders separated by :)",
+    )
+    parser.add_argument(
+        "--config-dir",
+        help=f"the configuration folder: config.yaml and plugins/<name>/<name>.yaml; replaces {paths.CONFIG_DIR_VARIABLE} (default: the folder of the "
+        "configuration file, or the working directory)",
+    )
+    parser.add_argument(
+        "--data-dir",
+        help=f"the data folder: the store, the log file and plugins/<name>/ with the plugins' data; replaces {paths.DATA_DIR_VARIABLE} (default: the "
+        "working directory)",
     )
     return parser.parse_args()
 
@@ -116,7 +127,12 @@ async def main():
     handle_signals()
 
     arguments = parse_arguments()
-    config_path: str = arguments.config
+    config_dir, data_dir, config_path = paths.folders(arguments.config, arguments.config_dir, arguments.data_dir, dict(os.environ))
+    for folder in (config_dir, data_dir):
+        if not os.path.isdir(folder):
+            logger.fatal(f"Folder {folder} doesn't exist, exiting.")
+            exit(1)
+    paths.configure(config_dir, data_dir)
     if not os.path.isfile(config_path):
         logger.fatal(f"Configuration file {config_path} doesn't exist, exiting.")
         exit(1)

@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, tzinfo
+from pathlib import Path
 from typing import Any
 
 from smith_api.data import Data, normalised
@@ -182,6 +183,17 @@ class Context:
         self.schedule: Schedule = Schedule(host)
         self.bot: Bot = Bot(host)
         self.log: logging.Logger = logging.getLogger(f"plugins.{host.plugin_name}")
+
+    @property
+    def files(self) -> Path:
+        """
+        The plugin's own folder for files it writes, e.g. caches or downloads, created when it's first used. Data to keep
+        belongs in ctx.data, files shipped with the plugin are found with plugin.resource()
+        """
+
+        folder: Path = self._host.files
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def _room_id(self) -> str | None:
         """The room of the command or event, None if there's none"""

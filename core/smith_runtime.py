@@ -17,10 +17,10 @@ from typing import Any
 import yaml
 from nio import AsyncClient
 
-from core import roommap
+from core import paths, roommap
 from core.compat.legacy import PluginView
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
-from core.plugin import DEFAULT_REPLACE_LIFETIME, write_file_atomically
+from core.plugin import DEFAULT_REPLACE_LIFETIME, preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
 from core.smith_host import NioHost
 from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
@@ -191,9 +191,8 @@ def help_of(handler: Callable) -> str:
 class SmithPlugin(LoadedPlugin):
     """A plugin written for smith_api, as the plugin loader sees it"""
 
-    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, files_dir: str = "plugins", tz: datetime.tzinfo = datetime.UTC):
+    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, tz: datetime.tzinfo = datetime.UTC):
         """
-        :param files_dir: the folder of the plugins' configuration and data, each plugin's in a subfolder of its name
         :param tz: the bot's time zone
         :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares, e.g. a time of
                              day of a timer
@@ -206,8 +205,8 @@ class SmithPlugin(LoadedPlugin):
         self.description = plugin.description
         if missing := check_migrations(plugin):
             raise DeclarationError(f"Plugin {plugin.name} has data version {plugin.data_version}, but no migration from version {', '.join(map(str, missing))}")
-        basepath: str = f"{files_dir}/{plugin.name}/{plugin.name}"
-        self.__config_filename: str = f"{basepath}.yaml"
+        basepath: str = paths.plugin_data(plugin.name, plugin.name)
+        self.__config_filename: str = paths.plugin_config(plugin.name)
         self.__state_filename: str = f"{basepath}_state.json"
         self.__configuration: Any = self.__read_configuration()
         self.doc_url = self.__configuration.get("doc_url") if isinstance(self.__configuration, dict) else None
@@ -266,13 +265,14 @@ class SmithPlugin(LoadedPlugin):
         self.on_change()
 
     def __read_configuration(self) -> Any:
-        if not os.path.exists(self.__config_filename):
+        filename: str = paths.existing(self.__config_filename, self.name)
+        if not os.path.exists(filename):
             return None
         try:
-            with open(self.__config_filename) as file:
+            with open(filename) as file:
                 return yaml.safe_load(file)
         except (OSError, yaml.YAMLError) as err:
-            raise ConfigError(f"Could not read {self.__config_filename}: {err}") from err
+            raise ConfigError(f"Could not read {filename}: {err}") from err
 
     @property
     def view(self) -> PluginView:
@@ -475,30 +475,30 @@ class SmithPlugin(LoadedPlugin):
             self.__state_loaded = True
 
     def __load_state(self) -> None:
+        source: str = paths.existing(self.__state_filename, self.name)
         try:
-            with open(self.__state_filename) as file:
+            with open(source) as file:
                 state: Any = json.load(file)
         except FileNotFoundError:
             return
         except (OSError, ValueError) as err:
-            logger.error(f"Could not read {self.__state_filename}, plugin {self.name} starts without its timers' last runs and dynamic registrations: {err}")
-            backup: str = f"{self.__state_filename}.damaged"
-            try:
-                shutil.copy2(self.__state_filename, backup)
-            except OSError:
-                pass
+            logger.error(f"Could not read {source}, plugin {self.name} starts without its timers' last runs and dynamic registrations: {err}")
+            preserve_damaged_file(source)
             return
         if not isinstance(state, dict) or state.get("format") != STATE_FORMAT:
             # e.g. a plugin rewritten for this interface, whose dynamic registrations of the old one aren't taken over
-            backup = f"{self.__state_filename}.old"
+            backup: str = f"{self.__state_filename}.old"
             logger.warning(
-                f"{self.__state_filename} is the state of the old plugin interface, which plugin {self.name} doesn't use anymore. "
+                f"{source} is the state of the old plugin interface, which plugin {self.name} doesn't use anymore. "
                 f"Starting without it, it's kept as {backup}."
             )
             try:
-                shutil.move(self.__state_filename, backup)
+                os.makedirs(os.path.dirname(backup) or ".", exist_ok=True)
+                shutil.copy2(source, backup)
+                if source == self.__state_filename:
+                    os.remove(source)
             except OSError as err:
-                logger.error(f"Could not move {self.__state_filename} to {backup}: {err}")
+                logger.error(f"Could not move {source} to {backup}: {err}")
             return
         last_runs: dict[str, str] = state.get("timers") or {}
         for name in self.__timers:

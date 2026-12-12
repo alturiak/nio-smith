@@ -2,9 +2,11 @@
 
 import inspect
 import re
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import time, timedelta
+from pathlib import Path
 from typing import Any
 
 from smith_api import arguments
@@ -108,6 +110,9 @@ class Plugin:
         self.config_class: type | None = config
         self.data_version: int = data_version
         self.concurrent: bool = concurrent
+        # the folder of the module declaring the plugin, for resource()
+        caller: str | None = sys._getframe(1).f_globals.get("__file__")
+        self.folder: Path | None = Path(caller).resolve().parent if caller else None
         self.api: int = api
         self.commands: list[CommandDeclaration] = []
         self.events: list[EventDeclaration] = []
@@ -207,6 +212,21 @@ class Plugin:
             return handler
 
         return declare
+
+    def resource(self, name: str) -> Path:
+        """
+        A file shipped with the plugin, next to the module declaring it, e.g. a list of quotes. Read-only: the plugin's
+        folder may be in a read-only container image
+
+            with plugin.resource("spruchdb.txt").open() as file:
+                ...
+
+        :param name: the file's name, relative to the plugin's folder
+        """
+
+        if self.folder is None:
+            raise FileNotFoundError(f"Plugin {self.name} isn't declared in a file, it has no resources")
+        return self.folder / name
 
     def on_start(self, handler: Callable) -> Callable:
         """

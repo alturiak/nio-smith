@@ -10,8 +10,16 @@ Breaking changes on the `master` branch that haven't been released yet.
 The bot always loads the plugins in `plugins` next to `main.py`. A folder given as the second argument
 (`python main.py config.yaml myplugins`) is searched after it, like those given with the new option `--plugin-dir` or in
 `NIO_SMITH_PLUGIN_DIRS`, instead of replacing it: a plugin found in both is loaded from `plugins`, the other one is
-skipped with a warning. To leave out bundled plugins, add them to `plugins.denylist` in `config.yaml`. The configuration
-and data of plugins are still read from `plugins/<name>/` in the bot's working directory.
+skipped with a warning. To leave out bundled plugins, add them to `plugins.denylist` in `config.yaml`.
+
+### A configuration file given to main.py sets the configuration folder
+The configuration of plugins is read from `plugins/<name>/<name>.yaml` next to the bot's configuration file, its new
+configuration folder (`--config-dir`, `NIO_SMITH_CONFIG_DIR`), and their data from `plugins/<name>/` in the data folder
+(`--data-dir`, `NIO_SMITH_DATA_DIR`), both the working directory by default (see
+[SETUP.md](SETUP.md#configuration-and-data-folders)). Nothing changes if the bot is started with `python main.py`, or
+with a configuration file in its working directory. If the configuration file is in another folder, the plugins'
+configuration files are still read from `plugins/<name>/` in the working directory, with a warning: move them next to
+the configuration file.
 
 ### Plugin federation_status
 #### Requires cryptography and dnspython instead of pytz

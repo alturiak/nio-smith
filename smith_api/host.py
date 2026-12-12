@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
+from pathlib import Path
 from typing import Any
 
 from smith_api.data import Data
@@ -126,6 +127,11 @@ class Host(ABC):
     @abstractmethod
     def timezone(self) -> tzinfo:
         """The bot's time zone, of timers running at a time of day"""
+
+    @property
+    @abstractmethod
+    def files(self) -> Path:
+        """The plugin's folder in the data folder, for files it writes, not necessarily created yet"""
 
     @abstractmethod
     async def send(self, room_id: str, text: str, options: SendOptions) -> str:

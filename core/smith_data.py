@@ -15,6 +15,7 @@ from typing import Any
 
 import jsonpickle
 
+from core import paths
 from core.plugin import preserve_damaged_file, write_file_atomically
 from smith_api.data import DataStore
 from smith_api.plugin import Plugin
@@ -67,52 +68,56 @@ class JsonFileStore(DataStore):
         :raises DataLoadError: if it's from a newer version of the plugin, or a migration failed
         """
 
+        # data not found in the data folder may still be where the plugin kept it before
+        source: str = paths.existing(self.filename, self.__plugin.name)
         try:
-            with open(self.filename) as file:
+            with open(source) as file:
                 content: str = file.read()
         except FileNotFoundError:
             return {}
         except OSError as err:
-            raise DataLoadError(f"Could not read {self.filename}: {err}") from err
+            raise DataLoadError(f"Could not read {source}: {err}") from err
 
         try:
             stored: Any = json.loads(content)
         except ValueError as err:
-            preserve_damaged_file(self.filename)
-            raise DataLoadError(f"Could not read {self.filename}, it isn't JSON: {err}") from err
+            preserve_damaged_file(source)
+            raise DataLoadError(f"Could not read {source}, it isn't JSON: {err}") from err
 
         if isinstance(stored, dict) and stored.get("format") == DATA_FORMAT:
             version: Any = stored.get("version")
             values: Any = stored.get("data")
             if not isinstance(version, int) or not isinstance(values, dict):
-                preserve_damaged_file(self.filename)
-                raise DataLoadError(f"{self.filename} lacks the version or the data")
+                preserve_damaged_file(source)
+                raise DataLoadError(f"{source} lacks the version or the data")
         else:
             # stored by the old interface, possibly with objects in it
             try:
                 values = jsonpickle.decode(content, keys=False)
             except Exception as err:
-                preserve_damaged_file(self.filename)
-                raise DataLoadError(f"Could not read {self.filename}: {err}") from err
+                preserve_damaged_file(source)
+                raise DataLoadError(f"Could not read {source}: {err}") from err
             if not isinstance(values, dict):
-                raise DataLoadError(f"{self.filename} doesn't contain data stored under keys")
+                raise DataLoadError(f"{source} doesn't contain data stored under keys")
             version = 1
-            logger.info(f"Plugin {self.__plugin.name}: reading {self.filename}, stored by the old plugin interface, as version 1 of its data")
+            logger.info(f"Plugin {self.__plugin.name}: reading {source}, stored by the old plugin interface, as version 1 of its data")
 
         if version > self.__plugin.data_version:
             raise DataLoadError(
-                f"{self.filename} has been stored by a newer version of plugin {self.__plugin.name} (data version {version}, "
+                f"{source} has been stored by a newer version of plugin {self.__plugin.name} (data version {version}, "
                 f"this one reads up to {self.__plugin.data_version}). Update the plugin, or restore a backup of the file."
             )
-        if version == self.__plugin.data_version and isinstance(stored, dict) and stored.get("format") == DATA_FORMAT:
+        if version == self.__plugin.data_version and isinstance(stored, dict) and stored.get("format") == DATA_FORMAT and source == self.filename:
             return values
 
         if version < self.__plugin.data_version:
+            # in the data folder, the old place may be read-only
             backup: str = f"{self.filename}.bak.v{version}.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
             try:
-                shutil.copy2(self.filename, backup)
+                os.makedirs(os.path.dirname(backup) or ".", exist_ok=True)
+                shutil.copy2(source, backup)
             except OSError as err:
-                raise DataLoadError(f"Could not keep a copy of {self.filename} before converting it: {err}") from err
+                raise DataLoadError(f"Could not keep a copy of {source} before converting it: {err}") from err
             for from_version in range(version, self.__plugin.data_version):
                 migration = self.__plugin.migrations[from_version]
                 try:
@@ -122,7 +127,7 @@ class JsonFileStore(DataStore):
                 except Exception as err:
                     logger.exception(f"Migration {migration.handler.__qualname__} of plugin {self.__plugin.name} failed:")
                     raise DataLoadError(
-                        f"Could not convert the data of plugin {self.__plugin.name} from version {from_version}: {err!r}. {self.filename} is unchanged."
+                        f"Could not convert the data of plugin {self.__plugin.name} from version {from_version}: {err!r}. {source} is unchanged."
                     ) from err
                 if not isinstance(result, dict):
                     raise DataLoadError(f"Migration {migration.handler.__qualname__} of plugin {self.__plugin.name} didn't return a dictionary")

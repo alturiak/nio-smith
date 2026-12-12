@@ -16,7 +16,7 @@ from typing import Any
 from nio import AsyncClient, RoomGetEventResponse
 
 import smith_api
-from core import fuzzy, roommap
+from core import fuzzy, paths, roommap
 from core.chat_functions import redact_event, send_text_to_room
 from core.compat.legacy import LegacyPlugin
 from core.config import Config
@@ -146,7 +146,10 @@ class PluginLoader:
 
         folders: list[str] = self.__folders
         use_plugin_folders(folders)
-        for name, folder in find_plugins(folders).items():
+        found: dict[str, str] = find_plugins(folders)
+        # plugins' files not found in the configuration and data folders may still be next to their code
+        paths.code_folders.update(found)
+        for name, folder in found.items():
             if not self.is_allowed_plugin(name):
                 logger.info(f"Skipping plugin {name} as it hasn't been allowed by configuration.")
                 continue
@@ -203,7 +206,7 @@ class PluginLoader:
             return LegacyPlugin(plugin, self.__client, self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:
-                return SmithPlugin(plugin, self.__client, self.config.command_prefix, "plugins", self.config.timezone)
+                return SmithPlugin(plugin, self.__client, self.config.command_prefix, self.config.timezone)
             except (smith_api.ConfigError, smith_api.DeclarationError) as err:
                 logger.error(f"Skipping plugin {plugin.name} in {folder}: {err}")
                 return None

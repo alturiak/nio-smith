@@ -149,8 +149,8 @@ for f in plugins/*/requirements.txt; do .venv/bin/pip install -r $f; done
 ```
 
 The bot loads the plugins' code from the repository (`plugins/` next to `main.py`), and their configuration and data
-from `plugins/<name>/` in its working directory, a copy of the plugins directory, so that test data and configuration
-don't end up in the working tree:
+from `plugins/<name>/` in its configuration and data folders, which default to its working directory: a copy of the
+plugins directory, so that test data and configuration don't end up in the working tree:
 
 ```shell
 cd ~/nio-smith-test

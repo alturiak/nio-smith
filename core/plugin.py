@@ -11,7 +11,7 @@ import time
 
 import requests
 import yaml
-from core import membership, roommap
+from core import membership, paths, roommap
 from core.chat_functions import (
     send_text_to_room,
     send_reaction,
@@ -53,6 +53,7 @@ def write_file_atomically(filename: str, content: str):
     """
 
     target: str = os.path.realpath(filename)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     temp_filename: str = f"{target}.tmp"
     with open(temp_filename, "w") as file:
         file.write(content)
@@ -101,11 +102,12 @@ class Plugin:
         # the bot's command prefix, e.g. for hints about commands in messages. Set when the plugins have been loaded, so not
         # yet available while the plugin is being set up
         self.command_prefix: str = "!"
-        self.basepath: str = f"plugins/{self.name}/{self.name}"
+        # the plugin's files, in the configuration and data folders (core/paths.py)
+        self.basepath: str = paths.plugin_data(self.name, self.name)
 
         self.plugin_dataj_filename: str = f"{self.basepath}.json"
         self.plugin_state_filename: str = f"{self.basepath}_state.json"
-        self.config_items_filename: str = f"{self.basepath}.yaml"
+        self.config_items_filename: str = paths.plugin_config(self.name)
 
         self.plugin_data: dict[str, Any] = {}
         self.config_items: dict[str, Any] = {}
@@ -614,15 +616,16 @@ class Plugin:
         :return: Data read from file to be loaded into self.plugin_data
         """
 
-        if not os.path.isfile(self.plugin_dataj_filename):
+        filename: str = paths.existing(self.plugin_dataj_filename, self.name)
+        if not os.path.isfile(filename):
             return {}
 
         try:
-            with open(self.plugin_dataj_filename) as file:
+            with open(filename) as file:
                 return jsonpickle.decode(file.read(), keys=False)
         except Exception as err:
             logger.critical(f"Could not load plugin_data for {self.name}: {err}")
-            preserve_damaged_file(self.plugin_dataj_filename)
+            preserve_damaged_file(filename)
             return {}
 
     async def __save_data_to_json_file(self, data: dict[str, Any], filename: str):
@@ -1298,12 +1301,13 @@ class Plugin:
                     None, if there was an error reading the configuration
         """
 
-        if path.exists(self.config_items_filename):
+        filename: str = paths.existing(self.config_items_filename, self.name)
+        if path.exists(filename):
             try:
-                with open(self.config_items_filename) as file_stream:
+                with open(filename) as file_stream:
                     return yaml.safe_load(file_stream.read())
             except OSError as err:
-                logger.info(f"Error loading {self.config_items_filename}: {format(err)}")
+                logger.info(f"Error loading {filename}: {format(err)}")
                 return None
         else:
             return None
@@ -1363,11 +1367,12 @@ class Plugin:
         :return:
         """
 
+        filename: str = paths.existing(self.plugin_state_filename, self.name)
         try:
-            with open(self.plugin_state_filename) as file:
+            with open(filename) as file:
                 json_data: str = file.read()
         except Exception as err:
-            logger.debug(f"Could not load plugin_state from {self.plugin_state_filename}: {err}")
+            logger.debug(f"Could not load plugin_state from {filename}: {err}")
             return
 
         dynamic_commands: dict[str, PluginCommand]
@@ -1382,7 +1387,7 @@ class Plugin:
                 buttons = state[3]
         except Exception as err:
             logger.critical(f"Could not load plugin_state for {self.name}, starting without it: {err}")
-            preserve_damaged_file(self.plugin_state_filename)
+            preserve_damaged_file(filename)
             return
 
         # add dynamic commands
