@@ -1574,6 +1574,103 @@ async def run(args) -> bool:
         events = await alice.ask(main, "", wait=NO_REPLY_WAIT, content=edit(watched_id, "Ray, when someone asks you if you're a god, you say yes!"))
         check("edits after the hook's lifetime ignored", not events, text(events))
 
+        # --- smith_api: the sample plugin uses the parts of the plugin interface the other plugins don't use yet
+        await expect("sample_store stores a message", alice, main, "sample_store Who you gonna call?", r'^Message "Who you gonna call\?" stored successfully$')
+        await expect("sample_read reads it", alice, main, "sample_read", r"^Message: Who you gonna call\?$")
+        await expect("sample_clear clears it", alice, main, "sample_clear", r"^Message cleared$")
+        await expect("UserError posted to the room", alice, main, "sample_clear", r"^Could not clear message as no message was stored$")
+        await expect("smith_api power level not met", carol, main, "sample_store Slimer", r"^Required power level for command sample_store not met")
+        await expect(
+            "wrong argument answered with usage",
+            alice,
+            main,
+            "sample_schedule soon",
+            rf"`soon` isn't a whole number.*Usage: `{re.escape(p)}sample_schedule <seconds>`",
+        )
+        events = await expect(
+            "user argument by display name", alice, main, "sample_link_user carol", rf"^Requested user: {re.escape(carol.user_id)}, User Link: carol$"
+        )
+        linked: bool = any(f"https://matrix.to/#/{carol.user_id}" in (shown(e, "formatted_body") or "") for e in events)
+        check("user link in the formatted body", linked, str([shown(e, "formatted_body") for e in events]))
+        await expect("unknown user argument", alice, main, "sample_link_user peck", r"^There's no `peck` in this room")
+        await expect(
+            "profile of a user on another server",
+            alice,
+            main,
+            f"sample_profile {bob.user_id}",
+            rf"^Profile of {re.escape(bob.user_id)}: bob$",
+            wait=FEDERATION_WAIT,
+        )
+        await expect("profile of an unknown user", alice, main, f"sample_profile @peck:{args.hs1_name}", rf"^@peck:{re.escape(args.hs1_name)} has no profile$")
+        await expect("room of the command", alice, main, "sample_room", rf"^Room main {re.escape(stamp)}: version 12, encrypted, 4 members, direct chat: no$")
+        await expect(
+            "room argument", alice, main, f"sample_room {plain}", rf"^Room plain {re.escape(stamp)}: version 12, not encrypted, 2 members, direct chat: yes$"
+        )
+        bot_server: str = bot.split(":", 1)[1]
+        await expect(
+            "bot's details",
+            alice,
+            main,
+            "sample_bot",
+            rf"^I'm {re.escape(bot)} on {re.escape(bot_server)}, version {re.escape(VERSION)}, in \d+ rooms, with \d+ plugins$",
+        )
+        servers: str = ", ".join(sorted({args.hs1_name, args.hs2_name, bot_server}))
+        await expect("servers of the room's members", alice, main, "sample_list_servers_on_room", rf"^Homeservers in this room: {re.escape(servers)}$")
+        await expect(
+            "rooms shared with a server",
+            alice,
+            main,
+            f"sample_count_rooms_for_server {args.hs2_name}",
+            rf"^I'm sharing [1-9]\d* rooms with users on {re.escape(args.hs2_name)}$",
+        )
+        await expect("typed configuration", alice, main, "sample_read_config", r"^Configuration value: this is the default message$")
+        await expect("image sent encrypted", alice, main, "sample_send_image", r"<encrypted image A red square>")
+
+        # a watch of the reactions to a message, ended by its handler
+        events = await expect("sample_reaction_test posts a message", alice, main, "sample_reaction_test", r"Tracking Event ID \$", count=2)
+        tracked_id = next((e.event_id for e in events if "A reaction to this message" in text([e])), "")
+        events = await alice.react(main, tracked_id, "👻")
+        check("watch receives a reaction", f"Reaction received to event {tracked_id} received: 👻" in text(events), text(events))
+        events = await alice.react(main, tracked_id, "🔥", wait=NO_REPLY_WAIT)
+        check("ended watch receives no reactions", not events, text(events))
+
+        # a command added while the bot runs, listed by help with the declared commands and their usage lines
+        await expect(
+            "sample_add_command adds a command",
+            alice,
+            main,
+            "sample_add_command",
+            r"^Dynamic command `sample_remove_command` and dynamic hook for reactions activated",
+        )
+        await expect(
+            "help lists usage lines and added commands",
+            alice,
+            main,
+            "help sample",
+            rf"(?=.*`{re.escape(p)}sample_schedule <seconds>`)(?=.*`{re.escape(p)}sample_remove_command`)",
+        )
+        await expect(
+            "added command runs", alice, main, "sample_remove_command", r"^Dynamic command `sample_remove_command` and hook for reactions deactivated\.$"
+        )
+        events = await alice.ask(main, f"{p}help sample")
+        check("help doesn't list removed commands", "sample_schedule" in text(events) and "sample_remove_command" not in text(events), text(events))
+
+        # notices kept in step with the words of a command, as it's edited
+        events = await alice.ask(main, f"{p}sample_notices Venkman _Slimer Stantz", count=2)
+        notices_command = alice.last_sent
+        notice_ids = {text([e]): e.event_id for e in events}
+        check("a notice per word", set(notice_ids) == {"Notice for Venkman", "Notice for Stantz"}, text(events))
+        events = await alice.ask(main, "", content=edit(notices_command, f"{p}sample_notices Stantz Spengler"))
+        check("notice of a removed word edited", edits_of(events, notice_ids.get("Notice for Venkman", "")) == ["Notice for Spengler"], text(events))
+        await alice.ask(main, "", wait=NO_REPLY_WAIT, content=edit(notices_command, f"{p}sample_notices Spengler"))
+        stantz_id: str = notice_ids.get("Notice for Stantz", "")
+        check("notice of a removed word redacted", await wait_for(lambda: as_awaitable(alice.redacted(stantz_id)), wait=15), stantz_id)
+
+        # a scheduled call
+        await expect("sample_schedule schedules a call", alice, main, "sample_schedule 5", r"^I'll be back in 5 seconds$")
+        back: str = f"I'm back, {alice.user_id}, after 5 seconds"
+        check("scheduled call runs", await wait_for(lambda: as_awaitable(any(r == main and text([e]) == back for r, e in alice.received)), wait=30), back)
+
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
         replacement: str | None = None
         await expect("date_add before upgrade", alice, upgrade, "date_add upgrade_test 2031-01-01", r"Date upgrade_test added", count=2)

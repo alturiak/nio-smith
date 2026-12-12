@@ -171,7 +171,7 @@ code change: it keeps test data and configuration, but updates the code.
 - `command_prefix: "!"`
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
-- `plugins.denylist: []`: the tests use the `sample` plugin's buttons, which the sample configuration doesn't load
+- `plugins.denylist: []`: the tests use the `sample` plugin, which the sample configuration doesn't load
 
 The plugins' sample configurations are used as they are, except for:
 - `plugins/dates/dates.yaml`: `reminder_time: "00:00"`, so that the reminders of dates added for today are posted right
@@ -367,7 +367,8 @@ core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
-core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_reaction_test, sample_react, sample_replace, sample_buttons, sample_watch_edits, sample_add_command, sample_sleep, sample_user, sample_add_config, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_get_client, sample_markdown
+core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown
+core.pluginloader [INFO]   Timers:   sample.daily (daily at 04:00)
 core.pluginloader [INFO] Loaded plugin songlinks:
 core.pluginloader [INFO]   Commands: songlinks
 core.pluginloader [INFO] Loaded plugin spruch:
@@ -2021,7 +2022,7 @@ checked, as they need API keys.
 ### Buttons
 
 The `sample` plugin's message offering buttons: reactions of users with the same key as one of the bot's reactions call
-the button's method.
+the button's handler.
 
 #### `sample_buttons posts a message`
 
@@ -2084,8 +2085,8 @@ Redactions are no replies: the script collects them separately, and the checks o
 
 ### Edits
 
-The `sample` plugin's hook for the edits of a message: it receives the edits by the sender of the message, until its
-lifetime has passed, along with what the plugin has stored for the message.
+The `sample` plugin's watch of the edits of a message: it receives the edits by the sender of the message, until it
+expires, along with its context, which the plugin updates with each edit.
 
 #### `sample_watch_edits answers`
 
@@ -2097,7 +2098,7 @@ alice in main: `!sample_watch_edits 40`
 #### `hook receives edits`
 
 alice edits the command to `!sample_watch_edits 40 Who you gonna call?`. The new content contains a command, which
-doesn't keep hooks for specific messages from receiving it, and doesn't run the command again.
+doesn't keep watches of the message from receiving it, and doesn't run the command again.
 
 - The bot edits its answer to `Edit 1: !sample_watch_edits 40 Who you gonna call?`
 - Check: this edit of the answer
@@ -2115,8 +2116,8 @@ messages, and show such edits as messages of their own.
 
 alice edits the command to `Ghostbusters!`
 
-- The bot edits its answer to `Edit 2: Ghostbusters!`: the plugin has stored its answer and the number of edits, bob's
-  edit hasn't been counted.
+- The bot edits its answer to `Edit 2: Ghostbusters!`: the watch's context holds the answer and the number of edits,
+  bob's edit hasn't been counted.
 - Check: this edit of the answer
 
 #### `edits after the hook's lifetime ignored`
@@ -2124,6 +2125,222 @@ alice edits the command to `Ghostbusters!`
 40 seconds after the command, alice edits it to `Ray, when someone asks you if you're a god, you say yes!`
 
 - Reply: none within 3s
+
+### smith_api
+
+The `sample` plugin is written for the plugin interface `smith_api` and uses the parts of it that the other plugins
+don't use yet. Its checks run in main.
+
+#### `sample_store stores a message`
+
+alice: `!sample_store Who you gonna call?` (needs power level 50, alice has 100)
+
+- Reply: `m.notice` `Message "Who you gonna call?" stored successfully`
+- Check: this reply
+
+#### `sample_read reads it`
+
+alice: `!sample_read`
+
+- Reply: `m.text` `Message: Who you gonna call?`, from the plugin's data (`ctx.data`)
+- Check: this reply
+
+#### `sample_clear clears it`
+
+alice: `!sample_clear`
+
+- Reply: `m.notice` `Message cleared`
+- Check: this reply
+
+#### `UserError posted to the room`
+
+alice: `!sample_clear` again. The handler raises a `UserError`, which the bot posts.
+
+- Reply: `m.notice` `Could not clear message as no message was stored`
+- Check: this reply
+
+#### `smith_api power level not met`
+
+carol: `!sample_store Slimer`
+
+- Reply: `m.notice` `Required power level for command sample_store not met`
+- Check: this reply
+
+#### `wrong argument answered with usage`
+
+alice: `!sample_schedule soon`. The handler takes `seconds: int`.
+
+- Reply: `m.notice` `` `soon` isn't a whole number (`<seconds>`). `` and ``Usage: `!sample_schedule <seconds>` ``, the
+  handler isn't run.
+- Check: `` `soon` isn't a whole number.*Usage: `!sample_schedule <seconds>` ``
+
+#### `user argument by display name`
+
+alice: `!sample_link_user carol`. The handler takes `user: User`, looked up among the room's members by display name.
+
+- Reply: `m.text` `Requested user: @carol:localhost:8481, User Link: carol`
+- Check: this reply
+
+#### `user link in the formatted body`
+
+- The formatted body links to `https://matrix.to/#/@carol:localhost:8481`.
+- Check: this link
+
+#### `unknown user argument`
+
+alice: `!sample_link_user peck`
+
+- Reply: `m.notice` ``There's no `peck` in this room (`<user>`), try their user id.`` and the usage line
+- Check: ``^There's no `peck` in this room``
+
+#### `profile of a user on another server`
+
+alice: `!sample_profile @bob:localhost:8482` (`ctx.users.profile()`, over federation)
+
+- Reply: `m.notice` `Profile of @bob:localhost:8482: bob`
+- Check: this reply, within 25s
+
+#### `profile of an unknown user`
+
+alice: `!sample_profile @peck:localhost:8481`. Synapse answers with 404, the plugin with a `UserError`.
+
+- Reply: `m.notice` `@peck:localhost:8481 has no profile`
+- Check: this reply
+
+#### `room of the command`
+
+alice: `!sample_room`
+
+- Reply: `m.notice` `Room main {time}: version 12, encrypted, 4 members, direct chat: no`
+- Check: this reply
+
+#### `room argument`
+
+alice: `!sample_room {plain}`, a `Room` argument given by its id
+
+- Reply: `m.notice` `Room plain {time}: version 12, not encrypted, 2 members, direct chat: yes` (the bot and alice are
+  its only members)
+- Check: this reply
+
+#### `bot's details`
+
+alice: `!sample_bot` (`ctx.bot`)
+
+- Reply: `m.notice` `I'm @bot:localhost:8481 on localhost:8481, version {version}, in {n} rooms, with {n} plugins`
+- Check: this reply, with the version in the repository's `pyproject.toml`
+
+#### `servers of the room's members`
+
+alice: `!sample_list_servers_on_room` (`ctx.federation.servers()`)
+
+- Reply: `m.notice` `Homeservers in this room: localhost:8481, localhost:8482`
+- Check: this reply
+
+#### `rooms shared with a server`
+
+alice: `!sample_count_rooms_for_server localhost:8482` (`ctx.federation.rooms_on()`)
+
+- Reply: `m.notice` `I'm sharing {n} rooms with users on localhost:8482`
+- Check: this reply, with at least one room
+
+#### `typed configuration`
+
+alice: `!sample_read_config`. The plugin's configuration is a dataclass, `default_message` isn't set in `sample.yaml`.
+
+- Reply: `m.text` `Configuration value: this is the default message`, the default
+- Check: this reply
+
+#### `image sent encrypted`
+
+alice: `!sample_send_image` (`ctx.send_image()`)
+
+- Reply: an encrypted image (`m.image`, uploaded encrypted), a red square with the caption `A red square`
+- Check: an encrypted image with this caption
+
+#### `sample_reaction_test posts a message`
+
+alice: `!sample_reaction_test`
+
+- Replies: `m.text` `A reaction to this message will be tracked and posted back to the room.`, `m.notice` `Tracking
+  Event ID {event id}`. The plugin watches the reactions to its message (`ctx.watch(Reaction, of=)`).
+- Check: `Tracking Event ID $`
+
+#### `watch receives a reaction`
+
+alice reacts to the message with 👻.
+
+- Reply: `m.notice` `Reaction received to event {event id} received: 👻. Disabling reaction tracking.`, the handler ends
+  the watch.
+- Check: this reply
+
+#### `ended watch receives no reactions`
+
+alice reacts to the message with 🔥.
+
+- Reply: none within 3s
+
+#### `sample_add_command adds a command`
+
+alice: `!sample_add_command` (`ctx.commands.add()`, and a watch of reactions in main)
+
+- Reply: `m.text` ``Dynamic command `sample_remove_command` and dynamic hook for reactions activated.``
+- Check: this reply
+
+#### `help lists usage lines and added commands`
+
+alice: `!help sample`
+
+- Reply: `m.notice` listing the plugin's commands with their usage lines, e.g. `` `!sample_schedule <seconds>` ``, and the
+  added `` `!sample_remove_command` ``
+- Check: both
+
+#### `added command runs`
+
+alice: `!sample_remove_command`, which removes itself and the watch
+
+- Reply: `m.text` ``Dynamic command `sample_remove_command` and hook for reactions deactivated.``
+- Check: this reply
+
+#### `help doesn't list removed commands`
+
+alice: `!help sample`. Sending the removed command isn't checked: fuzzy matching would run `sample_add_command` for it.
+
+- Reply: `m.notice` listing the plugin's commands, without `sample_remove_command`
+- Check: `sample_schedule` is listed, `sample_remove_command` isn't
+
+#### `a notice per word`
+
+alice: `!sample_notices Venkman _Slimer Stantz` (`ctx.notices()`, no notice for words starting with `_`)
+
+- Replies: `m.notice` `Notice for Venkman`, `m.notice` `Notice for Stantz`
+- Check: these two notices
+
+#### `notice of a removed word edited`
+
+alice edits the command to `!sample_notices Stantz Spengler`. The plugin watches the command's edits with its notices as
+the watch's context.
+
+- The bot edits the notice for Venkman to `Notice for Spengler`, the one for Stantz stays.
+- Check: this edit
+
+#### `notice of a removed word redacted`
+
+alice edits the command to `!sample_notices Spengler`.
+
+- The bot redacts the notice for Stantz.
+- Check: the redaction arrives within 15s.
+
+#### `sample_schedule schedules a call`
+
+alice: `!sample_schedule 5` (`ctx.schedule.after()`)
+
+- Reply: `m.notice` `I'll be back in 5 seconds`
+- Check: this reply
+
+#### `scheduled call runs`
+
+- 5 seconds later: `m.notice` `I'm back, @alice:localhost:8481, after 5 seconds`
+- Check: this notice, within 30s
 
 ### Room upgrade
 

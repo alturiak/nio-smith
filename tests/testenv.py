@@ -341,7 +341,7 @@ class Environment:
         config["storage"].pop("database_filepath", None)
         # checked by the room upgrade tests, environments set up before it became the default have it disabled
         config.setdefault("room_upgrades", {})["leave_old_room"] = True
-        # the tests use the sample plugin's buttons
+        # the tests use the sample plugin, which checks the parts of smith_api other plugins don't use yet
         config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name != "sample"]
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)

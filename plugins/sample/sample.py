@@ -1,633 +1,373 @@
+"""
+A collection of sample commands showing the plugin interface smith_api (docs/PLUGINS.md), also a template for plugins. The
+release tests use it to check the parts of the interface the other plugins don't use yet.
+"""
+
 import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from random import randrange
+from typing import Any
 
-from nio import AsyncClient, RoomMessageText, UnknownEvent
-
-from core.bot_commands import Command
-from core.chat_functions import get_new_content, get_replaced_event_id
-from core.plugin import Plugin
-import logging
-import datetime
-from asyncio import sleep
 from PIL import Image
 
-logger = logging.getLogger(__name__)
-
-plugin = Plugin("sample", "General", "Just a simple sample.")
-
-# Change this to true to actually enable the dummy timers for demo purposes
-timers_enabled: bool = False
-
-
-def setup():
-    plugin.add_command(
-        "sample",
-        sample_command,
-        "A simple sample command, producing a simple sample output",
-    )
-    plugin.add_command("sample_store", sample_store, "Store a message persistently", power_level=50)
-    plugin.add_command("sample_read", sample_read, "Read the stored message")
-    plugin.add_command("sample_clear", sample_clear, "Clear the stored message")
-    plugin.add_command(
-        "sample_link_user",
-        sample_link_user,
-        "Given a displayname, try to produce a userlink",
-    )
-    plugin.add_command(
-        "sample_reaction_test",
-        sample_reaction_test,
-        "Post a message and record reactions to this message",
-    )
-    plugin.add_command("sample_react", sample_react, "Post reactions to a command")
-    plugin.add_command("sample_replace", sample_replace, "Post a message and edit it afterwards")
-    plugin.add_command("sample_buttons", sample_buttons, "Post a message offering buttons")
-    plugin.add_command(
-        "sample_watch_edits",
-        sample_watch_edits,
-        "Watch edits of the command for [seconds] (60 by default), showing each in the answer",
-    )
-    plugin.add_command(
-        "sample_add_command",
-        add_command,
-        "Dynamically adds an active command `sample_remove_command`",
-    )
-    plugin.add_command(
-        "sample_sleep",
-        sample_sleep,
-        "Sleep for five seconds, then post a message, to test that other plugins aren't blocked meanwhile",
-    )
-    plugin.add_command(
-        "sample_user",
-        sample_user,
-        "Respond with the mxid and displayname of the user issuing the command",
-    )
-    plugin.add_command(
-        "sample_add_config",
-        sample_add_config,
-        "Dynamically load a configuration option at runtime and read it",
-    )
-    plugin.add_command(
-        "sample_expandable_message",
-        sample_expandable_message,
-        "Send a message that can be expanded to view it's full content",
-    )
-    plugin.add_command(
-        "sample_expandable_notice",
-        sample_expandable_notice,
-        "Send a notice that can be expanded to view it's full content",
-    )
-    plugin.add_command("sample_send_image", sample_send_image, "Generate a small image and post it")
-    plugin.add_command("sample_fetch_image", sample_fetch_image, "Fetch a test image and post it")
-    plugin.add_command(
-        "sample_list_servers_on_room",
-        sample_list_servers_on_room,
-        "List servers on current room",
-    )
-    plugin.add_command(
-        "sample_count_rooms_for_server",
-        sample_count_rooms_for_server,
-        "Post a count of rooms shared with users on a given server",
-    )
-    plugin.add_command(
-        "sample_link_users_per_server",
-        sample_link_users_per_server,
-        "List all users in the room by their homeserver",
-    )
-    plugin.add_command("sample_test_message_delay", sample_test_message_delay, "Sends multiple messages in order to test reaction to being ratelimited.")
-
-    """The following part demonstrates defining a configuration value to be expected in the plugin's configuration file and reading the value
-
-    Define a configuration value to be loaded at startup.
-    The value supplied is a default value that is used if no configuration was found in the configuration file 
-    """
-    plugin.add_config("default_message", "this is the default message", is_required=True)
-    plugin.add_command(
-        "sample_read_config",
-        sample_read_config,
-        "Reads the value `default_message` from the plugin configuration",
-    )
-
-    """Get the bot's client instance from plugin.get_client instead of the command"""
-    plugin.add_command("sample_get_client", sample_get_client, "Post a message using the client instance of `plugin.get_client()`")
-
-    """Markdown sample"""
-    plugin.add_command("sample_markdown", sample_markdown, "Post a message containing a markdown code block.")
-
-    """The following part demonstrates registering timers by fixed interval and timedelta"""
-    if timers_enabled:
-        plugin.add_timer(timer_daily, frequency="daily")
-        plugin.add_timer(timer_every_36_minutes, frequency=datetime.timedelta(minutes=36))
+from smith_api import (
+    ButtonContext,
+    CommandContext,
+    Context,
+    Edit,
+    EventContext,
+    MatrixRequestError,
+    Plugin,
+    Reaction,
+    Room,
+    TimerContext,
+    UpgradeContext,
+    User,
+    UserError,
+)
 
 
-class Sample:
-    def __init__(self, message: str):
-        self.message = message
+@dataclass
+class Config:
+    """sample.yaml"""
+
+    # read by sample_read_config
+    default_message: str = "this is the default message"
 
 
-async def sample_command(command):
-    await plugin.respond_message(command, "This is a sample output")
+# data_version 2: the stored message is kept as text under "message", version 1 (the old interface) kept an object
+plugin = Plugin("sample", category="General", description="Just a simple sample.", config=Config, data_version=2)
 
 
-async def sample_store(command):
-    """
-    Persistently store a message
-    :param command:
-    :return:
-    """
+@plugin.migration(from_version=1)
+def message_as_text(data: dict[str, Any]) -> dict[str, Any]:
+    """Data of the old interface kept the message as an object under "sample", read by jsonpickle"""
 
-    if command.args:
-        logger.debug(f"sample_store called with {command.args}")
-        message: str = " ".join(command.args)
-        sample: Sample = Sample(message)
-        if await plugin.store_data("sample", sample):
-            await plugin.respond_notice(command, f'Message "{message}" stored successfully')
-        else:
-            await plugin.respond_notice(command, "Could not store message")
-    else:
-        await plugin.respond_notice(command, "No message supplied")
-
-
-async def sample_read(command):
-    """
-    Read previously stored message
-    :param command:
-    :return:
-    """
-
-    try:
-        sample: Sample = await plugin.read_data("sample")
-        await plugin.respond_message(command, f"Message: {sample.message}", delay=200)
-    except KeyError:
-        await plugin.respond_notice(command, "Message could not be loaded")
-
-
-async def sample_clear(command):
-    """
-    Clear a previously stored message
-    :param command:
-    :return:
-    """
-
-    if await plugin.clear_data("sample"):
-        await plugin.respond_notice(command, "Message cleared")
-    else:
-        await plugin.respond_notice(command, "Could not clear message as no message was stored")
-
-
-async def sample_link_user(command):
-    """
-    Highlight a user (produce userlink by displayname)
-    :param command:
-    :return:
-    """
-
-    if len(command.args) == 1:
-        if await plugin.is_user_in_room(command.client, command.room.room_id, command.args[0]):
-            user_link: str = await plugin.link_user(command.client, command.room.room_id, command.args[0])
-            # linked users are mentioned, which notifies them. Pass mention_users=False to only link them, e.g. for quotes
-            await plugin.respond_message(
-                command,
-                f"Requested Displayname: {command.args[0]}, User Link: {user_link}",
-            )
-        else:
-            await plugin.respond_notice(command, f"No user found for {command.args[0]}")
-
-
-async def sample_reaction_test(command):
-    """
-    Posts a message and tracks reactions. If a reaction is received, post it to the room.
-    This only stores the event_id of the tracked message but needs another method to track replies or reactions.
-    :param command:
-    :return:
-    """
-
-    if len(command.args) == 0:
-        event_id: str = await plugin.respond_message(
-            command,
-            f"A reaction to this message will be tracked and posted back to the room.",
-        )
-        await plugin.respond_notice(command, f"Tracking Event ID {event_id}")
-        await plugin.store_data("tracked_message", event_id)
-
-        # Dynamically add a reaction hook for one specific event-id
-        plugin.add_hook("m.reaction", hook_reactions, event_ids=[event_id], hook_type="dynamic")
-
-    else:
-        await plugin.respond_notice(command, "Usage: sample_reaction_test")
-
-
-async def hook_reactions(client: AsyncClient, room_id: str, event: UnknownEvent):
-    """
-    Is being called when a reaction to the message posted by `sample_reaction_test` has been received
-    :param client: AsyncClient
-    :param room_id: The room_id the reaction was received on
-    :param event: nio.events.room_events.UnknownEvent: the actual event received
-    :return:
-    """
-
-    tracked_message: str = await plugin.read_data("tracked_message")
-    reaction: str = event.source["content"]["m.relates_to"]["key"]
-
-    if tracked_message is not None:
-        await plugin.send_notice(
-            client,
-            room_id,
-            f"Reaction received to event {tracked_message} received: {reaction}. Disabling reaction tracking.",
-        )
-        # Remove dynamic reaction hook
-        plugin.del_hook("m.reaction", hook_reactions)
-
-
-async def sample_react(command):
-    """
-    Posts a message and reacts to it
-    :param command:
-    :return:
-    """
-
-    if len(command.args) == 0:
-        await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "Hello")
-        await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "👋")
-
-
-async def sample_buttons(command):
-    """
-    Posts a message offering two buttons: 🅰️ posts who clicked it, 🅱️ removes both buttons
-    :param command:
-    :return:
-    """
-
-    event_id: str | None = await plugin.respond_notice(command, "Click 🅰️ to say hello, 🅱️ to remove the buttons")
-    if event_id:
-        await plugin.add_buttons(command.client, command.room.room_id, event_id, {"🅰️": button_hello, "🅱️": button_remove})
-
-
-async def button_hello(client: AsyncClient, room_id: str, event_id: str, key: str, sender: str):
-    """
-    Called when a user clicks 🅰️ on the message posted by `sample_buttons`
-    :param client: AsyncClient
-    :param room_id: the room of the message
-    :param event_id: the message offering the button
-    :param key: the button's key, the reaction
-    :param sender: the user who clicked the button
-    :return:
-    """
-
-    await plugin.send_notice(client, room_id, f"Button {key} clicked by {sender}")
-
-
-async def button_remove(client: AsyncClient, room_id: str, event_id: str, key: str, sender: str):
-    """
-    Called when a user clicks 🅱️ on the message posted by `sample_buttons`: remove its buttons
-    """
-
-    await plugin.del_buttons(client, event_id)
-    await plugin.send_notice(client, room_id, "Buttons removed")
-
-
-async def sample_watch_edits(command: Command):
-    """
-    Answer the command, then watch edits of it for a while: the answer is edited to show the edits
-    :param command:
-    :return:
-    """
-
-    try:
-        seconds: int = int(command.args[0]) if command.args else 60
-    except ValueError:
-        await plugin.respond_notice(command, "Usage: `sample_watch_edits [seconds]`")
-        return
-
-    event_id: str | None = await plugin.respond_notice(command, f"Watching edits of your message for {seconds} seconds")
-    if event_id:
-        # a hook for the edits of the command's message only, added like any hook for specific events. The edits of a message
-        # are watched for an hour by default
-        plugin.add_hook(
-            "m.replace",
-            hook_edits,
-            room_id_list=[command.room.room_id],
-            event_ids=[command.event.event_id],
-            hook_type="dynamic",
-            expires_after=datetime.timedelta(seconds=seconds),
-        )
-        # the core keeps what the hook needs to know about the message: the answer to edit, and the number of edits so far
-        plugin.set_hook_context("m.replace", hook_edits, command.event.event_id, {"answer": event_id, "edits": 0})
-
-
-async def hook_edits(client: AsyncClient, room_id: str, event: RoomMessageText, context: dict | None):
-    """
-    Is being called with each edit of a message watched by `sample_watch_edits`, by the sender of the message
-    :param client: AsyncClient
-    :param room_id: the room of the message
-    :param event: the edit, see get_new_content() and get_replaced_event_id()
-    :param context: what has been stored with set_hook_context() for the message, None if nothing
-    :return:
-    """
-
-    if context is None:
-        return
-    edits: int = context["edits"] + 1
-    await plugin.replace_notice(client, room_id, context["answer"], f"Edit {edits}: {get_new_content(event).get('body')}")
-    plugin.set_hook_context("m.replace", hook_edits, get_replaced_event_id(event), {**context, "edits": edits})
-
-
-async def sample_replace(command):
-    """
-    Posts a message and edits if after three seconds.
-    :param command: (Command) the command issued to the bot
-    :return: -
-    """
-
-    message_id: str = await plugin.respond_message(command, f'<font color="red">This was a triumph.</font>')
-    await sleep(3)
-
-    # this should actually edit the message ...
-    await plugin.replace_message(
-        command.client,
-        command.room.room_id,
-        message_id,
-        f'<font color="green">This was a triumph. I\'m making a note here: huge success.</font>',
-    )
-    await sleep(3)
-
-    # ... this should not, as the content doesn't differ from the previous edit. Edits always refer to the original message
-    await plugin.replace_message(
-        command.client,
-        command.room.room_id,
-        message_id,
-        f'<font color="green">This was a triumph. I\'m making a note here: huge success.</font>',
-    )
-
-
-async def sample_read_config(command):
-    """
-    Reads `default_message` from configuration and sends it as message
-    :param command:
-    :return:
-    """
-
-    message: str = plugin.read_config("default_message")
+    sample: Any = data.pop("sample", None)
+    message: Any = getattr(sample, "message", None) or (sample.get("message") if isinstance(sample, dict) else None)
     if message:
-        await plugin.respond_message(command, f"Configuration value: {message}")
-    else:
-        await plugin.respond_notice(command, f"Could not read message from configuration")
+        data["message"] = message
+    data.pop("tracked_message", None)
+    return data
 
 
-async def timer_daily(client):
-    """
-    Prints a dummy message at the start of the day
-    :param client:
-    :return:
-    """
-
-    print(f"This method is being executed around midnight every day")
+@plugin.on_start
+async def started(ctx: Context):
+    ctx.log.info(f"Sample plugin started, {len(ctx.bot.rooms())} rooms")
 
 
-async def timer_every_36_minutes(client):
-    """
-    Prints a dummy message every 36 minutes
-    :param client:
-    :return:
-    """
-
-    print(f"This method is being executed every 36 minutes")
+@plugin.daily(at="04:00")
+async def daily(ctx: TimerContext):
+    """A timer running every day at 04:00 in the bot's time zone"""
+    ctx.log.info("This runs every day at 04:00")
 
 
-async def add_command(command):
-    """
-    Dynamically activate a command and a hook for reactions
-    :param command:
-    :return:
-    """
+@plugin.on_room_upgrade
+async def room_upgraded(ctx: UpgradeContext, old_room_id: str, new_room_id: str):
+    """What the plugin keeps about rooms would move to the replacement room here; watches and buttons move by themselves"""
+    ctx.log.info(f"{old_room_id} has been replaced by {new_room_id}")
 
-    plugin.add_command(
-        "sample_remove_command",
-        remove_command,
-        "Dynamically removes an active command `sample_remove_command`",
-        command_type="dynamic",
+
+@plugin.command()
+async def sample(ctx: CommandContext):
+    """A simple sample command, producing a simple sample output"""
+    await ctx.reply("This is a sample output", notice=False)
+
+
+@plugin.command(power_level=50)
+async def sample_store(ctx: CommandContext, *message: str):
+    """Store a message persistently"""
+
+    if not message:
+        raise UserError("No message supplied")
+    await ctx.data.set("message", " ".join(message))
+    await ctx.reply(f'Message "{" ".join(message)}" stored successfully')
+
+
+@plugin.command()
+async def sample_read(ctx: CommandContext):
+    """Read the stored message"""
+
+    message: str | None = await ctx.data.get("message")
+    if message is None:
+        raise UserError("Message could not be loaded")
+    await ctx.reply(f"Message: {message}", notice=False, delay=200)
+
+
+@plugin.command()
+async def sample_clear(ctx: CommandContext):
+    """Clear the stored message"""
+
+    if not await ctx.data.delete("message"):
+        raise UserError("Could not clear message as no message was stored")
+    await ctx.reply("Message cleared")
+
+
+@plugin.command()
+async def sample_link_user(ctx: CommandContext, user: User):
+    """Given a user id or display name, produce a link to the user"""
+
+    # linked users are mentioned, which notifies them. Pass mentions=False to only link them, e.g. for quotes
+    await ctx.reply(f"Requested user: {user.id}, User Link: {await user.link()}", notice=False)
+
+
+@plugin.command()
+async def sample_user(ctx: CommandContext):
+    """Respond with the user id, display name and power level of the user issuing the command"""
+
+    name: str = await ctx.sender.display_name()
+    level: int = await ctx.room.power_level(ctx.sender.id)
+    await ctx.reply(f"Command received from {name} ({ctx.sender.id}) with power level {level}. Userlink: {await ctx.sender.link()}", notice=False)
+
+
+@plugin.command()
+async def sample_profile(ctx: CommandContext, user: User):
+    """Show a user's global display name"""
+
+    try:
+        profile = await ctx.users.profile(user.id)
+    except MatrixRequestError as err:
+        if err.status == 404:
+            raise UserError(f"{user.id} has no profile")
+        raise
+    await ctx.reply(f"Profile of {user.id}: {profile.display_name or 'no display name'}")
+
+
+@plugin.command()
+async def sample_room(ctx: CommandContext, room: Room | None = None):
+    """Describe a room the bot is in, this one if none is given"""
+
+    room = room or ctx.room
+    if not ctx.bot.is_in_room(room.id):
+        raise UserError(f"I'm not in {room.id}")
+    encrypted: str = "encrypted" if room.encrypted else "not encrypted"
+    await ctx.reply(f"Room {room.name}: version {room.version}, {encrypted}, {room.member_count} members, direct chat: {'yes' if room.is_direct else 'no'}")
+
+
+@plugin.command()
+async def sample_bot(ctx: CommandContext):
+    """Show what the bot tells plugins about itself"""
+
+    plugins: int = len(ctx.bot.plugins())
+    await ctx.reply(f"I'm {ctx.bot.user_id} on {ctx.bot.server_name}, version {ctx.bot.version}, in {len(ctx.bot.rooms())} rooms, with {plugins} plugins")
+
+
+@plugin.command()
+async def sample_reaction_test(ctx: CommandContext):
+    """Post a message and post the first reaction to it"""
+
+    sent = await ctx.reply("A reaction to this message will be tracked and posted back to the room.", notice=False)
+    await ctx.reply(f"Tracking Event ID {sent.id}")
+    # a watch of the reactions to the message, kept across restarts until it's ended
+    ctx.watch(Reaction, of=sent, handler=reaction_received)
+
+
+@plugin.handler
+async def reaction_received(ctx: EventContext[Reaction]):
+    await ctx.reply(f"Reaction received to event {ctx.event.relates_to} received: {ctx.event.key}. Disabling reaction tracking.")
+    ctx.unwatch(Reaction, handler=reaction_received, of=ctx.event.relates_to)
+
+
+@plugin.command()
+async def sample_react(ctx: CommandContext):
+    """Post reactions to a command"""
+
+    message = ctx.room.message(ctx.event.id)
+    await message.react("Hello")
+    await message.react("👋")
+
+
+@plugin.command()
+async def sample_buttons(ctx: CommandContext):
+    """Post a message offering two buttons: 🅰️ posts who clicked it, 🅱️ removes both buttons"""
+
+    sent = await ctx.reply("Click 🅰️ to say hello, 🅱️ to remove the buttons")
+    await sent.add_buttons({"🅰️": button_hello, "🅱️": button_remove})
+
+
+@plugin.handler
+async def button_hello(ctx: ButtonContext):
+    await ctx.reply(f"Button {ctx.key} clicked by {ctx.sender.id}")
+
+
+@plugin.handler
+async def button_remove(ctx: ButtonContext):
+    await ctx.message.remove_buttons()
+    await ctx.reply("Buttons removed")
+
+
+@plugin.command()
+async def sample_watch_edits(ctx: CommandContext, seconds: int = 60):
+    """Watch edits of the command for [seconds], showing each in the answer"""
+
+    sent = await ctx.reply(f"Watching edits of your message for {seconds} seconds")
+    # the watch keeps what its handler needs to know about the message: the answer to edit, and the number of edits so far
+    ctx.watch(Edit, of=ctx.event, handler=edited, expires=timedelta(seconds=seconds), context={"answer": sent.id, "edits": 0})
+
+
+@plugin.handler
+async def edited(ctx: EventContext[Edit]):
+    edits: int = ctx.context["edits"] + 1
+    await ctx.room.message(ctx.context["answer"]).edit(f"Edit {edits}: {ctx.event.body}")
+    ctx.set_context({**ctx.context, "edits": edits})
+
+
+async def describe(word: str) -> str | None:
+    """The notice for a word, none for words starting with an underscore"""
+    return None if word.startswith("_") else f"Notice for {word}"
+
+
+@plugin.command()
+async def sample_notices(ctx: CommandContext, *words: str):
+    """Post a notice per word, kept in step with edits of the command for ten minutes"""
+
+    notices = ctx.notices(describe)
+    await notices.update(list(words))
+    ctx.watch(Edit, of=ctx.event, handler=notices_edited, expires=timedelta(minutes=10), context=notices.posted)
+
+
+@plugin.handler
+async def notices_edited(ctx: EventContext[Edit]):
+    notices = ctx.notices(describe, posted=ctx.context)
+    # the words after the command
+    ctx.set_context(await notices.update(ctx.event.body.split()[1:]))
+
+
+@plugin.command()
+async def sample_replace(ctx: CommandContext):
+    """Post a message and edit it afterwards"""
+
+    sent = await ctx.reply('<font color="red">This was a triumph.</font>', notice=False)
+    await asyncio.sleep(3)
+    await sent.edit('<font color="green">This was a triumph. I\'m making a note here: huge success.</font>')
+
+
+@plugin.command()
+async def sample_add_command(ctx: CommandContext):
+    """Add a command `sample_remove_command` and a watch of reactions in this room, which remove both again"""
+
+    ctx.commands.add("sample_remove_command", remove_command, help="Remove the command `sample_remove_command` again")
+    ctx.watch(Reaction, handler=reaction_removes_command)
+    await ctx.reply(
+        "Dynamic command `sample_remove_command` and dynamic hook for reactions activated.  \nUse `sample_remove_command` or a reaction to disable again",
+        notice=False,
     )
-    plugin.add_hook(
-        "m.reaction",
-        remove_command,
-        room_id_list=[command.room.room_id],
-        hook_type="dynamic",
-    )
-    await plugin.respond_message(
-        command,
-        "Dynamic command `sample_remove_command` and dynamic hook for reactions activated.  \n" "Use `sample_remove_command` or a reaction to disable again",
-    )
 
 
-async def remove_command(
-    command_client: AsyncClient | Command,
-    room_id: str = "",
-    event: UnknownEvent | None = None,
-):
-    """
-    Dynamically remove the command and hook added by add_command()
-    :param event:
-    :param command_client:
-    :param room_id:
-    :return:
-    """
-
-    plugin.del_command("sample_remove_command")
-    plugin.del_hook("m.reaction", remove_command)
-
-    if isinstance(command_client, AsyncClient):
-        client = command_client
-        room = room_id
-    else:
-        client = command_client.client
-        room = command_client.room.room_id
-    await plugin.send_message(
-        client,
-        room,
-        "Dynamic command `sample_remove_command` and hook for reactions deactivated.",
-    )
+async def remove_dynamic(ctx: CommandContext | EventContext) -> None:
+    ctx.commands.remove("sample_remove_command")
+    ctx.unwatch(Reaction, handler=reaction_removes_command)
+    await ctx.reply("Dynamic command `sample_remove_command` and hook for reactions deactivated.", notice=False)
 
 
-async def sample_sleep(command: Command):
-    """
-    Post a message before and after a timer, to demonstrate and test that waiting doesn't block the bot
-    Commands of other plugins keep running meanwhile. If called twice in rapid succession, the calls run one after another
-    :param command:
-    :return:
-    """
+@plugin.handler
+async def remove_command(ctx: CommandContext):
+    await remove_dynamic(ctx)
 
+
+@plugin.handler
+async def reaction_removes_command(ctx: EventContext[Reaction]):
+    await remove_dynamic(ctx)
+
+
+@plugin.command()
+async def sample_schedule(ctx: CommandContext, seconds: int):
+    """Post a message after [seconds], also if the bot is restarted meanwhile"""
+
+    if not 0 < seconds <= 3600:
+        raise UserError("Give between 1 and 3600 seconds.")
+    ctx.schedule.after(timedelta(seconds=seconds), scheduled, key=ctx.event.id, context={"room": ctx.room.id, "user": ctx.sender.id, "seconds": seconds})
+    await ctx.reply(f"I'll be back in {seconds} seconds")
+
+
+@plugin.handler
+async def scheduled(ctx: TimerContext):
+    await ctx.send(ctx.context["room"], f"I'm back, {ctx.context['user']}, after {ctx.context['seconds']} seconds")
+
+
+@plugin.command()
+async def sample_sleep(ctx: CommandContext):
+    """Sleep for five seconds, then post a message, to test that other plugins aren't blocked meanwhile"""
+
+    # commands of other plugins keep running meanwhile, calls of this plugin's handlers wait for it (see `concurrent`)
     random_int: int = randrange(1000)
-    await plugin.respond_message(command, f"ID: {random_int} - before timer")
+    await ctx.reply(f"ID: {random_int} - before timer", notice=False)
     await asyncio.sleep(5)
-    await plugin.respond_message(command, f"ID: {random_int} - after timer")
+    await ctx.reply(f"ID: {random_int} - after timer", notice=False)
 
 
-async def sample_user(command: Command):
-    """
-    Respond with the mxid, displayname and powerlevel of the user issuing the command
-    :param command:
-    :return:
-    """
-
-    mxid: str = command.event.sender
-    display_name: str = command.room.user_name(mxid)
-    user_link: str = await plugin.link_user(command.client, command.room.room_id, display_name)
-    user_power_level: int = await plugin.get_user_power_level(command.client, command.room, mxid)
-    await plugin.respond_message(command, f"Command received from {display_name} ({mxid}) with power level {user_power_level}. Userlink: {user_link}")
+@plugin.command()
+async def sample_expandable_message(ctx: CommandContext):
+    """Send a message that can be expanded to view its full content"""
+    await ctx.reply("This part is always visible", notice=False, expanded="This part is only visible when the message is expanded.")
 
 
-async def sample_add_config(command: Command):
-    """
-    Dynamically add a configuration option at runtime.
-    There probably isn't any use-case for that and behaviour might not be what is expected.
-    :param command:
-    :return:
-    """
-
-    plugin.add_config("sample_add_config", is_required=True)
-    message: str = plugin.read_config("sample_add_config")
-    await plugin.respond_message(command, f"Loaded from config: {message}")
+@plugin.command()
+async def sample_expandable_notice(ctx: CommandContext):
+    """Send a notice that can be expanded to view its full content"""
+    await ctx.reply("This part is always visible", expanded="This part is only visible when the message is expanded.")
 
 
-async def sample_expandable_message(command: Command):
-    """
-    Send an expandable message
-    :param command:
-    :return:
-    """
-
-    message: str = "This part is always visible"
-    expanded_message: str = "This part is only visible when the message is expanded."
-    await plugin.respond_message(command, message, expanded_message=expanded_message)
+@plugin.command()
+async def sample_send_image(ctx: CommandContext):
+    """Generate a small image and post it"""
+    await ctx.send_image(ctx.room.id, Image.new("RGBA", (40, 40), (255, 0, 0, 255)), caption="A red square")
 
 
-async def sample_expandable_notice(command: Command):
-    """
-    Send an expandable message
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def sample_fetch_image(ctx: CommandContext, url: str = "https://avatars.githubusercontent.com/u/1785173?s=120&v=4"):
+    """Fetch an image and post it"""
 
-    message: str = "This part is always visible"
-    expanded_message: str = "This part is only visible when the message is expanded."
-    await plugin.respond_notice(command, message, expanded_message=expanded_message)
+    image = await ctx.fetch_image(url)
+    if image is None:
+        raise UserError("Error fetching image")
+    await ctx.send_image(ctx.room.id, image)
 
 
-async def sample_send_image(command: Command):
-    """
-    Generate a small image and post it
-    :param command:
-    :return:
-    """
-
-    image: Image.Image = Image.new("RGBA", (40, 40), (255, 0, 0, 255))
-    await plugin.send_image(command.client, command.room.room_id, image)
+@plugin.command()
+async def sample_list_servers_on_room(ctx: CommandContext):
+    """List the homeservers of the members of this room"""
+    await ctx.reply(f"Homeservers in this room: {', '.join(ctx.federation.servers([ctx.room.id]))}")
 
 
-async def sample_fetch_image(command: Command):
-    """
-    Fetch a test image and post it
-    :param command:
-    :return:
-    """
-
-    if len(command.args) == 0:
-        image = await plugin.fetch_image_from_url("https://avatars.githubusercontent.com/u/1785173?s=120&v=4")
-        if image is not None:
-            await plugin.send_image(command.client, command.room.room_id, image)
-        else:
-            await plugin.respond_notice(command, "Error fetching image")
-
-    else:
-        await plugin.respond_notice(command, "Usage: `sample_fetch_image`")
+@plugin.command()
+async def sample_count_rooms_for_server(ctx: CommandContext, server: str):
+    """Post a count of rooms shared with users on a given server"""
+    await ctx.reply(f"I'm sharing {len(ctx.federation.rooms_on(server))} rooms with users on {server}")
 
 
-async def sample_list_servers_on_room(command: Command):
-    """
-    List servers on current room
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def sample_link_users_per_server(ctx: CommandContext):
+    """List all users in the room by their homeserver"""
 
-    client: AsyncClient = command.client
-    room_id: str = command.room.room_id
-    connected_servers: str = ", ".join(await plugin.get_connected_servers(client, [room_id]))
-    await plugin.respond_notice(command, f"Homeservers in this room: {connected_servers}")
-
-
-async def sample_count_rooms_for_server(command: Command):
-    """
-    Post a count of rooms shared with users on a given server
-    :return:
-    """
-
-    if len(command.args) == 1:
-        client: AsyncClient = command.client
-        rooms_for_server: int = len(await plugin.get_rooms_for_server(client, command.args[0]))
-        await plugin.respond_notice(
-            command,
-            f"I'm sharing {rooms_for_server} rooms with users on {command.args[0]}",
-        )
-    else:
-        await plugin.respond_notice(command, "Usage: sample_list_rooms_for_server <server_name>")
+    servers: list[str] = ctx.federation.servers([ctx.room.id])
+    lines: list[str] = []
+    for server, user_ids in ctx.federation.users_on(servers, [ctx.room.id]).items():
+        links: list[str] = []
+        for user_id in user_ids:
+            member = await ctx.room.member(user_id)
+            links.append(member.link() if member else user_id)
+        lines.append(f"Server: {server}  \n  {', '.join(links)}")
+    # only list the users, without notifying them
+    await ctx.reply("  \n".join(lines), mentions=False)
 
 
-async def sample_link_users_per_server(command: Command):
-    """
-    List all users in the room by their homeserver
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def sample_test_message_delay(ctx: CommandContext):
+    """Send notices in quick succession, to test the reaction to being rate-limited"""
 
-    client: AsyncClient = command.client
-    room_id: str = command.room.room_id
-    connected_servers: list[str] = await plugin.get_connected_servers(client, [room_id])
-    connected_user_ids: dict[str, list[str]] = await plugin.get_users_on_servers(client, connected_servers, [room_id])
-
-    message: str = ""
-    user_ids: list[str]
-    for server, user_ids in connected_user_ids.items():
-        user_id: str
-        message += f"Server: {server}  \n  "
-        message += ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
-        message += "  \n"
-
-    await plugin.respond_notice(command, message)
+    for number in range(20):
+        await ctx.reply(f"Message #{number + 1}: {datetime.now()}{' (rate-limited)' if ctx.bot.rate_limited else ''}")
 
 
-async def sample_test_message_delay(command: Command):
-    """
-    Send notices in quick succession to test message delay
-    :param command:
-    :return:
-    """
-
-    i: int
-    for i in range(20):
-        await plugin.respond_notice(command, f"Message #{i + 1}: {datetime.datetime.now()}")
+@plugin.command()
+async def sample_read_config(ctx: CommandContext):
+    """Read the value `default_message` from the plugin's configuration"""
+    await ctx.reply(f"Configuration value: {ctx.config.default_message}", notice=False)
 
 
-async def sample_get_client(command: Command):
-    """
-    Sends a message using the client from plugin.get_client() instead of the command's client
-    :param command:
-    :return:
-    """
-
-    await plugin.send_notice(await plugin.get_client(), command.room.room_id, "This message uses plugin.get_client()")
-
-
-async def sample_markdown(command: Command):
-    """
-    Post a message containing a markdown code block.
-    :param command:
-    :return:
-    """
-
-    await plugin.send_notice(
-        await plugin.get_client(),
-        command.room.room_id,
-        "This is a test message header\n\n" "```python\n" "import markdown\n" "```\n\n" "This is a test message footer",
-    )
-
-
-setup()
+@plugin.command()
+async def sample_markdown(ctx: CommandContext):
+    """Post a message containing a markdown code block"""
+    await ctx.reply("This is a test message header\n\n```python\nimport markdown\n```\n\nThis is a test message footer")

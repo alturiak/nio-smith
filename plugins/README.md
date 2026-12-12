@@ -18,7 +18,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `quote`: Store conversations as quotes to be displayed later. ([README.md](quote/README.md))
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
 - `rss`: Subscribe rooms to RSS and Atom feeds and post their new items. ([README.md](rss/README.md))
-- `sample`: Collection of several sample commands to illustrate usage and maybe serve as a plugin template. ([README.md](sample/README.md)) Not loaded with the sample configuration, remove it from `plugins.denylist` to try it.
+- `sample`: Collection of several sample commands showing the plugin interface `smith_api`, also a plugin template. ([README.md](sample/README.md)) Not loaded with the sample configuration, remove it from `plugins.denylist` to try it.
 - `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md)) **Deprecated**, will be removed in a future release.
 - `spruch`: Posts a random quote by more or less famous persons. (german, sorry) ([README.md](spruch/README.md))
 - `translate`: Provide translations of all room-messages via Google Translate ([README.md](translate/README.md))
@@ -126,8 +126,8 @@ bot - consider running them using `await asyncio.to_thread(...)`.
 Additional files may be placed in the plugin's directory (e.g. an external database queried by the plugin's code).
 
 ## Plugin Interface
-The class `Plugin` is used by all plugins, providing the following methods. See 
-[sample.py](sample/sample.py) for examples.  
+The class `Plugin` of the old interface provides the following methods. The [sample plugin](sample/sample.py) shows the
+new interface `smith_api` instead, [docs/PLUGINS.md](../docs/PLUGINS.md) maps these methods to it.  
 Please be advised that the plugin interface is about to change in future releases.
 
 ### Commands
@@ -237,7 +237,7 @@ Their method is called with `(client, room_id, edit, context)`:
 - `context` is what has been stored for the edited message with `set_hook_context("m.replace", method, event_id, context)`
   (anything jsonpickle can store, None to remove it), None if nothing. It's kept until the hook's lifetime has passed since
   it's been stored first, or the event id is removed from the hook, with dynamic hooks across restarts. The bot's answer
-  to a message is a typical context, see the `sample_watch_edits` command of the [sample plugin](sample/sample.py)
+  to a message is a typical context.
 - `update_notices` keeps one notice per key, e.g. per link in a message, in line with the keys of the edited message:
   it edits the notices of keys that are gone to show the new ones, and redacts those left over. Returns the notices by
   key, to be stored as the context
@@ -261,7 +261,7 @@ finished, and finds the context stored by it.
 ## Configuration
 Plugins can read additional configuration options from the file `plugins/<pluginname>/<pluginname>.yaml`.  
 Any configuration item that is to be used within the plugin has to be defined by `add_config()` first. It's value can 
-then be read at anytime by calling `read_config()`. See [sample.py](sample/sample.py) for examples.  
+then be read at anytime by calling `read_config()`.  
 
 ## Documentation URL for each individual plugin
 If present in `<pluginname>.yaml`, the configuration item `doc_url` will automatically be read and used by the 
