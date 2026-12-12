@@ -127,7 +127,7 @@ posted once two checks in a row haven't found it:
 
 ## Configuration
 `uptimerobot.yaml`, all items are optional:
-- `check_interval`: minutes between checks of the status pages, at least 1 (default: 1)
+- `check_interval`: minutes between checks of the status pages, at least 0.5 (default: 1)
 - `power_level`: power level required for `uptime_add`, `uptime_remove` and `uptime_downtime` (default: 50)
 - `max_dashboards`: maximum number of status pages per room (default: 10)
 - `bar_days`: number of days shown as bars in the overview, 0 to leave them out (default: 30)

@@ -1,6 +1,6 @@
 # Sample configuration of uptimerobot-plugin. Rename to uptimerobot.yaml to use, all items are optional.
 
-# Minutes between checks of the status pages (default: 1)
+# Minutes between checks of the status pages, at least 0.5 (default: 1)
 # check_interval: 1
 
 # Power level required to add and remove status pages and set their downtimes (default: 50, moderators)

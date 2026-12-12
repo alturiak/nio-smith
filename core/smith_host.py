@@ -1,0 +1,155 @@
+"""
+The services of the bot for plugins written for the plugin interface `smith_api`, on matrix-nio, and the conversion of
+matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the plugins.
+"""
+
+import datetime
+import logging
+from asyncio import sleep
+from pathlib import Path
+from typing import Any
+
+from nio import AsyncClient, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
+
+from core import paths
+from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
+from core.powerlevels import get_user_level
+from smith_api.data import Data
+from smith_api.errors import MatrixRequestError
+from smith_api.host import Host, SendOptions
+from smith_api.types import Edit, Message, Reaction
+
+logger = logging.getLogger(__name__)
+
+
+def request_error(message: str, response: object) -> MatrixRequestError:
+    """A MatrixRequestError for a failed request, with the homeserver's error code if it sent one"""
+    return MatrixRequestError(f"{message}: {response}", errcode=getattr(response, "status_code", None))
+
+
+class NioHost(Host):
+    """The services of the bot for one plugin, on matrix-nio"""
+
+    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data, tz: datetime.tzinfo):
+        super().__init__(plugin_name, config, data)
+        self.__client: AsyncClient = client
+        self.__command_prefix: str = command_prefix
+        self.__timezone: datetime.tzinfo = tz
+
+    @property
+    def user_id(self) -> str:
+        return self.__client.user_id
+
+    @property
+    def command_prefix(self) -> str:
+        return self.__command_prefix
+
+    @property
+    def timezone(self) -> datetime.tzinfo:
+        return self.__timezone
+
+    @property
+    def files(self) -> Path:
+        return Path(paths.plugin_data(self.plugin_name)).absolute()
+
+    async def send(self, room_id: str, text: str, options: SendOptions) -> str:
+        if options.delay > 0 and not options.notice:
+            delay: int = min(options.delay, 1000)
+            await self.__client.room_typing(room_id, timeout=delay)
+            await sleep(delay / 1000)
+            await self.__client.room_typing(room_id, typing_state=False)
+        if options.expanded:
+            text = expandable_body(text, options.expanded)
+        response = await send_text_to_room(
+            self.__client,
+            room_id,
+            text,
+            notice=options.notice,
+            markdown_convert=options.markdown,
+            link_previews=options.link_previews,
+            mention_room=options.mention_room,
+            mention_users=options.mentions,
+        )
+        if not isinstance(response, RoomSendResponse):
+            # not the message itself, it may contain confidential data
+            logger.warning(f"Error sending a message to {room_id}: {response}")
+            raise request_error(f"Could not send a message to {room_id}", response)
+        return response.event_id
+
+    async def edit(self, room_id: str, event_id: str, text: str, options: SendOptions) -> None:
+        if options.expanded:
+            text = expandable_body(text, options.expanded)
+        await send_replace(
+            self.__client,
+            room_id,
+            event_id,
+            text,
+            message_type="m.notice" if options.notice else "m.text",
+            link_previews=options.link_previews,
+            mention_room=options.mention_room,
+            mention_users=options.mentions,
+        )
+
+    async def redact(self, room_id: str, event_id: str, reason: str = "") -> None:
+        response = await redact_event(self.__client, room_id, event_id, reason)
+        if not isinstance(response, RoomRedactResponse):
+            raise request_error(f"Could not redact {event_id} in {room_id}", response)
+
+    async def react(self, room_id: str, event_id: str, key: str) -> str:
+        reaction_id: str | None = await send_reaction(self.__client, room_id, event_id, key)
+        if reaction_id is None:
+            raise MatrixRequestError(f"Could not react to {event_id} in {room_id}")
+        return reaction_id
+
+    def room_name(self, room_id: str) -> str:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        return room.display_name if room else room_id
+
+    async def display_name(self, room_id: str | None, user_id: str) -> str:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id) if room_id else None
+        if room and user_id in room.users:
+            return room.user_name(user_id) or user_id
+        response = await self.__client.get_profile(user_id)
+        if isinstance(response, ProfileGetResponse) and response.displayname:
+            return response.displayname
+        return user_id
+
+    async def power_level(self, room_id: str, user_id: str) -> int:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        return await get_user_level(self.__client, room, user_id) if room else 0
+
+
+def message(room_id: str, event: RoomMessageText) -> Message:
+    return Message(
+        id=event.event_id,
+        room_id=room_id,
+        sender=event.sender,
+        timestamp=event.server_timestamp,
+        source=event.source,
+        body=event.body,
+        formatted_body=event.formatted_body,
+    )
+
+
+def reaction(room_id: str, event: ReactionEvent) -> Reaction:
+    return Reaction(
+        id=event.event_id,
+        room_id=room_id,
+        sender=event.sender,
+        timestamp=event.server_timestamp,
+        source=event.source,
+        key=event.key,
+        relates_to=event.reacts_to,
+    )
+
+
+def edit(room_id: str, event: RoomMessageText) -> Edit:
+    return Edit(
+        id=event.event_id,
+        room_id=room_id,
+        sender=event.sender,
+        timestamp=event.server_timestamp,
+        source=event.source,
+        replaces=get_replaced_event_id(event) or "",
+        new_content=get_new_content(event),
+    )

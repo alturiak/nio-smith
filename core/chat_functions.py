@@ -210,6 +210,17 @@ def mentions(formatted_body: str, room: bool = False, users: bool = True) -> dic
     return result
 
 
+def expandable_body(header: str, body: str) -> str:
+    """
+    HTML of a message of which only a part is shown until it's expanded
+    :param header: Markdown, always shown
+    :param body: Markdown, only shown after expanding the message (at least on Element Web)
+    :return: the HTML
+    """
+
+    return f"<details><summary>{commonmark.commonmark(header)}</summary><br>{commonmark.commonmark(body)}</details>"
+
+
 async def send_text_to_room(
     client: AsyncClient,
     room_id: str,

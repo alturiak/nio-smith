@@ -20,7 +20,7 @@ from nio.api import Api
 from core import roommap
 from core.chat_functions import send_text_to_room
 from core.membership import leave, with_retries
-from core.plugin import preserve_damaged_file, write_file_atomically
+from core.files import preserve_damaged_file, write_file_atomically
 from core.powerlevels import CREATOR_POWER_LEVEL, has_privileged_creators
 
 logger = logging.getLogger(__name__)

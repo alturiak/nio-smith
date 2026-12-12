@@ -4,7 +4,9 @@ import os
 import yaml
 import sys
 from typing import Any
+from core import paths
 from core.errors import ConfigError
+from core.scheduler import timezone
 
 logger = logging.getLogger()
 
@@ -68,7 +70,7 @@ class Config:
         file_logging_enabled = self._get_cfg(["logging", "file_logging", "enabled"], default=False)
         file_logging_filepath = self._get_cfg(["logging", "file_logging", "filepath"], default="bot.log")
         if file_logging_enabled:
-            handler = logging.FileHandler(file_logging_filepath)
+            handler = logging.FileHandler(paths.data_path(file_logging_filepath))
             handler.setFormatter(formatter)
             logger.addHandler(handler)
 
@@ -79,7 +81,7 @@ class Config:
             logger.addHandler(handler)
 
         # Storage setup
-        self.store_filepath = self._get_cfg(["storage", "store_filepath"], required=True)
+        self.store_filepath = paths.data_path(self._get_cfg(["storage", "store_filepath"], required=True))
 
         # Create the store folder if it doesn't exist
         if not os.path.isdir(self.store_filepath):
@@ -107,6 +109,13 @@ class Config:
         self.botmasters = self._get_cfg(["matrix", "botmasters"], required=False, default=[])
 
         self.command_prefix = self._get_cfg(["command_prefix"], default="!")
+
+        # the time zone of timers running at a time of day, the system's if not set
+        self.timezone_name: str | None = self._get_cfg(["timezone"], default=None, required=False)
+        try:
+            self.timezone = timezone(self.timezone_name)
+        except ValueError as err:
+            raise ConfigError(f"timezone: {err}") from err
 
         # room upgrades
         self.follow_room_upgrades = self._get_cfg(["room_upgrades", "follow"], default=True, required=False)

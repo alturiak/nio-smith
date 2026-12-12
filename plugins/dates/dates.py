@@ -12,7 +12,6 @@ import datetime
 from shlex import split
 import logging
 from dateparser.date import DateDataParser
-from asyncio import sleep
 
 logger = logging.getLogger(__name__)
 plugin = Plugin("dates", "General", "Stores dates and birthdays, posts reminders")
@@ -839,6 +838,8 @@ async def date_edit(command):
     if not await may_change(command, entry):
         return
 
+    # the next occurrence as the entry recurs so far, for a yearly date without a year that doesn't recur yearly anymore
+    upcoming: datetime.date | datetime.datetime = entry.upcoming()
     if options:
         entry.repeat = None if options[0] == "once" else options[0]
     if args and args[0] != "-":
@@ -850,7 +851,7 @@ async def date_edit(command):
         entry.date, entry.year_known = parsed
     elif not entry.year_known and entry.repeat != "yearly":
         # a yearly date without a year that doesn't recur yearly anymore starts with its next occurrence
-        entry.date, entry.year_known = entry.upcoming(), True
+        entry.date, entry.year_known = upcoming, True
     if len(args) > 1:
         entry.description = " ".join(args[1:])
 
@@ -1062,8 +1063,6 @@ async def post_reminders(client):
                 # post 3 to 6 random emoji
                 for emoji in random.sample(celebratory_emoji, random.randint(3, 6)):
                     await plugin.send_reaction(client, entry.room, message_id, emoji)
-                # sleep for 15 seconds to avoid being ratelimited if there's multiple birthdays
-                await sleep(15)
 
         else:
             if stage == "day":

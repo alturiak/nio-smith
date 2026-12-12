@@ -1,3 +1,8 @@
+"""
+A timer of the old plugin interface (core/compat/plugin.py), kept in the plugins' state by jsonpickle. core/scheduler.py runs them,
+see core/compat/legacy.py
+"""
+
 import datetime
 from collections.abc import Callable
 
@@ -31,65 +36,3 @@ class Timer:
             self.frequency: str | datetime.timedelta | None = frequency
         else:
             raise Exception
-
-    async def should_trigger(self) -> bool:
-        """
-        Check if the timer should trigger, e.g. because the last_execution is further in the past than the defined frequency
-
-        :return (bool): True if the conditions for triggering the timer are met. A timer that has never been triggered will always return True.
-                        False if the conditions are not met.
-        """
-
-        # no frequency, always trigger
-        if self.frequency is None:
-            return True
-
-        else:
-            # timer has never been executed, always trigger
-            if self.last_execution is None:
-                return True
-
-            else:
-                # check hardcoded intervals
-                if isinstance(self.frequency, str):
-                    last_execution_date: datetime.date = self.last_execution.date()
-                    last_execution_week: int = last_execution_date.isocalendar()[1]
-                    last_execution_hour: int = self.last_execution.time().hour
-                    current_week: int = datetime.datetime.today().isocalendar()[1]
-                    current_hour: int = datetime.datetime.now().hour
-
-                    if self.frequency == "weekly":
-                        # triggers if week_numbers differ
-                        if last_execution_week != current_week:
-                            return True
-
-                    elif self.frequency == "daily":
-                        # triggers if day of month differs
-                        if last_execution_date.day != datetime.datetime.today().day:
-                            return True
-
-                    elif self.frequency == "hourly":
-                        # triggers if hour or day differ
-                        if last_execution_hour != current_hour or last_execution_date.day != datetime.datetime.today().day:
-                            return True
-
-                # check timedelta intervals
-                elif isinstance(self.frequency, datetime.timedelta):
-                    if datetime.datetime.now() - self.last_execution > self.frequency:
-                        return True
-
-    async def trigger(self, client) -> bool:
-        """
-        Actually run the timer's stored method after checking if the timer should trigger
-        :param client: (nio.AsyncClient) the bot's matrix client
-        :return (bool): True if the conditions have been met and the timer has been triggered
-                        False otherwise
-        """
-
-        if await self.should_trigger():
-            await self.method(client)
-            self.last_execution = datetime.datetime.now()
-            return True
-
-        else:
-            return False

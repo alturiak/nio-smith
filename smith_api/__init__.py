@@ -1,0 +1,50 @@
+"""
+smith_api, the plugin interface of nio-smith
+
+A plugin declares its commands, event handlers and timers with the decorators of its `Plugin` object. Handlers get a
+context offering what they may use: the room, the sender, the event, replying, and the plugin's configuration.
+
+    from smith_api import Plugin, CommandContext
+
+    plugin = Plugin("echo", category="General", description="A very simple Echo plugin")
+
+
+    @plugin.command()
+    async def echo(ctx: CommandContext, *words: str):
+        \"\"\"make someone agree with you for once\"\"\"
+        await ctx.reply(" ".join(words), notice=False)
+"""
+
+from smith_api.context import Bot, ButtonContext, CommandContext, Commands, Context, EventContext, RoomContext, Schedule, TimerContext, UpgradeContext
+from smith_api.data import Data
+from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, UserError
+from smith_api.plugin import API_VERSION, Plugin
+from smith_api.types import Edit, Event, Message, Reaction, Room, SentMessage, User
+
+__all__ = [
+    "API_VERSION",
+    "Bot",
+    "ButtonContext",
+    "CommandContext",
+    "Commands",
+    "ConfigError",
+    "Context",
+    "Data",
+    "DeclarationError",
+    "Edit",
+    "Event",
+    "EventContext",
+    "MatrixConnectionError",
+    "MatrixRequestError",
+    "Message",
+    "Plugin",
+    "Reaction",
+    "Room",
+    "RoomContext",
+    "Schedule",
+    "SentMessage",
+    "TimerContext",
+    "UpgradeContext",
+    "User",
+    "UserError",
+]

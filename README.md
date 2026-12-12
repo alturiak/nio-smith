@@ -70,7 +70,8 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 - ❌ user management
 
 ## Plugins
-See [plugins/README.md](plugins/README.md) for further details on plugin capabilities.
+See [plugins/README.md](plugins/README.md) for further details on plugin capabilities. New plugins are written with the
+plugin interface `smith_api`, see [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ## AI-Use in development
 After nearly abandoning the project, I recently picked it up again, making good use of Claude Code. So, as a heads-up,

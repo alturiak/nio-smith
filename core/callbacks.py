@@ -1,11 +1,12 @@
 import asyncio
 
-from core.bot_commands import Command
 from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, InviteEvent, InviteMemberEvent, RoomMessageNotice, RoomMessageText
 
 import logging
 
+from core import smith_host
 from core.chat_functions import get_new_content, is_replacement
+from core.loadedplugin import Origin
 from core.membership import join, leave
 from core.pluginloader import PluginLoader
 from core.roomsummary import get_joined_member_count
@@ -42,7 +43,7 @@ class Callbacks:
     async def notice(self, room: MatrixRoom, event: RoomMessageNotice):
         """Callback for notices, which are only logged and counted for expiring hooks: commands and hooks are only run for messages"""
         self.__log_message(room, event)
-        self.plugin_loader.count_message(room.room_id, event)
+        self.plugin_loader.count_message(room.room_id, event.event_id, event.sender, is_replacement(event))
 
     async def message(self, room: MatrixRoom, event: RoomMessageText):
         """Callback for when a message event is received
@@ -57,7 +58,7 @@ class Callbacks:
         msg: str = event.body
         self.__log_message(room, event)
         # before running the hooks, so that a message doesn't count towards the expiration of hooks it adds itself
-        self.plugin_loader.count_message(room.room_id, event)
+        self.plugin_loader.count_message(room.room_id, event.event_id, event.sender, is_replacement(event))
 
         # Ignore messages from ourselves
         if event.sender == self.client.user:
@@ -66,13 +67,16 @@ class Callbacks:
             return
         # edits (MSC2676) are only passed to the hooks for them: they would run commands a second time
         if is_replacement(event):
-            self.plugin_loader.run_replace_hooks(self.client, room, event, bool(self.__command_lines(get_new_content(event).get("body") or "")))
+            has_commands: bool = bool(self.__command_lines(get_new_content(event).get("body") or ""))
+            self.plugin_loader.run_replace_hooks(smith_host.edit(room.room_id, event), Origin(room, event), has_commands)
             return
 
         # check if the whole message contains a line with a command
         # if so, run all lines with commands
         # otherwise, pass the message as a whole to the hooks
         command_lines: list[str] = self.__command_lines(msg)
+        message = smith_host.message(room.room_id, event)
+        origin = Origin(room, event)
 
         if command_lines:
             # we actually found lines containing commands
@@ -80,12 +84,11 @@ class Callbacks:
                 line = line[len(self.command_prefix) :]
                 line = line.lstrip()
                 if line != "":
-                    command = Command(self.client, self.config, line, room, event, self.plugin_loader)
-                    await self.plugin_loader.run_command(command)
+                    await self.plugin_loader.run_command(line, message, origin)
 
         else:
             # no commands found, pass the message to the hooks
-            await self.plugin_loader.run_hooks(self.client, "m.room.message", room, event)
+            await self.plugin_loader.run_hooks(message, origin)
 
     def __command_lines(self, msg: str) -> list[str]:
         """
@@ -109,8 +112,10 @@ class Callbacks:
         if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
             return
 
-        await self.plugin_loader.run_hooks(self.client, "m.reaction", room, event)
-        await self.plugin_loader.run_buttons(self.client, room, event)
+        reaction = smith_host.reaction(room.room_id, event)
+        origin = Origin(room, event)
+        await self.plugin_loader.run_hooks(reaction, origin)
+        await self.plugin_loader.run_buttons(reaction, origin)
 
     async def invite(self, room: MatrixRoom, event: InviteEvent):
         """
