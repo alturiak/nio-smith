@@ -1,7 +1,12 @@
 Plugin: sample
 ===
-Collection of several sample commands to illustrate usage and maybe serve as a plugin template. The commands enabled 
-by this plugin don't serve any actual purpose.
+Collection of several sample commands showing the plugin interface `smith_api` (see
+[docs/PLUGINS.md](../../docs/PLUGINS.md)), also a template for plugins. The commands enabled by this plugin don't serve
+any actual purpose. The release tests use it to check the parts of the interface other plugins don't use yet.
+
+Besides its commands, it shows a timer (every day at 04:00, only logging a line), a handler run when the bot starts, one
+for room upgrades, and a migration of its data: the old version of the plugin stored the message of `sample_store` as an
+object, which is converted to text when the plugin's data is first loaded.
 
 ## Commands
 
@@ -32,13 +37,32 @@ Clear the stored message
 If no message was stored: `Could not clear message as no message was stored`
 
 ### sample_link_user
-Usage: `!sample_link_user <username>`  
-Given a displayname, try to produce a userlink
+Usage: `!sample_link_user <user>`  
+Given a user id or the display name of a member of the room, produce a link to the user
 
 Example: `!sample_link_user marty`
-> Requested Displayname: marty, User Link: [marty](https://matrix.to/#/@marty:example.org)
+> Requested user: @marty:example.org, User Link: [marty](https://matrix.to/#/@marty:example.org)
 
-An unknown name is answered with `No user found for marty`.
+An unknown name is answered with ``There's no `biff` in this room (`<user>`), try their user id.`` and the usage line.
+
+### sample_profile
+Usage: `!sample_profile <user>`  
+Show a user's global display name
+
+Example: `!sample_profile @doc:example.org`
+> Profile of @doc:example.org: Doc Brown
+
+A user without a profile is answered with `@biff:example.org has no profile`.
+
+### sample_room
+Usage: `!sample_room [<room>]`  
+Describe a room the bot is in, given by its id or address, this one if none is given
+> Room Hill Valley: version 12, encrypted, 4 members, direct chat: no
+
+### sample_bot
+Usage: `!sample_bot`  
+Show what the bot tells plugins about itself
+> I'm @bot:example.org on example.org, version 1.6.0, in 7 rooms, with 27 plugins
 
 ### sample_reaction_test
 Usage: `!sample_reaction_test`  
@@ -79,6 +103,28 @@ Editing the command to `!sample_watch_edits 30 Who you gonna call?` edits the an
 
 Edits by others than the sender of the command, and edits after the time is up, are ignored.
 
+### sample_notices
+Usage: `!sample_notices [<words> ...]`  
+Post a notice per word, except words starting with `_`, and keep them in step with edits of the command for ten minutes
+
+Example: `!sample_notices Marty _Biff Doc`
+> Notice for Marty
+
+> Notice for Doc
+
+Editing the command to `!sample_notices Doc Jennifer` edits the notice for Marty to `Notice for Jennifer`, editing it
+to `!sample_notices Jennifer` then removes the notice for Doc.
+
+### sample_schedule
+Usage: `!sample_schedule <seconds>`  
+Post a message after the given number of seconds (at most an hour), also if the bot is restarted meanwhile
+
+Example: `!sample_schedule 88`
+> I'll be back in 88 seconds
+
+88 seconds later:
+> I'm back, @marty:example.org, after 88 seconds
+
 ### sample_replace
 Usage: `!sample_replace`  
 Post a message and edit it afterwards
@@ -89,7 +135,7 @@ Three seconds later, the message is edited to
 
 ### sample_add_command
 Usage: `!sample_add_command`  
-Dynamically adds an active command `sample_remove_command`
+Add a command `sample_remove_command` and a watch of reactions in the room, which remove both again
 > Dynamic command `sample_remove_command` and dynamic hook for reactions activated.  
 > Use `sample_remove_command` or a reaction to disable again
 
@@ -114,12 +160,12 @@ and five seconds later:
 ### sample_send_image
 Usage: `!sample_send_image`  
 Generate a small image and post it
-The bot posts a red square of 40×40 pixels.
+The bot posts a red square of 40×40 pixels, with the caption `A red square`.
 
 ### sample_fetch_image
-Usage: `!sample_fetch_image`  
-Fetch a test image and post it
-The bot posts the avatar of a GitHub user, or `Error fetching image` if it can't be fetched.
+Usage: `!sample_fetch_image [<url>]`  
+Fetch an image and post it
+The bot posts the image, by default the avatar of a GitHub user, or `Error fetching image` if it can't be fetched.
 
 ### sample_list_servers_on_room
 Usage: `!sample_list_servers_on_room`  
@@ -143,12 +189,6 @@ List all users in the room by their homeserver
 > Server: matrix.org  
 > [bob](https://matrix.to/#/@bob:matrix.org)
 
-### sample_get_client
-
-Usage: `!sample_get_client`  
-Sends a message using plugin.get_client() instead of the command's client
-> This message uses plugin.get_client()
-
 ### sample_markdown
 
 Usage: `!sample_markdown`  
@@ -165,11 +205,6 @@ Post a message containing a markdown code block.
 Usage: `!sample_user`  
 Respond with the mxid, displayname and power level of the user issuing the command
 > Command received from marty (@marty:example.org) with power level 100. Userlink: [marty](https://matrix.to/#/@marty:example.org)
-
-### sample_add_config
-Usage: `!sample_add_config`  
-Define the configuration item `sample_add_config` at runtime and read it. The item has to be present in `sample.yaml`.
-> Loaded from config: some value
 
 ### sample_expandable_message
 Usage: `!sample_expandable_message`  
@@ -192,7 +227,8 @@ Read the value `default_message` from the plugin configuration
 
 ### sample_test_message_delay
 Usage: `!sample_test_message_delay`  
-Send 20 messages in quick succession to test the reaction to being ratelimited
+Send 20 notices in quick succession to test the reaction to being rate-limited, marking those sent while the bot is
+rate-limited with `(rate-limited)`
 > Message #1: 2026-12-01 14:03:51.402117
 
 > Message #2: 2026-12-01 14:03:51.618330

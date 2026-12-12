@@ -1,7 +1,7 @@
-# Sample configuration of sample-plugin. Rename to sample.yaml to use.
+# Sample configuration of the sample plugin. Rename to sample.yaml to use.
 
-# a string to read from the configuration when `read_configuration` command is used (default: "this is the default message")
-# default_message = "this is the default message"
+# the text sample_read_config shows (default: "this is the default message")
+# default_message: "this is the default message"
 
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/sample/README.md"

@@ -5,6 +5,8 @@ Writing plugins with smith_api
 decorators, and their handlers get a typed context offering what they may use. Nothing of the bot's core or its Matrix
 client is reachable from it, so plugins keep working when the bot moves from matrix-nio to the Matrix Rust SDK.
 
+The [sample plugin](../plugins/sample/sample.py) shows most of the interface, and serves as a template.
+
 The old interface (`core.plugin.Plugin`, see [plugins/README.md](../plugins/README.md)) keeps working for now. It's
 going to be deprecated, see [Moving from the old interface](#moving-from-the-old-interface).
 
