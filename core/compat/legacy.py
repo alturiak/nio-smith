@@ -214,7 +214,15 @@ class PluginView:
         self.doc_url: str | None = plugin.doc_url
 
     def _get_commands(self) -> dict[str, PluginCommand]:
-        return {name: PluginCommand(name, None, command.help, command.power_level, command.rooms or None) for name, command in self.__plugin.commands().items()}
+        commands: dict[str, PluginCommand] = {}
+        usages: dict[str, str] = (
+            {summary.name: summary.usage for summary in self.__plugin.command_summaries()} if hasattr(self.__plugin, "command_summaries") else {}
+        )
+        for name, command in self.__plugin.commands().items():
+            commands[name] = PluginCommand(name, None, command.help, command.power_level, command.rooms or None)
+            # the usage line help shows instead of the name, e.g. `rss_add <url> [<label>]`
+            commands[name].usage = usages.get(name, name)
+        return commands
 
     def _is_valid_for_room(self, room_id: str) -> bool:
         """Whether at least one of the plugin's commands is offered in the room, or it has none restricted to rooms"""

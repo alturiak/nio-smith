@@ -916,7 +916,7 @@ async def run(args) -> bool:
         await expect(
             "help", alice, main, "help", rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}\*$"
         )
-        await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo`: ")
+        await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo \[<words> \.\.\.\]`: ")
         await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")

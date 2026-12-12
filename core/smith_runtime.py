@@ -27,7 +27,7 @@ from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
 from core.smith_registry import ButtonRecord, CommandRecord, Registry, ScheduledRecord, WatchRecord, replaced
 from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
 from smith_api import config as smith_config
-from smith_api.arguments import ArgumentError, parameters, parse
+from smith_api.arguments import ArgumentError, parameters, parse, resolve_arguments
 from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext, UpgradeContext
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
@@ -356,7 +356,7 @@ class SmithPlugin(LoadedPlugin):
             return
         ctx = CommandContext(self.host, message, name, args, context)
         try:
-            values: list[Any] = parse(params, args)
+            values: list[Any] = await resolve_arguments(params, parse(params, args), self.host, message.room_id)
         except ArgumentError as err:
             await self.__notify(ctx, f"{err}  \nUsage: `{prefix}{usage}`")
             return

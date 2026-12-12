@@ -62,7 +62,8 @@ async def print_help(command):
                         if plugin_command._is_valid_from_room(current_room_id):
                             command_texts.append(
                                 (
-                                    plugin_command_name,
+                                    # plugins of the new interface show the command's arguments
+                                    getattr(plugin_command, "usage", plugin_command_name),
                                     plugin_command.help_text,
                                     plugin_command.power_level,
                                 )

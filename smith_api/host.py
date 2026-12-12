@@ -172,6 +172,10 @@ class Host(ABC):
         """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or read"""
 
     @abstractmethod
+    async def resolve_alias(self, alias: str) -> str | None:
+        """The room id of a room address (`#name:server`), None if there's no such room"""
+
+    @abstractmethod
     async def members(self, room_id: str) -> dict[str, str]:
         """
         The joined members of a room and their display names (their user ids if they have none)

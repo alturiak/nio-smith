@@ -65,9 +65,12 @@ async def rss_add(ctx: CommandContext, url: str, label: str = ""):
 ```
 
 - Parameters are `str` (also if not annotated), `int`, `float` or `bool` (`yes`/`no`, `on`/`off`, ...), optional if
-  they have a default, and at most one `*name` at the end takes all remaining arguments.
+  they have a default (`where: Room | None = None`), and at most one `*name` at the end takes all remaining arguments.
+- `User` parameters take a user id, a link to a user, or the display name of a member of the room (one word, ignoring
+  case), `Room` parameters a room id, a room address (`#name:server`) or a link to a room. They get a `User` or `Room`,
+  an unknown one is answered like a wrong argument.
 - Wrong arguments are answered with what's wrong and the usage line generated from the signature
-  (`Usage: !rss_add <url> [<label>]`), the handler isn't run.
+  (`Usage: !rss_add <url> [<label>]`), the handler isn't run. Help lists commands with their usage lines.
 - `ctx.args` has the arguments as given, `ctx.command` the command's name, `ctx.event` the message containing it.
 - `power_level` is what users need in the room, `rooms` the rooms the command is offered in (all if not given).
 - Mistyped commands are matched against the commands offered in the room, if fuzzywuzzy is installed.

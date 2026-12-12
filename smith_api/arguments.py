@@ -1,14 +1,19 @@
 """Arguments of commands, parsed from the signature of their handlers"""
 
 import inspect
+import types
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from smith_api.errors import DeclarationError
+from smith_api.errors import DeclarationError, MatrixRequestError
+from smith_api.host import Host
+from smith_api.types import Room, User
 
-TYPES: dict[type, str] = {str: "text", int: "a whole number", float: "a number", bool: "yes or no"}
+TYPES: dict[type, str] = {str: "text", int: "a whole number", float: "a number", bool: "yes or no", User: "a user", Room: "a room"}
+# the start of links to users and rooms, as clients write them into messages
+MATRIX_TO: str = "https://matrix.to/#/"
 TRUE: set[str] = {"yes", "y", "true", "on", "1"}
 FALSE: set[str] = {"no", "n", "false", "off", "0"}
 
@@ -23,7 +28,7 @@ class Parameter:
     An argument of a command
 
     :param name: the name of the handler's parameter, shown in usage lines
-    :param type: str, int, float or bool
+    :param type: str, int, float, bool, User or Room
     :param required: False if the parameter has a default
     :param rest: True for `*name`, taking all remaining arguments
     """
@@ -42,7 +47,7 @@ class Parameter:
 def parameters(handler: Callable) -> list[Parameter]:
     """
     Read the arguments of a command from its handler: its parameters after the context, positional, typed as str, int,
-    float or bool (str if not annotated), optional if they have a default, and at most one `*name` at the end
+    float, bool, User or Room (str if not annotated, `X | None` for optional ones), optional if they have a default, and at most one `*name` at the end
 
     :raises DeclarationError: if the handler takes anything else
     """
@@ -62,8 +67,14 @@ def parameters(handler: Callable) -> list[Parameter]:
         if not kind_ok:
             raise DeclarationError(f"{handler.__qualname__}: parameter {parameter.name} has to be positional")
         value_type: Any = hints.get(parameter.name, str)
+        # `Room | None = None`: optional, the type is the one besides None
+        members: tuple = typing.get_args(value_type) if isinstance(value_type, types.UnionType) or typing.get_origin(value_type) is typing.Union else ()
+        if len(members) == 2 and type(None) in members:
+            value_type = next(member for member in members if member is not type(None))
         if value_type not in TYPES:
-            raise DeclarationError(f"{handler.__qualname__}: parameter {parameter.name} has an unsupported type {value_type}, use one of str, int, float, bool")
+            raise DeclarationError(
+                f"{handler.__qualname__}: parameter {parameter.name} has an unsupported type {value_type}, use one of str, int, float, bool, User, Room"
+            )
         rest: bool = parameter.kind == parameter.VAR_POSITIONAL
         if result and result[-1].rest:
             raise DeclarationError(f"{handler.__qualname__}: *{result[-1].name} has to be the last parameter")
@@ -83,7 +94,8 @@ def usage(command: str, params: list[Parameter]) -> str:
 def convert(param: Parameter, value: str) -> Any:
     """:raises ArgumentError: if the value doesn't match the parameter's type"""
 
-    if param.type is str:
+    if param.type in (str, User, Room):
+        # users and rooms are looked up by resolve_arguments()
         return value
     if param.type is bool:
         if value.lower() in TRUE:
@@ -123,3 +135,48 @@ def parse(params: list[Parameter], args: list[str]) -> list[Any]:
     if remaining:
         raise ArgumentError(f"Too many arguments: `{' '.join(remaining)}`.")
     return values
+
+
+async def resolve_one(param: Parameter, value: Any, host: Host, room_id: str) -> Any:
+    """
+    Look up a user or room given as an argument: a user by id, link or display name among the members of the room, a room
+    by id, alias or link
+
+    :raises ArgumentError: if there's no such user or room
+    """
+
+    if param.type not in (User, Room) or not isinstance(value, str):
+        return value
+    text: str = value.removeprefix(MATRIX_TO).split("?", 1)[0]
+    if param.type is User:
+        if text.startswith("@") and ":" in text:
+            return User(host, text, room_id)
+        try:
+            members: dict[str, str] = await host.members(room_id)
+        except MatrixRequestError:
+            members = {}
+        for user_id, name in members.items():
+            if name.lower() == text.lower():
+                return User(host, user_id, room_id)
+        raise ArgumentError(f"There's no `{value}` in this room (`<{param.name}>`), try their user id.")
+    if text.startswith("!") and ":" in text:
+        return Room(host, text)
+    if text.startswith("#") and ":" in text:
+        found: str | None = await host.resolve_alias(text)
+        if found:
+            return Room(host, found)
+    raise ArgumentError(f"`{value}` isn't a room (`<{param.name}>`), use its id or address (`#name:server`).")
+
+
+async def resolve_arguments(params: list[Parameter], values: list[Any], host: Host, room_id: str) -> list[Any]:
+    """
+    Look up the users and rooms among the values parse() returned
+
+    :raises ArgumentError: if one isn't found
+    """
+
+    result: list[Any] = []
+    for index, value in enumerate(values):
+        param: Parameter = params[min(index, len(params) - 1)]
+        result.append(await resolve_one(param, value, host, room_id))
+    return result

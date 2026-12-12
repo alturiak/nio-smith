@@ -12,7 +12,17 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from nio import AsyncClient, JoinedMembersResponse, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
+from nio import (
+    AsyncClient,
+    JoinedMembersResponse,
+    MatrixRoom,
+    ProfileGetResponse,
+    ReactionEvent,
+    RoomMessageText,
+    RoomResolveAliasResponse,
+    RoomRedactResponse,
+    RoomSendResponse,
+)
 
 from core import fuzzy, membership, paths
 from core.version import VERSION
@@ -154,6 +164,10 @@ class NioHost(Host):
         except Exception as err:
             logger.debug(f"Could not fetch an image from {url}: {err!r}")
             return None
+
+    async def resolve_alias(self, alias: str) -> str | None:
+        response = await self.__client.room_resolve_alias(alias)
+        return response.room_id if isinstance(response, RoomResolveAliasResponse) else None
 
     async def members(self, room_id: str) -> dict[str, str]:
         response = await self.__client.joined_members(room_id)
