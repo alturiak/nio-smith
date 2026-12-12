@@ -4,7 +4,6 @@ import argparse
 import logging
 import asyncio
 import os
-import sys
 from asyncio import sleep
 import signal
 from nio import (
@@ -68,12 +67,41 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def signal_handler(sig, frame):
-    global client
+def request_stop(sig: signal.Signals, main_task: asyncio.Task) -> None:
+    """
+    Stop the plugins, then the client. A second signal stops the client right away
+    """
 
-    logger.info(f"Received {signal.Signals(sig).name}, stopping sync and exiting...")
-    client.stop_sync_forever()
-    sys.exit(0)
+    if getattr(request_stop, "requested", False):
+        logger.info(f"Received {sig.name} again, exiting right away...")
+        main_task.cancel()
+        return
+    request_stop.requested = True
+    logger.info(f"Received {sig.name}, stopping the plugins and exiting...")
+
+    async def shutdown():
+        try:
+            # the signal may arrive before the plugins have been loaded
+            if loader := globals().get("plugin_loader"):
+                await loader.stop()
+        finally:
+            main_task.cancel()
+
+    # referenced, so that it isn't garbage-collected before it's done
+    request_stop.task = asyncio.create_task(shutdown())
+
+
+def handle_signals() -> None:
+    """SIGINT is sent by CTRL+C, SIGTERM by service managers like systemd or docker when stopping the bot"""
+
+    loop = asyncio.get_running_loop()
+    main_task: asyncio.Task = asyncio.current_task()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, request_stop, sig, main_task)
+        except NotImplementedError:
+            # e.g. on Windows: stop right away
+            signal.signal(sig, lambda number, frame: loop.call_soon_threadsafe(main_task.cancel))
 
 
 async def main():
@@ -85,9 +113,7 @@ async def main():
 
     niofixes.apply()
 
-    # SIGINT is sent by CTRL+C, SIGTERM by service managers like systemd or docker when stopping the bot
-    signal.signal(signal.SIGINT, signal_handler)
-    signal.signal(signal.SIGTERM, signal_handler)
+    handle_signals()
 
     arguments = parse_arguments()
     config_path: str = arguments.config
@@ -132,9 +158,8 @@ async def main():
 
     # instantiate the pluginLoader
     plugin_loader = PluginLoader(config, client, plugin_dirs)
-    await plugin_loader.load_plugin_data()
-    await plugin_loader.load_plugin_state()
-    plugin_loader.apply_room_map()
+    plugin_loader.load()
+    await plugin_loader.start()
     plugin_loader.room_upgrader = room_upgrader
     room_upgrader.plugin_loader = plugin_loader
 
@@ -239,5 +264,14 @@ async def main():
             await client.close()
 
 
+async def run() -> None:
+    """Run the bot until it's stopped by a signal"""
+
+    try:
+        await main()
+    except asyncio.CancelledError:
+        logger.info("Stopped")
+
+
 # event loop policies, which were used to choose uvloop before, are deprecated since Python 3.14
-asyncio.run(main(), loop_factory=uvloop.new_event_loop if uvloop else None)
+asyncio.run(run(), loop_factory=uvloop.new_event_loop if uvloop else None)

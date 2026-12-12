@@ -197,6 +197,11 @@ class Scheduler:
         self.__tasks: set[asyncio.Task] = set()
 
     @property
+    def tasks(self) -> set[asyncio.Task]:
+        """The jobs running"""
+        return set(self.__tasks)
+
+    @property
     def running(self) -> bool:
         return self.__task is not None and not self.__task.done()
 

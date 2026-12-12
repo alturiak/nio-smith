@@ -115,6 +115,9 @@ class Plugin:
         self.migrations: dict[int, MigrationDeclaration] = {}
         # handlers dynamic registrations refer to, by name, see handler()
         self.handlers: dict[str, Callable] = {}
+        self.start_handlers: list[Callable] = []
+        self.stop_handlers: list[Callable] = []
+        self.room_upgrade_handlers: list[Callable] = []
 
     def command(self, name: str | None = None, *, power_level: Configurable[int] = 0, rooms: Configurable[list[str] | None] = None) -> Callable:
         """
@@ -204,6 +207,46 @@ class Plugin:
             return handler
 
         return declare
+
+    def on_start(self, handler: Callable) -> Callable:
+        """
+        Declare a handler run when the bot starts, after the plugin's data has been read and before it handles events, e.g.
+        to open a session with an external service. It gets a Context. If it raises an exception, the plugin is unloaded
+        """
+
+        check_handler(handler, "Start handler")
+        self.start_handlers.append(handler)
+        return handler
+
+    def on_stop(self, handler: Callable) -> Callable:
+        """
+        Declare a handler run when the bot stops, after the plugin's other handlers have finished, e.g. to close a session.
+        It gets a Context
+        """
+
+        check_handler(handler, "Stop handler")
+        self.stop_handlers.append(handler)
+        return handler
+
+    def on_room_upgrade(self, handler: Callable) -> Callable:
+        """
+        Declare a handler run when a room has been upgraded, after the bot has moved the plugin's commands, handlers and
+        dynamic registrations to the new room: it moves what the plugin keeps about the room in its data. It gets an
+        UpgradeContext, the old and the new room id, and may return messages about what admins have to change themselves,
+        which the bot posts in the new room
+
+            @plugin.on_room_upgrade
+            async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
+                feeds = await ctx.data.get("feeds", {})
+                if old_room_id in feeds:
+                    feeds[new_room_id] = feeds.pop(old_room_id)
+                    await ctx.data.set("feeds", feeds)
+                return []
+        """
+
+        check_handler(handler, "Room upgrade handler")
+        self.room_upgrade_handlers.append(handler)
+        return handler
 
     def handler(self, handler: Callable) -> Callable:
         """

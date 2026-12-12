@@ -8,7 +8,10 @@ used to retrieve and send events to a matrix homeserver). It also registering
 some callbacks on the AsyncClient to tell it to call some functions when
 certain events are received (such as an invite to a room, or a new message in a
 room the bot is in).
-It also performs login and syncs indefinitely.
+It also performs login and syncs indefinitely. It runs the plugins through their lifecycle: `PluginLoader.load()`
+(find and import them), `start()` (data, state, start handlers), `start_scheduler()` after the first sync, and `stop()`
+on `SIGINT` or `SIGTERM`, which lets running handlers finish for a few seconds and runs the plugins' stop handlers before
+the client shuts down. A second signal stops the bot right away.
 
 #### `sample.config.yaml`
 

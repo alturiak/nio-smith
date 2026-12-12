@@ -197,5 +197,13 @@ class LoadedPlugin(ABC):
         """Move the restrictions of its commands and handlers to rooms from one room to its replacement"""
 
     @abstractmethod
+    def start_calls(self) -> list[Call]:
+        """Its handlers run when the bot starts, raising an exception if the plugin can't run"""
+
+    @abstractmethod
+    def stop_calls(self) -> list[Call]:
+        """Its handlers run when the bot stops"""
+
+    @abstractmethod
     def room_upgrade_calls(self, old_room_id: str, new_room_id: str) -> list[Call]:
         """Its handlers moving its data to the replacement of a room, each returning messages about manual changes, if any"""

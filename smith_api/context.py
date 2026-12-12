@@ -391,6 +391,10 @@ class ButtonContext(RoomContext):
         self.context: Any = context
 
 
+class UpgradeContext(Context):
+    """What handlers of room upgrades get, see Plugin.on_room_upgrade()"""
+
+
 class TimerContext(Context):
     """
     What handlers of timers and scheduled calls get

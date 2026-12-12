@@ -190,6 +190,12 @@ class LegacyPlugin(LoadedPlugin):
     def migrate_room(self, old_room_id: str, new_room_id: str) -> None:
         self.plugin._migrate_room(old_room_id, new_room_id)
 
+    def start_calls(self) -> list[Call]:
+        return []
+
+    def stop_calls(self) -> list[Call]:
+        return []
+
     def room_upgrade_calls(self, old_room_id: str, new_room_id: str) -> list[Call]:
         return [
             Call(f"room upgrade handler {handler}", functools.partial(handler, self.__client, old_room_id, new_room_id))

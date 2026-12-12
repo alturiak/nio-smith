@@ -28,7 +28,7 @@ from core.smith_registry import ButtonRecord, CommandRecord, Registry, Scheduled
 from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
 from smith_api import config as smith_config
 from smith_api.arguments import ArgumentError, parameters, parse
-from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext
+from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext, UpgradeContext
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
 from smith_api.host import DynamicCommand, ScheduledCall, Watch
@@ -548,5 +548,17 @@ class SmithPlugin(LoadedPlugin):
         self.__events = [(declaration, replaced(rooms, old_room_id, new_room_id) if old_room_id in rooms else rooms) for declaration, rooms in self.__events]
         self.registry.migrate_room(old_room_id, new_room_id)
 
+    def start_calls(self) -> list[Call]:
+        return [Call(f"start handler {handler.__qualname__}", functools.partial(handler, Context(self.host))) for handler in self.plugin.start_handlers]
+
+    def stop_calls(self) -> list[Call]:
+        return [
+            Call(f"stop handler {handler.__qualname__}", functools.partial(self.__run, Context(self.host), handler, [], f"stop handler {handler.__qualname__}"))
+            for handler in self.plugin.stop_handlers
+        ]
+
     def room_upgrade_calls(self, old_room_id: str, new_room_id: str) -> list[Call]:
-        return []
+        return [
+            Call(f"room upgrade handler {handler.__qualname__}", functools.partial(handler, UpgradeContext(self.host), old_room_id, new_room_id))
+            for handler in self.plugin.room_upgrade_handlers
+        ]

@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 # how long the bot doesn't try to remove the clicks on buttons in a room after it wasn't allowed to
 NO_REDACTIONS_RETRY_SECONDS = 3600
 
+# how long running handlers have to finish when the bot stops, before they're cancelled
+STOP_GRACE_SECONDS: float = 5
+
 # the folder of the bundled plugins, next to the bot
 BUNDLED_PLUGINS: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins")
 
@@ -126,12 +129,22 @@ class PluginLoader:
         # runs the plugins' timers, started by start_scheduler()
         self.scheduler: Scheduler = Scheduler(self.__jobs, self.__housekeeping)
 
+        self.__folders: list[str] = plugin_dirs if plugin_dirs is not None else [BUNDLED_PLUGINS]
+        # set by stop(): events aren't dispatched anymore
+        self.__stopping: bool = False
+
+    def load(self) -> None:
+        """
+        Find and import the plugins, read their declarations and configuration. The first step of the plugins' lifecycle,
+        followed by start(), start_scheduler() and finally stop()
+        """
+
         if self.config.plugins_allowlist:
             logger.info(f"Plugin allowlist: {self.config.plugins_allowlist}")
         if self.config.plugins_denylist:
             logger.info(f"Plugin denylist: {self.config.plugins_denylist}")
 
-        folders: list[str] = plugin_dirs if plugin_dirs is not None else [BUNDLED_PLUGINS]
+        folders: list[str] = self.__folders
         use_plugin_folders(folders)
         for name, folder in find_plugins(folders).items():
             if not self.is_allowed_plugin(name):
@@ -204,6 +217,10 @@ class PluginLoader:
         :return:
         """
 
+        if self.__stopping:
+            # the bot is stopping, nothing new is started
+            coroutine.close()
+            return
         task: asyncio.Task = asyncio.create_task(coroutine)
         self.__tasks.add(task)
         task.add_done_callback(self.__tasks.discard)
@@ -347,24 +364,63 @@ class PluginLoader:
         if plugin not in self.config.plugins_denylist:
             return not self.config.plugins_allowlist or plugin in self.config.plugins_allowlist
 
-    async def load_plugin_data(self):
-        """Read the plugins' data, plugins whose data can't be read are unloaded"""
+    async def start(self) -> None:
+        """
+        Read the plugins' data and the state of their dynamic registrations, apply known room upgrades and run the plugins'
+        start handlers. Plugins whose data can't be read or whose start handlers fail are unloaded. Their timers start with
+        start_scheduler(), once the bot is connected
+        """
 
         for plugin in list(self.__plugins.values()):
             try:
                 await plugin.load_data()
             except DataLoadError as err:
                 logger.error(f"Unloading plugin {plugin.name}: {err}")
-                del self.__plugins[plugin.name]
-
-    async def load_plugin_state(self):
-        """
-        Load the plugin state (dynamic commands, dynamic hooks, timers)
-        :return:
-        """
-
-        for plugin in self.__plugins.values():
+                self.__unload(plugin)
+                continue
             plugin.load_state()
+        self.apply_room_map()
+        for plugin in list(self.__plugins.values()):
+            for call in plugin.start_calls():
+                try:
+                    await call.run()
+                except Exception:
+                    logger.exception(f"Unloading plugin {plugin.name}, its {call.what} failed:")
+                    self.__unload(plugin)
+                    break
+
+    def __unload(self, plugin: LoadedPlugin) -> None:
+        del self.__plugins[plugin.name]
+        self.__commands_changed()
+
+    async def stop(self, grace_period: float = STOP_GRACE_SECONDS) -> None:
+        """
+        Stop the plugins: stop the timers and dispatching events, give running handlers time to finish and cancel those that
+        don't, run the plugins' stop handlers and save the state of their dynamic registrations. Runs before the client
+        shuts down
+        :param grace_period: seconds running handlers have to finish
+        """
+
+        if self.__stopping:
+            return
+        self.__stopping = True
+        logger.info("Stopping the plugins")
+        await self.scheduler.stop()
+        running: set[asyncio.Task] = self.__tasks | self.scheduler.tasks
+        if running:
+            done, pending = await asyncio.wait(running, timeout=grace_period)
+            if pending:
+                logger.warning(f"Cancelling {len(pending)} handlers of plugins still running after {grace_period:g}s")
+                for task in pending:
+                    task.cancel()
+                await asyncio.wait(pending)
+        for plugin in self.__plugins.values():
+            for call in plugin.stop_calls():
+                try:
+                    await asyncio.wait_for(call.run(), grace_period)
+                except Exception:
+                    logger.exception(f"Plugin {plugin.name}: {call.what} failed:")
+            plugin.save_state()
 
     def get_plugins(self) -> dict[str, Any]:
         """
