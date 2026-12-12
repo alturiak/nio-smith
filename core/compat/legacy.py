@@ -58,6 +58,7 @@ class LegacyPlugin(LoadedPlugin):
         plugin.command_prefix = config.command_prefix
         # when timers which failed are tried again, by name
         self.__retries: dict[str, float] = {}
+        plugin._on_change = lambda: self.on_change()
 
     @property
     def view(self) -> Plugin:

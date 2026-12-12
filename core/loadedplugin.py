@@ -97,12 +97,16 @@ class LoadedPlugin(ABC):
     :param category: where help lists it
     :param description: one line about what it does
     :param doc_url: the address of its documentation, if configured
+    :param concurrent: whether its handlers may run at the same time, instead of one after another
+    :param on_change: called when its commands change, set by the plugin loader to update its index of commands
     """
 
     name: str
     category: str
     description: str
     doc_url: str | None
+    concurrent: bool = False
+    on_change: Callable[[], None] = staticmethod(lambda: None)
 
     @property
     @abstractmethod

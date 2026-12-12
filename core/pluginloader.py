@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import functools
 import importlib
 import importlib.machinery
@@ -118,6 +119,10 @@ class PluginLoader:
         # one lock per plugin, see __run_locked()
         self.__plugin_locks: dict[str, asyncio.Lock] = {}
         self.__plugins: dict[str, LoadedPlugin] = {}
+        # the commands of all plugins, by name, with their plugins, None if it has to be built again, see __commands()
+        self.__command_index: dict[str, tuple[LoadedPlugin, CommandInfo]] | None = None
+        # commands declared by several plugins which have been warned about, with the plugins that don't get them
+        self.__conflicts: set[tuple[str, str]] = set()
         # runs the plugins' timers, started by start_scheduler()
         self.scheduler: Scheduler = Scheduler(self.__jobs, self.__housekeeping)
 
@@ -137,6 +142,7 @@ class PluginLoader:
                     logger.warning(f"Skipping plugin {name} in {folder}: a plugin named {plugin.name} has been loaded already.")
                 else:
                     self.__plugins[plugin.name] = plugin
+                    plugin.on_change = self.__commands_changed
 
         for plugin in self.__plugins.values():
             """Display details about the loaded plugins, this does nothing else"""
@@ -202,12 +208,14 @@ class PluginLoader:
         self.__tasks.add(task)
         task.add_done_callback(self.__tasks.discard)
 
-    def __get_lock(self, plugin: LoadedPlugin) -> asyncio.Lock:
+    def __get_lock(self, plugin: LoadedPlugin) -> Any:
         """
         :param plugin: a plugin
-        :return: its lock
+        :return: its lock, one per plugin whichever modules its handlers are in, none if its handlers may run concurrently
         """
 
+        if plugin.concurrent:
+            return contextlib.nullcontext()
         return self.__plugin_locks.setdefault(plugin.name, asyncio.Lock())
 
     async def __run_locked(self, plugin: LoadedPlugin, call: Call) -> None:
@@ -282,6 +290,7 @@ class PluginLoader:
             for room_id in plugin.room_ids():
                 if roommap.resolve(room_id) != room_id:
                     plugin.migrate_room(room_id, roommap.resolve(room_id))
+        self.__commands_changed()
 
     async def migrate_room(self, old_room_id: str, new_room_id: str) -> list[str]:
         """
@@ -294,6 +303,7 @@ class PluginLoader:
         notes: list[str] = []
         for plugin in self.__plugins.values():
             plugin.migrate_room(old_room_id, new_room_id)
+            self.__commands_changed()
             for call in plugin.room_upgrade_calls(old_room_id, new_room_id):
                 async with self.__get_lock(plugin):
                     try:
@@ -370,12 +380,26 @@ class PluginLoader:
         plugin: LoadedPlugin | None = self.__plugins.get(name)
         return plugin.view if plugin else None
 
+    def __commands_changed(self) -> None:
+        self.__command_index = None
+
     def __commands(self) -> dict[str, tuple[LoadedPlugin, CommandInfo]]:
         """
-        :return: the commands of all plugins, by name, with their plugins
+        :return: the commands of all plugins, by name, with their plugins. A command several plugins have belongs to the first
+                 one loaded, the others are named in a warning. Built again after plugins have changed their commands
         """
 
-        return {name: (plugin, command) for plugin in self.__plugins.values() for name, command in plugin.commands().items()}
+        if self.__command_index is None:
+            index: dict[str, tuple[LoadedPlugin, CommandInfo]] = {}
+            for plugin in self.__plugins.values():
+                for name, command in plugin.commands().items():
+                    if name not in index:
+                        index[name] = (plugin, command)
+                    elif (name, plugin.name) not in self.__conflicts:
+                        self.__conflicts.add((name, plugin.name))
+                        logger.warning(f"Plugin {plugin.name} has a command {name}, which plugin {index[name][0].name} has already: it's left out")
+            self.__command_index = index
+        return self.__command_index
 
     async def run_command(self, line: str, message: Message, origin: Origin) -> int:
         """
@@ -390,7 +414,10 @@ class PluginLoader:
 
         logger.debug(f"Running Command {line} with args {line.split()[1:]}")
 
-        commands: dict[str, tuple[LoadedPlugin, CommandInfo]] = self.__commands()
+        # only commands offered in the room, so that a close match isn't lost to a better one restricted to other rooms
+        commands: dict[str, tuple[LoadedPlugin, CommandInfo]] = {
+            name: (plugin, command) for name, (plugin, command) in self.__commands().items() if command.is_offered_in(message.room_id)
+        }
         command_start = line.split()[0].lower()
         run_command: str = ""
 
@@ -412,8 +439,6 @@ class PluginLoader:
         if run_command == "":
             return 1
         plugin, command = commands[run_command]
-        if not command.is_offered_in(message.room_id):
-            return 1
         if command.power_level is None:
             logger.error(f"Not running {run_command}: plugin {plugin.name} has no power level for it, its configuration may lack it.")
             return 2

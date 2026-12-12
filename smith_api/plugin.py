@@ -80,10 +80,22 @@ class Plugin:
     :param data_version: the version of the format of the plugin's data, raised when it changes: data stored by an earlier
                          version is converted by the plugin's migrations (see migration()) when it's loaded. Data stored
                          by the old plugin interface is read as version 1
+    :param concurrent: let the plugin's handlers run at the same time. By default, they run one after another, so a
+                       handler doesn't have to protect the plugin's data against others changing it meanwhile
     :param api: the version of the interface the plugin is written for, newer ones are refused
     """
 
-    def __init__(self, name: str, *, category: str, description: str, config: type | None = None, data_version: int = 1, api: int = API_VERSION):
+    def __init__(
+        self,
+        name: str,
+        *,
+        category: str,
+        description: str,
+        config: type | None = None,
+        data_version: int = 1,
+        concurrent: bool = False,
+        api: int = API_VERSION,
+    ):
         if api > API_VERSION:
             raise DeclarationError(f"Plugin {name} needs version {api} of the plugin interface, the bot offers version {API_VERSION}")
         if config is not None and not hasattr(config, "__dataclass_fields__"):
@@ -95,6 +107,7 @@ class Plugin:
         self.description: str = description
         self.config_class: type | None = config
         self.data_version: int = data_version
+        self.concurrent: bool = concurrent
         self.api: int = api
         self.commands: list[CommandDeclaration] = []
         self.events: list[EventDeclaration] = []

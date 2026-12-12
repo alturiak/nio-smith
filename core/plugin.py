@@ -95,6 +95,8 @@ class Plugin:
         self.buttons: dict[str, dict[str, PluginButton]] = {}
         self.room_upgrade_handlers: list[Callable] = []
         self.rooms: list[str] = []
+        # called when commands are added or removed, set by the plugin loader to update its index of commands
+        self._on_change: Callable[[], None] = lambda: None
         self.client: AsyncClient | None = None
         # the bot's command prefix, e.g. for hints about commands in messages. Set when the plugins have been loaded, so not
         # yet available while the plugin is being set up
@@ -153,6 +155,7 @@ class Plugin:
                     if room not in self.rooms:
                         self.rooms.append(room)
             logger.debug(f"Added command {command} to rooms {room_id}")
+            self._on_change()
 
             if command_type == "dynamic":
                 self._save_state()
@@ -171,6 +174,7 @@ class Plugin:
         if command in self.commands.keys():
             if self.commands.get(command).command_type == "dynamic":
                 del self.commands[command]
+                self._on_change()
                 self._save_state()
                 return True
             else:
@@ -1383,6 +1387,7 @@ class Plugin:
 
         # add dynamic commands
         self.commands.update(dynamic_commands)
+        self._on_change()
 
         # add dynamic hooks
         event: str

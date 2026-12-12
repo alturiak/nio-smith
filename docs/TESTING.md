@@ -647,7 +647,8 @@ alice in plain: `!echo @room, I am the Gatekeeper`
   (`mention_room=True`, e.g. the birthdays of the dates plugin) mention the whole room, which notifies all its members.
 - Check: `m.mentions` of the reply is `{}`.
 
-`fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
+Fuzzy matching only considers the commands offered in the room, so a close match isn't lost to a command restricted to
+other rooms. `fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
 `core.fuzzy [INFO] fuzzywuzzy is not installed, fuzzy matching of commands and display names is disabled. …` on start
 and doesn't answer misspelled commands.
 

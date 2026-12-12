@@ -221,7 +221,8 @@ class SmithPlugin(LoadedPlugin):
         self.__store: JsonFileStore = JsonFileStore(plugin, f"{basepath}.json")
         # the state isn't saved before it has been loaded, so that it isn't overwritten
         self.__state_loaded: bool = False
-        self.registry: Registry = Registry(plugin, self.save_state)
+        self.concurrent = plugin.concurrent
+        self.registry: Registry = Registry(plugin, self.__registrations_changed)
         self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store), tz)
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
@@ -259,6 +260,10 @@ class SmithPlugin(LoadedPlugin):
             return Daily(time_of_day(resolve(timer.at, self.config)), on=weekday(on) if on is not None else None)
         except ValueError as err:
             raise ConfigError(f"Timer {timer.handler.__qualname__} of plugin {self.name}: {err}") from err
+
+    def __registrations_changed(self) -> None:
+        self.save_state()
+        self.on_change()
 
     def __read_configuration(self) -> Any:
         if not os.path.exists(self.__config_filename):

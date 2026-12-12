@@ -110,7 +110,10 @@ Holds a list of all loaded plugins and serves as interface between the bot and t
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
 It receives events as the types of `smith_api` (converted by `core/callbacks.py`), finds the commands, handlers, buttons
 and timers of the plugins they're for and runs them as background tasks, so that a long-running one doesn't delay the
-processing of further events. Those of different plugins run concurrently, those of the same plugin one after another.
+processing of further events. Those of different plugins run concurrently, those of the same plugin one after another,
+unless it's declared with `concurrent=True` (`smith_api`). It keeps an index of the commands of all plugins, built again
+when plugins add or remove commands: a command several plugins have belongs to the first one loaded. Mistyped commands
+are matched against the commands offered in the room only.
 It sees plugins of both interfaces the same way, through `core/loadedplugin.py`.
 
 #### `core/loadedplugin.py`
