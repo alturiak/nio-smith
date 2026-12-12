@@ -383,7 +383,8 @@ All of `smith_api` in the tables above is implemented on matrix-nio, plus `smith
 is on `ctx.bot` and isn't privileged; `User.link()` is a coroutine (it needs the display name); `mention()` isn't there,
 `link()` mentions.
 
-**Next:** rebuilding the internals of `core/compat/plugin.py` on `smith_api`, see [Phases](#phases).
+**Next:** phase 3, the bundled plugins on `smith_api`; rebuilding the internals of `core/compat/plugin.py` on
+`smith_api` comes with phase 5, see [Phases](#phases).
 
 **Two boundaries:**
 
@@ -597,15 +598,18 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - `docs/PLUGINS.md`: done; the old interface moved to `core/compat/plugin.py`: done
    - `Member`/`ctx.users`, `NoticeSet`, the rest of `ctx.bot`, `ctx.federation`, images, privileged services,
      `smith_api.testing`, `User`/`Room` arguments, usage lines in help: done
-   - still missing: the old interface's internals rebuilt on `smith_api` (or left to phase 5's compatibility module),
-     deprecation warnings, release test checks of the new parts (none of the bundled plugins uses them yet)
-3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins).
+   - checks in `tests/release_tests.py` through the sample plugin, rewritten for `smith_api` as the reference: done
+   - decided (2026-12-12): rebuilding the old interface's internals on `smith_api` moves to phase 5, with the
+     compatibility module for the `client` old plugins get; the deprecation warnings follow phase 3
+3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins). sample and
+   echo are done. Afterwards: deprecation warnings for the old interface, with a `docs/BREAKING.md` entry.
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
 5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface (`core.backend.Backend`),
    implemented with matrix-nio: the callbacks convert events to `smith_api.types` there, every plugin's `Host` is built
-   on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)).
+   on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)). The old interface's internals
+   (`core/compat/plugin.py`) are rebuilt on `smith_api` here, with the compatibility module for its `client`.
 6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
 7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
