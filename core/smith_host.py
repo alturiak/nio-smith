@@ -5,11 +5,13 @@ matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the 
 
 import logging
 from asyncio import sleep
+from typing import Any
 
 from nio import AsyncClient, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
 
 from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
 from core.powerlevels import get_user_level
+from smith_api.data import Data
 from smith_api.errors import MatrixRequestError
 from smith_api.host import Host, SendOptions
 from smith_api.types import Edit, Message, Reaction
@@ -25,7 +27,8 @@ def request_error(message: str, response: object) -> MatrixRequestError:
 class NioHost(Host):
     """The services of the bot for one plugin, on matrix-nio"""
 
-    def __init__(self, client: AsyncClient, command_prefix: str):
+    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data):
+        super().__init__(plugin_name, config, data)
         self.__client: AsyncClient = client
         self.__command_prefix: str = command_prefix
 

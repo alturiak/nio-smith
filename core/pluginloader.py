@@ -21,6 +21,7 @@ from core.config import Config
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.plugin import Plugin
 from core.powerlevels import get_user_level
+from core.smith_data import DataLoadError
 from core.smith_runtime import SmithPlugin
 from core.timer import Timer
 from smith_api.types import Edit, Message, Reaction
@@ -120,7 +121,7 @@ class PluginLoader:
         if isinstance(plugin, smith_api.Plugin):
             try:
                 return SmithPlugin(plugin, self.__client, self.config.command_prefix, plugins_dir)
-            except smith_api.ConfigError as err:
+            except (smith_api.ConfigError, smith_api.DeclarationError) as err:
                 logger.error(f"Skipping plugin {plugin.name}: {err}")
                 return None
         logger.warning(f"Skipping plugin {module_name}: plugins/{module_name}/{module_name}.py doesn't define `plugin`.")
@@ -262,9 +263,14 @@ class PluginLoader:
             return not self.config.plugins_allowlist or plugin in self.config.plugins_allowlist
 
     async def load_plugin_data(self):
+        """Read the plugins' data, plugins whose data can't be read are unloaded"""
 
-        for plugin in self.__plugins.values():
-            await plugin.load_data()
+        for plugin in list(self.__plugins.values()):
+            try:
+                await plugin.load_data()
+            except DataLoadError as err:
+                logger.error(f"Unloading plugin {plugin.name}: {err}")
+                del self.__plugins[plugin.name]
 
     async def load_plugin_state(self):
         """

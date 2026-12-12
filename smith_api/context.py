@@ -3,6 +3,7 @@
 import logging
 from typing import Any
 
+from smith_api.data import Data
 from smith_api.host import Host, SendOptions
 from smith_api.types import Event, Message, Room, SentMessage, User
 
@@ -27,15 +28,17 @@ class Context:
     What every handler gets
 
     :param config: the plugin's configuration, an instance of the class it declares, None if it declares none
+    :param data: the plugin's data, kept across restarts
     :param bot: the bot's user id and command prefix
     :param log: the plugin's logger
     """
 
-    def __init__(self, host: Host, plugin_name: str, config: Any):
+    def __init__(self, host: Host):
         self._host: Host = host
-        self.config: Any = config
+        self.config: Any = host.config
+        self.data: Data = host.data
         self.bot: Bot = Bot(host)
-        self.log: logging.Logger = logging.getLogger(f"plugins.{plugin_name}")
+        self.log: logging.Logger = logging.getLogger(f"plugins.{host.plugin_name}")
 
     async def send(
         self,
@@ -81,8 +84,8 @@ class RoomContext(Context):
     :param sender: who sent it
     """
 
-    def __init__(self, host: Host, plugin_name: str, config: Any, room_id: str, sender: str):
-        super().__init__(host, plugin_name, config)
+    def __init__(self, host: Host, room_id: str, sender: str):
+        super().__init__(host)
         self.room: Room = Room(host, room_id)
         self.sender: User = User(host, sender, room_id)
 
@@ -122,8 +125,8 @@ class CommandContext(RoomContext):
     :param args: the arguments as given, split at whitespace, also passed to the handler converted to its parameters
     """
 
-    def __init__(self, host: Host, plugin_name: str, config: Any, event: Message, command: str, args: list[str]):
-        super().__init__(host, plugin_name, config, event.room_id, event.sender)
+    def __init__(self, host: Host, event: Message, command: str, args: list[str]):
+        super().__init__(host, event.room_id, event.sender)
         self.event: Message = event
         self.command: str = command
         self.args: list[str] = args
@@ -138,8 +141,8 @@ class EventContext[E: Event](RoomContext):
                     edits, None if there's none
     """
 
-    def __init__(self, host: Host, plugin_name: str, config: Any, event: E, context: Any = None):
-        super().__init__(host, plugin_name, config, event.room_id, event.sender)
+    def __init__(self, host: Host, event: E, context: Any = None):
+        super().__init__(host, event.room_id, event.sender)
         self.event: E = event
         self.context: Any = context
 

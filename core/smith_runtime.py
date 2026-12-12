@@ -20,12 +20,14 @@ from core import roommap
 from core.compat.legacy import PluginView
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.plugin import DEFAULT_REPLACE_LIFETIME, write_file_atomically
+from core.smith_data import JsonFileStore, check_migrations
 from core.smith_host import NioHost
 from core.timer import Timer
 from smith_api import config as smith_config
 from smith_api.arguments import ArgumentError, parse
+from smith_api.data import Data
 from smith_api.context import CommandContext, Context, EventContext, RoomContext, TimerContext
-from smith_api.errors import ConfigError, MatrixRequestError, UserError
+from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
 from smith_api.plugin import CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
 from smith_api.types import Edit, Event, Message, Reaction
 
@@ -50,13 +52,15 @@ class SmithPlugin(LoadedPlugin):
     def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, plugins_dir: str = "plugins"):
         """
         :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares
+        :raises DeclarationError: if migrations of its data are missing
         """
 
         self.plugin: Plugin = plugin
         self.name = plugin.name
         self.category = plugin.category
         self.description = plugin.description
-        self.host: NioHost = NioHost(client, command_prefix)
+        if missing := check_migrations(plugin):
+            raise DeclarationError(f"Plugin {plugin.name} has data version {plugin.data_version}, but no migration from version {', '.join(map(str, missing))}")
         basepath: str = f"{plugins_dir}/{plugin.name}/{plugin.name}"
         self.__config_filename: str = f"{basepath}.yaml"
         self.__state_filename: str = f"{basepath}_state.json"
@@ -69,6 +73,8 @@ class SmithPlugin(LoadedPlugin):
             self.config = smith_config.load(plugin.config_class, values, self.__config_filename)
             if unknown := smith_config.unknown_items(plugin.config_class, values):
                 logger.warning(f"{self.__config_filename}: unknown items {', '.join(unknown)}, they're ignored")
+        self.__store: JsonFileStore = JsonFileStore(plugin, f"{basepath}.json")
+        self.host: NioHost = NioHost(client, command_prefix, plugin.name, self.config, Data(self.__store))
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
         self.__commands: dict[str, tuple[CommandDeclaration, CommandInfo]] = {
@@ -143,7 +149,7 @@ class SmithPlugin(LoadedPlugin):
 
     async def __run_command(self, declaration: CommandDeclaration, args: list[str], message: Message) -> None:
         prefix: str = self.host.command_prefix
-        ctx = CommandContext(self.host, self.name, self.config, message, declaration.name, args)
+        ctx = CommandContext(self.host, message, declaration.name, args)
         try:
             values: list[Any] = parse(declaration.parameters, args)
         except ArgumentError as err:
@@ -161,7 +167,7 @@ class SmithPlugin(LoadedPlugin):
                 f"{type(event).__name__} in {declaration.handler.__qualname__}",
                 functools.partial(
                     self.__run,
-                    EventContext(self.host, self.name, self.config, event),
+                    EventContext(self.host, event),
                     declaration.handler,
                     [],
                     f"{type(event).__name__} in {declaration.handler.__qualname__}",
@@ -186,14 +192,14 @@ class SmithPlugin(LoadedPlugin):
         if not latest:
             logger.debug(f"Not passing edit {edit.id} to {declaration.handler.__qualname__}: {edit.replaces} isn't the most recent message in {edit.room_id}")
             return
-        await self.__run(EventContext(self.host, self.name, self.config, edit), declaration.handler, [], f"Edit in {declaration.handler.__qualname__}")
+        await self.__run(EventContext(self.host, edit), declaration.handler, [], f"Edit in {declaration.handler.__qualname__}")
 
     def button_call(self, reaction: Reaction, origin: Origin) -> ButtonCall | None:
         return None
 
     def __timer_method(self, declaration: TimerDeclaration) -> Callable:
         async def run_timer(client: AsyncClient):
-            await self.__run(TimerContext(self.host, self.name, self.config), declaration.handler, [], f"timer {declaration.handler.__qualname__}")
+            await self.__run(TimerContext(self.host), declaration.handler, [], f"timer {declaration.handler.__qualname__}")
 
         return run_timer
 
@@ -201,7 +207,13 @@ class SmithPlugin(LoadedPlugin):
         return self.__timers
 
     async def load_data(self) -> None:
-        pass
+        """
+        Read its data, converting it to the plugin's data_version
+
+        :raises DataLoadError: if it can't be read or converted
+        """
+
+        self.host.data._load(await self.__store.load())
 
     def load_state(self) -> None:
         """Read the last runs of the timers"""

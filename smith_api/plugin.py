@@ -48,6 +48,12 @@ class TimerDeclaration:
     frequency: Configurable[timedelta] | str
 
 
+@dataclass(frozen=True)
+class MigrationDeclaration:
+    from_version: int
+    handler: Callable
+
+
 def resolve[T](value: Configurable[T], config: Any) -> T:
     """The value of a declaration's option, read from the configuration if it's given as a function of it"""
 
@@ -68,22 +74,29 @@ class Plugin:
     :param description: one line about what it does, shown by help
     :param config: a dataclass describing the plugin's configuration, read from `<name>.yaml`; its fields are the items,
                    those without a default are required
+    :param data_version: the version of the format of the plugin's data, raised when it changes: data stored by an earlier
+                         version is converted by the plugin's migrations (see migration()) when it's loaded. Data stored
+                         by the old plugin interface is read as version 1
     :param api: the version of the interface the plugin is written for, newer ones are refused
     """
 
-    def __init__(self, name: str, *, category: str, description: str, config: type | None = None, api: int = API_VERSION):
+    def __init__(self, name: str, *, category: str, description: str, config: type | None = None, data_version: int = 1, api: int = API_VERSION):
         if api > API_VERSION:
             raise DeclarationError(f"Plugin {name} needs version {api} of the plugin interface, the bot offers version {API_VERSION}")
         if config is not None and not hasattr(config, "__dataclass_fields__"):
             raise DeclarationError(f"Plugin {name}: config has to be a dataclass")
+        if not isinstance(data_version, int) or isinstance(data_version, bool) or data_version < 1:
+            raise DeclarationError(f"Plugin {name}: data_version has to be a whole number of at least 1")
         self.name: str = name
         self.category: str = category
         self.description: str = description
         self.config_class: type | None = config
+        self.data_version: int = data_version
         self.api: int = api
         self.commands: list[CommandDeclaration] = []
         self.events: list[EventDeclaration] = []
         self.timers: list[TimerDeclaration] = []
+        self.migrations: dict[int, MigrationDeclaration] = {}
 
     def command(self, name: str | None = None, *, power_level: Configurable[int] = 0, rooms: Configurable[list[str] | None] = None) -> Callable:
         """
@@ -156,6 +169,32 @@ class Plugin:
         def declare(handler: Callable) -> Callable:
             check_handler(handler, "Timer")
             self.timers.append(TimerDeclaration(handler, frequency))
+            return handler
+
+        return declare
+
+    def migration(self, from_version: int) -> Callable:
+        """
+        Declare a migration, converting the plugin's data from one version to the next. It gets all of the data, a
+        dictionary of the keys and their values, and returns it converted. It's run once, with a copy of the data as it
+        was kept next to it. Data stored by the old plugin interface may still contain objects restored by jsonpickle,
+        which the migration from version 1 has to convert to JSON values
+
+            @plugin.migration(from_version=1)
+            def split_by_room(data: dict) -> dict:
+                return {"feeds": {room: feeds for room, feeds in data.items()}}
+
+        :param from_version: the version it converts from, to from_version + 1
+        """
+
+        def declare(handler: Callable) -> Callable:
+            if not callable(handler):
+                raise DeclarationError(f"Migration of plugin {self.name} has to be a function")
+            if not 1 <= from_version < self.data_version:
+                raise DeclarationError(f"Migration of plugin {self.name} from version {from_version}: data_version is {self.data_version}")
+            if from_version in self.migrations:
+                raise DeclarationError(f"Plugin {self.name} declares two migrations from version {from_version}")
+            self.migrations[from_version] = MigrationDeclaration(from_version, handler)
             return handler
 
         return declare

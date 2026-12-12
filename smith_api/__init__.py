@@ -16,6 +16,7 @@ context offering what they may use: the room, the sender, the event, replying, a
 """
 
 from smith_api.context import Bot, CommandContext, Context, EventContext, RoomContext, TimerContext
+from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, UserError
 from smith_api.plugin import API_VERSION, Plugin
 from smith_api.types import Edit, Event, Message, Reaction, Room, SentMessage, User
@@ -26,6 +27,7 @@ __all__ = [
     "CommandContext",
     "ConfigError",
     "Context",
+    "Data",
     "DeclarationError",
     "Edit",
     "Event",

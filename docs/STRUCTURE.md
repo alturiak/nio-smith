@@ -124,6 +124,12 @@ arguments of commands from the handlers' signatures, and posts a `UserError` rai
 runs of their timers are kept in `plugins/<name>/<name>_state.json` as JSON. A state file of the old interface found
 there, e.g. of a plugin that has been rewritten for `smith_api`, is moved to `<name>_state.json.old`.
 
+#### `core/smith_data.py`
+
+The data of plugins written for `smith_api`, kept as JSON in `plugins/<name>/<name>.json` with the version of its
+format: reads it, converts data of earlier versions with the plugin's migrations (keeping a copy of the file), writes it
+and keeps backups. Data stored by the old interface (jsonpickle) is read as version 1 and written as JSON afterwards.
+
 #### `core/compat/legacy.py`
 
 The adapter between the plugin loader and plugins of the old interface (`LegacyPlugin`): runs their commands, hooks,
@@ -179,9 +185,10 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 (`smith_api/host.py`):
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
-  `daily`, `weekly`
+  `daily`, `weekly`, `migration`
 - `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, with `reply()`, `send()`,
-  the room, the sender and the plugin's configuration
+  the room, the sender, the plugin's configuration and its data
+- `smith_api/data.py`: the plugin's data (`ctx.data`), values stored under keys as JSON, with transactions
 - `smith_api/types.py`: rooms, users, events and sent messages
 - `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line
 - `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`

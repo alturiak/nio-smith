@@ -5,6 +5,9 @@ types handed to them: it's the boundary that keeps plugins independent of the Ma
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
+
+from smith_api.data import Data
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -31,7 +34,18 @@ class SendOptions:
 
 
 class Host(ABC):
-    """The services of the bot, one instance per plugin"""
+    """
+    The services of the bot, one instance per plugin
+
+    :param plugin_name: the plugin's name
+    :param config: the plugin's configuration, an instance of the class it declares, None if it declares none
+    :param data: the plugin's data
+    """
+
+    def __init__(self, plugin_name: str, config: Any, data: Data):
+        self.plugin_name: str = plugin_name
+        self.config: Any = config
+        self.data: Data = data
 
     @property
     @abstractmethod
