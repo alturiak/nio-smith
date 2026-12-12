@@ -9,15 +9,16 @@ from asyncio import sleep
 from pathlib import Path
 from typing import Any
 
-from nio import AsyncClient, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
+from nio import AsyncClient, JoinedMembersResponse, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
 
-from core import paths
+from core import fuzzy, membership, paths
+from core.version import VERSION
 from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
 from core.powerlevels import get_user_level
 from smith_api.data import Data
 from smith_api.errors import MatrixRequestError
 from smith_api.host import Host, SendOptions
-from smith_api.types import Edit, Message, Reaction
+from smith_api.types import Edit, Message, Profile, Reaction
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,45 @@ class NioHost(Host):
         if reaction_id is None:
             raise MatrixRequestError(f"Could not react to {event_id} in {room_id}")
         return reaction_id
+
+    @property
+    def server_name(self) -> str:
+        return self.__client.user_id.split(":", 1)[1]
+
+    @property
+    def version(self) -> str:
+        return VERSION
+
+    @property
+    def rate_limited(self) -> bool:
+        return membership.is_ratelimited("send")
+
+    def rooms(self) -> list[str]:
+        return list(self.__client.rooms)
+
+    def room_details(self, room_id: str) -> dict[str, Any]:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        if room is None:
+            return {}
+        return {"version": room.room_version, "encrypted": room.encrypted, "member_count": room.member_count}
+
+    async def members(self, room_id: str) -> dict[str, str]:
+        response = await self.__client.joined_members(room_id)
+        if not isinstance(response, JoinedMembersResponse):
+            raise request_error(f"Could not get the members of {room_id}", response)
+        return {member.user_id: member.display_name or member.user_id for member in response.members}
+
+    async def profile(self, user_id: str) -> Profile:
+        response = await self.__client.get_profile(user_id)
+        if not isinstance(response, ProfileGetResponse):
+            error = request_error(f"Could not get the profile of {user_id}", response)
+            transport = getattr(response, "transport_response", None)
+            error.status = getattr(transport, "status", None)
+            raise error
+        return Profile(user_id, response.displayname, response.avatar_url)
+
+    def similarity(self, first: str, second: str) -> int | None:
+        return fuzzy.ratio(first, second)
 
     def room_name(self, room_id: str) -> str:
         room: MatrixRoom | None = self.__client.rooms.get(room_id)

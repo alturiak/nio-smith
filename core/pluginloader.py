@@ -159,6 +159,8 @@ class PluginLoader:
                 else:
                     self.__plugins[plugin.name] = plugin
                     plugin.on_change = self.__commands_changed
+                    if isinstance(plugin, SmithPlugin):
+                        plugin.plugin_summaries = self.plugin_summaries
 
         for plugin in self.__plugins.values():
             """Display details about the loaded plugins, this does nothing else"""
@@ -432,6 +434,18 @@ class PluginLoader:
         """
 
         return {name: plugin.view for name, plugin in self.__plugins.items()}
+
+    def plugin_summaries(self) -> list[smith_api.PluginSummary]:
+        """The loaded plugins as help shows them, for plugins of the new interface"""
+
+        summaries: list[smith_api.PluginSummary] = []
+        for plugin in self.__plugins.values():
+            if isinstance(plugin, SmithPlugin):
+                commands: list[smith_api.CommandSummary] = plugin.command_summaries()
+            else:
+                commands = [smith_api.CommandSummary(name, info.help, name, info.power_level, list(info.rooms)) for name, info in plugin.commands().items()]
+            summaries.append(smith_api.PluginSummary(plugin.name, plugin.category, plugin.description, commands, plugin.doc_url))
+        return summaries
 
     def get_plugin_by_name(self, name: str) -> Any | None:
         """Try to find a plugin by the name provided and return it, see get_plugins()"""

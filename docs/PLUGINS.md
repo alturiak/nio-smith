@@ -99,7 +99,8 @@ or `Context` for start and stop handlers. They share:
 | `ctx.config` | the plugin's configuration, an instance of its `Config` |
 | `ctx.data` | the plugin's data, see [Data](#data) |
 | `ctx.files` | the plugin's folder in the data folder (a `pathlib.Path`), for caches, downloads and other files it writes |
-| `ctx.bot` | `user_id`, `command_prefix`, `timezone` |
+| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help) |
+| `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.log` | the plugin's logger |
 | `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
 | `ctx.watch(...)`, `ctx.unwatch(...)`, `ctx.watching(...)` | waiting for events, see [Dynamic registrations](#dynamic-registrations) |
@@ -110,8 +111,8 @@ Contexts of commands, events and buttons also have:
 
 | Member | What it offers |
 |---|---|
-| `ctx.room` | `Room` with `id`, `name`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
-| `ctx.sender` | `User` with `id`, `server`, `await display_name()` |
+| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
+| `ctx.sender` | `User` with `id`, `server`, `await display_name()`, `await link()` (a link with the display name, which mentions the user) |
 | `await ctx.reply(text, ...)` | sends to the room of the command or event, like `send()` |
 
 `SentMessage`: `id`, `room_id`, `await edit(text)`, `await redact(reason)`, `await react(key)`,
@@ -307,11 +308,17 @@ async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) ->
 | `get_user_power_level` | `await ctx.room.power_level(user_id)` |
 | `command.client.user_id`, `plugin.command_prefix` | `ctx.bot.user_id`, `ctx.bot.command_prefix` |
 | files next to the plugin's code | `plugin.resource()` to read, `ctx.files` to write |
-| `link_user`, `link_user_by_id`, `is_user_in_room`, `is_user_id_in_room`, `get_mx_user_id`, `client.get_profile()` | not yet (`ctx.users`) |
+| `is_user_in_room`, `get_mx_user_id` | `await ctx.users.find(room_id, name, strictness=, fuzziness=)`, a `Member` with `id`, `display_name` |
+| `link_user`, `link_user_by_id` | `(await ctx.users.find(...)).link()`, `(await ctx.room.member(user_id)).link()`, `await ctx.sender.link()` |
+| `is_user_id_in_room`, `client.joined_members()` | `await ctx.room.member(user_id)`, `await ctx.room.members()` |
+| `client.get_profile()` | `await ctx.users.profile(user_id)`, raising `MatrixRequestError` (e.g. `status` 404) |
+| `client.rooms`, `client.user_id`, `is_ratelimited`, `core.version.VERSION` | `ctx.bot.rooms()`, `ctx.bot.is_in_room()`, `ctx.bot.user_id`, `ctx.bot.rate_limited`, `ctx.bot.version` |
+| `command.plugin_loader.get_plugins()` (help) | `ctx.bot.plugins()` |
+| `MatrixRoom.room_version`, `member_count`, `encrypted` | `ctx.room.version`, `ctx.room.member_count`, `ctx.room.encrypted` |
 | `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` | not yet (`ctx.federation`) |
 | `send_image`, `fetch_image_from_url` | not yet |
 | `update_notices` | not yet (`ctx.notices()`) |
-| `client.rooms`, `is_ratelimited`, `command.plugin_loader` (help, room upgrades), `core.membership.leave` | not yet (`ctx.bot`) |
+| `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()` | not yet (privileged services) |
 
 Data stored by the old interface is read by a plugin rewritten for `smith_api` as version 1 of its data. The state of its
 dynamic registrations (`<name>_state.json`) isn't taken over: it's kept as `<name>_state.json.old`.

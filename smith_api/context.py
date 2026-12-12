@@ -9,7 +9,7 @@ from typing import Any
 
 from smith_api.data import Data, normalised
 from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
-from smith_api.types import Edit, Event, Message, Reaction, Room, SentMessage, User
+from smith_api.types import Edit, Event, Member, Message, PluginSummary, Profile, Reaction, Room, SentMessage, User
 
 # the events watches may wait for
 WATCHABLE: tuple[type[Event], ...] = (Message, Reaction, Edit)
@@ -19,6 +19,43 @@ def event_id_of(event: str | Event | SentMessage | None) -> str | None:
     if event is None or isinstance(event, str):
         return event
     return event.id
+
+
+class Users:
+    """Finding users (`ctx.users`)"""
+
+    def __init__(self, host: Host):
+        self.__host: Host = host
+
+    async def find(self, room_id: str, name: str, *, strictness: str = "loose", fuzziness: int = 75) -> Member | None:
+        """
+        Find a member of a room by their display name, e.g. one a user mentioned by name
+
+        :param name: the display name
+        :param strictness: `strict` (exactly the name), `loose` (ignoring case) or `fuzzy` (the closest similar name, loose if
+                           fuzzywuzzy isn't installed)
+        :param fuzziness: how similar a name has to be for fuzzy matching, in percent
+        :return: the member, None if none matches
+        """
+
+        members: list[tuple[str, str]] = list((await self.__host.members(room_id)).items())
+        if strictness == "fuzzy" and self.__host.similarity("", "") is not None:
+            scored = [(self.__host.similarity(name.lower(), display.lower()) or 0, user_id, display) for user_id, display in members if display]
+            best = max(scored, default=None)
+            return Member(best[1], best[2], room_id) if best and best[0] >= fuzziness else None
+        for user_id, display in members:
+            if display == name if strictness == "strict" else display.lower() == name.lower():
+                return Member(user_id, display, room_id)
+        return None
+
+    async def profile(self, user_id: str) -> Profile:
+        """
+        A user's global profile
+
+        :raises MatrixRequestError: if it couldn't be requested, e.g. with status 404 if the user doesn't exist
+        """
+
+        return await self.__host.profile(user_id)
 
 
 class Schedule:
@@ -162,6 +199,36 @@ class Bot:
         """The bot's time zone, of timers running at a time of day"""
         return self.__host.timezone
 
+    @property
+    def server_name(self) -> str:
+        """The bot's homeserver"""
+        return self.__host.server_name
+
+    @property
+    def version(self) -> str:
+        """The bot's version"""
+        return self.__host.version
+
+    @property
+    def rate_limited(self) -> bool:
+        """
+        Whether the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional
+        edits: all further messages of the bot are delayed then
+        """
+
+        return self.__host.rate_limited
+
+    def rooms(self) -> list[Room]:
+        """The rooms the bot is in"""
+        return [Room(self.__host, room_id) for room_id in self.__host.rooms()]
+
+    def is_in_room(self, room_id: str) -> bool:
+        return room_id in self.__host.rooms()
+
+    def plugins(self) -> list[PluginSummary]:
+        """The loaded plugins, with their commands, e.g. for help"""
+        return self.__host.plugins()
+
 
 class Context:
     """
@@ -171,7 +238,8 @@ class Context:
     :param data: the plugin's data, kept across restarts
     :param commands: the plugin's dynamic commands
     :param schedule: the plugin's scheduled calls
-    :param bot: the bot's user id and command prefix
+    :param users: finding users
+    :param bot: the bot's user id, command prefix, rooms and plugins
     :param log: the plugin's logger
     """
 
@@ -181,6 +249,7 @@ class Context:
         self.data: Data = host.data
         self.commands: Commands = Commands(host)
         self.schedule: Schedule = Schedule(host)
+        self.users: Users = Users(host)
         self.bot: Bot = Bot(host)
         self.log: logging.Logger = logging.getLogger(f"plugins.{host.plugin_name}")
 

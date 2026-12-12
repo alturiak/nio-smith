@@ -1,11 +1,81 @@
 """Rooms, users, events and messages, as handed to plugins"""
 
+import html
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from smith_api.data import normalised
 from smith_api.host import Host, SendOptions
+
+
+def user_link(user_id: str, text: str) -> str:
+    """A link to a user, which clients show as a pill and which mentions them"""
+    return f'<a href="https://matrix.to/#/{user_id}">{html.escape(text)}</a>'
+
+
+@dataclass(frozen=True)
+class Member:
+    """
+    A member of a room
+
+    :param id: the user id
+    :param display_name: the display name in the room, the user id if there's none
+    :param room_id: the room
+    """
+
+    id: str
+    display_name: str
+    room_id: str
+
+    def link(self) -> str:
+        """A link to the member with their display name, which mentions them"""
+        return user_link(self.id, self.display_name)
+
+
+@dataclass(frozen=True)
+class Profile:
+    """
+    A user's global profile
+
+    :param display_name: None if there's none
+    :param avatar_url: the `mxc://` address of the avatar, None if there's none
+    """
+
+    user_id: str
+    display_name: str | None = None
+    avatar_url: str | None = None
+
+
+@dataclass(frozen=True)
+class CommandSummary:
+    """
+    A command, as help shows it
+
+    :param usage: the usage line, without the prefix, e.g. `rss_add <url> [<label>]`, the name for commands of the old interface
+    :param rooms: the rooms the command is offered in, all if empty
+    :param power_level: the power level it needs, None if it's missing in the plugin's configuration
+    """
+
+    name: str
+    help: str
+    usage: str
+    power_level: int | None
+    rooms: list[str] = field(default_factory=list)
+
+    def is_offered_in(self, room_id: str) -> bool:
+        return not self.rooms or room_id in self.rooms
+
+
+@dataclass(frozen=True)
+class PluginSummary:
+    """A loaded plugin, as help shows it"""
+
+    name: str
+    category: str
+    description: str
+    commands: list[CommandSummary]
+    doc_url: str | None = None
 
 
 class User:
@@ -24,6 +94,10 @@ class User:
     async def display_name(self) -> str:
         """The user's display name, in the room if known, the user id if there's none"""
         return await self.__host.display_name(self.room_id, self.id)
+
+    async def link(self) -> str:
+        """A link to the user with their display name, which mentions them"""
+        return user_link(self.id, await self.display_name())
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, User) and other.id == self.id
@@ -96,6 +170,34 @@ class Room:
     def name(self) -> str:
         """The room's name as clients show it"""
         return self.__host.room_name(self.id)
+
+    @property
+    def version(self) -> str | None:
+        """The room version, None if the bot doesn't know the room"""
+        return self.__host.room_details(self.id).get("version")
+
+    @property
+    def encrypted(self) -> bool:
+        return bool(self.__host.room_details(self.id).get("encrypted"))
+
+    @property
+    def member_count(self) -> int:
+        """The number of members, joined and invited"""
+        return int(self.__host.room_details(self.id).get("member_count") or 0)
+
+    @property
+    def is_direct(self) -> bool:
+        """Whether the bot and one other user are its only members"""
+        return self.member_count == 2
+
+    async def members(self) -> list[Member]:
+        """The joined members"""
+        return [Member(user_id, name, self.id) for user_id, name in (await self.__host.members(self.id)).items()]
+
+    async def member(self, user_id: str) -> Member | None:
+        """A joined member, None if the user isn't one"""
+        name: str | None = (await self.__host.members(self.id)).get(user_id)
+        return Member(user_id, name, self.id) if name is not None else None
 
     async def power_level(self, user_id: str) -> int:
         """The power level of a user in the room, taking the creators of version 12 rooms into account"""
