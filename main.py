@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import argparse
 import logging
 import asyncio
 import os
@@ -33,7 +34,7 @@ from core.roomcache import RoomCache
 from core.roomupgrade import RoomUpgrader
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
 
-from core.pluginloader import PluginLoader
+from core.pluginloader import PLUGIN_DIRS_VARIABLE, PluginLoader, plugin_folders
 
 logger = logging.getLogger(__name__)
 try:
@@ -52,6 +53,19 @@ async def run_plugins(response):
     global plugin_loader
 
     plugin_loader.start_scheduler()
+
+
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="nio-smith, a modular Matrix bot")
+    parser.add_argument("config", nargs="?", default="config.yaml", help="the configuration file (default: %(default)s)")
+    parser.add_argument("plugins", nargs="?", help="a further folder of plugins, searched after the bundled ones")
+    parser.add_argument(
+        "--plugin-dir",
+        action="append",
+        default=[],
+        help=f"a further folder of plugins, searched after the bundled ones in the order given; replaces {PLUGIN_DIRS_VARIABLE} (folders separated by :)",
+    )
+    return parser.parse_args()
 
 
 def signal_handler(sig, frame):
@@ -75,24 +89,16 @@ async def main():
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-    # Read user-configured options from a config file.
-    # A different config file path can be specified as the first command line argument
-    if len(sys.argv) > 1:
-        config_path: str = sys.argv[1]
-        if not os.path.isfile(config_path):
-            logger.fatal(f"Configuration file {config_path} doesn't exist, exiting.")
-            exit(1)
-    else:
-        config_path: str = "config.yaml"
-
-    # Read user-configured plugin-directory
-    if len(sys.argv) > 2:
-        plugin_dir: str = sys.argv[2]
-        if not os.path.isdir(plugin_dir):
-            logger.fatal(f"Plugin directory {plugin_dir} doesn't exist, exiting.")
-            exit(1)
-    else:
-        plugin_dir: str = "plugins"
+    arguments = parse_arguments()
+    config_path: str = arguments.config
+    if not os.path.isfile(config_path):
+        logger.fatal(f"Configuration file {config_path} doesn't exist, exiting.")
+        exit(1)
+    try:
+        plugin_dirs: list[str] = plugin_folders(([arguments.plugins] if arguments.plugins else []) + arguments.plugin_dir, dict(os.environ))
+    except FileNotFoundError as err:
+        logger.fatal(f"{err}, exiting.")
+        exit(1)
 
     # Read config file
     config = Config(config_path)
@@ -125,7 +131,7 @@ async def main():
     room_upgrader = RoomUpgrader(client, config.store_filepath, follow=config.follow_room_upgrades, leave_old_room=config.leave_upgraded_rooms)
 
     # instantiate the pluginLoader
-    plugin_loader = PluginLoader(config, client, plugins_dir=plugin_dir)
+    plugin_loader = PluginLoader(config, client, plugin_dirs)
     await plugin_loader.load_plugin_data()
     await plugin_loader.load_plugin_state()
     plugin_loader.apply_room_map()

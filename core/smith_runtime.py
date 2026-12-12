@@ -191,8 +191,9 @@ def help_of(handler: Callable) -> str:
 class SmithPlugin(LoadedPlugin):
     """A plugin written for smith_api, as the plugin loader sees it"""
 
-    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, plugins_dir: str = "plugins", tz: datetime.tzinfo = datetime.UTC):
+    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, files_dir: str = "plugins", tz: datetime.tzinfo = datetime.UTC):
         """
+        :param files_dir: the folder of the plugins' configuration and data, each plugin's in a subfolder of its name
         :param tz: the bot's time zone
         :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares, e.g. a time of
                              day of a timer
@@ -205,7 +206,7 @@ class SmithPlugin(LoadedPlugin):
         self.description = plugin.description
         if missing := check_migrations(plugin):
             raise DeclarationError(f"Plugin {plugin.name} has data version {plugin.data_version}, but no migration from version {', '.join(map(str, missing))}")
-        basepath: str = f"{plugins_dir}/{plugin.name}/{plugin.name}"
+        basepath: str = f"{files_dir}/{plugin.name}/{plugin.name}"
         self.__config_filename: str = f"{basepath}.yaml"
         self.__state_filename: str = f"{basepath}_state.json"
         self.__configuration: Any = self.__read_configuration()

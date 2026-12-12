@@ -101,8 +101,11 @@ The class used by all plugins, providing plugins with interface methods as descr
 
 #### `core/pluginloader.py`
 
-Handles dynamic (at startup) loading of any plugins in the `plugins`-directory: the object `plugin` of
-`plugins/<name>/<name>.py`, a plugin of the new interface `smith_api` or of the old one (`core/plugin.py`).
+Handles dynamic (at startup) loading of any plugins in the plugin folders: `plugins` next to `main.py`, then those given
+with `--plugin-dir` or `NIO_SMITH_PLUGIN_DIRS`. Each subfolder with a file of the same name is a plugin, imported as
+`plugins.<name>.<name>` from whichever folder it's in (the namespace package `plugins` searches all of them). The object
+`plugin` of the module is a plugin of the new interface `smith_api` or of the old one (`core/plugin.py`). A second plugin
+of the same name in a later folder is skipped.
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
 It receives events as the types of `smith_api` (converted by `core/callbacks.py`), finds the commands, handlers, buttons

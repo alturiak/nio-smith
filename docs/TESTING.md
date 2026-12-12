@@ -148,8 +148,9 @@ cd ~/PycharmProjects/nio-smith
 for f in plugins/*/requirements.txt; do .venv/bin/pip install -r $f; done
 ```
 
-The tests run on a copy of the plugins directory, so that test data and configuration don't end up in the working
-tree:
+The bot loads the plugins' code from the repository (`plugins/` next to `main.py`), and their configuration and data
+from `plugins/<name>/` in its working directory, a copy of the plugins directory, so that test data and configuration
+don't end up in the working tree:
 
 ```shell
 cd ~/nio-smith-test
@@ -219,7 +220,7 @@ e.g. `rss` uses, to certifi's CA certificates: Python's installers for macOS don
 ```shell
 cd ~/nio-smith-test
 SSL_CERT_FILE=$(~/PycharmProjects/nio-smith/.venv/bin/python -m certifi) \
-  ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/main.py config.yaml plugins
+  ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/main.py config.yaml
 ```
 
 The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `testenv.py start`

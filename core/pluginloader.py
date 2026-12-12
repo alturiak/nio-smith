@@ -1,12 +1,13 @@
 import asyncio
 import functools
-import glob
 import importlib
+import importlib.machinery
 import logging
 import operator
+import os
+import sys
 import traceback
 from collections.abc import Coroutine
-from os.path import basename, isdir
 from time import time
 from types import ModuleType
 from typing import Any
@@ -31,15 +32,77 @@ logger = logging.getLogger(__name__)
 # how long the bot doesn't try to remove the clicks on buttons in a room after it wasn't allowed to
 NO_REDACTIONS_RETRY_SECONDS = 3600
 
+# the folder of the bundled plugins, next to the bot
+BUNDLED_PLUGINS: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins")
+
+# further plugin folders, separated by ":", if none are given on the command line
+PLUGIN_DIRS_VARIABLE: str = "NIO_SMITH_PLUGIN_DIRS"
+
+
+def plugin_folders(given: list[str], environment: dict[str, str]) -> list[str]:
+    """
+    The folders plugins are searched in: the bundled plugins first, then the folders given on the command line, or else
+    those of NIO_SMITH_PLUGIN_DIRS. A folder given twice is searched once
+
+    :param given: folders given on the command line, in order
+    :param environment: the environment variables
+    :return: the folders, absolute
+    :raises FileNotFoundError: if a given folder doesn't exist
+    """
+
+    further: list[str] = given or [folder for folder in environment.get(PLUGIN_DIRS_VARIABLE, "").split(":") if folder]
+    folders: dict[str, str] = {}
+    for folder in [BUNDLED_PLUGINS] + further:
+        if not os.path.isdir(folder):
+            raise FileNotFoundError(f"Plugin folder {folder} doesn't exist")
+        folders.setdefault(os.path.realpath(folder), os.path.abspath(folder))
+    return list(folders.values())
+
+
+def use_plugin_folders(folders: list[str]) -> None:
+    """
+    Import plugins from the given folders, whichever they're in, as plugins.<name>.<name>: the namespace package `plugins`
+    searches all of them, in order. Plugins importing their own modules (`from plugins.<name> import ...`) keep working
+    """
+
+    package: ModuleType = sys.modules.get("plugins") or ModuleType("plugins")
+    package.__spec__ = importlib.machinery.ModuleSpec("plugins", None, is_package=True)
+    package.__spec__.submodule_search_locations = list(folders)
+    package.__path__ = list(folders)
+    package.__package__ = "plugins"
+    sys.modules["plugins"] = package
+    importlib.invalidate_caches()
+
+
+def find_plugins(folders: list[str]) -> dict[str, str]:
+    """
+    Find the plugins in the plugin folders: each subfolder containing a file of the same name (`<name>/<name>.py`). A
+    second plugin of the same name in a later folder is skipped with a warning, as both would use the same configuration
+    and data
+
+    :return: the plugins' names, sorted, with the folder each one is in
+    """
+
+    found: dict[str, str] = {}
+    for folder in folders:
+        for name in sorted(os.listdir(folder)):
+            if not os.path.isfile(os.path.join(folder, name, f"{name}.py")):
+                continue
+            if name in found:
+                logger.warning(f"Skipping plugin {name} in {folder}: a plugin of the same name has been found in {found[name]}")
+                continue
+            found[name] = folder
+    return dict(sorted(found.items()))
+
 
 class PluginLoader:
-    def __init__(self, config: Config, client: AsyncClient, plugins_dir: str = "plugins"):
+    def __init__(self, config: Config, client: AsyncClient, plugin_dirs: list[str] | None = None):
         """
         Imports plugins and runs them: plugins of the new interface `smith_api` directly (core/smith_runtime.py), those of the old
         one through their adapter (core/compat/legacy.py)
         :param config (Config): Bot configuration parameters
         :param client (AsyncClient): the bot's client instance
-        :param plugins_dir: (str) Directory containing the plugins
+        :param plugin_dirs: the folders plugins are searched in, in this order, see plugin_folders()
         """
 
         self.config: Config = config
@@ -63,16 +126,15 @@ class PluginLoader:
         if self.config.plugins_denylist:
             logger.info(f"Plugin denylist: {self.config.plugins_denylist}")
 
-        module_all = glob.glob(f"{plugins_dir}/*")
-        module_all.sort()
-        module_dirs: list[str] = [basename(d) for d in module_all if isdir(d) and not d.endswith("__pycache__")]
-        for module_name in module_dirs:
-            if not self.is_allowed_plugin(module_name):
-                logger.info(f"Skipping plugin {module_name} as it hasn't been allowed by configuration.")
+        folders: list[str] = plugin_dirs if plugin_dirs is not None else [BUNDLED_PLUGINS]
+        use_plugin_folders(folders)
+        for name, folder in find_plugins(folders).items():
+            if not self.is_allowed_plugin(name):
+                logger.info(f"Skipping plugin {name} as it hasn't been allowed by configuration.")
                 continue
-            if (module := self.__import(module_name)) and (plugin := self.__load(module_name, module, plugins_dir)):
+            if (module := self.__import(name, folder)) and (plugin := self.__load(name, folder, module)):
                 if plugin.name in self.__plugins:
-                    logger.warning(f"Skipping plugin {module_name}: a plugin named {plugin.name} has been loaded already.")
+                    logger.warning(f"Skipping plugin {name} in {folder}: a plugin named {plugin.name} has been loaded already.")
                 else:
                     self.__plugins[plugin.name] = plugin
 
@@ -87,30 +149,32 @@ class PluginLoader:
                 logger.info(f"  Timers:   {', '.join(timers)}")
 
     @staticmethod
-    def __import(module_name: str) -> ModuleType | None:
+    def __import(name: str, folder: str) -> ModuleType | None:
         """
-        :param module_name: the name of a plugin's folder
-        :return: its module plugins/<name>/<name>.py, None if it couldn't be imported
+        :param name: the name of a plugin
+        :param folder: the plugin folder it's in
+        :return: its module <folder>/<name>/<name>.py, imported as plugins.<name>.<name>, None if it couldn't be imported
         """
 
         try:
-            return importlib.import_module(f"plugins.{module_name}.{module_name}")
+            return importlib.import_module(f"plugins.{name}.{name}")
         except ModuleNotFoundError as err:
             # usually an optional requirement of the plugin that isn't installed
             logger.warning(
-                f"Skipping plugin {module_name}, module {err.name} is missing. Its requirements are listed in plugins/{module_name}/requirements.txt."
+                f"Skipping plugin {name}, module {err.name} is missing. Its requirements are listed in {os.path.join(folder, name, 'requirements.txt')}."
             )
         except KeyError:
-            logger.error(f"Error importing {module_name} due to missing configuration items. Skipping.")
+            logger.error(f"Error importing {name} due to missing configuration items. Skipping.")
         except smith_api.DeclarationError as err:
-            logger.error(f"Skipping plugin {module_name}: {err}")
+            logger.error(f"Skipping plugin {name} in {folder}: {err}")
         except Exception:
-            logger.error(f"Error importing {module_name} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
+            logger.error(f"Error importing {name} from {folder} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
         return None
 
-    def __load(self, module_name: str, module: ModuleType, plugins_dir: str) -> LoadedPlugin | None:
+    def __load(self, name: str, folder: str, module: ModuleType) -> LoadedPlugin | None:
         """
-        :param module_name: the name of a plugin's folder
+        :param name: the name of a plugin
+        :param folder: the plugin folder it's in
         :param module: its imported module
         :return: the plugin defined by the module, None if it doesn't define one or it couldn't be loaded
         """
@@ -120,11 +184,11 @@ class PluginLoader:
             return LegacyPlugin(plugin, self.__client, self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:
-                return SmithPlugin(plugin, self.__client, self.config.command_prefix, plugins_dir, self.config.timezone)
+                return SmithPlugin(plugin, self.__client, self.config.command_prefix, "plugins", self.config.timezone)
             except (smith_api.ConfigError, smith_api.DeclarationError) as err:
-                logger.error(f"Skipping plugin {plugin.name}: {err}")
+                logger.error(f"Skipping plugin {plugin.name} in {folder}: {err}")
                 return None
-        logger.warning(f"Skipping plugin {module_name}: plugins/{module_name}/{module_name}.py doesn't define `plugin`.")
+        logger.warning(f"Skipping plugin {name}: {os.path.join(folder, name, name + '.py')} doesn't define `plugin`.")
         return None
 
     def __start_task(self, coroutine: Coroutine) -> None:

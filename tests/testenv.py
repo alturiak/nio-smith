@@ -605,7 +605,7 @@ class Environment:
         log(f"Starting the bot, its output goes to {output}")
         with open(output, "w") as out:
             process = subprocess.Popen(
-                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml", "plugins"],
+                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml"],
                 cwd=self.dir,
                 env=bot_environment(),
                 stdout=out,

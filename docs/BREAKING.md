@@ -6,6 +6,13 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### A plugin folder given to main.py adds to the bundled plugins
+The bot always loads the plugins in `plugins` next to `main.py`. A folder given as the second argument
+(`python main.py config.yaml myplugins`) is searched after it, like those given with the new option `--plugin-dir` or in
+`NIO_SMITH_PLUGIN_DIRS`, instead of replacing it: a plugin found in both is loaded from `plugins`, the other one is
+skipped with a warning. To leave out bundled plugins, add them to `plugins.denylist` in `config.yaml`. The configuration
+and data of plugins are still read from `plugins/<name>/` in the bot's working directory.
+
 ### Plugin federation_status
 #### Requires cryptography and dnspython instead of pytz
 The federation_status plugin reads certificates with [cryptography](https://pypi.org/project/cryptography/), which
