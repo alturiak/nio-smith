@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from smith_api.data import Data, normalised
+from smith_api.errors import PrivilegeError
 from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
 from smith_api.types import Edit, Event, Member, Message, NoticeSet, PluginSummary, Profile, Reaction, Room, SentMessage, User
 
@@ -269,6 +270,10 @@ class Bot:
         """The loaded plugins, with their commands, e.g. for help"""
         return self.__host.plugins()
 
+    def resolve_room(self, room_id: str) -> str:
+        """The room replacing a room after room upgrades, the room itself if it hasn't been replaced"""
+        return self.__host.resolve_room(room_id)
+
 
 class Context:
     """
@@ -405,6 +410,33 @@ class Context:
         )
         event_id: str = await self._host.send(room_id, text, options)
         return SentMessage(self._host, room_id, event_id, notice=notice)
+
+    def __require_privilege(self, what: str) -> None:
+        if not self._host.privileged:
+            raise PrivilegeError(f"Plugin {self._host.plugin_name} isn't privileged, it can't {what}: declare it with Plugin(..., privileged=True)")
+
+    async def leave_room(self, room_id: str, *, forget: bool = False) -> None:
+        """
+        Make the bot leave a room, for privileged plugins (`Plugin(..., privileged=True)`)
+
+        :param forget: also forget the room, the bot's copy of its history
+        :raises PrivilegeError: if the plugin isn't privileged
+        :raises MatrixRequestError: if the room couldn't be left
+        """
+
+        self.__require_privilege("leave rooms")
+        await self._host.leave_room(room_id, forget)
+
+    async def request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        """
+        Move everything from one room to another as after a room upgrade, without verifying that it is the old room's
+        replacement: the bot joins the new room, plugins' registrations and data move along. For privileged plugins.
+
+        :raises PrivilegeError: if the plugin isn't privileged
+        """
+
+        self.__require_privilege("request room upgrades")
+        await self._host.request_room_upgrade(old_room_id, new_room_id)
 
     async def send_image(self, room_id: str, image: Any, *, caption: str = "", markdown: bool = True, link_previews: bool = True) -> SentMessage:
         """

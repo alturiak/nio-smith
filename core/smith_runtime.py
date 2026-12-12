@@ -49,7 +49,7 @@ class PluginHost(NioHost):
     """The services of the bot for one plugin, with its dynamic registrations"""
 
     def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
-        super().__init__(client, command_prefix, runtime.name, config, data, tz)
+        super().__init__(client, command_prefix, runtime.name, config, data, tz, runtime.plugin.privileged)
         self.__runtime: SmithPlugin = runtime
         self.__registry: Registry = runtime.registry
 

@@ -28,7 +28,7 @@ async def echo(ctx: CommandContext, *words: str):
 `!echo Great Scott` makes the bot answer `Great Scott`. The first paragraph of the docstring is the command's help text.
 All handlers are coroutine functions (`async def`).
 
-`Plugin(name, category=, description=, config=, data_version=, concurrent=, api=)`:
+`Plugin(name, category=, description=, config=, data_version=, concurrent=, privileged=, api=)`:
 
 - `name`: the plugin's name, also the name of its folder and files
 - `category`, `description`: where help lists it, and one line about what it does
@@ -36,6 +36,10 @@ All handlers are coroutine functions (`async def`).
 - `data_version`: the version of the format of its data, see [Data](#data)
 - `concurrent`: let its handlers run at the same time. By default, the handlers of a plugin run one after another, so a
   handler doesn't have to protect the plugin's data against another one changing it meanwhile
+- `privileged`: let it change the bot's rooms, for administering the bot: `await ctx.leave_room(room_id, forget=)`
+  (forgetting the room drops the bot's copy of its history) and `await ctx.request_room_upgrade(old_room_id,
+  new_room_id)` (moving everything to another room as after a room upgrade, without verifying that it is the
+  replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
   keeps it from being loaded
 
@@ -102,7 +106,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.config` | the plugin's configuration, an instance of its `Config` |
 | `ctx.data` | the plugin's data, see [Data](#data) |
 | `ctx.files` | the plugin's folder in the data folder (a `pathlib.Path`), for caches, downloads and other files it writes |
-| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help) |
+| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help), `resolve_room(room_id)` (the room replacing a room after room upgrades) |
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
@@ -137,6 +141,7 @@ for up to a second before sending a message.
   ``Sorry, `!rss_add` failed, the bot's log has the details.``
 - `MatrixRequestError` (with `status` and `errcode`, e.g. `M_FORBIDDEN`) is raised when the homeserver refuses or fails a
   request, `MatrixConnectionError` when it can't be reached.
+- `PrivilegeError` is raised when a plugin that isn't privileged uses a privileged service.
 
 ## Configuration
 
@@ -348,7 +353,7 @@ async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) ->
 | `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` | `ctx.federation.servers(room_ids)`, `.users_on(servers, room_ids)`, `.rooms_on(server)` |
 | `send_image`, `fetch_image_from_url` | `await ctx.send_image(room_id, image, caption=)`, `await ctx.fetch_image(url)` |
 | `update_notices` | `ctx.notices(render, posted=)` and `await notices.update(keys)` |
-| `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()` | not yet (privileged services) |
+| `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()`, `core.roommap.resolve` | `await ctx.request_room_upgrade(old, new)`, `await ctx.leave_room(room_id, forget=)` (`Plugin(..., privileged=True)`), `ctx.bot.resolve_room(room_id)` |
 
 Data stored by the old interface is read by a plugin rewritten for `smith_api` as version 1 of its data. The state of its
 dynamic registrations (`<name>_state.json`) isn't taken over: it's kept as `<name>_state.json.old`.

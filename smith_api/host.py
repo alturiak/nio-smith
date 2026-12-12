@@ -109,12 +109,15 @@ class Host(ABC):
     :param plugin_name: the plugin's name
     :param config: the plugin's configuration, an instance of the class it declares, None if it declares none
     :param data: the plugin's data
+    :param privileged: whether the plugin may change the bot's rooms
     """
 
-    def __init__(self, plugin_name: str, config: Any, data: Data):
+    def __init__(self, plugin_name: str, config: Any, data: Data, privileged: bool = False):
         self.plugin_name: str = plugin_name
         self.config: Any = config
         self.data: Data = data
+        # whether the plugin may change the bot's rooms, see Plugin(privileged=)
+        self.privileged: bool = privileged
 
     @property
     @abstractmethod
@@ -145,6 +148,22 @@ class Host(ABC):
     @abstractmethod
     def rate_limited(self) -> bool:
         """Whether the homeserver has rate-limited the bot's messages within the last minute"""
+
+    @abstractmethod
+    async def leave_room(self, room_id: str, forget: bool) -> None:
+        """
+        Leave a room, and forget it (the bot's copy of its history) if asked to; only for privileged plugins
+
+        :raises MatrixRequestError: if it couldn't be left
+        """
+
+    @abstractmethod
+    async def request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        """Move the bot's rooms, plugins' registrations and data from one room to another; only for privileged plugins"""
+
+    @abstractmethod
+    def resolve_room(self, room_id: str) -> str:
+        """The room replacing a room after room upgrades, the room itself if it hasn't been replaced"""
 
     @abstractmethod
     def rooms(self) -> list[str]:

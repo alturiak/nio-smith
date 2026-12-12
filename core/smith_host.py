@@ -9,6 +9,7 @@ import io
 import logging
 from asyncio import sleep
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import requests
@@ -18,13 +19,14 @@ from nio import (
     MatrixRoom,
     ProfileGetResponse,
     ReactionEvent,
+    RoomForgetResponse,
     RoomMessageText,
     RoomResolveAliasResponse,
     RoomRedactResponse,
     RoomSendResponse,
 )
 
-from core import fuzzy, membership, paths
+from core import fuzzy, membership, paths, roommap
 from core.version import VERSION
 from core.chat_functions import (
     expandable_body,
@@ -54,8 +56,10 @@ def request_error(message: str, response: object) -> MatrixRequestError:
 class NioHost(Host):
     """The services of the bot for one plugin, on matrix-nio"""
 
-    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data, tz: datetime.tzinfo):
-        super().__init__(plugin_name, config, data)
+    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data, tz: datetime.tzinfo, privileged: bool = False):
+        super().__init__(plugin_name, config, data, privileged)
+        # moves everything from one room to another (RoomUpgrader.request), set by the plugin loader for privileged plugins
+        self.room_upgrade: Callable[[str, str], Awaitable[None]] | None = None
         self.__client: AsyncClient = client
         self.__command_prefix: str = command_prefix
         self.__timezone: datetime.tzinfo = tz
@@ -136,6 +140,22 @@ class NioHost(Host):
     @property
     def rate_limited(self) -> bool:
         return membership.is_ratelimited("send")
+
+    async def leave_room(self, room_id: str, forget: bool) -> None:
+        if not await membership.leave(self.__client, room_id):
+            raise MatrixRequestError(f"Could not leave {room_id}, see the log")
+        if forget:
+            response = await self.__client.room_forget(room_id)
+            if not isinstance(response, RoomForgetResponse):
+                raise request_error(f"Left {room_id}, but could not forget it", response)
+
+    async def request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        if self.room_upgrade is None:
+            raise MatrixRequestError("Room upgrades aren't available")
+        await self.room_upgrade(old_room_id, new_room_id)
+
+    def resolve_room(self, room_id: str) -> str:
+        return roommap.resolve(room_id)
 
     def rooms(self) -> list[str]:
         return list(self.__client.rooms)

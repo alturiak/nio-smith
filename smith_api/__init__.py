@@ -30,7 +30,7 @@ from smith_api.context import (
     Users,
 )
 from smith_api.data import Data
-from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, UserError
+from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, PrivilegeError, UserError
 from smith_api.plugin import API_VERSION, Plugin
 from smith_api.types import CommandSummary, Edit, Event, Member, NoticeSet, Message, PluginSummary, Profile, Reaction, Room, SentMessage, User
 
@@ -56,6 +56,7 @@ __all__ = [
     "NoticeSet",
     "Plugin",
     "PluginSummary",
+    "PrivilegeError",
     "Profile",
     "Reaction",
     "Room",
