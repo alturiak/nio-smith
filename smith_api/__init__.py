@@ -15,7 +15,7 @@ context offering what they may use: the room, the sender, the event, replying, a
         await ctx.reply(" ".join(words), notice=False)
 """
 
-from smith_api.context import Bot, CommandContext, Context, EventContext, RoomContext, TimerContext
+from smith_api.context import Bot, ButtonContext, CommandContext, Commands, Context, EventContext, RoomContext, TimerContext
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, UserError
 from smith_api.plugin import API_VERSION, Plugin
@@ -24,7 +24,9 @@ from smith_api.types import Edit, Event, Message, Reaction, Room, SentMessage, U
 __all__ = [
     "API_VERSION",
     "Bot",
+    "ButtonContext",
     "CommandContext",
+    "Commands",
     "ConfigError",
     "Context",
     "Data",

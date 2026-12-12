@@ -1,11 +1,12 @@
 """
 Runs plugins written for the plugin interface `smith_api`: reads their configuration, creates the contexts of their
-handlers, parses the arguments of commands and keeps the last runs of their timers. The plugin loader finds what to run,
-core/smith_host.py offers the bot's services on matrix-nio.
+handlers, parses the arguments of commands, and keeps the last runs of their timers and their dynamic registrations
+(core/smith_registry.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services on matrix-nio.
 """
 
 import datetime
 import functools
+import inspect
 import json
 import logging
 import os
@@ -22,14 +23,17 @@ from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlu
 from core.plugin import DEFAULT_REPLACE_LIFETIME, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
 from core.smith_host import NioHost
+from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
+from core.smith_registry import ButtonRecord, CommandRecord, Registry, WatchRecord, replaced
 from core.timer import Timer
 from smith_api import config as smith_config
-from smith_api.arguments import ArgumentError, parse
+from smith_api.arguments import ArgumentError, parameters, parse
+from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext
 from smith_api.data import Data
-from smith_api.context import CommandContext, Context, EventContext, RoomContext, TimerContext
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
-from smith_api.plugin import CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
-from smith_api.types import Edit, Event, Message, Reaction
+from smith_api.host import DynamicCommand, Watch
+from smith_api.plugin import COMMAND_NAME, CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
+from smith_api.types import Edit, Event, Message, Reaction, SentMessage
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +45,121 @@ STATE_FORMAT: str = "smith_api"
 STATE_VERSION: int = 1
 
 
-def replaced(room_ids: list[str], old_room_id: str, new_room_id: str) -> list[str]:
-    """Rooms with one replaced by another. The result contains at least the new room: an empty list would allow all rooms"""
-    return list(dict.fromkeys(new_room_id if room_id == old_room_id else room_id for room_id in room_ids))
+class PluginHost(NioHost):
+    """The services of the bot for one plugin, with its dynamic registrations"""
+
+    def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data):
+        super().__init__(client, command_prefix, runtime.name, config, data)
+        self.__runtime: SmithPlugin = runtime
+        self.__registry: Registry = runtime.registry
+
+    def __handler_name(self, handler: Callable | None) -> str | None:
+        return None if handler is None else self.__runtime.plugin.handler_name(handler)
+
+    def watch_of(self, record: WatchRecord) -> Watch:
+        """A watch as plugins see it"""
+        return Watch(
+            event_type=REGISTRY_EVENT_TYPES[record.event_type],
+            handler=self.__runtime.plugin.handlers[record.handler],
+            of=record.of,
+            room_ids=list(record.room_ids),
+            expires=record.expires,
+            max_messages=record.messages_left,
+            context=record.context,
+        )
+
+    def watch(self, watch: Watch) -> None:
+        self.__registry.add_watch(
+            WatchRecord(
+                event_type=watch.event_type.__name__,
+                handler=self.__handler_name(watch.handler),
+                of=watch.of,
+                room_ids=list(watch.room_ids),
+                expires=watch.expires,
+                messages_left=watch.max_messages,
+                context=watch.context,
+            )
+        )
+
+    def unwatch(self, event_type: type | None, handler: Callable | None, of: str | None) -> int:
+        return self.__registry.remove_watches(event_type.__name__ if event_type else None, self.__handler_name(handler), of)
+
+    def watches(self, event_type: type | None, handler: Callable | None, of: str | None) -> list[Watch]:
+        return [self.watch_of(record) for record in self.__registry.find_watches(event_type.__name__ if event_type else None, self.__handler_name(handler), of)]
+
+    def set_watch_context(self, watch: Watch, context: Any) -> None:
+        key: tuple = (watch.event_type.__name__, self.__handler_name(watch.handler), watch.of, tuple(watch.room_ids))
+        self.__registry.set_watch_context(key, context)
+
+    async def add_buttons(self, room_id: str, event_id: str, buttons: dict[str, Callable], remove_clicks: bool, context: Any) -> None:
+        names: dict[str, str] = {key: self.__handler_name(handler) for key, handler in buttons.items()}
+        failed: list[str] = []
+        for key, name in names.items():
+            if existing := self.__registry.button(room_id, event_id, key):
+                existing.handler, existing.remove_clicks, existing.context = name, remove_clicks, context
+                continue
+            reaction_id: str | None = None
+            try:
+                reaction_id = await self.react(room_id, event_id, key)
+            except MatrixRequestError:
+                failed.append(key)
+            self.__registry.buttons.append(ButtonRecord(room_id, event_id, key, name, reaction_id, remove_clicks, context))
+        self.__registry.changed()
+        if failed:
+            raise MatrixRequestError(f"Could not offer the buttons {', '.join(failed)} on {event_id} in {room_id}")
+
+    async def remove_buttons(self, event_id: str, keys: list[str] | None) -> None:
+        removed: list[ButtonRecord] = [button for button in self.__registry.buttons_of(event_id) if keys is None or button.key in keys]
+        if not removed:
+            return
+        self.__registry.buttons = [button for button in self.__registry.buttons if button not in removed]
+        self.__registry.changed()
+        for button in removed:
+            if button.reaction_id:
+                try:
+                    await self.redact(button.room_id, button.reaction_id)
+                except MatrixRequestError as err:
+                    logger.warning(f"Plugin {self.plugin_name}: could not remove the reaction offering button {button.key}: {err}")
+
+    def buttons(self, event_id: str) -> list[str]:
+        return [button.key for button in self.__registry.buttons_of(event_id)]
+
+    def add_command(self, command: DynamicCommand) -> None:
+        if not COMMAND_NAME.match(command.name):
+            raise ValueError(f"Command {command.name!r}: names consist of letters, digits and underscores")
+        if any(declaration.name == command.name for declaration in self.__runtime.plugin.commands):
+            raise ValueError(f"Plugin {self.plugin_name} declares a command {command.name} already")
+        name: str = self.__handler_name(command.handler)
+        # checks that the handler takes arguments as commands do
+        parameters(command.handler)
+        self.__registry.commands[command.name] = CommandRecord(
+            command.name, name, command.help or help_of(command.handler), command.power_level, list(command.room_ids), command.context
+        )
+        self.__registry.changed()
+
+    def remove_command(self, name: str) -> bool:
+        if self.__registry.commands.pop(name, None) is None:
+            return False
+        self.__registry.changed()
+        return True
+
+    def commands(self) -> list[DynamicCommand]:
+        return [
+            DynamicCommand(
+                name=record.name,
+                handler=self.__runtime.plugin.handlers[record.handler],
+                help=record.help,
+                power_level=record.power_level,
+                room_ids=list(record.room_ids),
+                context=record.context,
+            )
+            for record in self.__registry.commands.values()
+        ]
+
+
+def help_of(handler: Callable) -> str:
+    """The first paragraph of a handler's docstring, in one line"""
+    return (inspect.getdoc(handler) or "").split("\n\n")[0].replace("\n", " ")
 
 
 class SmithPlugin(LoadedPlugin):
@@ -74,7 +190,10 @@ class SmithPlugin(LoadedPlugin):
             if unknown := smith_config.unknown_items(plugin.config_class, values):
                 logger.warning(f"{self.__config_filename}: unknown items {', '.join(unknown)}, they're ignored")
         self.__store: JsonFileStore = JsonFileStore(plugin, f"{basepath}.json")
-        self.host: NioHost = NioHost(client, command_prefix, plugin.name, self.config, Data(self.__store))
+        # the state isn't saved before it has been loaded, so that it isn't overwritten
+        self.__state_loaded: bool = False
+        self.registry: Registry = Registry(plugin, self.save_state)
+        self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store))
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
         self.__commands: dict[str, tuple[CommandDeclaration, CommandInfo]] = {
@@ -114,7 +233,10 @@ class SmithPlugin(LoadedPlugin):
         return self.__config_filename
 
     def commands(self) -> dict[str, CommandInfo]:
-        return {name: info for name, (declaration, info) in self.__commands.items()}
+        commands: dict[str, CommandInfo] = {
+            record.name: CommandInfo(record.name, record.help, record.power_level, list(record.room_ids)) for record in self.registry.commands.values()
+        }
+        return commands | {name: info for name, (declaration, info) in self.__commands.items()}
 
     def event_types(self) -> list[str]:
         return list(dict.fromkeys(EVENT_TYPES[declaration.event_type] for declaration, rooms in self.__events))
@@ -145,24 +267,45 @@ class SmithPlugin(LoadedPlugin):
             logger.warning(f"Could not tell {ctx.sender.id} in {ctx.room.id}: {err}")
 
     def command_call(self, name: str, line: str, message: Message, origin: Origin) -> Call:
-        return Call(f"command {name}", functools.partial(self.__run_command, self.__commands[name][0], line.split()[1:], message))
+        return Call(f"command {name}", functools.partial(self.__run_command, name, line.split()[1:], message))
 
-    async def __run_command(self, declaration: CommandDeclaration, args: list[str], message: Message) -> None:
+    async def __run_command(self, name: str, args: list[str], message: Message) -> None:
         prefix: str = self.host.command_prefix
-        ctx = CommandContext(self.host, message, declaration.name, args)
-        try:
-            values: list[Any] = parse(declaration.parameters, args)
-        except ArgumentError as err:
-            await self.__notify(ctx, f"{err}  \nUsage: `{prefix}{declaration.usage()}`")
+        if name in self.__commands:
+            declaration: CommandDeclaration = self.__commands[name][0]
+            handler, params, usage, context = declaration.handler, declaration.parameters, declaration.usage(), None
+        elif record := self.registry.commands.get(name):
+            handler = self.plugin.handlers[record.handler]
+            params = parameters(handler)
+            usage = CommandDeclaration(name, handler, params, record.help, 0, None).usage()
+            context = record.context
+        else:
+            # removed while waiting for the plugin's lock
             return
-        failure: str = f"Sorry, `{prefix}{declaration.name}` failed, the bot's log has the details."
-        await self.__run(ctx, declaration.handler, values, f"command {declaration.name}", failure)
+        ctx = CommandContext(self.host, message, name, args, context)
+        try:
+            values: list[Any] = parse(params, args)
+        except ArgumentError as err:
+            await self.__notify(ctx, f"{err}  \nUsage: `{prefix}{usage}`")
+            return
+        failure: str = f"Sorry, `{prefix}{name}` failed, the bot's log has the details."
+        await self.__run(ctx, handler, values, f"command {name}", failure)
 
     def __handlers(self, event_type: type[Event], room_id: str) -> list[EventDeclaration]:
         return [declaration for declaration, rooms in self.__events if declaration.event_type is event_type and (not rooms or room_id in rooms)]
 
+    def __watch_call(self, watch: WatchRecord, event: Event) -> Call:
+        what: str = f"{type(event).__name__} in watch by {watch.handler}"
+        return Call(what, functools.partial(self.__run_watch, watch, event, what))
+
+    async def __run_watch(self, watch: WatchRecord, event: Event, what: str) -> None:
+        # the watch may have ended while waiting for the plugin's lock
+        if watch not in self.registry.watches or watch.is_expired():
+            return
+        await self.__run(EventContext(self.host, event, self.host.watch_of(watch)), self.plugin.handlers[watch.handler], [], what)
+
     def event_calls(self, event: Message | Reaction, origin: Origin) -> list[Call]:
-        return [
+        calls: list[Call] = [
             Call(
                 f"{type(event).__name__} in {declaration.handler.__qualname__}",
                 functools.partial(
@@ -175,16 +318,33 @@ class SmithPlugin(LoadedPlugin):
             )
             for declaration in self.__handlers(type(event), event.room_id)
         ]
+        return calls + [self.__watch_call(watch, event) for watch in self.registry.watches if watch.matches(event)]
 
     def edit_calls(self, edit: Edit, origin: Origin, has_commands: bool) -> list[EditCall]:
+        calls: list[EditCall] = []
+        for watch in self.registry.watches:
+            if not watch.matches(edit):
+                continue
+            what: str = f"Edit in watch by {watch.handler}"
+            if watch.of is not None:
+                # edits of a specific message: also those containing commands, as long as the watch lasts
+                calls.append(EditCall(what, float("inf"), functools.partial(self.__run_watched_edit, watch, edit, what)))
+            elif not has_commands:
+                calls.append(EditCall(what, DEFAULT_REPLACE_LIFETIME.total_seconds(), functools.partial(self.__run_watched_edit, watch, edit, what)))
         if has_commands:
-            return []
-        return [
+            return calls
+        return calls + [
             EditCall(
                 f"Edit in {declaration.handler.__qualname__}", DEFAULT_REPLACE_LIFETIME.total_seconds(), functools.partial(self.__run_edit, declaration, edit)
             )
             for declaration in self.__handlers(Edit, edit.room_id)
         ]
+
+    async def __run_watched_edit(self, watch: WatchRecord, edit: Edit, what: str, latest: bool) -> None:
+        if watch.of is None and not latest:
+            logger.debug(f"Not passing edit {edit.id} to watch by {watch.handler}: {edit.replaces} isn't the most recent message in {edit.room_id}")
+            return
+        await self.__run_watch(watch, edit, what)
 
     async def __run_edit(self, declaration: EventDeclaration, edit: Edit, latest: bool) -> None:
         """Run a handler of edits, if the edited message has been the room's latest one when the edit arrived"""
@@ -195,7 +355,18 @@ class SmithPlugin(LoadedPlugin):
         await self.__run(EventContext(self.host, edit), declaration.handler, [], f"Edit in {declaration.handler.__qualname__}")
 
     def button_call(self, reaction: Reaction, origin: Origin) -> ButtonCall | None:
-        return None
+        button: ButtonRecord | None = self.registry.button(reaction.room_id, reaction.relates_to, reaction.key)
+        if button is None or reaction.id == button.reaction_id:
+            return None
+        what: str = f"button {button.key} of {button.event_id} in {button.room_id}"
+        return ButtonCall(what, functools.partial(self.__run_button, button, reaction, what), remove_clicks=button.remove_clicks)
+
+    async def __run_button(self, button: ButtonRecord, reaction: Reaction, what: str) -> None:
+        # the button may have been removed while waiting for the plugin's lock
+        if button not in self.registry.buttons:
+            return
+        message: SentMessage = SentMessage(self.host, button.room_id, button.event_id)
+        await self.__run(ButtonContext(self.host, message, button.key, reaction, button.context), self.plugin.handlers[button.handler], [], what)
 
     def __timer_method(self, declaration: TimerDeclaration) -> Callable:
         async def run_timer(client: AsyncClient):
@@ -216,19 +387,30 @@ class SmithPlugin(LoadedPlugin):
         self.host.data._load(await self.__store.load())
 
     def load_state(self) -> None:
-        """Read the last runs of the timers"""
+        """Read the last runs of the timers and the dynamic registrations"""
 
+        try:
+            self.__load_state()
+        finally:
+            self.__state_loaded = True
+
+    def __load_state(self) -> None:
         try:
             with open(self.__state_filename) as file:
                 state: Any = json.load(file)
         except FileNotFoundError:
             return
         except (OSError, ValueError) as err:
-            logger.error(f"Could not read {self.__state_filename}, the timers of plugin {self.name} start without their last runs: {err}")
+            logger.error(f"Could not read {self.__state_filename}, plugin {self.name} starts without its timers' last runs and dynamic registrations: {err}")
+            backup: str = f"{self.__state_filename}.damaged"
+            try:
+                shutil.copy2(self.__state_filename, backup)
+            except OSError:
+                pass
             return
         if not isinstance(state, dict) or state.get("format") != STATE_FORMAT:
             # e.g. a plugin rewritten for this interface, whose dynamic registrations of the old one aren't taken over
-            backup: str = f"{self.__state_filename}.old"
+            backup = f"{self.__state_filename}.old"
             logger.warning(
                 f"{self.__state_filename} is the state of the old plugin interface, which plugin {self.name} doesn't use anymore. "
                 f"Starting without it, it's kept as {backup}."
@@ -246,26 +428,34 @@ class SmithPlugin(LoadedPlugin):
                     timer.last_execution = datetime.datetime.fromisoformat(last_run).astimezone().replace(tzinfo=None)
                 except ValueError:
                     logger.warning(f"{self.__state_filename}: ignoring the last run of {timer.name}, {last_run!r} isn't a time")
+        self.registry.load(state, self.__state_filename)
 
     def save_state(self) -> None:
-        """Save the last runs of the timers"""
+        """Save the last runs of the timers and the dynamic registrations"""
 
+        if not self.__state_loaded:
+            return
         last_runs: dict[str, str] = {timer.name: timer.last_execution.astimezone().isoformat() for timer in self.__timers if timer.last_execution}
-        if not last_runs:
+        registrations: dict[str, Any] = self.registry.to_json()
+        if not last_runs and not any(registrations.values()) and not os.path.exists(self.__state_filename):
             return
         try:
-            write_file_atomically(self.__state_filename, json.dumps({"format": STATE_FORMAT, "version": STATE_VERSION, "timers": last_runs}, indent=2))
+            os.makedirs(os.path.dirname(self.__state_filename) or ".", exist_ok=True)
+            write_file_atomically(
+                self.__state_filename,
+                json.dumps({"format": STATE_FORMAT, "version": STATE_VERSION, "timers": last_runs} | registrations, indent=2, ensure_ascii=False),
+            )
         except OSError as err:
             logger.error(f"Could not write {self.__state_filename}: {err}")
 
     def count_message(self, room_id: str, event_id: str) -> None:
-        pass
+        self.registry.count_message(room_id, event_id)
 
     def expire(self) -> None:
-        pass
+        self.registry.expire()
 
     def room_ids(self) -> set[str]:
-        room_ids: set[str] = set()
+        room_ids: set[str] = self.registry.room_ids()
         for declaration, info in self.__commands.values():
             room_ids.update(info.rooms)
         for declaration, rooms in self.__events:
@@ -277,6 +467,7 @@ class SmithPlugin(LoadedPlugin):
             if old_room_id in info.rooms:
                 self.__commands[name] = (declaration, CommandInfo(info.name, info.help, info.power_level, replaced(info.rooms, old_room_id, new_room_id)))
         self.__events = [(declaration, replaced(rooms, old_room_id, new_room_id) if old_room_id in rooms else rooms) for declaration, rooms in self.__events]
+        self.registry.migrate_room(old_room_id, new_room_id)
 
     def room_upgrade_calls(self, old_room_id: str, new_room_id: str) -> list[Call]:
         return []

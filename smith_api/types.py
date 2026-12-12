@@ -1,8 +1,10 @@
 """Rooms, users, events and messages, as handed to plugins"""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from smith_api.data import normalised
 from smith_api.host import Host, SendOptions
 
 
@@ -54,6 +56,30 @@ class SentMessage:
     async def react(self, key: str) -> str:
         """:return: the event id of the reaction"""
         return await self.__host.react(self.room_id, self.id, key)
+
+    async def add_buttons(self, buttons: dict[str, Callable], *, remove_clicks: bool = True, context: Any = None) -> None:
+        """
+        Offer buttons on the message, kept across restarts: the bot reacts to it with each button's key, and a user
+        reacting with the same key calls the button's handler with a ButtonContext. Adding a key the message offers
+        already replaces its handler
+
+            await sent.add_buttons({"🗑️": remove})
+
+        :param buttons: the keys, e.g. emoji, and their handlers, declared with @plugin.handler
+        :param remove_clicks: redact the users' reactions afterwards, so that the button can be clicked again. Needs a
+                              power level allowing to redact other users' events
+        :param context: JSON values handed to the handlers as ctx.context
+        :raises MatrixRequestError: if a reaction couldn't be sent, the button is offered anyway
+        """
+        await self.__host.add_buttons(self.room_id, self.id, buttons, remove_clicks, normalised("context of buttons", context))
+
+    async def remove_buttons(self, keys: list[str] | None = None) -> None:
+        """Remove buttons from the message, all if keys aren't given"""
+        await self.__host.remove_buttons(self.id, keys)
+
+    def buttons(self) -> list[str]:
+        """The keys of the buttons the message offers"""
+        return self.__host.buttons(self.id)
 
     def __repr__(self) -> str:
         return f"SentMessage({self.room_id!r}, {self.id!r})"

@@ -97,6 +97,8 @@ class Plugin:
         self.events: list[EventDeclaration] = []
         self.timers: list[TimerDeclaration] = []
         self.migrations: dict[int, MigrationDeclaration] = {}
+        # handlers dynamic registrations refer to, by name, see handler()
+        self.handlers: dict[str, Callable] = {}
 
     def command(self, name: str | None = None, *, power_level: Configurable[int] = 0, rooms: Configurable[list[str] | None] = None) -> Callable:
         """
@@ -172,6 +174,35 @@ class Plugin:
             return handler
 
         return declare
+
+    def handler(self, handler: Callable) -> Callable:
+        """
+        Declare a handler dynamic registrations refer to: watches (ctx.watch()), buttons (SentMessage.add_buttons()) and
+        dynamic commands (ctx.commands.add()). They're stored with the handler's name, so that they're kept across
+        restarts: renaming a handler drops what refers to it
+
+            @plugin.handler
+            async def remove(ctx: ButtonContext):
+                await ctx.message.redact()
+        """
+
+        check_handler(handler, "Handler")
+        name: str = handler.__name__
+        if name in self.handlers and self.handlers[name] is not handler:
+            raise DeclarationError(f"Plugin {self.name} declares two handlers named {name}")
+        self.handlers[name] = handler
+        return handler
+
+    def handler_name(self, handler: Callable) -> str:
+        """
+        :return: the name a dynamic registration refers to a handler by
+        :raises DeclarationError: if it isn't declared with @plugin.handler
+        """
+
+        name: str = getattr(handler, "__name__", "")
+        if self.handlers.get(name) is not handler:
+            raise DeclarationError(f"{getattr(handler, '__qualname__', handler)} has to be declared with @plugin.handler of plugin {self.name}")
+        return name
 
     def migration(self, from_version: int) -> Callable:
         """

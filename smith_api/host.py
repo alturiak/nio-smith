@@ -4,7 +4,8 @@ types handed to them: it's the boundary that keeps plugins independent of the Ma
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from smith_api.data import Data
@@ -31,6 +32,50 @@ class SendOptions:
     mention_room: bool = False
     mentions: bool = True
     delay: int = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class Watch:
+    """
+    Events a handler waits for, see Context.watch()
+
+    :param event_type: Message, Reaction or Edit
+    :param handler: a handler declared with @plugin.handler
+    :param of: the event id of the event the events relate to, e.g. the message reactions are to, None for all
+    :param room_ids: the rooms of the events, all if empty
+    :param expires: when it ends, a timestamp, None if it doesn't
+    :param max_messages: the number of new messages in its rooms after which it ends, None if it doesn't
+    :param context: JSON values handed to the handler with each event
+    """
+
+    event_type: type
+    handler: Callable
+    of: str | None = None
+    room_ids: list[str] = field(default_factory=list)
+    expires: float | None = None
+    max_messages: int | None = None
+    context: Any = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class DynamicCommand:
+    """
+    A command added while the bot runs, see Commands.add()
+
+    :param name: the command's name, without the prefix
+    :param handler: a handler declared with @plugin.handler, taking arguments like the handlers of declared commands
+    :param help: one line about what it does
+    :param power_level: the power level users need in the room
+    :param room_ids: the rooms it's offered in, all if empty
+    :param context: JSON values handed to the handler with each use
+    """
+
+    name: str
+    handler: Callable
+    help: str = ""
+    power_level: int = 0
+    room_ids: list[str] = field(default_factory=list)
+    context: Any = None
 
 
 class Host(ABC):
@@ -90,3 +135,59 @@ class Host(ABC):
     @abstractmethod
     async def power_level(self, room_id: str, user_id: str) -> int:
         """The power level of a user in a room, taking the creators of version 12 rooms into account"""
+
+    @abstractmethod
+    def watch(self, watch: Watch) -> None:
+        """Add a watch, replacing one for the same events and handler"""
+
+    @abstractmethod
+    def unwatch(self, event_type: type | None, handler: Callable | None, of: str | None) -> int:
+        """
+        Remove the watches matching all of the given values
+
+        :return: how many have been removed
+        """
+
+    @abstractmethod
+    def watches(self, event_type: type | None, handler: Callable | None, of: str | None) -> list[Watch]:
+        """The watches matching all of the given values"""
+
+    @abstractmethod
+    def set_watch_context(self, watch: Watch, context: Any) -> None:
+        """Replace the context of a watch, if it still exists"""
+
+    @abstractmethod
+    async def add_buttons(self, room_id: str, event_id: str, buttons: dict[str, Callable], remove_clicks: bool, context: Any) -> None:
+        """
+        Offer buttons on an event by reacting to it with their keys, replacing the handlers of keys it offers already
+
+        :raises MatrixRequestError: if a reaction couldn't be sent, the button is offered anyway
+        """
+
+    @abstractmethod
+    async def remove_buttons(self, event_id: str, keys: list[str] | None) -> None:
+        """Remove buttons from an event, redacting the reactions offering them, all if keys is None"""
+
+    @abstractmethod
+    def buttons(self, event_id: str) -> list[str]:
+        """The keys of the buttons offered on an event"""
+
+    @abstractmethod
+    def add_command(self, command: DynamicCommand) -> None:
+        """
+        Add a command, replacing a dynamic one of the same name
+
+        :raises ValueError: if the plugin declares a command of that name
+        """
+
+    @abstractmethod
+    def remove_command(self, name: str) -> bool:
+        """
+        Remove a dynamic command
+
+        :return: whether there was one
+        """
+
+    @abstractmethod
+    def commands(self) -> list[DynamicCommand]:
+        """The dynamic commands of the plugin"""

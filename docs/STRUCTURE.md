@@ -121,8 +121,15 @@ calls the loader runs. matrix-nio's room and event come along with each event (`
 Runs plugins written for the new plugin interface `smith_api` (`SmithPlugin`): reads their configuration from
 `plugins/<name>/<name>.yaml` into the dataclass they declare, creates the contexts of their handlers, parses the
 arguments of commands from the handlers' signatures, and posts a `UserError` raised by a handler to the room. The last
-runs of their timers are kept in `plugins/<name>/<name>_state.json` as JSON. A state file of the old interface found
+runs of their timers and their dynamic registrations (`core/smith_registry.py`) are kept in
+`plugins/<name>/<name>_state.json` as JSON. `PluginHost` adds the registrations to the services of `core/smith_host.py`. A state file of the old interface found
 there, e.g. of a plugin that has been rewritten for `smith_api`, is moved to `<name>_state.json.old`.
+
+#### `core/smith_registry.py`
+
+The dynamic registrations of plugins written for `smith_api`: watches of events, buttons and dynamic commands, with their
+handlers referred to by name and their context as JSON, so they're kept across restarts. Registrations whose handler a
+plugin doesn't declare anymore are dropped when they're loaded.
 
 #### `core/smith_data.py`
 
@@ -185,11 +192,11 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 (`smith_api/host.py`):
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
-  `daily`, `weekly`, `migration`
-- `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, with `reply()`, `send()`,
-  the room, the sender, the plugin's configuration and its data
+  `daily`, `weekly`, `handler` (for dynamic registrations), `migration`
+- `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, `ButtonContext`, with
+  `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data and its dynamic commands
 - `smith_api/data.py`: the plugin's data (`ctx.data`), values stored under keys as JSON, with transactions
-- `smith_api/types.py`: rooms, users, events and sent messages
+- `smith_api/types.py`: rooms, users, events and sent messages, which offer buttons
 - `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line
 - `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
 - `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver
