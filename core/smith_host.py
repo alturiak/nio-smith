@@ -3,18 +3,31 @@ The services of the bot for plugins written for the plugin interface `smith_api`
 matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the plugins.
 """
 
+import asyncio
 import datetime
+import io
 import logging
 from asyncio import sleep
 from pathlib import Path
 from typing import Any
 
+import requests
 from nio import AsyncClient, JoinedMembersResponse, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
 
 from core import fuzzy, membership, paths
 from core.version import VERSION
-from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
+from core.chat_functions import (
+    expandable_body,
+    get_new_content,
+    get_replaced_event_id,
+    redact_event,
+    send_image,
+    send_reaction,
+    send_replace,
+    send_text_to_room,
+)
 from core.powerlevels import get_user_level
+from PIL import Image
 from smith_api.data import Data
 from smith_api.errors import MatrixRequestError
 from smith_api.host import Host, SendOptions
@@ -122,6 +135,25 @@ class NioHost(Host):
         if room is None:
             return {}
         return {"version": room.room_version, "encrypted": room.encrypted, "member_count": room.member_count}
+
+    def room_user_ids(self, room_id: str) -> list[str]:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        return list(room.users) if room else []
+
+    async def send_image(self, room_id: str, image: Any, caption: str, options: SendOptions) -> str:
+        response = await send_image(self.__client, room_id, image, caption=caption, markdown_convert=options.markdown, link_previews=options.link_previews)
+        if not isinstance(response, RoomSendResponse):
+            raise request_error(f"Could not send an image to {room_id}", response)
+        return response.event_id
+
+    async def fetch_image(self, url: str) -> Any:
+        try:
+            response = await asyncio.to_thread(requests.get, url, timeout=30)
+            response.raise_for_status()
+            return Image.open(io.BytesIO(response.content))
+        except Exception as err:
+            logger.debug(f"Could not fetch an image from {url}: {err!r}")
+            return None
 
     async def members(self, room_id: str) -> dict[str, str]:
         response = await self.__client.joined_members(room_id)

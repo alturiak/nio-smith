@@ -101,8 +101,12 @@ or `Context` for start and stop handlers. They share:
 | `ctx.files` | the plugin's folder in the data folder (a `pathlib.Path`), for caches, downloads and other files it writes |
 | `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help) |
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
+| `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
 | `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
+| `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
+| `await ctx.fetch_image(url)` | an image from a URL, `None` if it couldn't be fetched or isn't one |
+| `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.watch(...)`, `ctx.unwatch(...)`, `ctx.watching(...)` | waiting for events, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.schedule` | scheduled calls, see [Timers](#timers) |
 | `ctx.commands` | dynamic commands, see [Dynamic registrations](#dynamic-registrations) |
@@ -256,6 +260,29 @@ async def remove(ctx: ButtonContext):
   and a user reacting with the same key calls the handler with a `ButtonContext` (`ctx.message`, `ctx.key`, `ctx.event`,
   `ctx.context`). With `remove_clicks`, the bot redacts the user's reaction afterwards, so the button can be clicked
   again, if its power level allows it.
+- `ctx.notices(render, posted=)` keeps one notice per key, e.g. per link in a message, in step with the message's edits:
+  `await notices.update(keys)` posts a notice for each new key (`await render(key)` returns its Markdown, `None` for
+  none), keeps those of keys still there, edits notices of keys that are gone to show new ones, and redacts the rest.
+  `notices.posted` (event ids by key) goes into the watch's context:
+
+  ```python
+  async def describe(link: str) -> str | None:
+      return f"Roads? Where we're going, we don't need [roads]({link})."
+
+
+  @plugin.on(Message)
+  async def links(ctx: EventContext[Message]):
+      notices = ctx.notices(describe)
+      await notices.update(find_links(ctx.event.body))
+      ctx.watch(Edit, of=ctx.event, handler=links_edited, context=notices.posted)
+
+
+  @plugin.handler
+  async def links_edited(ctx: EventContext[Edit]):
+      notices = ctx.notices(describe, posted=ctx.context)
+      ctx.set_context(await notices.update(find_links(ctx.event.body)))
+  ```
+
 - `ctx.commands.add(name, handler, help=, power_level=, rooms=, context=)` adds a command, whose handler takes arguments
   like those of declared commands and gets the context as `ctx.context`; `ctx.commands.remove(name)`,
   `ctx.commands.names()`.
@@ -315,9 +342,9 @@ async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) ->
 | `client.rooms`, `client.user_id`, `is_ratelimited`, `core.version.VERSION` | `ctx.bot.rooms()`, `ctx.bot.is_in_room()`, `ctx.bot.user_id`, `ctx.bot.rate_limited`, `ctx.bot.version` |
 | `command.plugin_loader.get_plugins()` (help) | `ctx.bot.plugins()` |
 | `MatrixRoom.room_version`, `member_count`, `encrypted` | `ctx.room.version`, `ctx.room.member_count`, `ctx.room.encrypted` |
-| `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` | not yet (`ctx.federation`) |
-| `send_image`, `fetch_image_from_url` | not yet |
-| `update_notices` | not yet (`ctx.notices()`) |
+| `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` | `ctx.federation.servers(room_ids)`, `.users_on(servers, room_ids)`, `.rooms_on(server)` |
+| `send_image`, `fetch_image_from_url` | `await ctx.send_image(room_id, image, caption=)`, `await ctx.fetch_image(url)` |
+| `update_notices` | `ctx.notices(render, posted=)` and `await notices.update(keys)` |
 | `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()` | not yet (privileged services) |
 
 Data stored by the old interface is read by a plugin rewritten for `smith_api` as version 1 of its data. The state of its

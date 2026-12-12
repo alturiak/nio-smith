@@ -155,6 +155,23 @@ class Host(ABC):
         """`version`, `encrypted` and `member_count` of a room the bot is in, empty if it isn't"""
 
     @abstractmethod
+    def room_user_ids(self, room_id: str) -> list[str]:
+        """The members of a room the bot is in as of the last sync, joined and invited, without a request"""
+
+    @abstractmethod
+    async def send_image(self, room_id: str, image: Any, caption: str, options: SendOptions) -> str:
+        """
+        Upload an image (`PIL.Image.Image`) and send it, encrypted in encrypted rooms
+
+        :return: the event id
+        :raises MatrixRequestError: if it couldn't be uploaded or sent
+        """
+
+    @abstractmethod
+    async def fetch_image(self, url: str) -> Any:
+        """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or read"""
+
+    @abstractmethod
     async def members(self, room_id: str) -> dict[str, str]:
         """
         The joined members of a room and their display names (their user ids if they have none)

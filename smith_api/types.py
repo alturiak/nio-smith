@@ -159,6 +159,54 @@ class SentMessage:
         return f"SentMessage({self.room_id!r}, {self.id!r})"
 
 
+class NoticeSet:
+    """
+    Notices kept in step with a set of keys, e.g. one per link in a message, updated when the message is edited: notices
+    of keys that are still there stay as they are, notices of keys that are gone are edited to show new keys, and
+    redacted if there are fewer keys than before. Created by `ctx.notices()`.
+
+    :param posted: the notices posted, event ids by key, JSON, e.g. to keep as a watch's context
+    """
+
+    def __init__(self, host: Host, room_id: str, render: Callable, posted: dict[str, str] | None = None, link_previews: bool = True):
+        self.__host: Host = host
+        self.room_id: str = room_id
+        self.__render: Callable = render
+        self.__link_previews: bool = link_previews
+        self.posted: dict[str, str] = dict(posted or {})
+
+    async def update(self, keys: list[str]) -> dict[str, str]:
+        """
+        Bring the notices in step with the keys
+
+        :param keys: the current keys, in order, duplicates are ignored
+        :return: the notices posted now, event ids by key
+        """
+
+        from smith_api.host import SendOptions
+
+        options = SendOptions(notice=True, link_previews=self.__link_previews)
+        current: dict[str, str] = {}
+        reusable: list[str] = [event_id for key, event_id in self.posted.items() if key not in keys]
+        for key in dict.fromkeys(keys):
+            if key in self.posted:
+                current[key] = self.posted[key]
+                continue
+            text: str | None = await self.__render(key)
+            if text is None:
+                continue
+            if reusable:
+                event_id: str = reusable.pop(0)
+                await self.__host.edit(self.room_id, event_id, text, options)
+            else:
+                event_id = await self.__host.send(self.room_id, text, options)
+            current[key] = event_id
+        for event_id in reusable:
+            await self.__host.redact(self.room_id, event_id)
+        self.posted = current
+        return dict(current)
+
+
 class Room:
     """A room the bot is in"""
 
