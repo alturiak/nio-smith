@@ -16,7 +16,7 @@ from typing import Any
 import jsonpickle
 
 from core import paths
-from core.plugin import preserve_damaged_file, write_file_atomically
+from core.files import preserve_damaged_file, write_file_atomically
 from smith_api.data import DataStore
 from smith_api.plugin import Plugin
 

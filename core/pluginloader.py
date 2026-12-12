@@ -21,7 +21,7 @@ from core.chat_functions import redact_event, send_text_to_room
 from core.compat.legacy import LegacyPlugin
 from core.config import Config
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
-from core.plugin import Plugin
+from core.compat.plugin import Plugin
 from core.powerlevels import get_user_level
 from core.smith_data import DataLoadError
 from core.smith_runtime import SmithPlugin

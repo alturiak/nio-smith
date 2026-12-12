@@ -1,5 +1,5 @@
 """
-The adapter between the plugin loader and plugins of the old interface (core/plugin.py): runs their commands, hooks,
+The adapter between the plugin loader and plugins of the old interface (core/compat/plugin.py): runs their commands, hooks,
 buttons and timers with matrix-nio's objects, as they expect them. Also shows plugins of the new interface to plugins of
 the old one as they know plugins, e.g. to help.
 """
@@ -14,7 +14,7 @@ from nio import AsyncClient
 
 from core.bot_commands import Command
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
-from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
+from core.compat.plugin import Plugin, PluginButton, PluginCommand, PluginHook
 from core.scheduler import MAX_SLEEP, Daily, Hourly, Interval, Job, Schedule
 from core.timer import Timer
 from smith_api.types import Edit, Message, Reaction

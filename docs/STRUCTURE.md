@@ -97,17 +97,23 @@ internals: check it before upgrading matrix-nio, and remove it once the bug has 
 Custom error types for the bot. Currently there's only one special type that's
 defined for when a error is found while the config file is being processed.
 
-#### `core/plugin.py`
+#### `core/plugin.py`, `core/compat/plugin.py`
 
-The class used by all plugins, providing plugins with interface methods as described in
-[plugins/PLUGINS.md](../plugins/README.md)
+The old plugin interface, as described in [plugins/README.md](../plugins/README.md): plugins import `Plugin` from
+`core/plugin.py`, it's implemented in `core/compat/plugin.py`. Its classes keep the module name `core.plugin`, by which
+jsonpickle refers to them in the plugins' state. New plugins use `smith_api` ([PLUGINS.md](PLUGINS.md)).
+
+#### `core/files.py`
+
+Writes files in one step, so that an interrupted write can't leave a partial file behind, and keeps copies of files that
+couldn't be read.
 
 #### `core/pluginloader.py`
 
 Handles dynamic (at startup) loading of any plugins in the plugin folders: `plugins` next to `main.py`, then those given
 with `--plugin-dir` or `NIO_SMITH_PLUGIN_DIRS`. Each subfolder with a file of the same name is a plugin, imported as
 `plugins.<name>.<name>` from whichever folder it's in (the namespace package `plugins` searches all of them). The object
-`plugin` of the module is a plugin of the new interface `smith_api` or of the old one (`core/plugin.py`). A second plugin
+`plugin` of the module is a plugin of the new interface `smith_api` or of the old one (`core/compat/plugin.py`). A second plugin
 of the same name in a later folder is skipped.
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
@@ -208,7 +214,7 @@ run time, and is woken up after each handler of a plugin, which may have changed
 removes the expired hooks and watches of the plugins.
 
 #### `core/timer.py`
-The timers of the old plugin interface, as `core/plugin.py` keeps them in the plugins' state.
+The timers of the old plugin interface, as `core/compat/plugin.py` keeps them in the plugins' state.
 
 
 #### `smith_api/`

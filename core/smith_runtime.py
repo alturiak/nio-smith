@@ -19,8 +19,8 @@ from nio import AsyncClient
 
 from core import paths, roommap
 from core.compat.legacy import PluginView
-from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
-from core.plugin import DEFAULT_REPLACE_LIFETIME, preserve_damaged_file, write_file_atomically
+from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
+from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
 from core.smith_host import NioHost
 from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES

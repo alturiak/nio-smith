@@ -1,5 +1,5 @@
 """
-A timer of the old plugin interface (core/plugin.py), kept in the plugins' state by jsonpickle. core/scheduler.py runs them,
+A timer of the old plugin interface (core/compat/plugin.py), kept in the plugins' state by jsonpickle. core/scheduler.py runs them,
 see core/compat/legacy.py
 """
 
