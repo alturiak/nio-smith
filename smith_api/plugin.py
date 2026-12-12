@@ -4,7 +4,7 @@ import inspect
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import time, timedelta
 from typing import Any
 
 from smith_api import arguments
@@ -43,9 +43,12 @@ class EventDeclaration:
 
 @dataclass(frozen=True)
 class TimerDeclaration:
+    """A timer: at an interval, or daily at a time of day, on a day of the week if `on` is given"""
+
     handler: Callable
-    # an interval, or "daily"/"weekly": once a day roughly at midnight, once a week roughly at Monday, 00:00
-    frequency: Configurable[timedelta] | str
+    interval: Configurable[timedelta] | None = None
+    at: Configurable[str | time] | None = None
+    on: Configurable[str | int] | None = None
 
 
 @dataclass(frozen=True)
@@ -147,30 +150,44 @@ class Plugin:
 
     def every(self, interval: Configurable[timedelta]) -> Callable:
         """
-        Declare a timer, run at an interval. Timers are checked about every 30 seconds
+        Declare a timer, run at an interval, the first time right away. After a restart, it runs when the interval has
+        passed since its last run, right away if that has been while the bot was down
 
         :param interval: the time between two runs
         """
 
         def declare(handler: Callable) -> Callable:
             check_handler(handler, "Timer")
-            self.timers.append(TimerDeclaration(handler, interval))
+            self.timers.append(TimerDeclaration(handler, interval=interval))
             return handler
 
         return declare
 
-    def daily(self) -> Callable:
-        """Declare a timer, run once a day, roughly at midnight"""
-        return self.__fixed_timer("daily")
+    def daily(self, at: Configurable[str | time] = "00:00") -> Callable:
+        """
+        Declare a timer, run once a day. If the bot was down at that time, it runs once after the start
 
-    def weekly(self) -> Callable:
-        """Declare a timer, run once a week, roughly at Monday, 00:00"""
-        return self.__fixed_timer("weekly")
+        :param at: the time of day, `HH:MM` in the bot's time zone (option `timezone` of the bot)
+        """
 
-    def __fixed_timer(self, frequency: str) -> Callable:
         def declare(handler: Callable) -> Callable:
             check_handler(handler, "Timer")
-            self.timers.append(TimerDeclaration(handler, frequency))
+            self.timers.append(TimerDeclaration(handler, at=at))
+            return handler
+
+        return declare
+
+    def weekly(self, on: Configurable[str | int] = "monday", at: Configurable[str | time] = "00:00") -> Callable:
+        """
+        Declare a timer, run once a week. If the bot was down at that time, it runs once after the start
+
+        :param on: the day of the week, e.g. `monday`
+        :param at: the time of day, `HH:MM` in the bot's time zone (option `timezone` of the bot)
+        """
+
+        def declare(handler: Callable) -> Callable:
+            check_handler(handler, "Timer")
+            self.timers.append(TimerDeclaration(handler, at=at, on=on))
             return handler
 
         return declare

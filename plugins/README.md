@@ -244,10 +244,14 @@ finished, and finds the context stored by it.
 
 ### Timers
 - `add_timer`: define
-    - the method to be called (currently once every ~30s whenever a sync event is received)
+    - the method to be called
     - the frequency, in which the method is to be called, either as
-        - datetime.timedelta or
-        - str: "weekly", "daily", "hourly"
+        - datetime.timedelta,
+        - str: "weekly" (Mondays at midnight), "daily" (at midnight), "hourly" (at the start of each hour), in the bot's
+          time zone (option `timezone`), or
+        - None: about every 30 seconds
+    - A timer runs right away the first time. A timer that was due while the bot was down runs once after the start, a
+      timer raising an exception is tried again after 30 seconds.
 - `del_timer`: remove a previously added timer (only if `timer_type=="dynamic"`)
 - `has_timer_for_method`: check if a timer for the given method exists
 

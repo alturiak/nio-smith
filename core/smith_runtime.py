@@ -1,7 +1,7 @@
 """
 Runs plugins written for the plugin interface `smith_api`: reads their configuration, creates the contexts of their
 handlers, parses the arguments of commands, and keeps the last runs of their timers and their dynamic registrations
-(core/smith_registry.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services on matrix-nio.
+(core/smith_registry.py), offering their timers and scheduled calls to the scheduler (core/scheduler.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services on matrix-nio.
 """
 
 import datetime
@@ -24,14 +24,14 @@ from core.plugin import DEFAULT_REPLACE_LIFETIME, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
 from core.smith_host import NioHost
 from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
-from core.smith_registry import ButtonRecord, CommandRecord, Registry, WatchRecord, replaced
-from core.timer import Timer
+from core.smith_registry import ButtonRecord, CommandRecord, Registry, ScheduledRecord, WatchRecord, replaced
+from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
 from smith_api import config as smith_config
 from smith_api.arguments import ArgumentError, parameters, parse
 from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
-from smith_api.host import DynamicCommand, Watch
+from smith_api.host import DynamicCommand, ScheduledCall, Watch
 from smith_api.plugin import COMMAND_NAME, CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
 from smith_api.types import Edit, Event, Message, Reaction, SentMessage
 
@@ -48,8 +48,8 @@ STATE_VERSION: int = 1
 class PluginHost(NioHost):
     """The services of the bot for one plugin, with its dynamic registrations"""
 
-    def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data):
-        super().__init__(client, command_prefix, runtime.name, config, data)
+    def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
+        super().__init__(client, command_prefix, runtime.name, config, data, tz)
         self.__runtime: SmithPlugin = runtime
         self.__registry: Registry = runtime.registry
 
@@ -156,6 +156,32 @@ class PluginHost(NioHost):
             for record in self.__registry.commands.values()
         ]
 
+    def schedule(self, call: ScheduledCall) -> None:
+        self.__registry.add_scheduled(
+            ScheduledRecord(
+                self.__handler_name(call.handler),
+                call.key,
+                call.next_run.astimezone(datetime.UTC).isoformat(),
+                call.interval.total_seconds() if call.interval else None,
+                call.context,
+            )
+        )
+
+    def cancel(self, handler: Callable | None, key: str | None) -> int:
+        return self.__registry.cancel(self.__handler_name(handler), key)
+
+    def scheduled(self, handler: Callable | None, key: str | None) -> list[ScheduledCall]:
+        return [
+            ScheduledCall(
+                handler=self.__runtime.plugin.handlers[record.handler],
+                key=record.key,
+                next_run=record.due(),
+                interval=datetime.timedelta(seconds=record.interval) if record.interval else None,
+                context=record.context,
+            )
+            for record in self.__registry.find_scheduled(self.__handler_name(handler), key)
+        ]
+
 
 def help_of(handler: Callable) -> str:
     """The first paragraph of a handler's docstring, in one line"""
@@ -165,9 +191,11 @@ def help_of(handler: Callable) -> str:
 class SmithPlugin(LoadedPlugin):
     """A plugin written for smith_api, as the plugin loader sees it"""
 
-    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, plugins_dir: str = "plugins"):
+    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, plugins_dir: str = "plugins", tz: datetime.tzinfo = datetime.UTC):
         """
-        :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares
+        :param tz: the bot's time zone
+        :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares, e.g. a time of
+                             day of a timer
         :raises DeclarationError: if migrations of its data are missing
         """
 
@@ -193,7 +221,7 @@ class SmithPlugin(LoadedPlugin):
         # the state isn't saved before it has been loaded, so that it isn't overwritten
         self.__state_loaded: bool = False
         self.registry: Registry = Registry(plugin, self.save_state)
-        self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store))
+        self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store), tz)
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
         self.__commands: dict[str, tuple[CommandDeclaration, CommandInfo]] = {
@@ -206,10 +234,30 @@ class SmithPlugin(LoadedPlugin):
         self.__events: list[tuple[EventDeclaration, list[str]]] = [
             (declaration, list(resolve(declaration.rooms, self.config) or [])) for declaration in plugin.events
         ]
-        self.__timers: list[Timer] = [
-            Timer(f"{plugin.name}.{timer.handler.__name__}", self.__timer_method(timer), frequency=resolve(timer.frequency, self.config))
-            for timer in plugin.timers
-        ]
+        # the timers by name, with when they run, and their last runs
+        self.__timers: dict[str, tuple[TimerDeclaration, Schedule]] = {}
+        for timer in plugin.timers:
+            name: str = f"{plugin.name}.{timer.handler.__name__}"
+            if name in self.__timers:
+                raise DeclarationError(f"Plugin {plugin.name} declares {timer.handler.__name__} as a timer twice")
+            self.__timers[name] = (timer, self.__schedule(timer))
+        self.__last_runs: dict[str, datetime.datetime] = {}
+
+    def __schedule(self, timer: TimerDeclaration) -> Schedule:
+        """
+        :raises ConfigError: if the interval, the time of day or the day of the week read from the configuration isn't one
+        """
+
+        try:
+            if timer.interval is not None:
+                interval: Any = resolve(timer.interval, self.config)
+                if not isinstance(interval, datetime.timedelta) or interval <= datetime.timedelta(0):
+                    raise ValueError(f"the interval has to be a positive timedelta, not {interval!r}")
+                return Interval(interval)
+            on: Any = resolve(timer.on, self.config)
+            return Daily(time_of_day(resolve(timer.at, self.config)), on=weekday(on) if on is not None else None)
+        except ValueError as err:
+            raise ConfigError(f"Timer {timer.handler.__qualname__} of plugin {self.name}: {err}") from err
 
     def __read_configuration(self) -> Any:
         if not os.path.exists(self.__config_filename):
@@ -368,14 +416,40 @@ class SmithPlugin(LoadedPlugin):
         message: SentMessage = SentMessage(self.host, button.room_id, button.event_id)
         await self.__run(ButtonContext(self.host, message, button.key, reaction, button.context), self.plugin.handlers[button.handler], [], what)
 
-    def __timer_method(self, declaration: TimerDeclaration) -> Callable:
-        async def run_timer(client: AsyncClient):
-            await self.__run(TimerContext(self.host), declaration.handler, [], f"timer {declaration.handler.__qualname__}")
+    def jobs(self, tz: datetime.tzinfo) -> list[Job]:
+        jobs: list[Job] = [
+            Job(name, schedule.next_run(self.__last_runs.get(name), tz), functools.partial(self.__run_timer, name))
+            for name, (timer, schedule) in self.__timers.items()
+        ]
+        for call in self.registry.scheduled:
+            jobs.append(Job(f"{self.name}.schedule.{call.handler}.{call.key}", call.due(), functools.partial(self.__run_scheduled, call)))
+        return jobs
 
-        return run_timer
+    async def __run_timer(self, name: str) -> None:
+        """Run a timer, recording the start of the run as its last run, also if it fails"""
 
-    def timers(self) -> list[Timer]:
-        return self.__timers
+        timer: TimerDeclaration = self.__timers[name][0]
+        self.__last_runs[name] = datetime.datetime.now(datetime.UTC)
+        self.save_state()
+        await self.__run(TimerContext(self.host), timer.handler, [], f"timer {timer.handler.__qualname__}")
+
+    async def __run_scheduled(self, call: ScheduledRecord) -> None:
+        """Run a scheduled call: one run once is removed before, one repeated is scheduled again"""
+
+        # it may have been cancelled or replaced while waiting for the plugin's lock
+        if call not in self.registry.scheduled:
+            return
+        if call.interval:
+            call.next_run = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=call.interval)).isoformat()
+            self.registry.changed()
+        else:
+            self.registry.scheduled.remove(call)
+            self.registry.changed()
+        what: str = f"scheduled call of {call.handler}" + (f" ({call.key})" if call.key else "")
+        await self.__run(TimerContext(self.host, call.context), self.plugin.handlers[call.handler], [], what)
+
+    def timer_descriptions(self) -> list[str]:
+        return [f"{name} ({schedule})" for name, (timer, schedule) in self.__timers.items()]
 
     async def load_data(self) -> None:
         """
@@ -421,13 +495,12 @@ class SmithPlugin(LoadedPlugin):
                 logger.error(f"Could not move {self.__state_filename} to {backup}: {err}")
             return
         last_runs: dict[str, str] = state.get("timers") or {}
-        for timer in self.__timers:
-            if last_run := last_runs.get(timer.name):
+        for name in self.__timers:
+            if last_run := last_runs.get(name):
                 try:
-                    # Timer compares the server's local time without a time zone
-                    timer.last_execution = datetime.datetime.fromisoformat(last_run).astimezone().replace(tzinfo=None)
+                    self.__last_runs[name] = datetime.datetime.fromisoformat(last_run).astimezone(datetime.UTC)
                 except ValueError:
-                    logger.warning(f"{self.__state_filename}: ignoring the last run of {timer.name}, {last_run!r} isn't a time")
+                    logger.warning(f"{self.__state_filename}: ignoring the last run of {name}, {last_run!r} isn't a time")
         self.registry.load(state, self.__state_filename)
 
     def save_state(self) -> None:
@@ -435,7 +508,7 @@ class SmithPlugin(LoadedPlugin):
 
         if not self.__state_loaded:
             return
-        last_runs: dict[str, str] = {timer.name: timer.last_execution.astimezone().isoformat() for timer in self.__timers if timer.last_execution}
+        last_runs: dict[str, str] = {name: last_run.isoformat() for name, last_run in self.__last_runs.items()}
         registrations: dict[str, Any] = self.registry.to_json()
         if not last_runs and not any(registrations.values()) and not os.path.exists(self.__state_filename):
             return

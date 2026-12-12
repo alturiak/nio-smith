@@ -3,11 +3,11 @@
 import logging
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from smith_api.data import Data, normalised
-from smith_api.host import DynamicCommand, Host, SendOptions, Watch
+from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
 from smith_api.types import Edit, Event, Message, Reaction, Room, SentMessage, User
 
 # the events watches may wait for
@@ -18,6 +18,68 @@ def event_id_of(event: str | Event | SentMessage | None) -> str | None:
     if event is None or isinstance(event, str):
         return event
     return event.id
+
+
+class Schedule:
+    """
+    The plugin's scheduled calls (`ctx.schedule`): handlers run at a time or at an interval, kept across restarts. The
+    handlers are declared with @plugin.handler and get a TimerContext, with the context given here as ctx.context. A call
+    due while the bot was down runs once after the start
+
+        ctx.schedule.at(datetime(2015, 10, 21, 16, 29), arrival, key="hill valley", context={"by": ctx.sender.id})
+    """
+
+    def __init__(self, host: Host):
+        self.__host: Host = host
+
+    def at(self, when: datetime, handler: Callable, *, key: str = "", context: Any = None) -> None:
+        """
+        Run a handler once, at a time. Scheduling the same handler and key again replaces the call
+
+        :param when: the time, in the bot's time zone if it has none
+        :param handler: a handler declared with @plugin.handler
+        :param key: tells calls of the same handler apart, e.g. the name of a date
+        :param context: JSON values handed to the handler as ctx.context
+        :raises TypeError: if the context can't be stored as JSON
+        """
+
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=self.__host.timezone)
+        self.__host.schedule(ScheduledCall(handler=handler, key=key, next_run=when.astimezone(UTC), context=normalised("context", context)))
+
+    def after(self, delay: timedelta, handler: Callable, *, key: str = "", context: Any = None) -> None:
+        """Run a handler once, after some time, see at()"""
+        self.at(datetime.now(UTC) + delay, handler, key=key, context=context)
+
+    def every(self, interval: timedelta, handler: Callable, *, key: str = "", context: Any = None, first: datetime | None = None) -> None:
+        """
+        Run a handler at an interval, until the call is cancelled. Scheduling the same handler and key again replaces the
+        call
+
+        :param interval: the time between two runs
+        :param first: when it runs the first time, right away if not given
+        :raises ValueError: if the interval isn't positive
+        """
+
+        if interval <= timedelta(0):
+            raise ValueError("The interval has to be positive")
+        if first is not None and first.tzinfo is None:
+            first = first.replace(tzinfo=self.__host.timezone)
+        next_run: datetime = (first or datetime.now(UTC)).astimezone(UTC)
+        self.__host.schedule(ScheduledCall(handler=handler, key=key, next_run=next_run, interval=interval, context=normalised("context", context)))
+
+    def cancel(self, handler: Callable | None = None, *, key: str | None = None) -> int:
+        """
+        Cancel the calls matching all of the given values, all calls if none is given
+
+        :return: how many have been cancelled
+        """
+
+        return self.__host.cancel(handler, key)
+
+    def scheduled(self, handler: Callable | None = None, *, key: str | None = None) -> list[ScheduledCall]:
+        """The calls matching all of the given values, all if none is given"""
+        return self.__host.scheduled(handler, key)
 
 
 class Commands:
@@ -94,6 +156,11 @@ class Bot:
     def command_prefix(self) -> str:
         return self.__host.command_prefix
 
+    @property
+    def timezone(self) -> tzinfo:
+        """The bot's time zone, of timers running at a time of day"""
+        return self.__host.timezone
+
 
 class Context:
     """
@@ -102,6 +169,7 @@ class Context:
     :param config: the plugin's configuration, an instance of the class it declares, None if it declares none
     :param data: the plugin's data, kept across restarts
     :param commands: the plugin's dynamic commands
+    :param schedule: the plugin's scheduled calls
     :param bot: the bot's user id and command prefix
     :param log: the plugin's logger
     """
@@ -111,6 +179,7 @@ class Context:
         self.config: Any = host.config
         self.data: Data = host.data
         self.commands: Commands = Commands(host)
+        self.schedule: Schedule = Schedule(host)
         self.bot: Bot = Bot(host)
         self.log: logging.Logger = logging.getLogger(f"plugins.{host.plugin_name}")
 
@@ -323,4 +392,12 @@ class ButtonContext(RoomContext):
 
 
 class TimerContext(Context):
-    """What handlers of timers get"""
+    """
+    What handlers of timers and scheduled calls get
+
+    :param context: the context of a scheduled call, None for declared timers
+    """
+
+    def __init__(self, host: Host, context: Any = None):
+        super().__init__(host)
+        self.context: Any = context

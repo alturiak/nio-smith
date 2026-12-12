@@ -182,8 +182,16 @@ client's device list, are refused. The bot posts the emoji it calculated and con
 compares them with their client. Clients may still start the verification in the old room of an upgraded direct chat,
 so the emoji are also posted in its replacement.
 
+#### `core/scheduler.py`
+
+Runs the timers and scheduled calls of the plugins of both interfaces. Each has its next run time, computed from its last
+run: intervals add to it, daily and weekly timers take the next matching time in the bot's time zone (option
+`timezone`). A timer that was due while the bot was down runs once after the start. The scheduler sleeps until the next
+run time, and is woken up after each handler of a plugin, which may have changed its timers. Every 30 seconds, it also
+removes the expired hooks and watches of the plugins.
+
 #### `core/timer.py`
-Timers are used to by plugins to call recurring methods. 
+The timers of the old plugin interface, as `core/plugin.py` keeps them in the plugins' state.
 
 
 #### `smith_api/`
@@ -192,9 +200,10 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 (`smith_api/host.py`):
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
-  `daily`, `weekly`, `handler` (for dynamic registrations), `migration`
+  `daily(at=)`, `weekly(on=, at=)`, `handler` (for dynamic registrations), `migration`
 - `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, `ButtonContext`, with
-  `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data and its dynamic commands
+  `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data, its dynamic commands and
+  its scheduled calls (`ctx.schedule`)
 - `smith_api/data.py`: the plugin's data (`ctx.data`), values stored under keys as JSON, with transactions
 - `smith_api/types.py`: rooms, users, events and sent messages, which offer buttons
 - `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line

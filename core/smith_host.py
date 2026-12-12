@@ -3,6 +3,7 @@ The services of the bot for plugins written for the plugin interface `smith_api`
 matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the plugins.
 """
 
+import datetime
 import logging
 from asyncio import sleep
 from typing import Any
@@ -27,10 +28,11 @@ def request_error(message: str, response: object) -> MatrixRequestError:
 class NioHost(Host):
     """The services of the bot for one plugin, on matrix-nio"""
 
-    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data):
+    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data, tz: datetime.tzinfo):
         super().__init__(plugin_name, config, data)
         self.__client: AsyncClient = client
         self.__command_prefix: str = command_prefix
+        self.__timezone: datetime.tzinfo = tz
 
     @property
     def user_id(self) -> str:
@@ -39,6 +41,10 @@ class NioHost(Host):
     @property
     def command_prefix(self) -> str:
         return self.__command_prefix
+
+    @property
+    def timezone(self) -> datetime.tzinfo:
+        return self.__timezone
 
     async def send(self, room_id: str, text: str, options: SendOptions) -> str:
         if options.delay > 0 and not options.notice:

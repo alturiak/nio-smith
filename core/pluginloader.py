@@ -23,7 +23,7 @@ from core.plugin import Plugin
 from core.powerlevels import get_user_level
 from core.smith_data import DataLoadError
 from core.smith_runtime import SmithPlugin
-from core.timer import Timer
+from core.scheduler import Job, Scheduler
 from smith_api.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
@@ -54,9 +54,9 @@ class PluginLoader:
         self.__no_redactions: dict[str, float] = {}
         # one lock per plugin, see __run_locked()
         self.__plugin_locks: dict[str, asyncio.Lock] = {}
-        # names of timers which have been started and are not done yet
-        self.__running_timers: set[str] = set()
         self.__plugins: dict[str, LoadedPlugin] = {}
+        # runs the plugins' timers, started by start_scheduler()
+        self.scheduler: Scheduler = Scheduler(self.__jobs, self.__housekeeping)
 
         if self.config.plugins_allowlist:
             logger.info(f"Plugin allowlist: {self.config.plugins_allowlist}")
@@ -83,8 +83,8 @@ class PluginLoader:
                 logger.info(f"  Commands: {', '.join(commands)}")
             if event_types := plugin.event_types():
                 logger.info(f"  Hooks:    {', '.join(event_types)}")
-            if timers := plugin.timers():
-                logger.info(f"  Timers:   {', '.join(f'{timer.name} ({timer.frequency})' for timer in timers)}")
+            if timers := plugin.timer_descriptions():
+                logger.info(f"  Timers:   {', '.join(timers)}")
 
     @staticmethod
     def __import(module_name: str) -> ModuleType | None:
@@ -120,7 +120,7 @@ class PluginLoader:
             return LegacyPlugin(plugin, self.__client, self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:
-                return SmithPlugin(plugin, self.__client, self.config.command_prefix, plugins_dir)
+                return SmithPlugin(plugin, self.__client, self.config.command_prefix, plugins_dir, self.config.timezone)
             except (smith_api.ConfigError, smith_api.DeclarationError) as err:
                 logger.error(f"Skipping plugin {plugin.name}: {err}")
                 return None
@@ -162,30 +162,41 @@ class PluginLoader:
                 await call.run()
             except Exception:
                 logger.critical(f"Plugin failed to catch exception caused by {call.what}:", exc_info=True)
+        # the handler may have added or removed timers
+        self.scheduler.wake()
 
-    async def __run_timer(self, client, plugin: LoadedPlugin, timer: Timer) -> None:
-        """
-        Run a timer which is due and save the state of its plugin afterwards
-        :param client:
-        :param plugin: the timer's plugin
-        :param timer:
-        :return:
-        """
+    def __jobs(self) -> list[tuple[Job, Any]]:
+        """The timers and scheduled calls of all plugins, for the scheduler, with how to run them"""
 
-        try:
-            async with self.__get_lock(plugin):
-                # the timer may have been removed while we've been waiting for the lock
-                if timer not in plugin.timers():
-                    return
+        jobs: list[tuple[Job, Any]] = []
+        for plugin in self.__plugins.values():
+            try:
+                jobs += [(job, functools.partial(self.__run_job, plugin)) for job in plugin.jobs(self.config.timezone)]
+            except Exception:
+                logger.critical(f"Could not collect the timers of plugin {plugin.name}:", exc_info=True)
+        return jobs
 
-                try:
-                    if await timer.trigger(client):
-                        logger.debug(f"Timer {timer.name} triggered")
-                        plugin.save_state()
-                except Exception:
-                    logger.critical(f"Plugin failed to catch exception caused by timer {timer.name}:", exc_info=True)
-        finally:
-            self.__running_timers.discard(timer.name)
+    async def __run_job(self, plugin: LoadedPlugin, job: Job) -> None:
+        """Run a timer or scheduled call of a plugin under its lock"""
+
+        async with self.__get_lock(plugin):
+            try:
+                await job.run()
+            except Exception:
+                logger.critical(f"Plugin failed to catch exception caused by timer {job.name}:", exc_info=True)
+
+    def __housekeeping(self) -> None:
+        """Remove what has expired, regularly"""
+
+        for plugin in self.__plugins.values():
+            plugin.expire()
+
+    def start_scheduler(self) -> None:
+        """Start running the plugins' timers, once the bot is connected"""
+
+        if not self.scheduler.running:
+            logger.info("Starting the timers of the plugins")
+            self.scheduler.start()
 
     def get_restricted_power_levels(self, room_id: str) -> set[int]:
         """
@@ -458,32 +469,3 @@ class PluginLoader:
                 f"Not allowed to remove clicks on buttons in {reaction.room_id}, not trying again for {NO_REDACTIONS_RETRY_SECONDS // 60} minutes: "
                 f"{getattr(response, 'message', response)}"
             )
-
-    async def run_timers(self, client, timestamp: float) -> float:
-        """
-        Checks all timers if their execution is due and starts them. A timer isn't started again while it's still running.
-        :param client:
-        :param timestamp: timestamp of last execution to make sure we're not running more than once every 30s
-        :return:
-        """
-
-        """Do not run timers more often than every 30s"""
-        if time() >= timestamp + 30:
-
-            for plugin in self.__plugins.values():
-                plugin.expire()
-
-            # check all timers for execution
-            for plugin in self.__plugins.values():
-                for timer in plugin.timers():
-                    if timer.name not in self.__running_timers:
-                        try:
-                            if await timer.should_trigger():
-                                self.__running_timers.add(timer.name)
-                                self.__start_task(self.__run_timer(client, plugin, timer))
-                        except Exception:
-                            logger.critical(f"Could not check timer {timer.name}:", exc_info=True)
-
-            return time()
-        else:
-            return timestamp

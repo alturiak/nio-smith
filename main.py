@@ -4,7 +4,6 @@ import logging
 import asyncio
 import os
 import sys
-from time import time
 from asyncio import sleep
 import signal
 from nio import (
@@ -45,16 +44,14 @@ except ModuleNotFoundError:
 
 client: AsyncClient
 plugin_loader: PluginLoader
-timestamp: float = time()
 
 
 async def run_plugins(response):
+    """Start the plugins' timers after the first sync, once the bot is connected"""
 
     global plugin_loader
-    global client
-    global timestamp
 
-    timestamp = await plugin_loader.run_timers(client, timestamp)
+    plugin_loader.start_scheduler()
 
 
 def signal_handler(sig, frame):

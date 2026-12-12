@@ -6,6 +6,7 @@ types handed to them: it's the boundary that keeps plugins independent of the Ma
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
 from smith_api.data import Data
@@ -78,6 +79,25 @@ class DynamicCommand:
     context: Any = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class ScheduledCall:
+    """
+    A call of a handler at a time, see Schedule
+
+    :param handler: a handler declared with @plugin.handler, getting a TimerContext
+    :param key: tells calls of the same handler apart: scheduling a handler with the same key again replaces the call
+    :param next_run: when it's run (next), with a time zone
+    :param interval: the time between runs of a repeated call, None if it's run once
+    :param context: JSON values handed to the handler as ctx.context
+    """
+
+    handler: Callable
+    key: str = ""
+    next_run: datetime
+    interval: timedelta | None = None
+    context: Any = None
+
+
 class Host(ABC):
     """
     The services of the bot, one instance per plugin
@@ -101,6 +121,11 @@ class Host(ABC):
     @abstractmethod
     def command_prefix(self) -> str:
         """The prefix of commands, e.g. `!`"""
+
+    @property
+    @abstractmethod
+    def timezone(self) -> tzinfo:
+        """The bot's time zone, of timers running at a time of day"""
 
     @abstractmethod
     async def send(self, room_id: str, text: str, options: SendOptions) -> str:
@@ -191,3 +216,19 @@ class Host(ABC):
     @abstractmethod
     def commands(self) -> list[DynamicCommand]:
         """The dynamic commands of the plugin"""
+
+    @abstractmethod
+    def schedule(self, call: ScheduledCall) -> None:
+        """Schedule a call, replacing one of the same handler and key"""
+
+    @abstractmethod
+    def cancel(self, handler: Callable | None, key: str | None) -> int:
+        """
+        Cancel the scheduled calls matching all of the given values
+
+        :return: how many have been cancelled
+        """
+
+    @abstractmethod
+    def scheduled(self, handler: Callable | None, key: str | None) -> list[ScheduledCall]:
+        """The scheduled calls matching all of the given values"""

@@ -3,6 +3,7 @@ The dynamic registrations of a plugin written for `smith_api`: watches, buttons 
 plugin's state, their handlers referred to by name. core/smith_runtime.py dispatches events to them.
 """
 
+import datetime
 import logging
 import math
 import time
@@ -87,6 +88,22 @@ class CommandRecord:
     context: Any = None
 
 
+@dataclass
+class ScheduledRecord:
+    """A scheduled call, see smith_api.context.Schedule"""
+
+    handler: str
+    key: str
+    # when it's run next, ISO 8601 in UTC
+    next_run: str
+    # seconds between runs, None if it's run once
+    interval: float | None = None
+    context: Any = None
+
+    def due(self) -> datetime.datetime:
+        return datetime.datetime.fromisoformat(self.next_run)
+
+
 class Registry:
     """
     The dynamic registrations of a plugin
@@ -101,6 +118,7 @@ class Registry:
         self.watches: list[WatchRecord] = []
         self.buttons: list[ButtonRecord] = []
         self.commands: dict[str, CommandRecord] = {}
+        self.scheduled: list[ScheduledRecord] = []
 
     def handler(self, name: str) -> Callable | None:
         """The handler of a registration, None if the plugin doesn't declare it (anymore)"""
@@ -166,6 +184,22 @@ class Registry:
     def buttons_of(self, event_id: str) -> list[ButtonRecord]:
         return [button for button in self.buttons if button.event_id == event_id]
 
+    # scheduled calls
+
+    def find_scheduled(self, handler: str | None, key: str | None) -> list[ScheduledRecord]:
+        return [call for call in self.scheduled if (handler is None or call.handler == handler) and (key is None or call.key == key)]
+
+    def add_scheduled(self, call: ScheduledRecord) -> None:
+        self.scheduled = [existing for existing in self.scheduled if (existing.handler, existing.key) != (call.handler, call.key)] + [call]
+        self.changed()
+
+    def cancel(self, handler: str | None, key: str | None) -> int:
+        cancelled: list[ScheduledRecord] = self.find_scheduled(handler, key)
+        if cancelled:
+            self.scheduled = [call for call in self.scheduled if call not in cancelled]
+            self.changed()
+        return len(cancelled)
+
     # room upgrades
 
     def room_ids(self) -> set[str]:
@@ -201,6 +235,7 @@ class Registry:
             "watches": [asdict(watch) for watch in self.watches],
             "buttons": [asdict(button) for button in self.buttons],
             "commands": [asdict(command) for command in self.commands.values()],
+            "scheduled": [asdict(call) for call in self.scheduled],
         }
 
     def load(self, state: dict[str, Any], filename: str) -> None:
@@ -223,3 +258,11 @@ class Registry:
         self.watches = records("watches", WatchRecord)
         self.buttons = records("buttons", ButtonRecord)
         self.commands = {command.name: command for command in records("commands", CommandRecord)}
+        self.scheduled = []
+        for call in records("scheduled", ScheduledRecord):
+            try:
+                call.due()
+            except (TypeError, ValueError):
+                logger.warning(f"{filename}: ignoring the call of {call.handler}, {call.next_run!r} isn't a time")
+                continue
+            self.scheduled.append(call)

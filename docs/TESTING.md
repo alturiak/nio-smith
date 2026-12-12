@@ -187,8 +187,8 @@ The plugins' sample configurations are used as they are, except for:
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run), and
-  `check_interval: 0.5`, the shortest interval the plugin loader runs timers at, so that outages and recoveries are
-  posted within 30 seconds.
+  `check_interval: 0.5`, the shortest interval the plugin allows, so that outages and recoveries are posted within 30
+  seconds.
 - `plugins/federation_status/federation_status.yaml`: `verify_certificates: false`, as the homeservers' certificates
   are self-signed, and `federation_tester_url: http://127.0.0.1:8492`, where the script serves the API of the
   federation tester (`--federation-tester-port`, the port has to be free while the tests run), as the public one can't
@@ -386,6 +386,10 @@ core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (1:00:00)
 core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
 ```
+
+After the first sync, following `Logged in as`, the bot starts the plugins' timers (see
+`core/scheduler.py`), which run from then on when they're due, instead of being checked with each sync:
+`core.pluginloader [INFO] Starting the timers of the plugins`.
 
 `cashup` and `coingecko` are deprecated and log a warning before their `Loaded plugin` line:
 `plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release`,

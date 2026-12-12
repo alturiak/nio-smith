@@ -5,6 +5,7 @@ core/compat/legacy.py. The loader finds commands, events, buttons and timers for
 one after another per plugin, logging exceptions.
 """
 
+import datetime
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from typing import Any
 
 from nio import MatrixRoom
 
-from core.timer import Timer
+from core.scheduler import Job
 from smith_api.types import Edit, Message, Reaction
 
 
@@ -152,8 +153,16 @@ class LoadedPlugin(ABC):
         """Its button clicked by a reaction, if it is one"""
 
     @abstractmethod
-    def timers(self) -> list[Timer]:
-        """Its current timers"""
+    def jobs(self, tz: datetime.tzinfo) -> list[Job]:
+        """
+        Its timers and scheduled calls, with when they're due next
+
+        :param tz: the bot's time zone, of timers running at a time of day
+        """
+
+    @abstractmethod
+    def timer_descriptions(self) -> list[str]:
+        """Its timers, for the log: their names and when they run"""
 
     @abstractmethod
     async def load_data(self) -> None:

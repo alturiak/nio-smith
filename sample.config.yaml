@@ -5,6 +5,9 @@
 # The string to prefix messages with to talk to the bot, e.g. "!help" or "! help". Spaces after it are ignored.
 command_prefix: "!"
 
+# The time zone of timers running at a time of day, e.g. "Europe/Berlin" or "UTC". The system's if not set
+# timezone: "Europe/Berlin"
+
 # Options for connecting to the bot's Matrix account
 matrix:
   # The Matrix User ID of the bot account

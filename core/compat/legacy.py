@@ -4,8 +4,10 @@ buttons and timers with matrix-nio's objects, as they expect them. Also shows pl
 the old one as they know plugins, e.g. to help.
 """
 
+import datetime
 import functools
 import logging
+import time
 from typing import Any
 
 from nio import AsyncClient
@@ -13,10 +15,26 @@ from nio import AsyncClient
 from core.bot_commands import Command
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.plugin import Plugin, PluginButton, PluginCommand, PluginHook
+from core.scheduler import MAX_SLEEP, Daily, Hourly, Interval, Job, Schedule
 from core.timer import Timer
 from smith_api.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
+
+
+def schedule_of(timer: Timer) -> Schedule:
+    """When a timer of the old interface runs: at its interval, daily or weekly at midnight, hourly, or every 30 seconds"""
+
+    if isinstance(timer.frequency, datetime.timedelta):
+        return Interval(timer.frequency)
+    if timer.frequency == "daily":
+        return Daily(datetime.time(0, 0), right_away=True)
+    if timer.frequency == "weekly":
+        return Daily(datetime.time(0, 0), on=0, right_away=True)
+    if timer.frequency == "hourly":
+        return Hourly()
+    # no frequency: as often as the old interface checked timers
+    return Interval(MAX_SLEEP)
 
 
 def relates_to(event: Message | Reaction | Edit) -> str | None:
@@ -38,6 +56,8 @@ class LegacyPlugin(LoadedPlugin):
         self.__plugin_loader: Any = plugin_loader
         plugin._set_client(client)
         plugin.command_prefix = config.command_prefix
+        # when timers which failed are tried again, by name
+        self.__retries: dict[str, float] = {}
 
     @property
     def view(self) -> Plugin:
@@ -109,8 +129,38 @@ class LegacyPlugin(LoadedPlugin):
             remove_clicks=button.remove_clicks,
         )
 
-    def timers(self) -> list[Timer]:
-        return self.plugin._get_timers()
+    def jobs(self, tz: datetime.tzinfo) -> list[Job]:
+        jobs: list[Job] = []
+        for timer in self.plugin._get_timers():
+            # the old interface keeps the server's local time, without a time zone
+            last_run: datetime.datetime | None = timer.last_execution.astimezone(datetime.UTC) if timer.last_execution else None
+            due: datetime.datetime = schedule_of(timer).next_run(last_run, tz)
+            if retry := self.__retries.get(timer.name):
+                due = max(due, datetime.datetime.fromtimestamp(retry, datetime.UTC))
+            jobs.append(Job(f"{self.name}:{timer.name}", due, functools.partial(self.__run_timer, timer)))
+        return jobs
+
+    async def __run_timer(self, timer: Timer) -> None:
+        """
+        Run a timer and save the plugin's state. A timer raising an exception isn't counted as run, and is tried again
+        after 30 seconds, as the old interface did
+        """
+
+        # the timer may have been removed while waiting for the plugin's lock
+        if timer not in self.plugin._get_timers():
+            return
+        try:
+            await timer.method(self.__client)
+        except Exception:
+            self.__retries[timer.name] = time.time() + MAX_SLEEP.total_seconds()
+            raise
+        self.__retries.pop(timer.name, None)
+        timer.last_execution = datetime.datetime.now()
+        logger.debug(f"Timer {timer.name} triggered")
+        self.plugin._save_state()
+
+    def timer_descriptions(self) -> list[str]:
+        return [f"{timer.name} ({timer.frequency})" for timer in self.plugin._get_timers()]
 
     async def load_data(self) -> None:
         self.plugin.plugin_data = await self.plugin._load_data_from_file()

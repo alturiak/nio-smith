@@ -5,6 +5,7 @@ import yaml
 import sys
 from typing import Any
 from core.errors import ConfigError
+from core.scheduler import timezone
 
 logger = logging.getLogger()
 
@@ -107,6 +108,13 @@ class Config:
         self.botmasters = self._get_cfg(["matrix", "botmasters"], required=False, default=[])
 
         self.command_prefix = self._get_cfg(["command_prefix"], default="!")
+
+        # the time zone of timers running at a time of day, the system's if not set
+        self.timezone_name: str | None = self._get_cfg(["timezone"], default=None, required=False)
+        try:
+            self.timezone = timezone(self.timezone_name)
+        except ValueError as err:
+            raise ConfigError(f"timezone: {err}") from err
 
         # room upgrades
         self.follow_room_upgrades = self._get_cfg(["room_upgrades", "follow"], default=True, required=False)
