@@ -28,7 +28,7 @@ async def echo(ctx: CommandContext, *words: str):
 `!echo Great Scott` makes the bot answer `Great Scott`. The first paragraph of the docstring is the command's help text.
 All handlers are coroutine functions (`async def`).
 
-`Plugin(name, category=, description=, config=, data_version=, concurrent=, api=)`:
+`Plugin(name, category=, description=, config=, data_version=, concurrent=, privileged=, api=)`:
 
 - `name`: the plugin's name, also the name of its folder and files
 - `category`, `description`: where help lists it, and one line about what it does
@@ -36,6 +36,10 @@ All handlers are coroutine functions (`async def`).
 - `data_version`: the version of the format of its data, see [Data](#data)
 - `concurrent`: let its handlers run at the same time. By default, the handlers of a plugin run one after another, so a
   handler doesn't have to protect the plugin's data against another one changing it meanwhile
+- `privileged`: let it change the bot's rooms, for administering the bot: `await ctx.leave_room(room_id, forget=)`
+  (forgetting the room drops the bot's copy of its history) and `await ctx.request_room_upgrade(old_room_id,
+  new_room_id)` (moving everything to another room as after a room upgrade, without verifying that it is the
+  replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
   keeps it from being loaded
 
@@ -65,9 +69,12 @@ async def rss_add(ctx: CommandContext, url: str, label: str = ""):
 ```
 
 - Parameters are `str` (also if not annotated), `int`, `float` or `bool` (`yes`/`no`, `on`/`off`, ...), optional if
-  they have a default, and at most one `*name` at the end takes all remaining arguments.
+  they have a default (`where: Room | None = None`), and at most one `*name` at the end takes all remaining arguments.
+- `User` parameters take a user id, a link to a user, or the display name of a member of the room (one word, ignoring
+  case), `Room` parameters a room id, a room address (`#name:server`) or a link to a room. They get a `User` or `Room`,
+  an unknown one is answered like a wrong argument.
 - Wrong arguments are answered with what's wrong and the usage line generated from the signature
-  (`Usage: !rss_add <url> [<label>]`), the handler isn't run.
+  (`Usage: !rss_add <url> [<label>]`), the handler isn't run. Help lists commands with their usage lines.
 - `ctx.args` has the arguments as given, `ctx.command` the command's name, `ctx.event` the message containing it.
 - `power_level` is what users need in the room, `rooms` the rooms the command is offered in (all if not given).
 - Mistyped commands are matched against the commands offered in the room, if fuzzywuzzy is installed.
@@ -99,9 +106,14 @@ or `Context` for start and stop handlers. They share:
 | `ctx.config` | the plugin's configuration, an instance of its `Config` |
 | `ctx.data` | the plugin's data, see [Data](#data) |
 | `ctx.files` | the plugin's folder in the data folder (a `pathlib.Path`), for caches, downloads and other files it writes |
-| `ctx.bot` | `user_id`, `command_prefix`, `timezone` |
+| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help), `resolve_room(room_id)` (the room replacing a room after room upgrades) |
+| `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
+| `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
 | `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
+| `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
+| `await ctx.fetch_image(url)` | an image from a URL, `None` if it couldn't be fetched or isn't one |
+| `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.watch(...)`, `ctx.unwatch(...)`, `ctx.watching(...)` | waiting for events, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.schedule` | scheduled calls, see [Timers](#timers) |
 | `ctx.commands` | dynamic commands, see [Dynamic registrations](#dynamic-registrations) |
@@ -110,8 +122,8 @@ Contexts of commands, events and buttons also have:
 
 | Member | What it offers |
 |---|---|
-| `ctx.room` | `Room` with `id`, `name`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
-| `ctx.sender` | `User` with `id`, `server`, `await display_name()` |
+| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
+| `ctx.sender` | `User` with `id`, `server`, `await display_name()`, `await link()` (a link with the display name, which mentions the user) |
 | `await ctx.reply(text, ...)` | sends to the room of the command or event, like `send()` |
 
 `SentMessage`: `id`, `room_id`, `await edit(text)`, `await redact(reason)`, `await react(key)`,
@@ -129,6 +141,7 @@ for up to a second before sending a message.
   ``Sorry, `!rss_add` failed, the bot's log has the details.``
 - `MatrixRequestError` (with `status` and `errcode`, e.g. `M_FORBIDDEN`) is raised when the homeserver refuses or fails a
   request, `MatrixConnectionError` when it can't be reached.
+- `PrivilegeError` is raised when a plugin that isn't privileged uses a privileged service.
 
 ## Configuration
 
@@ -255,6 +268,29 @@ async def remove(ctx: ButtonContext):
   and a user reacting with the same key calls the handler with a `ButtonContext` (`ctx.message`, `ctx.key`, `ctx.event`,
   `ctx.context`). With `remove_clicks`, the bot redacts the user's reaction afterwards, so the button can be clicked
   again, if its power level allows it.
+- `ctx.notices(render, posted=)` keeps one notice per key, e.g. per link in a message, in step with the message's edits:
+  `await notices.update(keys)` posts a notice for each new key (`await render(key)` returns its Markdown, `None` for
+  none), keeps those of keys still there, edits notices of keys that are gone to show new ones, and redacts the rest.
+  `notices.posted` (event ids by key) goes into the watch's context:
+
+  ```python
+  async def describe(link: str) -> str | None:
+      return f"Roads? Where we're going, we don't need [roads]({link})."
+
+
+  @plugin.on(Message)
+  async def links(ctx: EventContext[Message]):
+      notices = ctx.notices(describe)
+      await notices.update(find_links(ctx.event.body))
+      ctx.watch(Edit, of=ctx.event, handler=links_edited, context=notices.posted)
+
+
+  @plugin.handler
+  async def links_edited(ctx: EventContext[Edit]):
+      notices = ctx.notices(describe, posted=ctx.context)
+      ctx.set_context(await notices.update(find_links(ctx.event.body)))
+  ```
+
 - `ctx.commands.add(name, handler, help=, power_level=, rooms=, context=)` adds a command, whose handler takes arguments
   like those of declared commands and gets the context as `ctx.context`; `ctx.commands.remove(name)`,
   `ctx.commands.names()`.
@@ -280,6 +316,39 @@ async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) ->
         await ctx.data.set("feeds", feeds)
     return []
 ```
+
+## Testing
+
+`smith_api.testing.FakeBot` runs a plugin's handlers without a homeserver, keeping what it sends, its data, registrations
+and scheduled calls in memory, e.g. for unit tests:
+
+```python
+from smith_api.testing import FakeBot
+
+from plugins.portal.portal import Config, plugin
+
+
+async def test_cake():
+    bot = FakeBot(plugin, config=Config(), members={"!lab:aperture": {"@chell:aperture": "Chell"}})
+    await bot.command("!cake chell 2", room_id="!lab:aperture", sender="@chell:aperture")
+    assert bot.texts() == ["Chell, 2 slices"]
+    await bot.react(bot.sent[0].event_id, "🍰", room_id="!lab:aperture", sender="@chell:aperture")
+    assert await bot.data.get("promised") == 2
+```
+
+- `FakeBot(plugin, config=, data=, members=, power_levels=, user_id=, command_prefix=, timezone=, files=)`: `members`
+  are the bot's rooms with their members' display names by user id, `data` the plugin's data to start with.
+- `await bot.command(text, room_id=, sender=)`, `await bot.message(body, room_id=, sender=, relates_to=)`,
+  `await bot.react(event_id, key, room_id=, sender=)` (clicking buttons), `await bot.edit(event_id, body, room_id=,
+  sender=)` run the handlers like the bot: commands, events and watches. A `UserError` is posted as a notice, wrong
+  arguments and missing power levels are answered, other exceptions are raised to the test.
+- `await bot.run_timer(handler)`, `await bot.run_scheduled(now)` (the scheduled calls due at a time),
+  `await bot.start()`, `await bot.stop()`, `await bot.upgrade_room(old_room_id, new_room_id)`.
+- `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`),
+  `bot.texts(room_id)`: the current texts of those not redacted. `bot.watches`, `bot.buttons`, `bot.scheduled`,
+  `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.profiles`, `bot.aliases` and `bot.images` set what
+  `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
+- Watches end when they expire, not after a number of messages, and fuzzy matching of names isn't available.
 
 ## Moving from the old interface
 
@@ -307,11 +376,17 @@ async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) ->
 | `get_user_power_level` | `await ctx.room.power_level(user_id)` |
 | `command.client.user_id`, `plugin.command_prefix` | `ctx.bot.user_id`, `ctx.bot.command_prefix` |
 | files next to the plugin's code | `plugin.resource()` to read, `ctx.files` to write |
-| `link_user`, `link_user_by_id`, `is_user_in_room`, `is_user_id_in_room`, `get_mx_user_id`, `client.get_profile()` | not yet (`ctx.users`) |
-| `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` | not yet (`ctx.federation`) |
-| `send_image`, `fetch_image_from_url` | not yet |
-| `update_notices` | not yet (`ctx.notices()`) |
-| `client.rooms`, `is_ratelimited`, `command.plugin_loader` (help, room upgrades), `core.membership.leave` | not yet (`ctx.bot`) |
+| `is_user_in_room`, `get_mx_user_id` | `await ctx.users.find(room_id, name, strictness=, fuzziness=)`, a `Member` with `id`, `display_name` |
+| `link_user`, `link_user_by_id` | `(await ctx.users.find(...)).link()`, `(await ctx.room.member(user_id)).link()`, `await ctx.sender.link()` |
+| `is_user_id_in_room`, `client.joined_members()` | `await ctx.room.member(user_id)`, `await ctx.room.members()` |
+| `client.get_profile()` | `await ctx.users.profile(user_id)`, raising `MatrixRequestError` (e.g. `status` 404) |
+| `client.rooms`, `client.user_id`, `is_ratelimited`, `core.version.VERSION` | `ctx.bot.rooms()`, `ctx.bot.is_in_room()`, `ctx.bot.user_id`, `ctx.bot.rate_limited`, `ctx.bot.version` |
+| `command.plugin_loader.get_plugins()` (help) | `ctx.bot.plugins()` |
+| `MatrixRoom.room_version`, `member_count`, `encrypted` | `ctx.room.version`, `ctx.room.member_count`, `ctx.room.encrypted` |
+| `get_connected_servers`, `get_users_on_servers`, `get_rooms_for_server` | `ctx.federation.servers(room_ids)`, `.users_on(servers, room_ids)`, `.rooms_on(server)` |
+| `send_image`, `fetch_image_from_url` | `await ctx.send_image(room_id, image, caption=)`, `await ctx.fetch_image(url)` |
+| `update_notices` | `ctx.notices(render, posted=)` and `await notices.update(keys)` |
+| `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()`, `core.roommap.resolve` | `await ctx.request_room_upgrade(old, new)`, `await ctx.leave_room(room_id, forget=)` (`Plugin(..., privileged=True)`), `ctx.bot.resolve_room(room_id)` |
 
 Data stored by the old interface is read by a plugin rewritten for `smith_api` as version 1 of its data. The state of its
 dynamic registrations (`<name>_state.json`) isn't taken over: it's kept as `<name>_state.json.old`.

@@ -84,6 +84,8 @@ class Plugin:
                          by the old plugin interface is read as version 1
     :param concurrent: let the plugin's handlers run at the same time. By default, they run one after another, so a
                        handler doesn't have to protect the plugin's data against others changing it meanwhile
+    :param privileged: let the plugin change the bot's rooms: leave them, request room upgrades (`ctx.leave_room()`,
+                       `ctx.request_room_upgrade()`), for administering the bot
     :param api: the version of the interface the plugin is written for, newer ones are refused
     """
 
@@ -96,6 +98,7 @@ class Plugin:
         config: type | None = None,
         data_version: int = 1,
         concurrent: bool = False,
+        privileged: bool = False,
         api: int = API_VERSION,
     ):
         if api > API_VERSION:
@@ -110,6 +113,8 @@ class Plugin:
         self.config_class: type | None = config
         self.data_version: int = data_version
         self.concurrent: bool = concurrent
+        # whether it may use the services changing the bot's rooms, e.g. leaving them (manage_bot)
+        self.privileged: bool = privileged
         # the folder of the module declaring the plugin, for resource()
         caller: str | None = sys._getframe(1).f_globals.get("__file__")
         self.folder: Path | None = Path(caller).resolve().parent if caller else None

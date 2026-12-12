@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from smith_api.data import Data, normalised
+from smith_api.errors import PrivilegeError
 from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
-from smith_api.types import Edit, Event, Message, Reaction, Room, SentMessage, User
+from smith_api.types import Edit, Event, Member, Message, NoticeSet, PluginSummary, Profile, Reaction, Room, SentMessage, User
 
 # the events watches may wait for
 WATCHABLE: tuple[type[Event], ...] = (Message, Reaction, Edit)
@@ -19,6 +20,83 @@ def event_id_of(event: str | Event | SentMessage | None) -> str | None:
     if event is None or isinstance(event, str):
         return event
     return event.id
+
+
+class Users:
+    """Finding users (`ctx.users`)"""
+
+    def __init__(self, host: Host):
+        self.__host: Host = host
+
+    async def find(self, room_id: str, name: str, *, strictness: str = "loose", fuzziness: int = 75) -> Member | None:
+        """
+        Find a member of a room by their display name, e.g. one a user mentioned by name
+
+        :param name: the display name
+        :param strictness: `strict` (exactly the name), `loose` (ignoring case) or `fuzzy` (the closest similar name, loose if
+                           fuzzywuzzy isn't installed)
+        :param fuzziness: how similar a name has to be for fuzzy matching, in percent
+        :return: the member, None if none matches
+        """
+
+        members: list[tuple[str, str]] = list((await self.__host.members(room_id)).items())
+        if strictness == "fuzzy" and self.__host.similarity("", "") is not None:
+            scored = [(self.__host.similarity(name.lower(), display.lower()) or 0, user_id, display) for user_id, display in members if display]
+            best = max(scored, default=None)
+            return Member(best[1], best[2], room_id) if best and best[0] >= fuzziness else None
+        for user_id, display in members:
+            if display == name if strictness == "strict" else display.lower() == name.lower():
+                return Member(user_id, display, room_id)
+        return None
+
+    async def profile(self, user_id: str) -> Profile:
+        """
+        A user's global profile
+
+        :raises MatrixRequestError: if it couldn't be requested, e.g. with status 404 if the user doesn't exist
+        """
+
+        return await self.__host.profile(user_id)
+
+
+class Federation:
+    """The servers of the users the bot shares rooms with (`ctx.federation`), as of the last sync"""
+
+    def __init__(self, host: Host):
+        self.__host: Host = host
+
+    def __rooms(self, room_ids: list[str] | None) -> list[str]:
+        known: list[str] = self.__host.rooms()
+        return [room_id for room_id in room_ids if room_id in known] if room_ids else known
+
+    def servers(self, room_ids: list[str] | None = None) -> list[str]:
+        """
+        The servers of the members of rooms, sorted
+
+        :param room_ids: the rooms, all rooms of the bot if None or empty
+        """
+
+        return sorted({user_id.split(":", 1)[1] for room_id in self.__rooms(room_ids) for user_id in self.__host.room_user_ids(room_id)})
+
+    def users_on(self, servers: list[str], room_ids: list[str] | None = None) -> dict[str, list[str]]:
+        """
+        The members of rooms on the given servers
+
+        :param room_ids: the rooms, all rooms of the bot if None or empty
+        :return: user ids by server, servers without members left out
+        """
+
+        users: dict[str, list[str]] = {}
+        for room_id in self.__rooms(room_ids):
+            for user_id in self.__host.room_user_ids(room_id):
+                server: str = user_id.split(":", 1)[1]
+                if server in servers and user_id not in users.setdefault(server, []):
+                    users[server].append(user_id)
+        return users
+
+    def rooms_on(self, server: str) -> list[str]:
+        """The rooms the bot shares with users of a server"""
+        return [room_id for room_id in self.__host.rooms() if any(user_id.split(":", 1)[1] == server for user_id in self.__host.room_user_ids(room_id))]
 
 
 class Schedule:
@@ -162,6 +240,40 @@ class Bot:
         """The bot's time zone, of timers running at a time of day"""
         return self.__host.timezone
 
+    @property
+    def server_name(self) -> str:
+        """The bot's homeserver"""
+        return self.__host.server_name
+
+    @property
+    def version(self) -> str:
+        """The bot's version"""
+        return self.__host.version
+
+    @property
+    def rate_limited(self) -> bool:
+        """
+        Whether the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional
+        edits: all further messages of the bot are delayed then
+        """
+
+        return self.__host.rate_limited
+
+    def rooms(self) -> list[Room]:
+        """The rooms the bot is in"""
+        return [Room(self.__host, room_id) for room_id in self.__host.rooms()]
+
+    def is_in_room(self, room_id: str) -> bool:
+        return room_id in self.__host.rooms()
+
+    def plugins(self) -> list[PluginSummary]:
+        """The loaded plugins, with their commands, e.g. for help"""
+        return self.__host.plugins()
+
+    def resolve_room(self, room_id: str) -> str:
+        """The room replacing a room after room upgrades, the room itself if it hasn't been replaced"""
+        return self.__host.resolve_room(room_id)
+
 
 class Context:
     """
@@ -171,7 +283,9 @@ class Context:
     :param data: the plugin's data, kept across restarts
     :param commands: the plugin's dynamic commands
     :param schedule: the plugin's scheduled calls
-    :param bot: the bot's user id and command prefix
+    :param users: finding users
+    :param federation: the servers of the users the bot shares rooms with
+    :param bot: the bot's user id, command prefix, rooms and plugins
     :param log: the plugin's logger
     """
 
@@ -181,6 +295,8 @@ class Context:
         self.data: Data = host.data
         self.commands: Commands = Commands(host)
         self.schedule: Schedule = Schedule(host)
+        self.users: Users = Users(host)
+        self.federation: Federation = Federation(host)
         self.bot: Bot = Bot(host)
         self.log: logging.Logger = logging.getLogger(f"plugins.{host.plugin_name}")
 
@@ -294,6 +410,66 @@ class Context:
         )
         event_id: str = await self._host.send(room_id, text, options)
         return SentMessage(self._host, room_id, event_id, notice=notice)
+
+    def __require_privilege(self, what: str) -> None:
+        if not self._host.privileged:
+            raise PrivilegeError(f"Plugin {self._host.plugin_name} isn't privileged, it can't {what}: declare it with Plugin(..., privileged=True)")
+
+    async def leave_room(self, room_id: str, *, forget: bool = False) -> None:
+        """
+        Make the bot leave a room, for privileged plugins (`Plugin(..., privileged=True)`)
+
+        :param forget: also forget the room, the bot's copy of its history
+        :raises PrivilegeError: if the plugin isn't privileged
+        :raises MatrixRequestError: if the room couldn't be left
+        """
+
+        self.__require_privilege("leave rooms")
+        await self._host.leave_room(room_id, forget)
+
+    async def request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        """
+        Move everything from one room to another as after a room upgrade, without verifying that it is the old room's
+        replacement: the bot joins the new room, plugins' registrations and data move along. For privileged plugins.
+
+        :raises PrivilegeError: if the plugin isn't privileged
+        """
+
+        self.__require_privilege("request room upgrades")
+        await self._host.request_room_upgrade(old_room_id, new_room_id)
+
+    async def send_image(self, room_id: str, image: Any, *, caption: str = "", markdown: bool = True, link_previews: bool = True) -> SentMessage:
+        """
+        Send an image to a room, uploaded encrypted in encrypted rooms
+
+        :param image: a `PIL.Image.Image`, e.g. from `fetch_image()`; a fetched JPEG keeps its format, others are sent as PNG
+        :param caption: shown with the image, Markdown unless markdown is False
+        :return: the sent image, e.g. to redact it later
+        :raises MatrixRequestError: if it couldn't be uploaded or sent
+        """
+
+        options = SendOptions(notice=False, markdown=markdown, link_previews=link_previews)
+        return SentMessage(self._host, room_id, await self._host.send_image(room_id, image, caption, options))
+
+    async def fetch_image(self, url: str) -> Any:
+        """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or isn't an image"""
+        return await self._host.fetch_image(url)
+
+    def notices(self, render: Callable, *, room_id: str | None = None, posted: dict[str, str] | None = None, link_previews: bool = True) -> NoticeSet:
+        """
+        Notices kept in step with a set of keys, e.g. one per link in a message: `await notices.update(keys)` posts, edits or
+        redacts them. Keep `notices.posted` as the context of a watch of the message's edits, and pass it again as `posted`
+        when handling an edit.
+
+        :param render: `async (key) -> str | None`, the notice (Markdown) for a key, None for none, e.g. if a lookup failed
+        :param room_id: the room, the one of the command or event if None
+        :param posted: the notices posted before, event ids by key
+        """
+
+        room_id = room_id or self._room_id()
+        if room_id is None:
+            raise ValueError("notices() needs a room_id outside of rooms")
+        return NoticeSet(self._host, room_id, render, posted, link_previews)
 
 
 class RoomContext(Context):

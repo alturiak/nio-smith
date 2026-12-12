@@ -8,9 +8,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from smith_api.data import Data
+
+if TYPE_CHECKING:
+    from smith_api.types import PluginSummary, Profile
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -106,12 +109,15 @@ class Host(ABC):
     :param plugin_name: the plugin's name
     :param config: the plugin's configuration, an instance of the class it declares, None if it declares none
     :param data: the plugin's data
+    :param privileged: whether the plugin may change the bot's rooms
     """
 
-    def __init__(self, plugin_name: str, config: Any, data: Data):
+    def __init__(self, plugin_name: str, config: Any, data: Data, privileged: bool = False):
         self.plugin_name: str = plugin_name
         self.config: Any = config
         self.data: Data = data
+        # whether the plugin may change the bot's rooms, see Plugin(privileged=)
+        self.privileged: bool = privileged
 
     @property
     @abstractmethod
@@ -127,6 +133,90 @@ class Host(ABC):
     @abstractmethod
     def timezone(self) -> tzinfo:
         """The bot's time zone, of timers running at a time of day"""
+
+    @property
+    @abstractmethod
+    def server_name(self) -> str:
+        """The bot's homeserver, e.g. `aperturescience.com`"""
+
+    @property
+    @abstractmethod
+    def version(self) -> str:
+        """The bot's version"""
+
+    @property
+    @abstractmethod
+    def rate_limited(self) -> bool:
+        """Whether the homeserver has rate-limited the bot's messages within the last minute"""
+
+    @abstractmethod
+    async def leave_room(self, room_id: str, forget: bool) -> None:
+        """
+        Leave a room, and forget it (the bot's copy of its history) if asked to; only for privileged plugins
+
+        :raises MatrixRequestError: if it couldn't be left
+        """
+
+    @abstractmethod
+    async def request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        """Move the bot's rooms, plugins' registrations and data from one room to another; only for privileged plugins"""
+
+    @abstractmethod
+    def resolve_room(self, room_id: str) -> str:
+        """The room replacing a room after room upgrades, the room itself if it hasn't been replaced"""
+
+    @abstractmethod
+    def rooms(self) -> list[str]:
+        """The rooms the bot is in"""
+
+    @abstractmethod
+    def room_details(self, room_id: str) -> dict[str, Any]:
+        """`version`, `encrypted` and `member_count` of a room the bot is in, empty if it isn't"""
+
+    @abstractmethod
+    def room_user_ids(self, room_id: str) -> list[str]:
+        """The members of a room the bot is in as of the last sync, joined and invited, without a request"""
+
+    @abstractmethod
+    async def send_image(self, room_id: str, image: Any, caption: str, options: SendOptions) -> str:
+        """
+        Upload an image (`PIL.Image.Image`) and send it, encrypted in encrypted rooms
+
+        :return: the event id
+        :raises MatrixRequestError: if it couldn't be uploaded or sent
+        """
+
+    @abstractmethod
+    async def fetch_image(self, url: str) -> Any:
+        """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or read"""
+
+    @abstractmethod
+    async def resolve_alias(self, alias: str) -> str | None:
+        """The room id of a room address (`#name:server`), None if there's no such room"""
+
+    @abstractmethod
+    async def members(self, room_id: str) -> dict[str, str]:
+        """
+        The joined members of a room and their display names (their user ids if they have none)
+
+        :raises MatrixRequestError: if they couldn't be requested
+        """
+
+    @abstractmethod
+    async def profile(self, user_id: str) -> "Profile":
+        """
+        A user's global profile
+
+        :raises MatrixRequestError: if it couldn't be requested, e.g. with status 404 for a user without one
+        """
+
+    @abstractmethod
+    def similarity(self, first: str, second: str) -> int | None:
+        """How similar two strings are, 0 to 100, None if fuzzy matching isn't available"""
+
+    @abstractmethod
+    def plugins(self) -> list["PluginSummary"]:
+        """The loaded plugins"""
 
     @property
     @abstractmethod

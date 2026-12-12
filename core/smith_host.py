@@ -3,21 +3,47 @@ The services of the bot for plugins written for the plugin interface `smith_api`
 matrix-nio's events to the types of `smith_api`. core/smith_runtime.py runs the plugins.
 """
 
+import asyncio
 import datetime
+import io
 import logging
 from asyncio import sleep
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from nio import AsyncClient, MatrixRoom, ProfileGetResponse, ReactionEvent, RoomMessageText, RoomRedactResponse, RoomSendResponse
+import requests
+from nio import (
+    AsyncClient,
+    JoinedMembersResponse,
+    MatrixRoom,
+    ProfileGetResponse,
+    ReactionEvent,
+    RoomForgetResponse,
+    RoomMessageText,
+    RoomResolveAliasResponse,
+    RoomRedactResponse,
+    RoomSendResponse,
+)
 
-from core import paths
-from core.chat_functions import expandable_body, get_new_content, get_replaced_event_id, redact_event, send_reaction, send_replace, send_text_to_room
+from core import fuzzy, membership, paths, roommap
+from core.version import VERSION
+from core.chat_functions import (
+    expandable_body,
+    get_new_content,
+    get_replaced_event_id,
+    redact_event,
+    send_image,
+    send_reaction,
+    send_replace,
+    send_text_to_room,
+)
 from core.powerlevels import get_user_level
+from PIL import Image
 from smith_api.data import Data
 from smith_api.errors import MatrixRequestError
 from smith_api.host import Host, SendOptions
-from smith_api.types import Edit, Message, Reaction
+from smith_api.types import Edit, Message, Profile, Reaction
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +56,10 @@ def request_error(message: str, response: object) -> MatrixRequestError:
 class NioHost(Host):
     """The services of the bot for one plugin, on matrix-nio"""
 
-    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data, tz: datetime.tzinfo):
-        super().__init__(plugin_name, config, data)
+    def __init__(self, client: AsyncClient, command_prefix: str, plugin_name: str, config: Any, data: Data, tz: datetime.tzinfo, privileged: bool = False):
+        super().__init__(plugin_name, config, data, privileged)
+        # moves everything from one room to another (RoomUpgrader.request), set by the plugin loader for privileged plugins
+        self.room_upgrade: Callable[[str, str], Awaitable[None]] | None = None
         self.__client: AsyncClient = client
         self.__command_prefix: str = command_prefix
         self.__timezone: datetime.tzinfo = tz
@@ -100,6 +128,84 @@ class NioHost(Host):
         if reaction_id is None:
             raise MatrixRequestError(f"Could not react to {event_id} in {room_id}")
         return reaction_id
+
+    @property
+    def server_name(self) -> str:
+        return self.__client.user_id.split(":", 1)[1]
+
+    @property
+    def version(self) -> str:
+        return VERSION
+
+    @property
+    def rate_limited(self) -> bool:
+        return membership.is_ratelimited("send")
+
+    async def leave_room(self, room_id: str, forget: bool) -> None:
+        if not await membership.leave(self.__client, room_id):
+            raise MatrixRequestError(f"Could not leave {room_id}, see the log")
+        if forget:
+            response = await self.__client.room_forget(room_id)
+            if not isinstance(response, RoomForgetResponse):
+                raise request_error(f"Left {room_id}, but could not forget it", response)
+
+    async def request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        if self.room_upgrade is None:
+            raise MatrixRequestError("Room upgrades aren't available")
+        await self.room_upgrade(old_room_id, new_room_id)
+
+    def resolve_room(self, room_id: str) -> str:
+        return roommap.resolve(room_id)
+
+    def rooms(self) -> list[str]:
+        return list(self.__client.rooms)
+
+    def room_details(self, room_id: str) -> dict[str, Any]:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        if room is None:
+            return {}
+        return {"version": room.room_version, "encrypted": room.encrypted, "member_count": room.member_count}
+
+    def room_user_ids(self, room_id: str) -> list[str]:
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        return list(room.users) if room else []
+
+    async def send_image(self, room_id: str, image: Any, caption: str, options: SendOptions) -> str:
+        response = await send_image(self.__client, room_id, image, caption=caption, markdown_convert=options.markdown, link_previews=options.link_previews)
+        if not isinstance(response, RoomSendResponse):
+            raise request_error(f"Could not send an image to {room_id}", response)
+        return response.event_id
+
+    async def fetch_image(self, url: str) -> Any:
+        try:
+            response = await asyncio.to_thread(requests.get, url, timeout=30)
+            response.raise_for_status()
+            return Image.open(io.BytesIO(response.content))
+        except Exception as err:
+            logger.debug(f"Could not fetch an image from {url}: {err!r}")
+            return None
+
+    async def resolve_alias(self, alias: str) -> str | None:
+        response = await self.__client.room_resolve_alias(alias)
+        return response.room_id if isinstance(response, RoomResolveAliasResponse) else None
+
+    async def members(self, room_id: str) -> dict[str, str]:
+        response = await self.__client.joined_members(room_id)
+        if not isinstance(response, JoinedMembersResponse):
+            raise request_error(f"Could not get the members of {room_id}", response)
+        return {member.user_id: member.display_name or member.user_id for member in response.members}
+
+    async def profile(self, user_id: str) -> Profile:
+        response = await self.__client.get_profile(user_id)
+        if not isinstance(response, ProfileGetResponse):
+            error = request_error(f"Could not get the profile of {user_id}", response)
+            transport = getattr(response, "transport_response", None)
+            error.status = getattr(transport, "status", None)
+            raise error
+        return Profile(user_id, response.displayname, response.avatar_url)
+
+    def similarity(self, first: str, second: str) -> int | None:
+        return fuzzy.ratio(first, second)
 
     def room_name(self, room_id: str) -> str:
         room: MatrixRoom | None = self.__client.rooms.get(room_id)

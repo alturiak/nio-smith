@@ -27,6 +27,10 @@ class MatrixConnectionError(MatrixRequestError):
     """The homeserver couldn't be reached"""
 
 
+class PrivilegeError(PermissionError):
+    """A plugin used a service only privileged plugins may use (`Plugin(..., privileged=True)`), e.g. leaving rooms"""
+
+
 class ConfigError(Exception):
     """A plugin's configuration doesn't match what it declares, it isn't loaded"""
 

@@ -227,12 +227,17 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
   `on_room_upgrade`; `resource()` for files shipped with the plugin
 - `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, `ButtonContext`, with
   `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data, its dynamic commands and
-  its scheduled calls (`ctx.schedule`), and its folder for other files (`ctx.files`)
+  its scheduled calls (`ctx.schedule`), its folder for other files (`ctx.files`), finding users (`ctx.users`), the
+  bot's rooms and plugins (`ctx.bot`), servers (`ctx.federation`), images, notices kept in step with keys
+  (`ctx.notices()`), and the privileged services (leaving rooms, requesting room upgrades)
 - `smith_api/data.py`: the plugin's data (`ctx.data`), values stored under keys as JSON, with transactions
-- `smith_api/types.py`: rooms, users, events and sent messages, which offer buttons
-- `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature, and their usage line
+- `smith_api/types.py`: rooms, users, members, profiles, events, sent messages (which offer buttons), notice sets, and
+  plugins and commands as help shows them
+- `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature (users and rooms looked up), and
+  their usage line
 - `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
-- `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver
+- `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver, `PrivilegeError`
+- `smith_api/testing.py`: `FakeBot`, running a plugin's handlers without a homeserver, e.g. in unit tests
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of

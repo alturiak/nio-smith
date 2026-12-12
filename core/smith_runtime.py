@@ -27,13 +27,13 @@ from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
 from core.smith_registry import ButtonRecord, CommandRecord, Registry, ScheduledRecord, WatchRecord, replaced
 from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
 from smith_api import config as smith_config
-from smith_api.arguments import ArgumentError, parameters, parse
+from smith_api.arguments import ArgumentError, parameters, parse, resolve_arguments
 from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext, UpgradeContext
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
 from smith_api.host import DynamicCommand, ScheduledCall, Watch
 from smith_api.plugin import COMMAND_NAME, CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
-from smith_api.types import Edit, Event, Message, Reaction, SentMessage
+from smith_api.types import CommandSummary, Edit, Event, Message, PluginSummary, Reaction, SentMessage
 
 logger = logging.getLogger(__name__)
 
@@ -49,12 +49,15 @@ class PluginHost(NioHost):
     """The services of the bot for one plugin, with its dynamic registrations"""
 
     def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
-        super().__init__(client, command_prefix, runtime.name, config, data, tz)
+        super().__init__(client, command_prefix, runtime.name, config, data, tz, runtime.plugin.privileged)
         self.__runtime: SmithPlugin = runtime
         self.__registry: Registry = runtime.registry
 
     def __handler_name(self, handler: Callable | None) -> str | None:
         return None if handler is None else self.__runtime.plugin.handler_name(handler)
+
+    def plugins(self) -> list[PluginSummary]:
+        return self.__runtime.plugin_summaries()
 
     def watch_of(self, record: WatchRecord) -> Watch:
         """A watch as plugins see it"""
@@ -222,6 +225,8 @@ class SmithPlugin(LoadedPlugin):
         self.__state_loaded: bool = False
         self.concurrent = plugin.concurrent
         self.registry: Registry = Registry(plugin, self.__registrations_changed)
+        # the loaded plugins as help shows them, set by the plugin loader
+        self.plugin_summaries: Callable[[], list[PluginSummary]] = lambda: []
         self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store), tz)
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
@@ -292,6 +297,19 @@ class SmithPlugin(LoadedPlugin):
         }
         return commands | {name: info for name, (declaration, info) in self.__commands.items()}
 
+    def command_summaries(self) -> list[CommandSummary]:
+        """Its commands with their usage lines, as help shows them"""
+
+        summaries: list[CommandSummary] = []
+        for name, info in self.commands().items():
+            if name in self.__commands:
+                usage: str = self.__commands[name][0].usage()
+            else:
+                handler: Callable = self.plugin.handlers[self.registry.commands[name].handler]
+                usage = CommandDeclaration(name, handler, parameters(handler), info.help, 0, None).usage()
+            summaries.append(CommandSummary(name, info.help, usage, info.power_level, list(info.rooms)))
+        return summaries
+
     def event_types(self) -> list[str]:
         return list(dict.fromkeys(EVENT_TYPES[declaration.event_type] for declaration, rooms in self.__events))
 
@@ -338,7 +356,7 @@ class SmithPlugin(LoadedPlugin):
             return
         ctx = CommandContext(self.host, message, name, args, context)
         try:
-            values: list[Any] = parse(params, args)
+            values: list[Any] = await resolve_arguments(params, parse(params, args), self.host, message.room_id)
         except ArgumentError as err:
             await self.__notify(ctx, f"{err}  \nUsage: `{prefix}{usage}`")
             return

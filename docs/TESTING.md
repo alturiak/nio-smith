@@ -788,10 +788,11 @@ if the plugin logs more.
   ```
   **Plugin echo**  
   
-  `!echo`: make someone agree with you for once  
+  `!echo [<words> ...]`: make someone agree with you for once  
   ```
-  Commands are listed with the bot's command prefix.
-- Check: ``^\*\*Plugin echo\*\*\s+`!echo`: ``, with the prefix the script has been given
+  Commands are listed with the bot's command prefix, those of plugins written for `smith_api` (echo) with their usage
+  lines.
+- Check: ``^\*\*Plugin echo\*\*\s+`!echo \[<words> \.\.\.\]`: ``, with the prefix the script has been given
 
 #### `help <unknown plugin>`
 

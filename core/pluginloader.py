@@ -159,6 +159,11 @@ class PluginLoader:
                 else:
                     self.__plugins[plugin.name] = plugin
                     plugin.on_change = self.__commands_changed
+                    if isinstance(plugin, SmithPlugin):
+                        plugin.plugin_summaries = self.plugin_summaries
+                        if plugin.plugin.privileged:
+                            logger.info(f"Plugin {plugin.name} is privileged, it may leave rooms and request room upgrades.")
+                            plugin.host.room_upgrade = self.__request_room_upgrade
 
         for plugin in self.__plugins.values():
             """Display details about the loaded plugins, this does nothing else"""
@@ -432,6 +437,23 @@ class PluginLoader:
         """
 
         return {name: plugin.view for name, plugin in self.__plugins.items()}
+
+    async def __request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
+        if self.room_upgrader is None:
+            raise smith_api.MatrixRequestError("Room upgrades aren't available")
+        await self.room_upgrader.request(old_room_id, new_room_id)
+
+    def plugin_summaries(self) -> list[smith_api.PluginSummary]:
+        """The loaded plugins as help shows them, for plugins of the new interface"""
+
+        summaries: list[smith_api.PluginSummary] = []
+        for plugin in self.__plugins.values():
+            if isinstance(plugin, SmithPlugin):
+                commands: list[smith_api.CommandSummary] = plugin.command_summaries()
+            else:
+                commands = [smith_api.CommandSummary(name, info.help, name, info.power_level, list(info.rooms)) for name, info in plugin.commands().items()]
+            summaries.append(smith_api.PluginSummary(plugin.name, plugin.category, plugin.description, commands, plugin.doc_url))
+        return summaries
 
     def get_plugin_by_name(self, name: str) -> Any | None:
         """Try to find a plugin by the name provided and return it, see get_plugins()"""
