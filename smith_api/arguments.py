@@ -159,7 +159,8 @@ async def resolve_one(param: Parameter, value: Any, host: Host, room_id: str) ->
             if name.lower() == text.lower():
                 return User(host, user_id, room_id)
         raise ArgumentError(f"There's no `{value}` in this room (`<{param.name}>`), try their user id.")
-    if text.startswith("!") and ":" in text:
+    # room ids of room version 12 have no server name
+    if text.startswith("!") and len(text) > 1:
         return Room(host, text)
     if text.startswith("#") and ":" in text:
         found: str | None = await host.resolve_alias(text)

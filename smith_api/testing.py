@@ -368,7 +368,7 @@ class FakeBot:
             raise ValueError(f"Plugin {self.plugin.name} has no command {name}")
         ctx = CommandContext(self.host, message, name, args, context)
         if self.power_levels.get(sender, 0) < (power_level or 0):
-            await ctx.reply(f"Required power level for command {name} not met")
+            await ctx.reply(f"Required power level for command {text.removeprefix(self.command_prefix).strip()} not met")
             return message
         try:
             values: list[Any] = await resolve_arguments(params, parse(params, args), self.host, room_id)

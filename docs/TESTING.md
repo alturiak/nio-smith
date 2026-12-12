@@ -2163,7 +2163,7 @@ alice: `!sample_clear` again. The handler raises a `UserError`, which the bot po
 
 carol: `!sample_store Slimer`
 
-- Reply: `m.notice` `Required power level for command sample_store not met`
+- Reply: `m.notice` `Required power level for command sample_store Slimer not met`
 - Check: this reply
 
 #### `wrong argument answered with usage`
@@ -2305,8 +2305,9 @@ alice: `!sample_remove_command`, which removes itself and the watch
 
 alice: `!help sample`. Sending the removed command isn't checked: fuzzy matching would run `sample_add_command` for it.
 
-- Reply: `m.notice` listing the plugin's commands, without `sample_remove_command`
-- Check: `sample_schedule` is listed, `sample_remove_command` isn't
+- Reply: `m.notice` listing the plugin's commands, without `` `!sample_remove_command` `` (the description of
+  `sample_add_command` still mentions it)
+- Check: `` `!sample_schedule `` is listed, `` `!sample_remove_command` `` isn't
 
 #### `a notice per word`
 

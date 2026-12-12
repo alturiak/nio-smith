@@ -439,7 +439,7 @@ def text(events: list) -> str:
         elif isinstance(e, RoomMessageImage):
             texts.append(f"<image {e.body}>")
         else:
-            texts.append(shown(e))
+            texts.append(shown(e) or f"<{type(e).__name__}>")
     return " ‖ ".join(texts)
 
 
@@ -1579,7 +1579,7 @@ async def run(args) -> bool:
         await expect("sample_read reads it", alice, main, "sample_read", r"^Message: Who you gonna call\?$")
         await expect("sample_clear clears it", alice, main, "sample_clear", r"^Message cleared$")
         await expect("UserError posted to the room", alice, main, "sample_clear", r"^Could not clear message as no message was stored$")
-        await expect("smith_api power level not met", carol, main, "sample_store Slimer", r"^Required power level for command sample_store not met")
+        await expect("smith_api power level not met", carol, main, "sample_store Slimer", r"^Required power level for command sample_store Slimer not met")
         await expect(
             "wrong argument answered with usage",
             alice,
@@ -1653,7 +1653,8 @@ async def run(args) -> bool:
             "added command runs", alice, main, "sample_remove_command", r"^Dynamic command `sample_remove_command` and hook for reactions deactivated\.$"
         )
         events = await alice.ask(main, f"{p}help sample")
-        check("help doesn't list removed commands", "sample_schedule" in text(events) and "sample_remove_command" not in text(events), text(events))
+        listed: str = text(events)
+        check("help doesn't list removed commands", f"`{p}sample_schedule " in listed and f"`{p}sample_remove_command`" not in listed, listed)
 
         # notices kept in step with the words of a command, as it's edited
         events = await alice.ask(main, f"{p}sample_notices Venkman _Slimer Stantz", count=2)
