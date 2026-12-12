@@ -378,6 +378,11 @@ its classes keep their module name in the jsonpickle state. Finding plugins, run
 done as described, except that the scheduler starts with the first sync instead of in `start()`, as timers need the
 client to be connected.
 
+All of `smith_api` in the tables above is implemented on matrix-nio, plus `smith_api.testing.FakeBot`. Differences:
+`ctx.notices(render, posted=)` returns the `NoticeSet`, whose `update(keys)` posts, edits and redacts; `resolve_room()`
+is on `ctx.bot` and isn't privileged; `User.link()` is a coroutine (it needs the display name); `mention()` isn't there,
+`link()` mentions.
+
 **Next:** rebuilding the internals of `core/compat/plugin.py` on `smith_api`, see [Phases](#phases).
 
 **Two boundaries:**
@@ -590,9 +595,10 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - the scheduler (see [Timers](#timers)) and `ctx.schedule`: done
    - the configuration and data folders (see [Where plugins keep their files](#where-plugins-keep-their-files)), `ctx.files`, `plugin.resource()`: done
    - `docs/PLUGINS.md`: done; the old interface moved to `core/compat/plugin.py`: done
-   - still missing: `Member`/`ctx.users`, `NoticeSet`, the rest of `ctx.bot`, `ctx.federation`, images, privileged
-     services, `smith_api.testing`, `User`/`Room` arguments, the old interface's internals rebuilt on `smith_api`,
-     deprecation warnings
+   - `Member`/`ctx.users`, `NoticeSet`, the rest of `ctx.bot`, `ctx.federation`, images, privileged services,
+     `smith_api.testing`, `User`/`Room` arguments, usage lines in help: done
+   - still missing: the old interface's internals rebuilt on `smith_api` (or left to phase 5's compatibility module),
+     deprecation warnings, release test checks of the new parts (none of the bundled plugins uses them yet)
 3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins).
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
