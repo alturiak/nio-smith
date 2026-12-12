@@ -317,6 +317,39 @@ async def move_feeds(ctx: UpgradeContext, old_room_id: str, new_room_id: str) ->
     return []
 ```
 
+## Testing
+
+`smith_api.testing.FakeBot` runs a plugin's handlers without a homeserver, keeping what it sends, its data, registrations
+and scheduled calls in memory, e.g. for unit tests:
+
+```python
+from smith_api.testing import FakeBot
+
+from plugins.portal.portal import Config, plugin
+
+
+async def test_cake():
+    bot = FakeBot(plugin, config=Config(), members={"!lab:aperture": {"@chell:aperture": "Chell"}})
+    await bot.command("!cake chell 2", room_id="!lab:aperture", sender="@chell:aperture")
+    assert bot.texts() == ["Chell, 2 slices"]
+    await bot.react(bot.sent[0].event_id, "🍰", room_id="!lab:aperture", sender="@chell:aperture")
+    assert await bot.data.get("promised") == 2
+```
+
+- `FakeBot(plugin, config=, data=, members=, power_levels=, user_id=, command_prefix=, timezone=, files=)`: `members`
+  are the bot's rooms with their members' display names by user id, `data` the plugin's data to start with.
+- `await bot.command(text, room_id=, sender=)`, `await bot.message(body, room_id=, sender=, relates_to=)`,
+  `await bot.react(event_id, key, room_id=, sender=)` (clicking buttons), `await bot.edit(event_id, body, room_id=,
+  sender=)` run the handlers like the bot: commands, events and watches. A `UserError` is posted as a notice, wrong
+  arguments and missing power levels are answered, other exceptions are raised to the test.
+- `await bot.run_timer(handler)`, `await bot.run_scheduled(now)` (the scheduled calls due at a time),
+  `await bot.start()`, `await bot.stop()`, `await bot.upgrade_room(old_room_id, new_room_id)`.
+- `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`),
+  `bot.texts(room_id)`: the current texts of those not redacted. `bot.watches`, `bot.buttons`, `bot.scheduled`,
+  `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.profiles`, `bot.aliases` and `bot.images` set what
+  `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
+- Watches end when they expire, not after a number of messages, and fuzzy matching of names isn't available.
+
 ## Moving from the old interface
 
 | Old interface | smith_api |
