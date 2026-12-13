@@ -5,7 +5,8 @@ Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on th
 (phase 1) is done, see [Spike results](#spike-results). Phases 2 and 3 are done on `master`: the package `smith_api`, run by
 the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)), its
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
-`docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated.
+`docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
+matrix-nio, is done on `master` as well.
 
 ## Goals
 
@@ -618,9 +619,12 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      compatibility module for the `client` old plugins get; the deprecation warnings follow phase 3
 3. **Bundled plugins, done:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins), except
    the deprecated cashup, coingecko and sonarr; the old interface is deprecated, with a `docs/BREAKING.md` entry.
-4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
-   on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
-   for the migration.
+4. **Key backup on matrix-nio, done:** recovery key, secret storage and key backup as described above, on `master` in
+   `core/keybackup.py` (4c66126), on by default (`matrix.key_backup`, decided 2026-12-13). Secret storage or a backup
+   the bot can't read is replaced under the same conditions as cross-signing keys: the bot is the account's only session,
+   or `replace_cross_signing_keys` is set (decided 2026-12-13). Checked against the spike module: matrix-sdk recovers the
+   cross-signing keys and the backup key with the recovery key, its recovery and backup state are `Enabled`, and it
+   decrypts all 289 encrypted events of the test environment's recent rooms from the backup.
 5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface (`core.backend.Backend`),
    implemented with matrix-nio: the callbacks convert events to `smith_api.types` there, every plugin's `Host` is built
    on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)). The old interface's internals
