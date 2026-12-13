@@ -1,53 +1,45 @@
+from dataclasses import dataclass, field
+from re import sub
 from typing import Any
 
-# -*- coding: utf8 -*-
-from core.plugin import Plugin
-from nio import AsyncClient, RoomMessageText
-from re import sub
-import logging
 from freetranslate.googletranslate import GoogleTranslate
 
-logger = logging.getLogger(__name__)
-plugin = Plugin(
-    "translate",
-    "General",
-    "Provide translations of all room-messages via Google Translate",
-)
+from smith_api import CommandContext, EventContext, Message, Plugin, UpgradeContext, UserError
 
 
-def setup():
-    # Change settings in translate.yaml if required
-    plugin.add_config("allowed_rooms", [], is_required=True)
-    plugin.add_config("min_power_level", 50, is_required=True)
-    plugin.add_config("default_source", ["any"], is_required=False)
-    plugin.add_config("default_dest", "en", is_required=False)
-    plugin.add_config("default_bidirectional", False, is_required=False)
-    plugin.add_command(
-        "translate",
-        switch,
-        "`translate [[bi] source_lang... dest_lang]` - translate text from one or more source_lang to dest_lang",
-        room_id=plugin.read_config("allowed_rooms"),
-        power_level=plugin.read_config("min_power_level"),
-    )
-    plugin.add_room_upgrade_handler(migrate_room)
+@dataclass
+class Config:
+    """translate.yaml"""
+
+    # the rooms the command is offered in, all if empty
+    allowed_rooms: list[str] = field(default_factory=list)
+    # the power level needed for the command
+    min_power_level: int = 50
+    # the languages translated from, if the command doesn't name them
+    default_source: list[str] = field(default_factory=lambda: ["any"])
+    # the language translated to, if the command doesn't name it
+    default_dest: str = "en"
+    # translate both ways, if the command doesn't say
+    default_bidirectional: bool = False
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
+plugin = Plugin("translate", category="General", description="Provide translations of all room-messages via Google Translate", config=Config)
+
+
+@plugin.on_room_upgrade
+async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
     """
     Move the translation settings of an upgraded room to its replacement
-    :param client:
-    :param old_room_id: the replaced room
-    :param new_room_id: its replacement
     :return: messages about settings which couldn't be moved
     """
 
-    rooms_db: dict[str, dict[str, Any]] = await plugin.read_data("rooms_db") or {}
+    rooms_db: dict[str, dict[str, Any]] = await ctx.data.get("rooms_db") or {}
     if old_room_id not in rooms_db:
         return []
     if new_room_id in rooms_db:
         return ["translate: both rooms have translation settings, the ones of the old room haven't been moved."]
     rooms_db[new_room_id] = rooms_db.pop(old_room_id)
-    await plugin.store_data("rooms_db", rooms_db)
+    await ctx.data.set("rooms_db", rooms_db)
     return []
 
 
@@ -172,125 +164,81 @@ LANGUAGES = {
 }
 
 
-async def switch(command):
+@plugin.command(rooms=lambda config: config.allowed_rooms, power_level=lambda config: config.min_power_level)
+async def translate(ctx: CommandContext, *languages: str):
     """
-    Enable or disable translations
-    :param command:
-    :return:
+    `translate [[bi] source_lang... dest_lang]` - translate text from one or more source_lang to dest_lang
+
+    Sent again, it disables translations.
     """
 
-    rooms_db: dict[str, dict[str, Any]] = {}
+    rooms_db: dict[str, dict[str, Any]] = await ctx.data.get("rooms_db") or {}
+    if ctx.room.id in rooms_db:
+        del rooms_db[ctx.room.id]
+        await ctx.data.set("rooms_db", rooms_db)
+        await ctx.reply("Translations disabled")
+        return
 
-    if await plugin.read_data("rooms_db"):
-        rooms_db = await plugin.read_data("rooms_db")
-
-    if len(command.args) == 0:
-        source_langs: list[str] = plugin.read_config("default_source")
-        dest_lang: str = plugin.read_config("default_dest")
-        bidirectional: bool = plugin.read_config("default_bidirectional")
-
+    if len(languages) == 0:
+        source_langs: list[str] = list(ctx.config.default_source)
+        dest_lang: str = ctx.config.default_dest
+        bidirectional: bool = ctx.config.default_bidirectional
+    elif languages[0] == "bi":
+        if len(languages) < 3:
+            raise UserError("Syntax: `!translate [[bi] source_lang... dest_lang]`")
+        bidirectional = True
+        source_langs = [languages[1]]
+        dest_lang = languages[2]
     else:
-        try:
-            if command.args[0] == "bi":
-                bidirectional = True
-                source_langs = [command.args[1]]
-                dest_lang = command.args[2]
-            else:
-                bidirectional = False
-                source_langs = command.args[:-1]
-                dest_lang = command.args[-1]
-        except IndexError:
-            await plugin.respond_notice(command, "Syntax: `!translate [[bi] source_lang... dest_lang]`")
-            return False
+        if len(languages) < 2:
+            raise UserError("Syntax: `!translate [[bi] source_lang... dest_lang]`")
+        bidirectional = False
+        source_langs = list(languages[:-1])
+        dest_lang = languages[-1]
 
-    if plugin.has_hook("m.room.message", translate_message, [command.room.room_id]):
-        plugin.del_hook("m.room.message", translate_message, room_id_list=[command.room.room_id])
-        del rooms_db[command.room.room_id]
-        await plugin.store_data("rooms_db", rooms_db)
-        await plugin.respond_notice(command, "Translations disabled")
-
-    elif not plugin.read_config("allowed_rooms") or command.room.room_id in plugin.read_config("allowed_rooms"):
-        if dest_lang in LANGUAGES.keys() and source_langs == ["any"] or all(elem in LANGUAGES.keys() for elem in source_langs):
-            rooms_db[command.room.room_id] = {
-                "source_langs": source_langs,
-                "dest_lang": dest_lang,
-                "bidirectional": bidirectional,
-            }
-            await plugin.store_data("rooms_db", rooms_db)
-            plugin.add_hook(
-                "m.room.message",
-                translate_message,
-                room_id_list=[command.room.room_id],
-                hook_type="dynamic",
-            )
-
-            if bidirectional:
-                message = f"Bidirectional translations ({source_langs[0]}<=>{dest_lang}) enabled.  \n"
-
-            else:
-                message = f"Unidirectional translations ({str(source_langs)}=>{dest_lang}) enabled.  \n"
-
-            message += f"**ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again."
-            await plugin.respond_notice(command, message)
-        else:
-            await plugin.respond_notice(command, f"Invalid language specified.")
+    if not (dest_lang in LANGUAGES.keys() and source_langs == ["any"] or all(elem in LANGUAGES.keys() for elem in source_langs)):
+        raise UserError("Invalid language specified.")
+    rooms_db[ctx.room.id] = {"source_langs": source_langs, "dest_lang": dest_lang, "bidirectional": bidirectional}
+    await ctx.data.set("rooms_db", rooms_db)
+    if bidirectional:
+        message = f"Bidirectional translations ({source_langs[0]}<=>{dest_lang}) enabled.  \n"
+    else:
+        message = f"Unidirectional translations ({str(source_langs)}=>{dest_lang}) enabled.  \n"
+    message += "**ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again."
+    await ctx.reply(message)
 
 
-async def translate_message(client: AsyncClient, room_id: str, event: RoomMessageText):
-    """
-    Translate a received message is translation is active on room and language message matches defined source-languages
-    :param client:
-    :param room_id:
-    :param event:
-    :return:
-    """
+@plugin.on(Message)
+async def translate_message(ctx: EventContext[Message]):
+    """Translate a message in a room translations are enabled in, if its language matches the source languages"""
 
-    rooms_db: dict[str, dict[str, Any]] = {}
+    rooms_db: dict[str, dict[str, Any]] = await ctx.data.get("rooms_db") or {}
+    room_id: str = ctx.room.id
+    settings: dict[str, Any] | None = rooms_db.get(room_id)
+    if settings is None or (ctx.config.allowed_rooms and room_id not in ctx.config.allowed_rooms):
+        return
 
-    if await plugin.read_data("rooms_db"):
-        rooms_db = await plugin.read_data("rooms_db")
+    # Remove special characters before translation
+    message = sub(r"[^A-z0-9\-\.\?!:\sÄäÜüÖö]+", "", ctx.event.body)
+    # Replace line breaks by spaces as freetrans doesn't seem to handle them
+    message = message.replace("\n", " ")
+    googletrans = GoogleTranslate()
 
-    if plugin.read_config("allowed_rooms") == [] or room_id in plugin.read_config("allowed_rooms"):
-        # Remove special characters before translation
-        message = sub(r"[^A-z0-9\-\.\?!:\sÄäÜüÖö]+", "", event.body)
+    try:
+        ctx.log.debug(f"Detecting language for message: {message}")
+        message_source_lang: str = await googletrans.detect(message)
+    except Exception:
+        del rooms_db[room_id]
+        await ctx.data.set("rooms_db", rooms_db)
+        await ctx.reply("Error in backend translation module. Translations disabled.")
+        return
 
-        # Replace line breaks by spaces as freetrans doesn't seem to handle them
-        message = message.replace("\n", " ")
-        googletrans = GoogleTranslate()
-
-        try:
-            logger.debug(f"Detecting language for message: {message}")
-            message_source_lang: str = await googletrans.detect(message)
-
-        except Exception:
-            del rooms_db[room_id]
-            await plugin.store_data("rooms_db", rooms_db)
-            plugin.del_hook("m.room.message", translate_message, room_id_list=[room_id])
-            await plugin.send_notice(
-                client,
-                room_id,
-                "Error in backend translation module. Translations disabled.",
-            )
-            return
-
-        if rooms_db[room_id]["bidirectional"]:
-            languages: list[str] = [
-                rooms_db[room_id]["source_langs"][0],
-                rooms_db[room_id]["dest_lang"],
-            ]
-
-            if message_source_lang in languages:
-                languages.remove(message_source_lang)
-                dest_lang = languages[0]
-                translated = (await googletrans.translate(message, dest_lang)).translated_text
-                await plugin.send_notice(client, room_id, translated)
-
-        else:
-            if message_source_lang != rooms_db[room_id]["dest_lang"] and (
-                rooms_db[room_id]["source_langs"] == ["any"] or message_source_lang in rooms_db[room_id]["source_langs"]
-            ):
-                translated = (await googletrans.translate(message, rooms_db[room_id]["dest_lang"])).translated_text
-                await plugin.send_notice(client, room_id, translated)
-
-
-setup()
+    if settings["bidirectional"]:
+        languages: list[str] = [settings["source_langs"][0], settings["dest_lang"]]
+        if message_source_lang in languages:
+            languages.remove(message_source_lang)
+            translated = (await googletrans.translate(message, languages[0])).translated_text
+            await ctx.reply(translated)
+    elif message_source_lang != settings["dest_lang"] and (settings["source_langs"] == ["any"] or message_source_lang in settings["source_langs"]):
+        translated = (await googletrans.translate(message, settings["dest_lang"])).translated_text
+        await ctx.reply(translated)
