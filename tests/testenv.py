@@ -670,8 +670,8 @@ class Environment:
     def plant_legacy_dates(self):
         """
         Add dates in the dates plugin's data format before version 2 (jsonpickle objects in stored_dates) to its data, replacing
-        what has been converted from them before: the plugin converts them when it first reads its data, and logs that
-        (docs/TESTING.md, "Bot start"). The backups the plugin saved when converting them before are deleted.
+        what has been converted from them before: the plugin converts them when it starts, and logs that (docs/TESTING.md,
+        "Bot start"). The backups the plugin saved when converting them before are deleted.
         """
 
         def legacy_datetime(value: datetime.datetime) -> dict:
@@ -714,8 +714,8 @@ class Environment:
     def plant_legacy_quotes(self):
         """
         Add quotes in the quote plugin's data format before version 3 (jsonpickle objects in quotes) to its data, replacing
-        what has been converted from them before: the plugin converts them when it first reads its data, and logs that
-        (docs/TESTING.md, "Bot start"). The backups the plugin saved when converting them before are deleted.
+        what has been converted from them before: the plugin converts them when it starts, and logs that (docs/TESTING.md,
+        "Bot start"). The backups the plugin saved when converting them before are deleted.
         """
 
         def legacy_line(nick: str | None, message: str, message_type: str) -> dict:
@@ -737,6 +737,10 @@ class Environment:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
+        # written as the old plugin interface did, without a version, which the plugin reads as version 1 of its data and
+        # converts when it starts
+        if data.get("format") == "smith_api":
+            data = data.get("data") or {}
         for room_id in (LEGACY_QUOTES_ROOM, LEGACY_QUOTES_TARGET, ""):
             data.get("store", {}).get("rooms", {}).pop(room_id, None)
         legacy = [

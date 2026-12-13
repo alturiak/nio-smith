@@ -433,11 +433,12 @@ converting them at earlier starts:
 - 900003 added on irc in the format of version 1, as text without lines: `<@Arthur> Don't panic | * Ford grabs his towel`,
   without a room, with the channel `#hhgttg`, the user `zaphod` and the rank 5.
 
-When the plugin first reads its data, at the latest with [`quote_add`](#quote_add), it saves a backup
-(`plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`), converts them and logs:
+The data is written as the old plugin interface wrote it, without a version. When the plugin starts, it reads it as
+version 1 of its data, saves a backup (`plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}`), converts the quotes and
+logs:
 ```
-plugins.quote.quote [INFO] quote: migrated 3 quotes to the storage format of version 3, 2 without a room
-plugins.quote.quote [INFO] quote: moved 2 quotes without a room to the legacy_room !legacy-quotes:localhost
+plugins.quote [INFO] quote: migrated 3 quotes to the storage format of version 3, 2 without a room
+plugins.quote [INFO] quote: moved 2 quotes without a room to the legacy_room !legacy-quotes:localhost
 ```
 Without these lines, quotes stored by earlier versions would be lost. They keep their ids, so the quotes added by the tests
 get ids from 900004 on.
@@ -733,8 +734,9 @@ carol (power level 0) in main: `!quote_del x` (`quote_del` needs power level 50)
 bob (hs2, power level 50) in main: `!quote_del x`
 
 - Log: `core.pluginloader [DEBUG] Running Command quote_del x with args ['x']`
-- Reply: `m.notice` `Usage: quote_delete <id>` (`x` isn't a quote id), nothing is deleted.
-- Check: `Usage: quote_delete <id>` and not `Required power level`.
+- Reply: `m.notice` ``` `x` isn't a whole number (`<quote_id>`). ``` followed by the usage line ``Usage: `!quote_del <quote_id>` ``,
+  nothing is deleted.
+- Check: ``Usage: `!quote_del <quote_id>` `` and not `Required power level`, with the prefix the script has been given.
 
 ### Plugins
 
@@ -2452,8 +2454,8 @@ alice in the replacement: `!quote {id}`
 alice in the replacement: `!quote_del x`. alice created the version 12 room and isn't listed in its power levels,
 `quote_del` needs power level 50.
 
-- Reply: `m.notice` `Usage: quote_delete <id>`
-- Check: `Usage: quote_delete <id>` and not `Required power level`.
+- Reply: `m.notice` ``` `x` isn't a whole number (`<quote_id>`). ``` followed by the usage line ``Usage: `!quote_del <quote_id>` ``
+- Check: ``Usage: `!quote_del <quote_id>` `` and not `Required power level`, with the prefix the script has been given.
 
 ### Managing the bot
 

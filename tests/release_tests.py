@@ -910,7 +910,9 @@ async def run(args) -> bool:
         check("message starting with * isn't an edit", text(events) == "fluxing", text(events))
         await expect("power level not met", carol, main, "quote_del x", r"Required power level for command quote_del x not met")
         events = await bob.ask(main, f"{p}quote_del x", wait=FEDERATION_WAIT)
-        check("power level met (other server)", "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events), text(events))
+        check(
+            "power level met (other server)", f"Usage: `{p}quote_del <quote_id>`" in text(events) and "Required power level" not in text(events), text(events)
+        )
 
         # --- plugins
         await expect(
@@ -1701,7 +1703,7 @@ async def run(args) -> bool:
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
             await expect("quotes moved to the replacement room", alice, replacement, f"quote {upgrade_qid}", rf"Great Scott! {re.escape(stamp)}")
             events = await alice.ask(replacement, f"{p}quote_del x")
-            ok = "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events)
+            ok = f"Usage: `{p}quote_del <quote_id>`" in text(events) and "Required power level" not in text(events)
             check("creator of a version 12 room has full power", ok, text(events))
 
         # --- managing the bot, after the room upgrade so that the list contains the replacement room

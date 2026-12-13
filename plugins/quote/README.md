@@ -81,7 +81,7 @@ Each way of adding a quote is answered with its id:
 In matrix-style, each nickname needs a message in the following line, otherwise the bot answers e.g.
 `Error: the nickname in line 3 has no message, quote not added`.
 
-Without text, the bot answers `Usage: quote_add <quote_text>`.
+Without text, the bot answers ``Usage: `!quote_add <quote_text>` ``.
 
 ### quote_del (Power Level: 50)
 Delete (hide) a quote by id. The quote can be restored by `quote_restore`.  
@@ -104,7 +104,7 @@ there. They can only be changed in the room they belong to, other rooms answer
 `Quote 1 is shared by another room and can only be changed there`. Quotes another room shares with this one aren't shared
 on. Both the bot and the user sharing the quotes need to be members of the other room, which is told about it.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `!quote_share [<room id>]`
+Usage: `!quote_share [<room>]`, the other room by its id, address (`#name:server`) or a link to it
 
 Example: `!quote_share !mkCvbnQAQkRKbBzWan:pack.rocks`
 > Quotes of this room are now shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`): they're shown there, but can only
@@ -125,7 +125,7 @@ A room the bot or the user isn't in is answered with e.g.
 ### quote_unshare (Power Level: 50)
 Stop sharing the quotes of the room with another room.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `!quote_unshare <room id>`
+Usage: `!quote_unshare <room>`
 > Quotes of this room are no longer shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`)
 
 ### quote_links (Power Level: 100)
@@ -243,8 +243,9 @@ This plugin allows configuration in `quote.yaml`:
 ## Storage
 The quotes are stored in `plugins/quote/quote.json` as plain JSON, per room, with who added, deleted or changed them and
 when, earlier versions of changed quotes, the users who reacted to them, and the rooms they're shared with. Quotes stored
-by earlier versions of the plugin (jsonpickle objects) are converted when the plugin first reads them, after saving a
-backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`.
+by earlier versions of the plugin (jsonpickle objects) are converted when the plugin starts, after saving a backup as
+`plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}`. Quotes of rooms upgraded meanwhile are moved to their replacement
+then.
 
 ## External Requirements
 - none
