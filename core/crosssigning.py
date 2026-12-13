@@ -8,6 +8,7 @@ import base64
 import json
 import logging
 import os
+from collections.abc import Awaitable, Callable
 from hashlib import sha256
 
 from Crypto.PublicKey import ECC
@@ -94,6 +95,9 @@ class CrossSigning:
         self.master_key: str | None = None
         # the bot's device keys as on the server, signed by its device and its self-signing key, once they are
         self.device_keys: dict | None = None
+        # reads the private keys from secret storage, if they're missing or don't match the server's, before replacing them:
+        # returns their seeds by usage, None if there are none (core.keybackup.KeyBackup.stored_cross_signing_keys)
+        self.restore_keys: Callable[[], Awaitable[dict[str, str] | None]] | None = None
 
     async def setup(self) -> bool:
         """
@@ -113,6 +117,9 @@ class CrossSigning:
         local_matches: bool = (
             bool(self.__keys) and self.__keys["master"].public_key == server_master and self.__keys["self_signing"].public_key == server_self_signing
         )
+
+        if not local_matches and server_master and self.restore_keys:
+            local_matches = await self.__restore(server_master, server_self_signing)
 
         if not local_matches:
             if server_master and not await self.__may_replace_keys():
@@ -178,6 +185,28 @@ class CrossSigning:
 
         olm._olm_encrypt = olm_encrypt
         olm._sends_device_keys = True
+
+    async def __restore(self, server_master: str, server_self_signing: str | None) -> bool:
+        """
+        Restore the private keys from secret storage, e.g. after the store was lost
+        :return: True, if they match the keys on the server and have been saved
+        """
+
+        seeds: dict[str, str] | None = await self.restore_keys()
+        if not seeds:
+            return False
+        try:
+            keys: dict[str, SigningKey] = {usage: SigningKey(decode_base64(seeds[usage])) for usage in KEY_USAGES}
+        except (KeyError, ValueError, TypeError) as err:
+            logger.warning(f"The cross-signing keys in secret storage can't be read, so they aren't restored: {err!r}")
+            return False
+        if keys["master"].public_key != server_master or keys["self_signing"].public_key != server_self_signing:
+            logger.warning("The cross-signing keys in secret storage don't match the bot's keys on the server, so they aren't restored.")
+            return False
+        self.__keys = keys
+        self.__save()
+        logger.info(f"Restored the bot's cross-signing keys from secret storage, the master key is {server_master}")
+        return True
 
     async def __may_replace_keys(self) -> bool:
         """

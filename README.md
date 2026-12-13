@@ -27,9 +27,10 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 - ✔ key backup, on by default: the bot backs up its cross-signing keys and room keys on the homeserver (secret storage
   and server-side key backup), encrypted with a recovery key it creates and logs once (`matrix.key_backup`,
   `matrix.recovery_key`)
-- ❌ recovery: the bot doesn't restore its keys from the backup yet, if the store directory is lost, it can't decrypt
-  earlier messages anymore, and its cross-signing keys are replaced. Future versions built on matrix-rust-sdk restore
-  them with the recovery key
+- ✔ recovery of the cross-signing keys: if they're lost with the store directory, the bot restores them from secret
+  storage with its recovery key (`matrix.recovery_key`), instead of replacing them
+- ❌ recovery of room keys: if the store directory is lost, the bot can't decrypt earlier messages anymore. Future
+  versions built on matrix-rust-sdk restore them from the backup with the recovery key
 
 ### Login
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer (see

@@ -204,8 +204,11 @@ async def main():
             callbacks.device_trust = device_trust
             verifier.device_trust = device_trust
             client.add_response_callback(device_trust.on_sync, SyncResponse)
+        backup = KeyBackup(client, cross_signing, config.store_filepath, recovery_key=config.recovery_key, replace=config.replace_cross_signing_keys)
+        # restores the cross-signing keys with the recovery key, e.g. after the store was lost, also without key backup
+        cross_signing.restore_keys = backup.stored_cross_signing_keys
         if config.key_backup:
-            key_backup = KeyBackup(client, cross_signing, config.store_filepath, recovery_key=config.recovery_key, replace=config.replace_cross_signing_keys)
+            key_backup = backup
             client.add_response_callback(key_backup.on_sync, SyncResponse)
 
     # Keep trying to reconnect on failure (with some time in-between)

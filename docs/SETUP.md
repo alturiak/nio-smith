@@ -59,10 +59,10 @@ key, which it creates on its first start, logs once and saves in its store as `r
 ```
 core.keybackup [WARNING] Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
 ```
-Keep a copy outside the store, e.g. in a password manager. Future versions of nio-smith, built on matrix-rust-sdk,
-restore the bot's keys from the backup with it, keeping its identity and encrypted history even if the store is lost;
-this version only backs them up. If the store is lost, set the recovery key as `matrix.recovery_key`, so that the bot
-keeps using its backup instead of replacing it.
+Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
+bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
+using its backup instead of replacing it. Its room keys aren't restored yet: future versions of nio-smith, built on
+matrix-rust-sdk, restore them from the backup with the recovery key, keeping the bot's encrypted history.
 
 ## Running
 
