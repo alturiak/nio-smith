@@ -171,7 +171,11 @@ class Host(ABC):
 
     @abstractmethod
     def room_details(self, room_id: str) -> dict[str, Any]:
-        """`version`, `encrypted` and `member_count` of a room the bot is in, empty if it isn't"""
+        """
+        `version`, `encrypted`, `member_count`, `named` (whether it has a name or an address) and `invited` (the invited
+        users' display names, the user id if there's none, by user id) of a room the bot is in, as of the last sync, empty
+        if it isn't
+        """
 
     @abstractmethod
     def room_user_ids(self, room_id: str) -> list[str]:

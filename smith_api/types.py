@@ -234,6 +234,16 @@ class Room:
         return int(self.__host.room_details(self.id).get("member_count") or 0)
 
     @property
+    def has_name(self) -> bool:
+        """Whether the room has a name or an address: clients name rooms without either after their members"""
+        return bool(self.__host.room_details(self.id).get("named"))
+
+    @property
+    def invited(self) -> list[Member]:
+        """The invited members, as of the last sync"""
+        return [Member(user_id, name, self.id) for user_id, name in (self.__host.room_details(self.id).get("invited") or {}).items()]
+
+    @property
     def is_direct(self) -> bool:
         """Whether the bot and one other user are its only members"""
         return self.member_count == 2

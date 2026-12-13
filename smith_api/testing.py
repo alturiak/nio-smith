@@ -163,7 +163,14 @@ class FakeHost(Host):
     def room_details(self, room_id: str) -> dict[str, Any]:
         if room_id not in self.__bot.members:
             return {}
-        return {"version": "12", "encrypted": True, "member_count": len(self.__bot.members[room_id]) + 1}
+        invited: dict[str, str] = self.__bot.invited.get(room_id, {})
+        return {
+            "version": "12",
+            "encrypted": True,
+            "member_count": len(self.__bot.members[room_id]) + len(invited) + 1,
+            "named": room_id in self.__bot.room_names,
+            "invited": dict(invited),
+        }
 
     def room_user_ids(self, room_id: str) -> list[str]:
         return list(self.__bot.members.get(room_id, {})) + [self.__bot.user_id]
@@ -279,6 +286,8 @@ class FakeBot:
         self.members: dict[str, dict[str, str | None]] = members if members is not None else {}
         self.power_levels: dict[str, int] = power_levels or {}
         self.room_names: dict[str, str] = {}
+        # invited users of rooms, their display names by user id, by room
+        self.invited: dict[str, dict[str, str]] = {}
         self.aliases: dict[str, str] = {}
         self.profiles: dict[str, Profile] = {}
         # images fetch_image() returns, by URL
@@ -339,7 +348,8 @@ class FakeBot:
     async def command(self, text: str, *, room_id: str, sender: str) -> Message:
         """
         Send a command, e.g. `!rss_add https://example.org/feed`: runs its handler like the bot, answering wrong arguments
-        with their usage line and users without the power level with a notice
+        with their usage line and users without the power level with a notice. Commands aren't run in rooms they aren't
+        offered in
 
         :return: the message containing the command
         """
@@ -359,14 +369,19 @@ class FakeBot:
                 None,
                 declared.usage(),
             )
+            rooms: list[str] = list(resolve(declared.rooms, self.host.config) or [])
         elif dynamic := self.dynamic_commands.get(name):
             from smith_api.arguments import parameters, usage as usage_line
 
             handler, power_level, context = dynamic.handler, dynamic.power_level, dynamic.context
+            rooms = list(dynamic.room_ids or [])
             params = parameters(handler)
             usage = usage_line(name, params)
         else:
             raise ValueError(f"Plugin {self.plugin.name} has no command {name}")
+        if rooms and room_id not in rooms:
+            # not offered in the room, like a command no plugin has
+            return message
         ctx = CommandContext(self.host, message, name, args, context)
         if self.power_levels.get(sender, 0) < (power_level or 0):
             await ctx.reply(f"Required power level for command {text.removeprefix(self.command_prefix).strip()} not met")

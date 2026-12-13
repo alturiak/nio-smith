@@ -125,7 +125,7 @@ Contexts of commands, events and buttons also have:
 
 | Member | What it offers |
 |---|---|
-| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
+| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `has_name` (a name or an address, clients name other rooms after their members), `invited` (the invited members), `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
 | `ctx.sender` | `User` with `id`, `server`, `await display_name()`, `await link()` (a link with the display name, which mentions the user) |
 | `await ctx.reply(text, ...)` | sends to the room of the command or event, like `send()` |
 
@@ -357,13 +357,14 @@ async def test_cake():
 - `await bot.command(text, room_id=, sender=)`, `await bot.message(body, room_id=, sender=, relates_to=)`,
   `await bot.react(event_id, key, room_id=, sender=)` (clicking buttons), `await bot.edit(event_id, body, room_id=,
   sender=)` run the handlers like the bot: commands, events and watches. A `UserError` is posted as a notice, wrong
-  arguments and missing power levels are answered, other exceptions are raised to the test.
+  arguments and missing power levels are answered, commands aren't run in rooms they aren't offered in, other exceptions
+  are raised to the test.
 - `await bot.run_timer(handler)`, `await bot.run_scheduled(now)` (the scheduled calls due at a time),
   `await bot.start()`, `await bot.stop()`, `await bot.upgrade_room(old_room_id, new_room_id)`.
 - `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`),
   `bot.texts(room_id)`: the current texts of those not redacted. `bot.watches`, `bot.buttons`, `bot.scheduled`,
-  `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.profiles`, `bot.aliases` and `bot.images` set what
-  `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
+  `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.room_names`, `bot.invited`, `bot.profiles`, `bot.aliases` and `bot.images` set what
+  room names, invited members, `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
 - Watches end when they expire, not after a number of messages, and fuzzy matching of names isn't available.
 
 ## Moving from the old interface

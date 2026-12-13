@@ -164,7 +164,13 @@ class NioHost(Host):
         room: MatrixRoom | None = self.__client.rooms.get(room_id)
         if room is None:
             return {}
-        return {"version": room.room_version, "encrypted": room.encrypted, "member_count": room.member_count}
+        return {
+            "version": room.room_version,
+            "encrypted": room.encrypted,
+            "member_count": room.member_count,
+            "named": bool(room.name or room.canonical_alias),
+            "invited": {user_id: room.user_name(user_id) or user_id for user_id in room.invited_users},
+        }
 
     def room_user_ids(self, room_id: str) -> list[str]:
         room: MatrixRoom | None = self.__client.rooms.get(room_id)
