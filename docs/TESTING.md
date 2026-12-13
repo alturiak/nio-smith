@@ -360,7 +360,7 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin quote:
-core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
+core.pluginloader [INFO]   Commands: quote, quote_add, quote_list, quote_search, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
@@ -1639,6 +1639,59 @@ carol in main: `!quote_del 1`
 - Reply: `m.notice` `Quote {id} restored`
 - Check: the reply as above.
 
+#### `quote_list`
+
+`!quote_list`
+
+- Reply: `m.notice`, the ids of the quotes of main, `{n}` of [`quote_add`](#quote_add) and `{id}` of
+  [`quote_add in several lines`](#quote_add-in-several-lines), followed by a line about `quote_list <id>`:
+  ```
+  **Quotes of this room:** {n}, {id}
+  ```
+  Two ids in a row are listed as they are, three or more as a range (`1–5`).
+- Check: ``^\*\*Quotes of this room:\*\* {n}, {id}\s``
+
+#### `quote_list from an id`
+
+`!quote_list {n}`
+
+- Reply: `m.notice`, the quotes from `{n}` on with their first message or action, the annotation of `{id}` isn't shown:
+  ```
+  **Quotes from {n} on:**
+  {n}: <alice> hello there {time}
+  {id}: <Arthur> Don't panic
+  ```
+- Check: the reply as above, nothing after it.
+
+#### `quote_search`
+
+`!quote_search {time}`
+
+- Reply: `m.notice`, the quotes containing `{time}` with the line containing it, the annotation of `{id}` with its
+  markdown escaped, followed by ``` `!quote <id>` posts one of them. ```:
+  ```
+  **2 quotes match** {time}:
+  {n}: <alice> hello there {time}
+  {id}: \[see \[Heart of Gold\](https://example.org) <b>{time}</b>\]
+  ```
+- Check: ``^\*\*2 quotes match\*\* {time}:\s+{n}: <alice> hello there.*\s+{id}: \\\[see \\\[Heart of Gold.*`!quote <id>` posts``,
+  with the prefix the script has been given
+
+#### `quote with an unknown id`
+
+`!quote 99999999`
+
+- Reply: `m.notice` `Quote 99999999 not found, the nearest is {id}`: the highest id shown in main.
+- Check: the reply as above.
+
+#### `quote prev`, `quote next`, `quote next at the end`
+
+`!quote prev`, `!quote next`, `!quote next`. The quote posted last in main is `{id}`, by
+[`quote search with an apostrophe`](#quote-search-with-an-apostrophe).
+
+- Replies: `m.text`, quote `{n}`, then quote `{id}`, then `m.notice` `No quote after {id}`.
+- Check: ``^\*\*Quote {n}\*\*:``, ``^\*\*Quote {id}\*\*:``, `^No quote after {id}$`
+
 #### `bot reacts to a quote with its reactions`
 
 Twice: `!quote {n}`, then alice reacts to the posted quote with 👍.
@@ -1705,6 +1758,13 @@ alice in plain: `!quote {n}`
 - Reply: `m.text`, the quote of [`quote_add`](#quote_add) as in [`quote <search>`](#quote-search), without
   `Match 1 of 1`.
 - Check: `hello there`
+
+#### `quote_list shows shared quotes`
+
+alice in plain: `!quote_list`
+
+- Reply: `m.notice` ``**Shared by main {time} (`{main}`):** {n}, {id}``, plain has no quotes of its own.
+- Check: the reply as above.
 
 #### `shared quotes are changed in their room`
 

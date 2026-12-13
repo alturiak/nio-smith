@@ -1339,6 +1339,27 @@ async def run(args) -> bool:
         await expect("quote_del", alice, main, f"quote_del {qid}", rf"^Quote {qid} deleted$")
         await expect("quote_del of a deleted quote", alice, main, f"quote_del {qid}", rf"^Quote {qid} is already deleted$")
         await expect("quote_restore", alice, main, f"quote_restore {qid}", rf"^Quote {qid} restored$")
+        # main has the two quotes added above, its ids are listed as a range from three in a row on
+        await expect("quote_list", alice, main, "quote_list", rf"^\*\*Quotes of this room:\*\* {first_qid}, {qid}\s")
+        await expect(
+            "quote_list from an id",
+            alice,
+            main,
+            f"quote_list {first_qid}",
+            rf"^\*\*Quotes from {first_qid} on:\*\*\s+{first_qid}: <alice> hello there {re.escape(stamp)}\s+{qid}: <Arthur> Don't panic\s*$",
+        )
+        await expect(
+            "quote_search",
+            alice,
+            main,
+            f"quote_search {stamp}",
+            rf"^\*\*2 quotes match\*\* {re.escape(stamp)}:\s+{first_qid}: <alice> hello there.*\s+{qid}: \\\[see \\\[Heart of Gold.*`{re.escape(p)}quote <id>` posts",
+        )
+        await expect("quote with an unknown id", alice, main, "quote 99999999", rf"^Quote 99999999 not found, the nearest is {qid}$")
+        # the last quote posted in main is {qid}, found by quote search with an apostrophe
+        await expect("quote prev", alice, main, "quote prev", rf"^\*\*Quote {first_qid}\*\*:")
+        await expect("quote next", alice, main, "quote next", rf"^\*\*Quote {qid}\*\*:")
+        await expect("quote next at the end", alice, main, "quote next", rf"^No quote after {qid}$")
         # reactions to posted quotes are counted once per user, and added by the bot when the quote is posted again
         posted_ids: list[str] = []
         for _ in range(2):
@@ -1376,6 +1397,13 @@ async def run(args) -> bool:
         check("quote_share announces it in the other room", await wait_for(share_announced, wait=15))
         await expect("quote_share lists the shares", alice, main, "quote_share", rf"Quotes of this room are shared with:.*plain {re.escape(stamp)}")
         await expect("shared quotes are shown", alice, plain, f"quote {first_qid}", r"hello there")
+        await expect(
+            "quote_list shows shared quotes",
+            alice,
+            plain,
+            "quote_list",
+            rf"^\*\*Shared by main {re.escape(stamp)} \(`{re.escape(main)}`\):\*\* {first_qid}, {qid}\s",
+        )
         await expect(
             "shared quotes are changed in their room",
             alice,

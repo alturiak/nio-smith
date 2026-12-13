@@ -18,6 +18,12 @@ NO_ROOM: str = ""
 MAX_POSTED: int = 100
 """number of quotes posted last per room whose reactions are counted"""
 
+LISTED: int = 5
+"""number of quotes quote_list and quote_search list with a line each"""
+
+SNIPPET_LENGTH: int = 80
+"""number of characters of a quote's line quote_list and quote_search show"""
+
 # the logger of the plugin, as ctx.log, for the migration, which gets no context
 logger = logging.getLogger("plugins.quote")
 
@@ -517,12 +523,86 @@ def room_settings(store: dict, room_id: str) -> dict:
     return store["rooms"].get(room_id, {}).get("settings", {})
 
 
+def quotes_by_room(store: dict, room_id: str) -> dict[str, dict[str, dict]]:
+    """
+    :return: the quotes shown in a room which aren't deleted, by the room they belong to: the room itself first, then the
+             rooms sharing their quotes with it, only those with quotes
+    """
+
+    return {other_id: quotes for other_id in [room_id, *sharing_rooms(store, room_id)] if (quotes := active_quotes(store, other_id))}
+
+
+def numbers(quote_ids) -> list[int]:
+    """:return: the quote ids as numbers, in ascending order"""
+
+    return sorted(int(quote_id) for quote_id in quote_ids if str(quote_id).isdigit())
+
+
+def id_ranges(quote_ids) -> str:
+    """
+    :return: quote ids as ranges, e.g. `1–5, 9, 12, 13`: three or more ids in a row are shown as a range
+    """
+
+    ranges: list[list[int]] = []
+    for number in numbers(quote_ids):
+        if ranges and number == ranges[-1][1] + 1:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}–{last}" if last > first + 1 else f"{first}, {last}" for first, last in ranges)
+
+
+def nearest(quote_ids, quote_id: int) -> str:
+    """
+    :return: the nearest ids below and above an id that isn't among quote ids, to be appended to a message, e.g.
+             `, the nearest are 7 and 12`, nothing if there are none
+    """
+
+    ids: list[int] = numbers(quote_ids)
+    found: list[str] = [
+        str(number)
+        for number in (max((n for n in ids if n < quote_id), default=None), min((n for n in ids if n > quote_id), default=None))
+        if number is not None
+    ]
+    if not found:
+        return ""
+    return f", the nearest {'are' if len(found) == 2 else 'is'} {' and '.join(found)}"
+
+
+def snippet(quote: dict, terms: list[str] | None = None) -> str:
+    """
+    :param quote: the quote as stored
+    :param terms: search terms: the line containing one of them is shown
+    :return: a line of the quote, its first message or action if no terms are given, shortened, to be converted with
+             markdown
+    """
+
+    lines: list[dict] = quote["lines"]
+
+    def contains(line: dict) -> bool:
+        return any(term.lower() in text.lower() for term in terms or [] for text in (line.get("nick") or "", line["text"]))
+
+    line: dict | None = next((line for line in lines if contains(line)), None) if terms else None
+    line = line or next((line for line in lines if line["type"] != "annotation"), None) or (lines[0] if lines else None)
+    if line is None:
+        return ""
+    if line["type"] == "annotation":
+        text: str = f"[{line['text']}]"
+    elif line["type"] == "action":
+        text = f"* {line.get('nick') or ''} {line['text']}"
+    else:
+        text = f"<{line.get('nick') or ''}> {line['text']}"
+    text = " ".join(text.split())
+    return escape(text if len(text) <= SNIPPET_LENGTH else text[: SNIPPET_LENGTH - 1].rstrip() + "…")
+
+
 @plugin.command("quote")
 async def quote_command(ctx: CommandContext, *search: str):
     """
     Post quotes, either randomly, by id, or by search string
 
-    The last argument picks a match by its number, e.g. `quote towel 2`.
+    The last argument picks a match by its number, e.g. `quote towel 2`. `quote next` and `quote prev` post the quote
+    after or before the one posted last in the room.
     """
 
     store: dict = await read_store(ctx)
@@ -538,8 +618,23 @@ async def quote_command(ctx: CommandContext, *search: str):
 
     elif len(search) == 1 and search[0].isdigit():
         if search[0] not in quotes:
-            raise UserError(f"Quote {search[0]} not found")
+            raise UserError(f"Quote {search[0]} not found{nearest(quotes, int(search[0]))}")
         await post_quote(ctx, search[0], quotes[search[0]], settings)
+
+    elif len(search) == 1 and search[0] in ("next", "prev"):
+        ids: list[int] = numbers(quotes)
+        last: str | None = next((posted["quote"] for posted in store["rooms"].get(ctx.room.id, {}).get("posted", [])), None)
+        following: int | None
+        if last is None or not last.isdigit():
+            # nothing posted yet: the first or the last quote
+            following = ids[0] if search[0] == "next" else ids[-1]
+        elif search[0] == "next":
+            following = min((n for n in ids if n > int(last)), default=None)
+        else:
+            following = max((n for n in ids if n < int(last)), default=None)
+        if following is None:
+            raise UserError(f"No quote {'after' if search[0] == 'next' else 'before'} {last}")
+        await post_quote(ctx, str(following), quotes[str(following)], settings)
 
     else:
         terms: list[str]
@@ -572,6 +667,64 @@ async def quote_add_command(ctx: CommandContext, *quote_text: str):
     get_room(store, ctx.room.id)["quotes"][quote_id] = {"lines": lines, "added": {"by": ctx.sender.id, "at": now()}}
     await store_store(ctx, store)
     await ctx.reply(f"Quote {quote_id} added")
+
+
+@plugin.command("quote_list")
+async def quote_list_command(ctx: CommandContext, start: int | None = None):
+    """
+    List the ids of the quotes of the room, or the quotes from an id on with their first line
+
+    Quotes shared by other rooms are listed with their room.
+    """
+
+    store: dict = await read_store(ctx)
+    prefix: str = ctx.bot.command_prefix
+    if start is None:
+        groups: dict[str, dict[str, dict]] = quotes_by_room(store, ctx.room.id)
+        if not groups:
+            raise UserError("Error: no quotes stored")
+        message: str = ""
+        for room_id, quotes in groups.items():
+            label: str = "Quotes of this room" if room_id == ctx.room.id else f"Shared by {room_name(ctx, room_id)}"
+            message += f"**{label}:** {id_ranges(quotes)}  \n"
+        await ctx.reply(f"{message}\n`{prefix}quote_list <id>` lists the quotes from an id on with their first line.")
+        return
+
+    quotes = visible_quotes(store, ctx.room.id)
+    if not quotes:
+        raise UserError("Error: no quotes stored")
+    ids: list[str] = [str(number) for number in numbers(quotes) if number >= start]
+    if not ids:
+        raise UserError(f"No quotes from {start} on, the last one is {numbers(quotes)[-1]}")
+    message = f"**Quotes from {ids[0]} on:**  \n" + "".join(f"{quote_id}: {snippet(quotes[quote_id])}  \n" for quote_id in ids[:LISTED])
+    if len(ids) > LISTED:
+        message += f"\nMore: `{prefix}quote_list {ids[LISTED]}`"
+    await ctx.reply(message)
+
+
+@plugin.command("quote_search")
+async def quote_search_command(ctx: CommandContext, *search: str):
+    """
+    List the quotes matching search terms, with the line they're found in
+
+    Like `quote`, "quoted terms" are kept together.
+    """
+
+    prefix: str = ctx.bot.command_prefix
+    if not search:
+        raise UserError(f"Usage: `{prefix}quote_search <search terms>`")
+    quotes: dict[str, dict] = visible_quotes(await read_store(ctx), ctx.room.id)
+    if not quotes:
+        raise UserError("Error: no quotes stored")
+    terms: list[str] = split_terms(" ".join(search))
+    matching: list[str] = [quote_id for quote_id, quote in quotes.items() if matches(quote, terms)]
+    if not matching:
+        raise UserError(f"No quote found matching {terms}")
+    message: str = f"**{len(matching)} {'quote matches' if len(matching) == 1 else 'quotes match'}** {escape(' '.join(terms))}:  \n"
+    message += "".join(f"{quote_id}: {snippet(quotes[quote_id], terms)}  \n" for quote_id in matching[:LISTED])
+    if len(matching) > LISTED:
+        message += f"… and {len(matching) - LISTED} more  \n"
+    await ctx.reply(f"{message}\n`{prefix}quote <id>` posts one of them.")
 
 
 @plugin.command("quote_stats")
@@ -864,7 +1017,7 @@ async def find_quote(ctx: CommandContext, quote_id: int) -> tuple[dict, dict]:
     if quote is None and str(quote_id) in visible_quotes(store, ctx.room.id):
         raise UserError(f"Quote {quote_id} is shared by another room and can only be changed there")
     if quote is None:
-        raise UserError(f"Quote {quote_id} not found")
+        raise UserError(f"Quote {quote_id} not found{nearest(store['rooms'].get(ctx.room.id, {}).get('quotes', {}), quote_id)}")
     return store, quote
 
 
