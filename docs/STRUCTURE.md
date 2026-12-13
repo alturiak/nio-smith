@@ -168,7 +168,9 @@ plugin's source, as the compatibility layer itself hands nio's objects around.
 
 Reads the state of the old interface (`<name>_state.json`, jsonpickle) for plugins rewritten for `smith_api`, without
 importing the functions it refers to: their dynamic hooks, dynamic commands and timers, handed to their handlers declared
-with `@plugin.on_old_state` when the bot starts. The state is set aside as `<name>_state.json.old` afterwards.
+with `@plugin.on_old_state` when the bot starts. The state is set aside as `<name>_state.json.old` afterwards. For plugins
+without such handlers it's set aside right away, with a warning if it held dynamic registrations they don't take over,
+otherwise with an info line, as the last runs of static timers aren't worth one.
 
 #### `core/powerlevels.py`
 

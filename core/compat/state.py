@@ -97,3 +97,18 @@ def read_old_state(content: str) -> OldState:
             )
         )
     return OldState(hooks=old_hooks, commands=old_commands, timers=old_timers)
+
+
+def holds_dynamic_registrations(content: str) -> bool:
+    """
+    :param content: the state file of the old interface
+    :return: whether it holds more than the last runs of the plugin's static timers: dynamic hooks, commands, timers or
+             buttons, which a plugin rewritten for smith_api without handlers of the old state doesn't take over
+    :raises ValueError: if it can't be read
+    """
+
+    old: OldState = read_old_state(content)
+    raw: Any = json.loads(content)
+    items: Any = raw.get("py/tuple", []) if isinstance(raw, dict) else raw
+    buttons: Any = items[3] if isinstance(items, list) and len(items) > 3 else None
+    return bool(old.hooks or old.commands or any(timer.dynamic for timer in old.timers) or buttons)

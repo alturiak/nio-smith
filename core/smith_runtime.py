@@ -19,7 +19,7 @@ from nio import AsyncClient
 
 from core import paths, roommap
 from core.compat.legacy import PluginView
-from core.compat.state import read_old_state
+from core.compat.state import holds_dynamic_registrations, read_old_state
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
@@ -519,7 +519,14 @@ class SmithPlugin(LoadedPlugin):
                     return
                 except (OSError, ValueError) as err:
                     logger.error(f"Could not read the dynamic registrations of the old plugin interface in {source} for plugin {self.name}: {err}")
-            self.__set_aside_old_state(source)
+                self.__set_aside_old_state(source)
+                return
+            try:
+                with open(source) as file:
+                    dynamic: bool = holds_dynamic_registrations(file.read())
+            except (OSError, ValueError):
+                dynamic = True
+            self.__set_aside_old_state(source, timers_only=not dynamic)
             return
         last_runs: dict[str, str] = state.get("timers") or {}
         for name in self.__timers:
@@ -530,15 +537,21 @@ class SmithPlugin(LoadedPlugin):
                     logger.warning(f"{self.__state_filename}: ignoring the last run of {name}, {last_run!r} isn't a time")
         self.registry.load(state, self.__state_filename)
 
-    def __set_aside_old_state(self, source: str, taken_over: bool = False) -> None:
+    def __set_aside_old_state(self, source: str, taken_over: bool = False, timers_only: bool = False) -> None:
         """
         Keep the state of the old plugin interface as `<name>_state.json.old`, as this interface doesn't read it
         :param taken_over: whether the plugin's handlers have taken over its dynamic registrations
+        :param timers_only: whether it holds nothing but the last runs of the plugin's static timers, which start over
         """
 
         backup: str = f"{self.__state_filename}.old"
         if taken_over:
             logger.info(f"Plugin {self.name} has taken over the dynamic registrations of the old plugin interface in {source}, it's kept as {backup}.")
+        elif timers_only:
+            logger.info(
+                f"Plugin {self.name} doesn't use the state of the old plugin interface in {source} anymore, which only held the last runs of its "
+                f"timers: they start over. It's kept as {backup}."
+            )
         else:
             logger.warning(
                 f"{source} is the state of the old plugin interface, which plugin {self.name} doesn't use anymore. Starting without it, it's kept as {backup}."
