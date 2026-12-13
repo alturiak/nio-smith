@@ -7,21 +7,36 @@ import time
 from collections.abc import Awaitable
 from typing import NamedTuple
 
-import aiohttp
+from dataclasses import dataclass, field
+from datetime import timedelta
 
-from nio import AsyncClient, ReactionEvent, RoomMessageText
+import aiohttp
 from urlextract import URLExtract
 from yarl import URL
 
-from core.bot_commands import Command
-from core.chat_functions import get_new_content, get_replaced_event_id
-from core.plugin import Plugin
+from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, Reaction, SentMessage, UpgradeContext
 
-logger = logging.getLogger(__name__)
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.friendly_frontends")
+
+
+@dataclass
+class Config:
+    """friendly_frontends.yaml"""
+
+    # the rooms the command is offered in, all if empty
+    room_list: list[str] = field(default_factory=list)
+    # domains and their service, extending or overriding DEFAULT_DOMAINS
+    allowed_domains: dict[str, str] = field(default_factory=dict)
+    # the settings of services differing from DEFAULT_FRONTENDS
+    frontends: dict[str, dict] = field(default_factory=dict)
+
+
 plugin = Plugin(
     "friendly_frontends",
-    "General",
-    "Posts a link to a more (privacy) friendly frontend, if a link to a supported service is detected",
+    category="General",
+    description="Posts a link to a more (privacy) friendly frontend, if a link to a supported service is detected",
+    config=Config,
 )
 
 # Domains and the service they belong to. Subdomains listed in IGNORED_SUBDOMAINS don't have to be listed separately.
@@ -109,6 +124,8 @@ LATENCY_SLOW: str = " SLOW "
 LATENCY_DOWN: str = " DOWN "
 # reactions to the plugin's messages are answered with an explanation until this many messages have been posted after them
 REACTION_MESSAGES: int = 1
+# how long edits of a message are followed after its frontend links have been posted, as the old plugin interface did
+EDITS_FOLLOWED: timedelta = timedelta(minutes=60)
 # linked in the explanation if no doc_url is configured
 DEFAULT_DOC_URL: str = "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/friendly_frontends/README.md"
 USER_AGENT: str = "nio-smith friendly_frontends plugin (+https://code.pack.rocks/alturiak/nio-smith)"
@@ -130,39 +147,21 @@ class FrontendLink(NamedTuple):
     marker: str = ""  # text each page of the frontend contains, empty if it isn't checked
 
 
-def setup():
-    """
-    This just moves the initial setup-commands to the top for better readability
-    :return: -
-    """
-
-    plugin.add_config("room_list", default_value=None, is_required=False)
-    plugin.add_config("allowed_domains", default_value={}, is_required=False)
-    plugin.add_config("frontends", default_value={}, is_required=False)
-    plugin.add_command(
-        "friendly_frontends",
-        frontends_command,
-        "Enable/disable automatic links to privacy-friendly frontends (disabled by default)",
-        room_id=plugin.read_config("room_list"),
-        power_level=50,
-    )
-
-
-def get_domains() -> dict[str, str]:
+def get_domains(config: Config) -> dict[str, str]:
     """
     :return: the default domains, extended or overridden by the configured allowed_domains
     """
 
-    return {**DEFAULT_DOMAINS, **(plugin.read_config("allowed_domains") or {})}
+    return {**DEFAULT_DOMAINS, **(config.allowed_domains or {})}
 
 
-def get_frontends() -> dict[str, dict[str, str | list[str]]]:
+def get_frontends(config: Config) -> dict[str, dict[str, str | list[str]]]:
     """
     :return: the default frontends. Configured entries only have to contain the settings that differ from the default.
     """
 
     frontends: dict[str, dict[str, str | list[str]]] = {service: dict(settings) for service, settings in DEFAULT_FRONTENDS.items()}
-    for service, settings in (plugin.read_config("frontends") or {}).items():
+    for service, settings in (config.frontends or {}).items():
         frontends.setdefault(service, {}).update(settings or {})
     return frontends
 
@@ -257,9 +256,10 @@ def build_frontend_url(url: URL, service: str, frontend: str) -> URL | None:
     return base.with_path(base.path.rstrip("/") + path).with_query(query).with_fragment(url.fragment)
 
 
-def convert_url(link: str) -> tuple[str, list[FrontendLink]] | None:
+def convert_url(config: Config, link: str) -> tuple[str, list[FrontendLink]] | None:
     """
     Convert a link to a supported service into links to the configured frontends
+    :param config: the plugin's configuration
     :param link: the original link
     :return: the name of the service and the links to each frontend, None if the link can't or doesn't need
              to be converted
@@ -270,11 +270,11 @@ def convert_url(link: str) -> tuple[str, list[FrontendLink]] | None:
         if url.scheme not in ["http", "https"] or not url.host:
             return None
 
-        service: str | None = find_service(url.host.lower().rstrip("."), get_domains())
+        service: str | None = find_service(url.host.lower().rstrip("."), get_domains(config))
         if not service:
             return None
 
-        settings: dict[str, str | list[str]] = get_frontends().get(service, {})
+        settings: dict[str, str | list[str]] = get_frontends(config).get(service, {})
         frontend_links: list[FrontendLink] = []
         for frontend in frontend_list(settings.get("frontend")):
             frontend_url: URL | None = build_frontend_url(url, service, frontend)
@@ -439,16 +439,13 @@ async def measure_latency(session: aiohttp.ClientSession, link: FrontendLink, st
     return latency if await start_page else None
 
 
-async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conversions: list[tuple[str, list[FrontendLink]]]):
+async def post_latencies(message: SentMessage, conversions: list[tuple[str, list[FrontendLink]]]):
     """
     Measure the latencies of all links at the same time and add them to the message linking them. It is edited after
     SLOW_SECONDS at the latest, showing frontends that haven't responded yet as slow, and once more when all of these
     have responded or turned out to be down.
-    :param client:
-    :param room_id:
-    :param event_id: the message linking the frontends
+    :param message: the message linking the frontends
     :param conversions: service name and frontend links of each converted link
-    :return:
     """
 
     # each link once, even if it's posted several times, and each frontend's start page once
@@ -460,59 +457,64 @@ async def post_latencies(client: AsyncClient, room_id: str, event_id: str, conve
         tasks: dict[str, asyncio.Task] = {url: asyncio.create_task(measure_latency(session, link, start_pages[str(link.base)])) for url, link in links.items()}
         _, pending = await asyncio.wait(tasks.values(), timeout=SLOW_SECONDS)
         latencies: dict[str, float | None] = {url: math.inf if task in pending else task.result() for url, task in tasks.items()}
-        await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
+        await message.edit(format_message(conversions, latencies), link_previews=False)
         if pending:
             latencies = {url: await task for url, task in tasks.items()}
-            await plugin.replace_notice(client, room_id, event_id, format_message(conversions, latencies), link_previews=False)
+            await message.edit(format_message(conversions, latencies), link_previews=False)
 
 
-async def explain(client: AsyncClient, room_id: str, event: ReactionEvent):
-    """
-    Answer the first reaction to one of the plugin's messages with a brief explanation
-    :param client:
-    :param room_id:
-    :param event: the reaction
-    :return:
-    """
+@plugin.handler
+async def explain(ctx: EventContext[Reaction]):
+    """Answer the first reaction to one of the plugin's messages with a brief explanation"""
 
-    # reactions arriving at the same time have been started before the first one has been answered
-    if not plugin.del_hook("m.reaction", explain, event_ids=[event.reacts_to]):
+    if not ctx.unwatch(Reaction, handler=explain, of=ctx.event.relates_to):
         return
-    doc_url: str = html.escape(plugin.doc_url or DEFAULT_DOC_URL)
-    await plugin.send_notice(
-        client,
-        room_id,
+    configured: str | None = next((summary.doc_url for summary in ctx.bot.plugins() if summary.name == plugin.name), None)
+    doc_url: str = html.escape(configured or DEFAULT_DOC_URL)
+    await ctx.reply(
         f'🥷 The same content on privacy-friendly frontends, with their response times. <a href="{doc_url}">More information</a>',
-        markdown_convert=False,
+        markdown=False,
         link_previews=False,
     )
 
 
-async def frontends_command(command: Command):
-    """
-    Turn automatic frontend links on or off for the current room
-    :param command:
-    :return:
-    """
+@plugin.on_old_state
+async def enabled_rooms(ctx: Context, state: OldState):
+    """Take over the rooms friendly frontends were turned on in, kept as dynamic hooks by the old plugin interface"""
 
-    if command.args:
-        await plugin.respond_notice(command, "Usage: `friendly_frontends`")
+    rooms: list[str] = await ctx.data.get("rooms", [])
+    await ctx.data.set("rooms", list(dict.fromkeys(rooms + state.hook_rooms("m.room.message", "frontends_message"))))
 
-    elif plugin.has_hook("m.room.message", frontends_message, room_id_list=[command.room.room_id]):
-        # disable frontends
-        plugin.del_hook("m.room.message", frontends_message, room_id_list=[command.room.room_id])
-        plugin.del_hook("m.replace", frontends_edit, room_id_list=[command.room.room_id])
-        await plugin.respond_notice(command, "Friendly frontends disabled.")
 
+@plugin.on_room_upgrade
+async def move_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
+    rooms: list[str] = await ctx.data.get("rooms", [])
+    if old_room_id in rooms:
+        await ctx.data.set("rooms", list(dict.fromkeys(new_room_id if room == old_room_id else room for room in rooms)))
+    return []
+
+
+async def is_enabled(ctx: Context, room_id: str) -> bool:
+    return room_id in await ctx.data.get("rooms", [])
+
+
+@plugin.command("friendly_frontends", rooms=lambda config: config.room_list, power_level=50)
+async def frontends_command(ctx: CommandContext):
+    """Enable/disable automatic links to privacy-friendly frontends (disabled by default)"""
+
+    rooms: list[str] = await ctx.data.get("rooms", [])
+    if ctx.room.id in rooms:
+        rooms.remove(ctx.room.id)
+        await ctx.data.set("rooms", rooms)
+        await ctx.reply("Friendly frontends disabled.")
     else:
-        # enable frontends
-        plugin.add_hook("m.room.message", frontends_message, room_id_list=[command.room.room_id], hook_type="dynamic")
-        plugin.add_hook("m.replace", frontends_edit, room_id_list=[command.room.room_id], hook_type="dynamic")
-        await plugin.respond_notice(command, "Friendly frontends enabled.")
+        await ctx.data.set("rooms", rooms + [ctx.room.id])
+        await ctx.reply("Friendly frontends enabled.")
 
 
-def find_conversions(body: str) -> list[tuple[str, list[FrontendLink]]]:
+def find_conversions(config: Config, body: str) -> list[tuple[str, list[FrontendLink]]]:
     """
+    :param config: the plugin's configuration
     :param body: the body of a message
     :return: service name and frontend links of each link to a supported service the message contains, except in the
              text of a replied-to message
@@ -527,7 +529,7 @@ def find_conversions(body: str) -> list[tuple[str, list[FrontendLink]]]:
 
     conversions: list[tuple[str, list[FrontendLink]]] = []
     for url in extractor.find_urls(message):
-        conversion: tuple[str, list[FrontendLink]] | None = convert_url(url)
+        conversion: tuple[str, list[FrontendLink]] | None = convert_url(config, url)
         if conversion and conversion not in conversions:
             conversions.append(conversion)
     return conversions
@@ -542,74 +544,60 @@ def link_urls(conversions: list[tuple[str, list[FrontendLink]]]) -> list[str]:
     return [str(link.url) for _, frontend_links in conversions for link in frontend_links]
 
 
-async def frontends_message(client: AsyncClient, room_id: str, event: RoomMessageText):
+@plugin.on(Message)
+async def frontends_message(ctx: EventContext[Message]):
     """
     Post links to privacy-friendly frontends for all links to supported services contained in a message, then measure the
     frontends' latencies and add them by editing the posted message
-    :param client:
-    :param room_id:
-    :param event:
-    :return:
     """
 
-    # for rooms in which the frontends have been enabled before edits were followed
-    plugin.add_hook("m.replace", frontends_edit, room_id_list=[room_id], hook_type="dynamic")
-
-    conversions: list[tuple[str, list[FrontendLink]]] = find_conversions(event.body)
-    if conversions:
-        await post_links(client, room_id, event.event_id, conversions)
+    if await is_enabled(ctx, ctx.room.id) and (conversions := find_conversions(ctx.config, ctx.event.body)):
+        await post_links(ctx, ctx.event.id, conversions)
 
 
-async def post_links(client: AsyncClient, room_id: str, message_id: str, conversions: list[tuple[str, list[FrontendLink]]]):
+async def post_links(ctx: EventContext, message_id: str, conversions: list[tuple[str, list[FrontendLink]]]):
     """
     Post the frontend links for a message, then measure the frontends' latencies and add them by editing the posted message
-    :param client:
-    :param room_id:
+    :param ctx:
     :param message_id: the message containing the links to the services
     :param conversions: service name and frontend links of each converted link
-    :return:
     """
 
     # the links lead to the same content as the original message's, which clients may have previewed already
     # converted like the edit below, which always is, so that both have the same layout
-    event_id: str | None = await plugin.send_notice(client, room_id, format_message(conversions, {}), link_previews=False)
-    if event_id is None:
-        return
-
+    sent: SentMessage = await ctx.reply(format_message(conversions, {}), link_previews=False)
     # before measuring the latencies, so that reactions in the meantime are answered, too
-    plugin.add_hook("m.reaction", explain, room_id_list=[room_id], event_ids=[event_id], hook_type="dynamic", expires_after_messages=REACTION_MESSAGES)
+    ctx.watch(Reaction, of=sent, handler=explain, max_messages=REACTION_MESSAGES)
     # to edit the links along with the message
-    plugin.set_hook_context("m.replace", frontends_edit, message_id, {"notice": event_id, "links": link_urls(conversions)})
+    ctx.watch(Edit, of=message_id, handler=frontends_edited, expires=EDITS_FOLLOWED, context={"notice": sent.id, "links": link_urls(conversions)})
+    await post_latencies(sent, conversions)
 
-    await post_latencies(client, room_id, event_id, conversions)
+
+@plugin.on(Edit)
+async def frontends_edit(ctx: EventContext[Edit]):
+    """Post frontend links for links added by editing the room's latest message, if it has none yet"""
+
+    if ctx.watching(Edit, handler=frontends_edited, of=ctx.event.replaces) or not await is_enabled(ctx, ctx.room.id):
+        return
+    if conversions := find_conversions(ctx.config, ctx.event.body):
+        await post_links(ctx, ctx.event.replaces, conversions)
 
 
-async def frontends_edit(client: AsyncClient, room_id: str, event: RoomMessageText, context: dict | None):
+@plugin.handler
+async def frontends_edited(ctx: EventContext[Edit]):
     """
-    Follow the edit of a message: edit the frontend links posted for it if its links have changed and measure the latencies
-    again, redact them if it doesn't contain any anymore, or post them if it didn't before
-    :param client:
-    :param room_id:
-    :param event: the edit
-    :param context: the frontend links posted for the message ("notice") and their urls ("links"), None if there are none
-    :return:
+    Follow the edit of a message with frontend links: edit them if its links have changed and measure the latencies again,
+    or redact them if it doesn't contain any anymore
     """
 
-    message_id: str | None = get_replaced_event_id(event)
-    conversions: list[tuple[str, list[FrontendLink]]] = find_conversions(get_new_content(event).get("body") or "")
-
-    if context is None:
-        if conversions:
-            await post_links(client, room_id, message_id, conversions)
-
-    elif not conversions:
-        await plugin.redact_message(client, room_id, context["notice"])
-        plugin.set_hook_context("m.replace", frontends_edit, message_id, None)
-
-    elif link_urls(conversions) != context["links"]:
-        plugin.set_hook_context("m.replace", frontends_edit, message_id, {**context, "links": link_urls(conversions)})
-        await plugin.replace_notice(client, room_id, context["notice"], format_message(conversions, {}), link_previews=False)
-        await post_latencies(client, room_id, context["notice"], conversions)
-
-
-setup()
+    if not await is_enabled(ctx, ctx.room.id):
+        return
+    conversions: list[tuple[str, list[FrontendLink]]] = find_conversions(ctx.config, ctx.event.body)
+    notice: SentMessage = ctx.room.message(ctx.context["notice"], notice=True)
+    if not conversions:
+        ctx.unwatch(Edit, handler=frontends_edited, of=ctx.event.replaces)
+        await notice.redact()
+    elif link_urls(conversions) != ctx.context["links"]:
+        ctx.set_context({**ctx.context, "links": link_urls(conversions)})
+        await notice.edit(format_message(conversions, {}), link_previews=False)
+        await post_latencies(notice, conversions)
