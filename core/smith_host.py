@@ -97,6 +97,7 @@ class NioHost(Host):
             link_previews=options.link_previews,
             mention_room=options.mention_room,
             mention_users=options.mentions,
+            msgtype="" if options.notice else options.msgtype,
         )
         if not isinstance(response, RoomSendResponse):
             # not the message itself, it may contain confidential data

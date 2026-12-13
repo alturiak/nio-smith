@@ -113,7 +113,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
-| `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
+| `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=, msgtype=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
 | `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
 | `await ctx.fetch_image(url)` | an image from a URL, `None` if it couldn't be fetched or isn't one |
 | `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
@@ -134,7 +134,8 @@ Contexts of commands, events and buttons also have:
 
 `expanded` is Markdown shown only after expanding the message, e.g. details below a summary. `mentions` decides whether
 users linked in the text are notified, `mention_room` whether the whole room is (`@room`). `delay` shows the bot as typing
-for up to a second before sending a message.
+for up to a second before sending a message. `msgtype` sends a message with another msgtype than `m.text`, e.g. a chat
+effect like `nic.custom.confetti`, which Element shows to everyone who has the room open if the text is its emoji.
 
 ## Errors
 
@@ -378,7 +379,7 @@ async def test_cake():
 | `command.room.room_id`, `command.room.display_name` | `ctx.room.id`, `ctx.room.name` |
 | `respond_notice`, `respond_message` | `await ctx.reply(text)`, `await ctx.reply(text, notice=False)` |
 | `send_notice`, `send_message` | `await ctx.send(room_id, text, notice=…)` |
-| `expanded_message`, `link_previews`, `mention_room`, `mention_users`, `delay`, `markdown_convert` | `expanded=`, `link_previews=`, `mention_room=`, `mentions=`, `delay=`, `markdown=` |
+| `expanded_message`, `link_previews`, `mention_room`, `mention_users`, `delay`, `markdown_convert`, `msgtype` | `expanded=`, `link_previews=`, `mention_room=`, `mentions=`, `delay=`, `markdown=`, `msgtype=` |
 | `replace_notice`, `replace_message` | `await sent.edit(text)` |
 | `redact_message`, `send_reaction` | `await sent.redact()`, `await sent.react(key)` |
 | `add_buttons`, `del_buttons`, `get_buttons` | `await sent.add_buttons()`, `await sent.remove_buttons()`, `sent.buttons()` |
