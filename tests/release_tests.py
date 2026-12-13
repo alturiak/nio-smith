@@ -1415,7 +1415,9 @@ async def run(args) -> bool:
         federation_tester.unreachable.clear()
         await alice.send(main, f"{p}federation_update")
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
-        await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
+        await expect("wd", alice, main, "wd Zurück in die Zukunft", r"de\.wikipedia\.org", wait=30)
+        # the article of that title, which the wikipedia library's suggestion would have changed to "futural"
+        await expect("w with the exact title", alice, main, "w futurama", r"^\[Futurama\]\(https://en\.wikipedia\.org/wiki/Futurama\): ", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353: Python", wait=40)
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<encrypted image xkcd 353: Python", wait=40)

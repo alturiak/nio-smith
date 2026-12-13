@@ -1763,16 +1763,25 @@ runs.
 
 #### `wiki`, `wd`
 
-`!wiki Matrix (protocol)`, then `!wd Python`
+`!wiki Matrix (protocol)`, then `!wd Zurück in die Zukunft`
 
 - Reply to each: `m.notice` `[{title}]({url}): {summary}`, the first three sentences of the article, which may change:
   ```
   [Matrix (protocol)](https://en.wikipedia.org/wiki/Matrix_(protocol)): Matrix (sometimes stylized as [matrix] or [m] for short) is an open standard and communication protocol for real-time communication. ...
   ```
   ```
-  [Python (Programmiersprache)](https://de.wikipedia.org/wiki/Python_(Programmiersprache)): Python ([ˈpʰaɪθn̩], [ˈpʰaɪθɑn], auf Deutsch auch [ˈpʰyːtɔn]) ist eine universell nutzbare, ...
+  [Zurück in die Zukunft](https://de.wikipedia.org/wiki/Zur%C3%BCck_in_die_Zukunft): Zurück in die Zukunft (im englischen Original Back to the Future) ist ...
   ```
 - Check: `en\.wikipedia\.org`, `de\.wikipedia\.org`, within 30s.
+
+#### `w with the exact title`
+
+`!w futurama`
+
+- Reply: `m.notice` `[Futurama](https://en.wikipedia.org/wiki/Futurama): Futurama is an American animated science fiction sitcom ...`,
+  the article of that title (ignoring case), which the wikipedia library's suggestion would change to "futural", finding
+  no article. The suggestion is only asked if there's no article of that title.
+- Check: `^\[Futurama\]\(https://en\.wikipedia\.org/wiki/Futurama\): `, within 30s.
 
 Wikipedia occasionally refuses requests, answering with an error page instead of JSON. The check fails then, run the
 tests again:

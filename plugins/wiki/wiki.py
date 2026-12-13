@@ -57,8 +57,12 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
             await asyncio.to_thread(wikipedia.set_lang, default_lang)
             await ctx.reply(f"Warning: invalid language specified, defaulting to {default_lang}.")
 
-        page: wikipedia.WikipediaPage = await asyncio.to_thread(wikipedia.page, query)
-        summary: str = await asyncio.to_thread(wikipedia.summary, query, sentences=3)
+        # the page of that title first: the library's suggestions change titles it would find, e.g. Futurama to futural
+        try:
+            page: wikipedia.WikipediaPage = await asyncio.to_thread(wikipedia.page, query, auto_suggest=False)
+        except wikipedia.exceptions.PageError:
+            page = await asyncio.to_thread(wikipedia.page, query, auto_suggest=True)
+        summary: str = await asyncio.to_thread(wikipedia.summary, page.title, sentences=3, auto_suggest=False)
     except wikipedia.exceptions.DisambiguationError as e:
         await ctx.reply(f"Error: Disambiguation. You may want to try {' | '.join(e.options[:10])}. ")
         return
