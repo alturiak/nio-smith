@@ -1,13 +1,24 @@
 import asyncio
 import random
 import re
+from dataclasses import dataclass, field
 
-from nio import RoomMember
+from smith_api import CommandContext, MatrixRequestError, Member, Plugin, UserError
 
-from core.plugin import Plugin
 
-plugin = Plugin("meter", "General", "Plugin to provide a simple, randomized !meter")
-special_items: list[tuple[str, ...]] = []
+@dataclass
+class Config:
+    """meter.yaml"""
+
+    # the rooms the command is offered in, all if empty
+    room_list: list[str] = field(default_factory=list)
+    # the number of edits filling the gauge, 0 posts the result right away
+    animation_steps: int = 5
+    # targets and conditions that always reach level 11
+    special_items: list[list[str]] = field(default_factory=list)
+
+
+plugin = Plugin("meter", category="General", description="Plugin to provide a simple, randomized !meter", config=Config)
 
 # colours of the gauge's blocks, from green through yellow to red, readable in dark and light themes
 LEVEL_COLORS: list[str] = ["#1fbf5a", "#4dbf45", "#7abb30", "#a3b31f", "#c7a612", "#e09600", "#e57f14", "#e86724", "#e64f31", "#e5383b"]
@@ -91,16 +102,6 @@ COMMENTS: dict[int, list[str]] = {
 }
 
 
-def setup():
-    plugin.add_command("meter", meter, "accurately measure someones somethingness")
-    plugin.add_config("room_list", default_value=None, is_required=False)
-    plugin.add_config("animation_steps", default_value=5, is_required=False)
-    plugin.add_config("special_items", default_value=[], is_required=False)
-    special_items_temp: list[list[str]] = plugin.read_config("special_items")
-    for items in special_items_temp:
-        special_items.append(tuple(items))
-
-
 def color(text: str, hex_color: str) -> str:
     return f'<font color="{hex_color}" data-mx-color="{hex_color}">{text}</font>'
 
@@ -164,55 +165,48 @@ def animation_levels(level: int, steps: int) -> list[int]:
     return sorted({target * step // steps for step in range(1, steps)} - {0, target})
 
 
-async def meter(command):
+@plugin.command(rooms=lambda config: config.room_list)
+async def meter(ctx: CommandContext, *words: str):
+    """accurately measure someones somethingness"""
 
+    if len(words) < 2:
+        raise UserError(f"Usage: `{ctx.bot.command_prefix}meter <target> <condition>`")
+    target: str = words[0]
+    condition: str = " ".join(words[1:])
+
+    # special items are compared with the target as given, before it's replaced by a link to the matching user
+    if [target, condition] in [list(item) for item in ctx.config.special_items] or random.randint(1, 1000) == 1000:
+        level: int = 11
+    else:
+        level = random.randint(0, 10)
+
+    # link the matching user of the room, if there is one, without mentioning them. Level 11 shouts the name, not the
+    # link's user id
+    user: Member | None = await ctx.users.find(ctx.room.id, target)
+    name: str = user.display_name if user else target
+    # while measuring, the message doesn't give away level 11 by shouting
+    measuring: tuple[str, str] = (condition, f"measuring {name}…")
+    if level == 11:
+        name = name.upper()
+        condition = condition.upper()
+    nick: str = f'<a href="https://matrix.to/#/{user.id}">{name}</a>' if user else name
+    text: str = build_message(condition, level, f"{display_level(level)} {get_comment(level, nick, condition)}")
+    steps: int = max(int(ctx.config.animation_steps or 0), 0)
+    # the animation would delay the result, and the bot's other messages
+    if not steps or ctx.bot.rate_limited:
+        await ctx.reply(text, notice=False, mentions=False)
+        return
+
+    sent = await ctx.reply(build_message(measuring[0], 0, measuring[1]), notice=False, mentions=False)
     try:
-        target: str = command.args[0]
-        condition: str = " ".join(command.args[1:])
-
-        if not condition:
-            raise IndexError
-        else:
-            # special items are compared with the target as given, before it's replaced by a link to the matching user
-            if (target, condition) in special_items or random.randint(1, 1000) == 1000:
-                level: int = 11
-            else:
-                level: int = random.randint(0, 10)
-
-            # link the matching user of the room, if there is one, without mentioning them. Level 11 shouts the name, not the
-            # link's user id
-            user: RoomMember | None = await plugin.is_user_in_room(command.client, command.room.room_id, target)
-            name: str = user.display_name if user else target
-            # while measuring, the message doesn't give away level 11 by shouting
-            measuring: tuple[str, str] = (condition, f"measuring {name}…")
-            if level == 11:
-                name = name.upper()
-                condition = condition.upper()
-            nick: str = f'<a href="https://matrix.to/#/{user.user_id}">{name}</a>' if user else name
-            text: str = build_message(condition, level, f"{display_level(level)} {get_comment(level, nick, condition)}")
-            steps: int = max(int(plugin.read_config("animation_steps") or 0), 0)
-            # the animation would delay the result, and the bot's other messages
-            if not steps or plugin.is_ratelimited():
-                await plugin.respond_message(command, text, mention_users=False)
-                return
-
-            room_id: str = command.room.room_id
-            event_id: str | None = await plugin.respond_message(command, build_message(measuring[0], 0, measuring[1]), mention_users=False)
-            if event_id is None:
-                return
-            for gauge_level in animation_levels(level, steps):
-                if plugin.is_ratelimited():
-                    break
-                await asyncio.sleep(FRAME_SECONDS)
-                await plugin.replace_message(command.client, room_id, event_id, build_message(measuring[0], gauge_level, measuring[1]), mention_users=False)
+        for gauge_level in animation_levels(level, steps):
+            if ctx.bot.rate_limited:
+                break
             await asyncio.sleep(FRAME_SECONDS)
-            if await plugin.replace_message(command.client, room_id, event_id, text, mention_users=False) is None:
-                # don't keep the result from the room
-                await plugin.respond_message(command, text, mention_users=False)
-
-    except (ValueError, IndexError):
-
-        await plugin.respond_notice(command, "Usage: `meter <target> <condition>`")
-
-
-setup()
+            await sent.edit(build_message(measuring[0], gauge_level, measuring[1]), mentions=False)
+        await asyncio.sleep(FRAME_SECONDS)
+        await sent.edit(text, mentions=False)
+    except MatrixRequestError as err:
+        ctx.log.warning(f"Could not edit the measurement in {ctx.room.id}: {err}")
+        # don't keep the result from the room
+        await ctx.reply(text, notice=False, mentions=False)
