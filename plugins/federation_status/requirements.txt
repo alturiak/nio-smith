@@ -1,2 +1,2 @@
-cryptography>=42.0.0
-dnspython>=2.0.0
+cryptography>=50.0.0
+dnspython>=2.9.2

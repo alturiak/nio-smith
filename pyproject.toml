@@ -13,11 +13,12 @@ Pillow = ">=13.0.0"
 aiofiles = ">=24.1"
 PyYAML = ">=6.0.1"
 commonmark = ">=0.9.1"
-# federation_status: reads the expiry dates of certificates, also expired ones (not_valid_after_utc since 42.0)
-cryptography = ">=42.0.0"
+# federation_status: reads the expiry dates of certificates, also expired ones (not_valid_after_utc since 42.0),
+# 50.0.0 fixes its security issues
+cryptography = ">=50.0.0"
 dateparser = ">=1.2.0"
-# federation_status: SRV records of homeservers
-dnspython = ">=2.0.0"
+# federation_status: SRV records of homeservers, 2.9.2 fixes its security issues
+dnspython = ">=2.9.2"
 feedparser = ">=6.0.11"
 freetranslate = ">=0.2.2"
 # optional: fuzzy matching of commands and display names, disabled if fuzzywuzzy isn't installed
