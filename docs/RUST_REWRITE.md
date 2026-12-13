@@ -631,7 +631,10 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
 9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
-   default, then matrix-nio is removed, each announced in `docs/BREAKING.md`.
+   default, then matrix-nio is removed, each announced in `docs/BREAKING.md`. The versions follow semantic versioning
+   (decided 2026-12-13, see "Versions" in `docs/BREAKING.md`): the first two are minor releases of 0.x, the one removing
+   matrix-nio is 1.0.0. The old plugin interface keeps working through the compatibility layer then; removing it later
+   is a major release.
 
 ## Spike results
 
