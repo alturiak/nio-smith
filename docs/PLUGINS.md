@@ -45,7 +45,8 @@ All handlers are coroutine functions (`async def`).
   new_room_id)` (moving everything to another room as after a room upgrade, without verifying that it is the
   replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
-  keeps it from being loaded. Version 2 added `@plugin.on_old_state` and `item(old_names=)`
+  keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited` and
+  `msgtype=` for `send()` and `reply()`
 
 ## Declarations
 
