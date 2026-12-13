@@ -926,8 +926,10 @@ async def run(args) -> bool:
             replies.append(text(await alice.ask(main, f"{p}pick , not: python is %s useful")))
         ok = all(re.fullmatch(r"python is (\*\*not\*\* )?useful", reply) for reply in replies) and "python is useful" in replies
         check("pick with empty item and placeholder", ok, " | ".join(replies))
+        await expect("pick with the sender's name", alice, main, "pick nose", r"^Eeeew! alice, do that somewhere private!$")
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
+        await expect("roll without dice", alice, main, "roll", rf"^`<dice>` is missing\.\s+Usage: `{re.escape(p)}roll <dice> \[<comment> \.\.\.\]`$")
 
         async def measure(condition: str) -> list:
             """Send meter alice <condition> and collect the message and its edits up to the result, their number depends on the level"""

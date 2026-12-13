@@ -26,6 +26,10 @@ Example: pick between two options and place the pick at a certain place in the r
 `!pick , not: the cake is %s a lie`
 > the cake is **not** a lie
 
+Some texts name the sender (`%u` in the given message as well) or the room (`%c`):
+`!pick nose`
+> Eeeew! Marty, do that somewhere private!
+
 Example: pick a number from a range (`start..stop`, optionally with a step: `start..stop;step`)  
 `!pick 1..6`
 > The answer is **4**.

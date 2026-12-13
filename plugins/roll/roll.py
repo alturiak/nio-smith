@@ -2,17 +2,19 @@ __description__ = "Roll one or more dice. The trigger is 'roll'."
 __version__ = "1.1"
 __author__ = "Dingo"
 
-from core.plugin import Plugin
 import random
 
+from smith_api import CommandContext, Plugin, UserError
 
-async def roll(command):
+plugin = Plugin("roll", category="General", description="Plugin to provide a simple, randomized !roll of dice")
 
-    if not command.args:
-        await plugin.respond_notice(command, "No argument given.")
-        return None
+
+@plugin.command()
+async def roll(ctx: CommandContext, dice: str, *comment: str):
+    """the dice giveth and the dice taketh away"""
+
     try:
-        number, rest = command.args[0].lower().split("d", 1)
+        number, rest = dice.lower().split("d", 1)
         if number.strip() == "":
             number = 1
         else:
@@ -45,22 +47,13 @@ async def roll(command):
             modifier = 0
 
     except ValueError:
-        await plugin.respond_notice(command, "Malformed argument! Use 1d6, 3d10 etc.")
-        return None
+        raise UserError("Malformed argument! Use 1d6, 3d10 etc.")
     if number == 0 or sides == 0:
-        await plugin.respond_notice(
-            command,
-            "Number of dice or sides per die are zero! Please use only nonzero numbers.",
-        )
-        return None
+        raise UserError("Number of dice or sides per die are zero! Please use only nonzero numbers.")
     random.seed()
     roll_list = []
     if number > 100000:
-        await plugin.respond_notice(
-            command,
-            "Number of dice too large! Try a more reasonable number. (5 digits are fine)",
-        )
-        return None
+        raise UserError("Number of dice too large! Try a more reasonable number. (5 digits are fine)")
     for _ in range(number):
         roll_list.append(random.randint(lowest_value, sides))
     if len(roll_list) > 50:
@@ -72,12 +65,4 @@ async def roll(command):
     if len(roll_list) == 1:
         result_list = ""
 
-    await plugin.respond_message(
-        command,
-        "**Result:** " + str(sum(roll_list) + modifier) + result_list,
-        delay=200,
-    )
-
-
-plugin = Plugin("roll", "General", "Plugin to provide a simple, randomized !roll of dice")
-plugin.add_command("roll", roll, "the dice giveth and the dice taketh away")
+    await ctx.reply("**Result:** " + str(sum(roll_list) + modifier) + result_list, notice=False, delay=200)

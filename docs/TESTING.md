@@ -825,6 +825,13 @@ if the plugin logs more.
 - Reply to each: `m.text` `python is **not** useful` or `python is useful`, never `python is **** useful`.
 - Check: every reply matches `python is (\*\*not\*\* )?useful` exactly, and one is `python is useful`.
 
+#### `pick with the sender's name`
+
+`!pick nose`
+
+- Reply: `m.text` `Eeeew! alice, do that somewhere private!`, `%u` replaced with the sender's display name
+- Check: `^Eeeew! alice, do that somewhere private!$`
+
 #### `roll`
 
 `!roll 3d8`
@@ -839,6 +846,13 @@ if the plugin logs more.
 
 - Reply: `m.notice` `Malformed argument! Use 1d6, 3d10 etc.`
 - Check: `Malformed argument`
+
+#### `roll without dice`
+
+`!roll`
+
+- Reply: `m.notice` `` `<dice>` is missing. `` followed by the usage line ``Usage: `!roll <dice> [<comment> ...]` ``
+- Check: ``^`<dice>` is missing\.\s+Usage: `!roll <dice> \[<comment> \.\.\.\]`$``, with the prefix the script has been given
 
 #### `meter`
 

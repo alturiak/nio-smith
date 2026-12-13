@@ -6,7 +6,8 @@ Ported from Hydralisk/Pyrate. Original author: [Dingo](https://matrix.to/#/@ding
 ## Commands
 ### roll
 Roll some dice.
-Usage: `!roll <number of dice>d<sides of dice>`  
+Usage: `!roll <number of dice>d<sides of dice> [comment]`  
+Anything after the dice is ignored, e.g. `!roll 1d20 for initiative`.
 
 Example: roll one six-sided dice  
 `!roll 1d6`
