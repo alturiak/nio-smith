@@ -79,6 +79,17 @@ support. The private keys are kept in `<store_filepath>/cross_signing.json`. If 
 keys the bot doesn't have, they're only replaced if `matrix.replace_cross_signing_keys` is set. Its encrypted to-device
 messages carry its signed device keys (MSC4147), added to matrix-nio's Olm machine.
 
+#### `core/keybackup.py`
+
+Backs up the bot's keys on the homeserver, which matrix-nio doesn't support, unless `matrix.key_backup` is false: a
+recovery key (`<store_filepath>/recovery_key`, or `matrix.recovery_key`), secret storage in the bot's account data
+holding the cross-signing private keys and the backup key, and a server-side key backup signed by the bot's device and
+master key, to which every room key in matrix-nio's store is uploaded after the sync that brought it. Which keys are
+backed up is kept in `<store_filepath>/key_backup.json`. Secret storage or a backup the bot can't read is replaced under
+the same conditions as cross-signing keys. It reads the room keys from matrix-nio's Olm machine
+(`inbound_group_store`): check it before upgrading matrix-nio. The bot doesn't restore from the backup, that's left to
+the Rust client of the planned rewrite.
+
 #### `core/devicetrust.py`
 
 Excludes devices that aren't cross-signed by their owner (MSC4153), unless `matrix.exclude_insecure_devices` is false:

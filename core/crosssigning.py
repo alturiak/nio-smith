@@ -195,11 +195,10 @@ class CrossSigning:
             logger.warning(f"Replacing the cross-signing keys of {user_id}, as replace_cross_signing_keys is set. {consequences}")
             return True
 
-        status, response = await self.request("GET", "/_matrix/client/v3/devices")
-        if status != 200:
-            logger.error(f"Could not list the sessions of {user_id}, so its cross-signing keys aren't replaced: {status} {response}")
+        others: list[dict] | None = await self.other_sessions()
+        if others is None:
+            logger.error(f"Could not list the sessions of {user_id}, so its cross-signing keys aren't replaced.")
             return False
-        others: list[dict] = [device for device in response.get("devices", []) if device.get("device_id") != self.client.device_id]
         if not others:
             logger.warning(
                 f"Replacing the cross-signing keys of {user_id}, whose private keys the bot doesn't have, as the bot is its "
@@ -207,7 +206,7 @@ class CrossSigning:
             )
             return True
 
-        sessions: str = ", ".join(f"{device.get('device_id')} ({device.get('display_name') or 'no name'})" for device in others)
+        sessions: str = self.describe_sessions(others)
         logger.error(
             f"{user_id} already has cross-signing keys whose private keys the bot doesn't have, e.g. because it has been "
             f"logged in with another client, and the account has other sessions: {sessions}. Users can't verify the bot, "
@@ -217,6 +216,35 @@ class CrossSigning:
             f"replace_cross_signing_keys: true. {consequences}"
         )
         return False
+
+    async def other_sessions(self) -> list[dict] | None:
+        """
+        :return: the account's sessions other than the bot's, as listed by the homeserver, None if they couldn't be listed
+        """
+
+        status, response = await self.request("GET", "/_matrix/client/v3/devices")
+        if status != 200:
+            logger.error(f"Could not list the sessions of {self.client.user_id}: {status} {response}")
+            return None
+        return [device for device in response.get("devices", []) if device.get("device_id") != self.client.device_id]
+
+    @staticmethod
+    def describe_sessions(sessions: list[dict]) -> str:
+        return ", ".join(f"{device.get('device_id')} ({device.get('display_name') or 'no name'})" for device in sessions)
+
+    @property
+    def seeds(self) -> dict[str, str]:
+        """The private keys by usage, as unpadded base64 of their seeds, the format of secret storage. Empty before setup()"""
+        return {usage: key.seed for usage, key in self.__keys.items()}
+
+    def sign_with_master(self, json_object: dict) -> tuple[str, str]:
+        """
+        Sign a json object with the master key, without its signatures and unsigned data
+        :return: the key id and the signature
+        """
+
+        master: SigningKey = self.__keys["master"]
+        return master.key_id, master.sign(json_object)
 
     async def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         """

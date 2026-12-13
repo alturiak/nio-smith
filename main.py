@@ -26,6 +26,7 @@ from core.config import Config
 from core import fuzzy
 from core import niofixes
 from core.crosssigning import CrossSigning
+from core.keybackup import KeyBackup
 from core.verification import Verifier
 from core.devicestore import DisplayNameStore
 from core.devicetrust import DeviceTrust
@@ -191,6 +192,7 @@ async def main():
 
     cross_signing: CrossSigning | None = None
     device_trust: DeviceTrust | None = None
+    key_backup: KeyBackup | None = None
     if config.enable_encryption:
         # lets users verify the bot in direct chats
         cross_signing = CrossSigning(client, config.store_filepath, config.user_password, replace_keys=config.replace_cross_signing_keys)
@@ -202,6 +204,9 @@ async def main():
             callbacks.device_trust = device_trust
             verifier.device_trust = device_trust
             client.add_response_callback(device_trust.on_sync, SyncResponse)
+        if config.key_backup:
+            key_backup = KeyBackup(client, cross_signing, config.store_filepath, recovery_key=config.recovery_key, replace=config.replace_cross_signing_keys)
+            client.add_response_callback(key_backup.on_sync, SyncResponse)
 
     # Keep trying to reconnect on failure (with some time in-between)
     error_retries: int = 0
@@ -253,6 +258,9 @@ async def main():
                 # needs the device keys on the server
                 await cross_signing.setup()
                 cross_signing.send_device_keys()
+                if key_backup:
+                    # needs the cross-signing keys
+                    await key_backup.setup()
             if device_trust:
                 device_trust.attach()
 

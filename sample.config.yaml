@@ -39,6 +39,16 @@ matrix:
   # the keys to read the bot's messages in encrypted rooms, and the bot ignores their messages there (MSC4153), like
   # Element does. Set this to false to include them.
   exclude_insecure_devices: true
+  # With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver, encrypted with a
+  # recovery key, so that future versions of nio-smith (built on matrix-rust-sdk) can restore them, keeping the bot's
+  # identity and its encrypted history, also if its store is lost. This version only backs them up. The bot creates the
+  # recovery key on its first start with this, logs it once and saves it in the store as recovery_key: keep a copy
+  # outside the store, e.g. in a password manager. Set this to false to turn the backup off.
+  key_backup: true
+  # The recovery key, if it isn't in the store, e.g. after the store was lost, or if the account's backup has been set
+  # up with another client: the bot keeps using that backup then. If the account already has a backup the bot can't read and no recovery key is given, the
+  # bot replaces it if it is the account's only session or replace_cross_signing_keys is set.
+  # recovery_key: "EsTc ..."
   # Define matrix-accounts eligible for certain actions (currently invites), an empty list will allow everybody.
   # Invites to direct chats are accepted from anyone. The bot leaves again if the room turns out to have other members.
   # botmasters: ["@botmaster:matrix.server","@anotherbotmaster:matrix.server"]

@@ -257,7 +257,7 @@ bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `226/226 passed in <m:ss>`.
+1. All checks print `PASS`, and the summary says `228/228 passed in <m:ss>`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -543,6 +543,46 @@ verifying the new session), and start the bot again:
 - With `replace_cross_signing_keys: true` and the Element session logged in, the keys are replaced too, after
   `core.crosssigning [WARNING] Replacing the cross-signing keys of @bot:localhost:8481, as replace_cross_signing_keys is set. ...`
 
+#### `bot's keys are in secret storage`
+
+After setting up cross-signing, the bot backs up its keys (`core/keybackup.py`, `matrix.key_backup`, on by default): it
+creates a recovery key, kept in `store/recovery_key`, secret storage in its account data and a key backup on hs1. The
+script reads them as the bot, logged in through the admin API (the device Synapse creates for it is deleted afterwards,
+as the bot replaces secret storage it can't read only if it's the account's only session), with the recovery key from
+the bot's store (`--bot-store`, default `store`), as a client restoring the bot would.
+
+- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+  ```
+  core.keybackup [WARNING] Created the recovery key of @bot:localhost:8481: {recovery key} - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
+  core.keybackup [INFO] Set up secret storage for @bot:localhost:8481 with the key {key id}
+  core.keybackup [INFO] Stored the bot's cross-signing keys in secret storage: master, self_signing, user_signing
+  core.keybackup [INFO] Created the key backup {version} of @bot:localhost:8481, all room keys of the bot are uploaded to it
+  ```
+  On later starts the bot logs nothing about its backup, as it's still valid.
+- Check: the recovery key matches the default secret storage key (`m.secret_storage.default_key`), which decrypts
+  `m.cross_signing.master`, `.self_signing` and `.user_signing`, the master key being the one alice sees for the bot,
+  and `m.megolm_backup.v1`, the private key of the current key backup, which is signed by the bot's master key.
+
+Secret storage or a backup the bot can't read needs restarts and changes to the bot's account data, so it isn't scripted.
+To check it manually, stop the bot and make another secret storage key the default, e.g. by letting Element set up
+recovery as the bot, or by writing `m.secret_storage.key.{id}` and `m.secret_storage.default_key` with the admin API's
+token of the bot, and start the bot again:
+- With another session of the bot logged in, it doesn't back up its keys:
+  ```
+  core.keybackup [ERROR] Not backing up the bot's keys: @bot:localhost:8481 already has a secret storage the bot can't read, e.g. set up by another client, and the account has other sessions: {device} ({name}). ...
+  ```
+  The check above fails then.
+- As the account's only session, or with `replace_cross_signing_keys: true`, it replaces them, keeping its recovery key:
+  ```
+  core.keybackup [WARNING] Replacing the secret storage of @bot:localhost:8481, which the bot can't read, as the bot is its only session.
+  core.keybackup [INFO] Set up secret storage for @bot:localhost:8481 with the key {key id}
+  core.keybackup [INFO] Stored the bot's cross-signing keys in secret storage: master, self_signing, user_signing
+  core.keybackup [WARNING] Replacing the key backup {version} of @bot:localhost:8481, which the bot can't read, as the bot is its only session.
+  core.keybackup [INFO] Created the key backup {version + 1} of @bot:localhost:8481, all room keys of the bot are uploaded to it
+  ```
+- With another recovery key set as `matrix.recovery_key`, it doesn't back up its keys:
+  `core.keybackup [ERROR] Not backing up the bot's keys: matrix.recovery_key doesn't match the secret storage of @bot:localhost:8481.`
+
 ### Invites
 
 #### `invite by botmaster: bot joins`
@@ -615,6 +655,13 @@ core.pluginloader [DEBUG] Running Command {command line without the prefix} with
 | `fuzzy matching`                          | alice   | main       | `!ehco fuzzy`                   | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
 
 Check: the reply's body contains the text. Replies over federation may take up to 25s.
+
+#### `room keys in key backup`
+
+The room key of alice's message `echo in encrypted room`, which the bot received with it.
+
+- Check: within 20s, the bot's key backup holds the room key of the session alice sent the message with, in main,
+  decrypted with the backup key from the bot's secret storage, its `sender_key` being alice's device's identity key.
 
 #### `bot's messages unreadable on a device that isn't cross-signed`
 

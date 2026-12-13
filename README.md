@@ -24,8 +24,12 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
   `exclude_insecure_devices: false`.
 - ✔ the bot's device keys go with its encrypted to-device messages
   ([MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147))
-- ❌ key backup and recovery: if the store directory is lost, the bot can't decrypt earlier messages anymore, and its
-  cross-signing keys are replaced
+- ✔ key backup, on by default: the bot backs up its cross-signing keys and room keys on the homeserver (secret storage
+  and server-side key backup), encrypted with a recovery key it creates and logs once (`matrix.key_backup`,
+  `matrix.recovery_key`)
+- ❌ recovery: the bot doesn't restore its keys from the backup yet, if the store directory is lost, it can't decrypt
+  earlier messages anymore, and its cross-signing keys are replaced. Future versions built on matrix-rust-sdk restore
+  them with the recovery key
 
 ### Login
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer (see
@@ -97,8 +101,8 @@ packages. Optional dependencies, e.g. those of single plugins, may require newer
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling
 - [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
-- [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys
-- [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification (installed with `matrix-nio[e2e]`)
+- [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys and secret storage
+- [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification and the key backup (installed with `matrix-nio[e2e]`)
 - [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
