@@ -307,24 +307,62 @@ class KeyBackup:
                 logger.debug(f"Uploaded {uploaded} room keys to the key backup {self.version}")
             return uploaded
 
-    async def __setup_secret_storage(self) -> bool:
-        """Find or create the secret storage key, and make it the default"""
+    async def stored_cross_signing_keys(self) -> dict[str, str] | None:
+        """
+        Read the cross-signing private keys from secret storage with the recovery key, without changing anything, e.g. to
+        restore them after the store was lost (CrossSigning.restore_keys)
+        :return: their seeds by usage, None without a matching recovery key or if one of them is missing
+        """
 
-        key: bytes | None = None
-        from_config: bool = bool(self.configured_key)
+        try:
+            key: bytes | None = self.__recovery_key()
+            if key is None:
+                return None
+            key_id: str | None = await self.__matching_key_id(key)
+            if key_id is None:
+                logger.warning(
+                    f"The recovery key doesn't match the secret storage of {self.client.user_id}, so the bot's cross-signing keys can't be restored."
+                )
+                return None
+            self.__key_id, self.__key = key_id, key
+            seeds: dict[str, str | None] = {usage: await self.__read_secret(name) for usage, name in CROSS_SIGNING_SECRETS.items()}
+        except RecoveryKeyError as err:
+            logger.warning(f"Could not restore the bot's cross-signing keys from secret storage: {err}")
+            return None
+        if not all(seeds.values()):
+            logger.warning(f"The secret storage of {self.client.user_id} doesn't hold all of the bot's cross-signing keys, so they can't be restored.")
+            return None
+        return seeds
+
+    def __recovery_key(self) -> bytes | None:
+        """:return: the configured recovery key, or the one in the store, None if there's none"""
+
         if self.configured_key:
             try:
-                key = decode_recovery_key(self.configured_key)
+                return decode_recovery_key(self.configured_key)
             except RecoveryKeyError as err:
                 raise RecoveryKeyError(f"matrix.recovery_key is invalid, {err}.")
-        else:
-            key = self.__load_key()
+        return self.__load_key()
+
+    async def __matching_key_id(self, key: bytes) -> str | None:
+        """:return: the id of the default secret storage key, if it's the given key"""
 
         default: dict | None = await self.__account_data(DEFAULT_KEY)
         key_id: str | None = default.get("key") if default else None
+        if not key_id:
+            return None
+        description: dict | None = await self.__account_data(f"m.secret_storage.key.{key_id}")
+        return key_id if description and matches_description(key, description) else None
+
+    async def __setup_secret_storage(self) -> bool:
+        """Find or create the secret storage key, and make it the default"""
+
+        from_config: bool = bool(self.configured_key)
+        key: bytes | None = self.__recovery_key()
+        default: dict | None = await self.__account_data(DEFAULT_KEY)
+        key_id: str | None = default.get("key") if default else None
         if key_id:
-            description: dict | None = await self.__account_data(f"m.secret_storage.key.{key_id}")
-            if key and description and matches_description(key, description):
+            if key and await self.__matching_key_id(key) == key_id:
                 self.__key_id, self.__key = key_id, key
                 return True
             if from_config:

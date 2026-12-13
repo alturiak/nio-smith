@@ -91,7 +91,7 @@ commits implementing them follow each MSC.
 | [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952) | Intentional Mentions | medium | ✔ | nio-smith | linked users are mentioned unless a plugin turns it off (`mention_users`), the room only if asked for (`mention_room`) |
 | [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095) | Bundled URL previews | medium | ✔ | nio-smith | `m.url_previews: []` to suppress link previews |
 | [MSC4210](https://github.com/matrix-org/matrix-spec-proposals/pull/4210) | Remove legacy mentions | medium | ✔ | nio-smith | the bot's messages always carry `m.mentions` |
-| [MSC1946](https://github.com/matrix-org/matrix-spec-proposals/pull/1946) | Secure Secret Storage and Sharing | medium | ◐ | nio-smith | secret storage of the bot's cross-signing keys and backup key, `core/keybackup.py`; no secret sharing, no recovery yet |
+| [MSC1946](https://github.com/matrix-org/matrix-spec-proposals/pull/1946) | Secure Secret Storage and Sharing | medium | ◐ | nio-smith | secret storage of the bot's cross-signing keys and backup key, `core/keybackup.py`; the bot restores its cross-signing keys from it; no secret sharing |
 | [MSC2399](https://github.com/matrix-org/matrix-spec-proposals/pull/2399) | Reporting that decryption keys are withheld | medium | ❌ |  | matrix-nio neither sends nor understands withheld notices |
 | [MSC2472](https://github.com/matrix-org/matrix-spec-proposals/pull/2472) | Symmetric SSSS | medium | ❌ |  |  |
 | [MSC2526](https://github.com/matrix-org/matrix-spec-proposals/pull/2526) | Add ability to delete key backups | medium | ❌ |  | the bot replaces key backups it can't read, but doesn't delete them |

@@ -543,6 +543,16 @@ verifying the new session), and start the bot again:
 - With `replace_cross_signing_keys: true` and the Element session logged in, the keys are replaced too, after
   `core.crosssigning [WARNING] Replacing the cross-signing keys of @bot:localhost:8481, as replace_cross_signing_keys is set. ...`
 
+Restoring the keys from secret storage needs restarts as well, so it isn't scripted either. To check it manually, stop
+the bot, delete `store/cross_signing.json` and start the bot again. Then once more, with `store/cross_signing.json` and
+`store/recovery_key` deleted, and the recovery key set as `matrix.recovery_key` (copy it before):
+- Log, both times, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+  `core.crosssigning [INFO] Restored the bot's cross-signing keys from secret storage, the master key is {key}`, with
+  the master key the bot had before, and nothing about replacing keys or the key backup.
+- The check above passes, with the same master key as before. Afterwards, put back
+  `store/recovery_key` and remove `matrix.recovery_key` again, as `bot's keys are in secret storage` reads the key from
+  the store.
+
 #### `bot's keys are in secret storage`
 
 After setting up cross-signing, the bot backs up its keys (`core/keybackup.py`, `matrix.key_backup`, on by default): it

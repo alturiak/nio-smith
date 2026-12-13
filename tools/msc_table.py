@@ -53,7 +53,11 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     4381: (H, X, "matrix-nio can't decrypt messages without the plaintext sender key"),
     2732: (H, X, "matrix-nio: a bot offline for long can run out of one-time keys"),
     2399: (M, X, "matrix-nio neither sends nor understands withheld notices"),
-    1946: (M, P, "secret storage of the bot's cross-signing keys and backup key, `core/keybackup.py`; no secret sharing, no recovery yet"),
+    1946: (
+        M,
+        P,
+        "secret storage of the bot's cross-signing keys and backup key, `core/keybackup.py`; the bot restores its cross-signing keys from it; no secret sharing",
+    ),
     2472: (M, X, ""),
     2874: (M, X, ""),
     2526: (M, X, "the bot replaces key backups it can't read, but doesn't delete them"),

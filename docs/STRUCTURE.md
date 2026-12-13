@@ -76,8 +76,9 @@ Otherwise the bot can't function.
 
 Creates the bot's cross-signing keys, uploads them and signs the bot's device with them, which matrix-nio doesn't
 support. The private keys are kept in `<store_filepath>/cross_signing.json`. If the account already has cross-signing
-keys the bot doesn't have, they're only replaced if `matrix.replace_cross_signing_keys` is set. Its encrypted to-device
-messages carry its signed device keys (MSC4147), added to matrix-nio's Olm machine.
+keys the bot doesn't have, it restores them from secret storage with its recovery key (`core/keybackup.py`), otherwise
+they're only replaced if `matrix.replace_cross_signing_keys` is set. Its encrypted to-device messages carry its signed
+device keys (MSC4147), added to matrix-nio's Olm machine.
 
 #### `core/keybackup.py`
 
@@ -87,8 +88,9 @@ holding the cross-signing private keys and the backup key, and a server-side key
 master key, to which every room key in matrix-nio's store is uploaded after the sync that brought it. Which keys are
 backed up is kept in `<store_filepath>/key_backup.json`. Secret storage or a backup the bot can't read is replaced under
 the same conditions as cross-signing keys. It reads the room keys from matrix-nio's Olm machine
-(`inbound_group_store`): check it before upgrading matrix-nio. The bot doesn't restore from the backup, that's left to
-the Rust client of the planned rewrite.
+(`inbound_group_store`): check it before upgrading matrix-nio. With the recovery key, it restores the cross-signing keys from
+secret storage for `core/crosssigning.py` if they're missing or don't match the server's, also with `matrix.key_backup`
+off. Restoring room keys from the backup is left to the Rust client of the planned rewrite.
 
 #### `core/devicetrust.py`
 
