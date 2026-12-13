@@ -601,8 +601,8 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - checks in `tests/release_tests.py` through the sample plugin, rewritten for `smith_api` as the reference: done
    - decided (2026-12-12): rebuilding the old interface's internals on `smith_api` moves to phase 5, with the
      compatibility module for the `client` old plugins get; the deprecation warnings follow phase 3
-3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins). sample and
-   echo are done. Afterwards: deprecation warnings for the old interface, with a `docs/BREAKING.md` entry.
+3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins). sample,
+   echo, help, oracle, pick, roll, spruch, wiki and wissen are done. Afterwards: deprecation warnings for the old interface, with a `docs/BREAKING.md` entry.
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
