@@ -17,46 +17,54 @@ import dns.asyncresolver
 import dns.exception
 from Crypto.Signature import eddsa
 from cryptography import x509
-from nio import AsyncClient, ProfileGetError, ProfileGetResponse
-
-from core.bot_commands import Command
-from core.plugin import Plugin
+from dataclasses import dataclass, field
 import logging
 
-logger = logging.getLogger(__name__)
+from smith_api import CommandContext, Context, MatrixConnectionError, MatrixRequestError, Plugin, Room, TimerContext, UserError
+
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.federation_status")
+
+
+@dataclass
+class Config:
+    """federation_status.yaml"""
+
+    # the rooms whose servers are checked and in which the commands are offered, all if empty
+    room_list: list[str] = field(default_factory=list)
+    # days before a certificate expires to warn about it
+    warn_cert_expiry: int = 7
+    # minutes after which a server is checked again
+    server_max_age: int = 60
+    # post when servers go offline and come back
+    report_connectivity_changes: bool = False
+    # minutes between two checks of whether servers need to be checked again
+    check_frequency: int = 5
+    # servers that aren't reported
+    server_ignore_list: list[str] = field(default_factory=list)
+    # federation tester asked about servers the bot or its homeserver doesn't reach, and about the bot's homeserver, empty to never ask one
+    federation_tester_url: str = "https://federationtester.matrix.org"
+    # verify the servers' certificates when checking them from the bot, like homeservers do
+    verify_certificates: bool = True
+    # also check whether the bot's homeserver reaches the servers, by requesting profiles of their users
+    check_homeserver: bool = True
+
+
 plugin = Plugin(
     "federation_status",
-    "Matrix",
-    "Keeps track of federation status with all homeservers in the bot's rooms",
+    category="Matrix",
+    description="Keeps track of federation status with all homeservers in the bot's rooms",
+    config=Config,
+    data_version=2,
 )
+# the configuration, for the helpers without a context
+settings: Config = Config()
 
 
-def setup():
-    """
-    This just moves the initial setup-commands to the top for better readability
-    :return: -
-    """
-
-    plugin.add_config("room_list", default_value=None, is_required=False)
-    plugin.add_config("warn_cert_expiry", default_value=7, is_required=True)
-    plugin.add_config("server_max_age", default_value=60, is_required=True)
-    plugin.add_config("report_connectivity_changes", default_value=False, is_required=True)
-    plugin.add_config("check_frequency", default_value=5, is_required=True)
-    plugin.add_config("server_ignore_list", default_value=[], is_required=False)
-    # federation tester asked about servers the bot or its homeserver doesn't reach, and about the bot's homeserver, empty to never ask one
-    plugin.add_config("federation_tester_url", default_value="https://federationtester.matrix.org", is_required=False)
-    # verify the servers' certificates when checking them from the bot, like homeservers do
-    plugin.add_config("verify_certificates", default_value=True, is_required=False)
-    # also check whether the bot's homeserver reaches the servers, by requesting profiles of their users
-    plugin.add_config("check_homeserver", default_value=True, is_required=False)
-    plugin.add_command(
-        "federation",
-        command_federation_status,
-        "Displays the current status of all federating servers in the room",
-        room_id=plugin.read_config("room_list"),
-    )
-    plugin.add_command("federation_update", update_federation_status, "Update all known server's data", room_id=plugin.read_config("room_list"))
-    plugin.add_timer(update_federation_status, frequency=datetime.timedelta(minutes=plugin.read_config("check_frequency")))
+@plugin.on_start
+async def read_settings(ctx: Context):
+    global settings
+    settings = ctx.config
 
 
 # timeouts of the checks in seconds
@@ -99,6 +107,30 @@ class Server:
         # whether it's the bot's homeserver
         self.is_own_server: bool = False
         self.currently_alive: bool = False
+
+    # attributes holding a point in time, kept as ISO 8601 text in the plugin's data
+    TIMES: tuple[str, ...] = ("last_update", "last_alive", "cert_expiry", "last_posted_warning")
+
+    def to_dict(self) -> dict[str, Any]:
+        """:return: the server's data, as kept in the plugin's data"""
+
+        values: dict[str, Any] = dict(vars(self))
+        for name in self.TIMES:
+            values[name] = values[name].isoformat() if values.get(name) else None
+        return values
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any]) -> "Server":
+        """:return: a server from the plugin's data"""
+
+        server: Server = cls(values["server_name"])
+        for name, value in values.items():
+            if name in cls.TIMES:
+                value = datetime.datetime.fromisoformat(value) if value else None
+            setattr(server, name, value)
+        if server.last_posted_warning is None:
+            server.last_posted_warning = datetime.datetime(1970, 1, 1)
+        return server
 
     def is_alive(self) -> bool:
         """
@@ -162,7 +194,7 @@ class Server:
             return True
 
         # server hasn't been updated for more than server_max_age (+-5 minutes to distribute updates a little)
-        elif not await self.last_updated_within(datetime.timedelta(minutes=plugin.read_config("server_max_age") + random.randint(-5, 5))):
+        elif not await self.last_updated_within(datetime.timedelta(minutes=settings.server_max_age + random.randint(-5, 5))):
             return True
 
         else:
@@ -180,7 +212,7 @@ class Server:
         warn_steps: list[datetime.timedelta] = [
             datetime.timedelta(minutes=10),
             datetime.timedelta(days=1),
-            datetime.timedelta(days=plugin.read_config("warn_cert_expiry")),
+            datetime.timedelta(days=settings.warn_cert_expiry),
         ]
 
         step: datetime.timedelta
@@ -196,59 +228,60 @@ class Server:
                     return True
             return False
 
-    async def federation_test(self, session: aiohttp.ClientSession, client: AsyncClient):
+    async def federation_test(self, session: aiohttp.ClientSession, ctx: Context):
         """
         Check the server from the bot and from the bot's homeserver, and update its data. The federation tester is
         asked about the bot's homeserver, for a view from outside, and about servers the bot or its homeserver doesn't
         reach, to tell whether the problem is on their side or on ours. It doesn't learn about other servers.
         :param session: the session to make requests with
-        :param client: the bot's client, to check the server from its homeserver
+        :param ctx: the context, to check the server from the bot's homeserver
         """
 
         logger.debug(f"Updating {self.server_name}")
-        self.is_own_server = self.server_name == homeserver_name(client)
-        await asyncio.gather(self.local_test(session), self.homeserver_test(client))
-        if plugin.read_config("federation_tester_url") and (self.is_own_server or self.has_problem()):
+        self.is_own_server = self.server_name == ctx.bot.server_name
+        await asyncio.gather(self.local_test(session), self.homeserver_test(ctx))
+        if settings.federation_tester_url and (self.is_own_server or self.has_problem()):
             await self.tester_test(session)
         else:
             self.tester_reachable = None
             self.tester_error = None
 
-    async def homeserver_test(self, client: AsyncClient):
+    async def homeserver_test(self, ctx: Context):
         """
         Check whether the bot's homeserver reaches the server, by requesting the profile of one of its users, which the
         homeserver fetches over federation. The server is reachable if it answers, even if it doesn't know the user or
         refuses the request. Stays unknown for the homeserver's own server, if check_homeserver is off, and if the
         homeserver's answer doesn't tell, e.g. if it's rate-limited.
-        :param client: the bot's client
         """
 
-        own_server: str = homeserver_name(client)
-        if not plugin.read_config("check_homeserver") or self.server_name == own_server:
+        own_server: str = ctx.bot.server_name
+        if not ctx.config.check_homeserver or self.server_name == own_server:
             self.homeserver_reachable = None
             self.homeserver_error = None
             return
-        user_ids: list[str] = sorted(
-            (await plugin.get_users_on_servers(client, [self.server_name], plugin.read_config("room_list") or [])).get(self.server_name, [])
-        )
+        user_ids: list[str] = sorted(ctx.federation.users_on([self.server_name], ctx.config.room_list).get(self.server_name, []))
         if not user_ids:
             return
 
         try:
-            response: ProfileGetResponse | ProfileGetError = await asyncio.wait_for(client.get_profile(user_ids[0]), HOMESERVER_TIMEOUT)
-        except (asyncio.TimeoutError, aiohttp.ClientError, OSError) as err:
+            await asyncio.wait_for(ctx.users.profile(user_ids[0]), HOMESERVER_TIMEOUT)
+        except (asyncio.TimeoutError, MatrixConnectionError, aiohttp.ClientError, OSError) as err:
             # the bot couldn't ask its homeserver, which says nothing about the server
             logger.debug(f"Profile request for {user_ids[0]} failed: {err!r}")
             return
-
-        status: int | None = response.transport_response.status if response.transport_response else None
-        if isinstance(response, ProfileGetResponse) or (status is not None and status < 500 and status != 429):
-            self.homeserver_reachable = True
-            self.homeserver_error = None
-        elif status is not None and status >= 500:
-            self.homeserver_reachable = False
-            self.homeserver_error = f"{response.message} (HTTP {status})"
-            logger.debug(f"{self.server_name} is unreachable from {own_server}: {self.homeserver_error}")
+        except MatrixRequestError as err:
+            if err.status is not None and err.status >= 500:
+                self.homeserver_reachable = False
+                # the homeserver's answer, without what the bot asked for
+                self.homeserver_error = f"{str(err).split(': ', 1)[-1]} (HTTP {err.status})"
+                logger.debug(f"{self.server_name} is unreachable from {own_server}: {self.homeserver_error}")
+            elif err.status is not None and err.status != 429:
+                # the server answered, even if it doesn't know the user or refuses the request
+                self.homeserver_reachable = True
+                self.homeserver_error = None
+            return
+        self.homeserver_reachable = True
+        self.homeserver_error = None
 
     async def local_test(self, session: aiohttp.ClientSession):
         """
@@ -306,7 +339,7 @@ class Server:
         self.tester_error = None
         try:
             async with session.get(
-                plugin.read_config("federation_tester_url").rstrip("/") + "/api/report",
+                settings.federation_tester_url.rstrip("/") + "/api/report",
                 params={"server_name": self.server_name},
                 timeout=aiohttp.ClientTimeout(total=TESTER_TIMEOUT),
             ) as response:
@@ -482,7 +515,7 @@ def tls_context() -> ssl.SSLContext:
     """
 
     context: ssl.SSLContext = ssl.create_default_context()
-    if not plugin.read_config("verify_certificates"):
+    if not settings.verify_certificates:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
     return context
@@ -675,7 +708,7 @@ def offline_message(server: Server, own_server: str) -> str:
     return message + "  \n"
 
 
-async def affected_users(client: AsyncClient, room_id: str, server: Server) -> list[str]:
+def affected_users(ctx: Context, room_id: str, server: Server) -> list[str]:
     """
     The users of a room affected by a server's problems: those on the server, or, for the bot's homeserver, those on
     other servers, whom the users of the bot's homeserver are cut off from. Never the bot itself.
@@ -684,19 +717,21 @@ async def affected_users(client: AsyncClient, room_id: str, server: Server) -> l
 
     servers: list[str] = [server.server_name]
     if server.is_own_server:
-        servers = [name for name in await plugin.get_connected_servers(client, [room_id]) if name != server.server_name]
+        servers = [name for name in ctx.federation.servers([room_id]) if name != server.server_name]
     if not servers:
         return []
-    users_by_server: dict[str, list[str]] = await plugin.get_users_on_servers(client, servers, [room_id])
-    return sorted(user_id for name in servers for user_id in users_by_server.get(name, []) if user_id != client.user_id)
+    users_by_server: dict[str, list[str]] = ctx.federation.users_on(servers, [room_id])
+    return sorted(user_id for name in servers for user_id in users_by_server.get(name, []) if user_id != ctx.bot.user_id)
 
 
-def homeserver_name(client: AsyncClient) -> str:
-    """
-    :return: the server name of the bot's homeserver
-    """
+async def link_users(room: Room, user_ids: list[str]) -> str:
+    """:return: links to the users, which mention them, their user ids if they aren't members of the room"""
 
-    return (client.user_id or client.user or ":").split(":", 1)[1]
+    links: list[str] = []
+    for user_id in user_ids:
+        member = await room.member(user_id)
+        links.append(member.link() if member else user_id)
+    return ", ".join(links)
 
 
 def esc(text: str) -> str:
@@ -707,7 +742,7 @@ def esc(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-async def check_servers(client: AsyncClient, servers: list[Server]):
+async def check_servers(ctx: Context, servers: list[Server]):
     """
     Check servers, several at the same time
     """
@@ -717,38 +752,80 @@ async def check_servers(client: AsyncClient, servers: list[Server]):
 
         async def check(server: Server):
             async with semaphore:
-                await server.federation_test(session, client)
+                await server.federation_test(session, ctx)
 
         await asyncio.gather(*(check(server) for server in servers))
 
 
-async def update_federation_status(client_or_command: AsyncClient | Command):
-    """
-    Regularly check last_update timestamps of each server and get an updated status if older than server_max_age
-    :param client:
-    :return:
-    """
+async def read_servers(ctx: Context) -> dict[str, Server]:
+    """:return: the servers checked so far, by name"""
 
-    client: AsyncClient
-    forced_update: bool = False
-    if isinstance(client_or_command, AsyncClient):
-        # we're called by timer
-        client = client_or_command
-    else:
-        # we're called by command, force an update
-        client = client_or_command.client
-        forced_update = True
+    return {name: Server.from_dict(values) for name, values in (await ctx.data.get("server_list") or {}).items()}
+
+
+async def store_servers(ctx: Context, servers: dict[str, Server]):
+    await ctx.data.set("server_list", {name: server.to_dict() for name, server in servers.items()})
+
+
+@plugin.migration(from_version=1)
+def convert_servers(data: dict) -> dict:
+    """Data of the old plugin interface: the servers were Server objects restored by jsonpickle, kept as dictionaries now"""
+
+    def when(value: Any) -> str | None:
+        if isinstance(value, datetime.datetime):
+            return value.isoformat()
+        return value if isinstance(value, str) else None
+
+    servers: dict[str, dict[str, Any]] = {}
+    for name, old in (data.get("server_list") or {}).items():
+        values: dict[str, Any] = dict(old) if isinstance(old, dict) else dict(vars(old))
+        values = {key: value for key, value in values.items() if not key.startswith("py/")}
+        values["server_name"] = values.get("server_name") or name
+        for key in Server.TIMES:
+            values[key] = when(values.get(key))
+        servers[name] = Server.from_dict(values).to_dict()
+    return {**data, "server_list": servers}
+
+
+@plugin.command("federation_update", rooms=lambda config: config.room_list)
+async def federation_update(ctx: CommandContext):
+    """Update all known server's data"""
+
+    await update_federation_status(ctx, forced_update=True)
+
+
+@plugin.every(lambda config: datetime.timedelta(minutes=config.check_frequency))
+async def check_federation(ctx: TimerContext):
+    """Check the servers whose data is outdated, and announce changes"""
+
+    await update_federation_status(ctx)
+
+
+async def send(ctx: Context, room_id: str, message: str, notice: bool = True):
+    """Post a message about a server, logging it if it can't be posted, so that the other rooms still get it"""
+
+    try:
+        await ctx.send(room_id, message, notice=notice)
+    except MatrixRequestError as err:
+        ctx.log.warning(f"Could not post to {room_id}: {err}")
+
+
+async def update_federation_status(ctx: Context, forced_update: bool = False):
+    """
+    Check last_update timestamps of each server and get an updated status if older than server_max_age
+    :param forced_update: check all servers
+    """
 
     # get a list of shared servers on rooms the plugin is active for
-    shared_servers: list[str] = await plugin.get_connected_servers(client, plugin.read_config("room_list"))
-    server_list_saved: dict[str, Server] | None = await plugin.read_data("server_list")
+    shared_servers: list[str] = ctx.federation.servers(ctx.config.room_list)
+    server_list_saved: dict[str, Server] = await read_servers(ctx)
     data_changed: bool = False
 
     if not server_list_saved:
         # get initial server status and save it
         server_list_new: dict[str, Server] = {server_name: Server(server_name) for server_name in shared_servers}
-        await check_servers(client, list(server_list_new.values()))
-        await plugin.store_data("server_list", server_list_new)
+        await check_servers(ctx, list(server_list_new.values()))
+        await store_servers(ctx, server_list_new)
 
     else:
         server_names_saved: list[str] = list(server_list_saved.keys())
@@ -783,7 +860,7 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
         # update servers' status if required
         server_list_new: dict[str, Server] = server_list_saved
         servers_to_update: list[Server] = [server for server in server_list_new.values() if forced_update or await server.needs_update()]
-        await check_servers(client, servers_to_update)
+        await check_servers(ctx, servers_to_update)
         for server in servers_to_update:
             data_changed = True
             # don't report a server as recovered if its previous state has been unknown
@@ -798,27 +875,27 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
                 server.last_posted_warning = datetime.datetime.now()
 
         # announce any changes
-        own_server: str = homeserver_name(client)
-        room_list: list[str] = plugin.read_config("room_list")
-        if not room_list:
-            room_list = [x for x in client.rooms]
+        own_server: str = ctx.bot.server_name
+        ignored: list[str] = ctx.config.server_ignore_list
+        rooms: list[Room] = [room for room in ctx.bot.rooms() if not ctx.config.room_list or room.id in ctx.config.room_list]
 
-        for room_id in room_list:
-            if plugin.read_config("report_connectivity_changes"):
+        for room in rooms:
+            room_id: str = room.id
+            if ctx.config.report_connectivity_changes:
                 for server in new_dead_servers:
-                    if server not in plugin.read_config("server_ignore_list"):
-                        user_ids: list[str] = await affected_users(client, room_id, server_list_new[server])
+                    if server not in ignored:
+                        user_ids: list[str] = affected_users(ctx, room_id, server_list_new[server])
                         if user_ids:
-                            users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
+                            users: str = await link_users(room, user_ids)
                             message: str = offline_message(server_list_new[server], own_server)
                             message += f"Cut off from {server}: {users}." if server_list_new[server].is_own_server else f"Isolated users: {users}."
-                            await plugin.send_notice(client, room_id, message)
+                            await send(ctx, room_id, message)
 
                 for server in new_alive_servers:
-                    if server not in plugin.read_config("server_ignore_list"):
-                        user_ids: list[str] = await affected_users(client, room_id, server_list_new[server])
+                    if server not in ignored:
+                        user_ids: list[str] = affected_users(ctx, room_id, server_list_new[server])
                         if user_ids:
-                            users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
+                            users: str = await link_users(room, user_ids)
                             message: str
                             if server_list_new[server].is_own_server and server_list_new[server].tester_reachable:
                                 message = f"Federation recovery: {server} (the bot's homeserver) reachable from the federation tester again.  \n"
@@ -829,14 +906,14 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
                             else:
                                 message = f"Federation recovery: {server} back online.  \n"
                                 message += f"Welcome back, {users}."
-                            await plugin.send_notice(client, room_id, message)
+                            await send(ctx, room_id, message)
 
             expire_date: datetime.datetime
             for server, expire_date in need_warning_servers:
-                if server not in plugin.read_config("server_ignore_list"):
-                    user_ids: list[str] = await affected_users(client, room_id, server_list_new[server])
+                if server not in ignored:
+                    user_ids: list[str] = affected_users(ctx, room_id, server_list_new[server])
                     if user_ids:
-                        users: str = ", ".join([await plugin.link_user_by_id(client, room_id, user_id) for user_id in user_ids])
+                        users: str = await link_users(room, user_ids)
                         # users of the bot's homeserver are cut off from the others, not the other way round
                         isolated: str = f"cut off from {server}" if server_list_new[server].is_own_server else "isolated"
                         message: str
@@ -849,39 +926,35 @@ async def update_federation_status(client_or_command: AsyncClient | Command):
                             )
                             message += f"{users} will be {isolated} until the server's certificate has been renewed."
 
-                        await plugin.send_message(client, room_id, message)
+                        await send(ctx, room_id, message, notice=False)
 
         if data_changed:
-            await plugin.store_data("server_list", server_list_new)
+            await store_servers(ctx, server_list_new)
 
 
-async def command_federation_status(command: Command):
-    """
-    Displays the current status of all federating servers in the room
-    :param command:
-    :return:
-    """
+@plugin.command("federation", rooms=lambda config: config.room_list)
+async def command_federation_status(ctx: CommandContext, *args: str):
+    """Displays the current status of all federating servers in the room"""
 
     message: str = ""
     room_list: list[str] = []
 
-    if len(command.args) == 1 and command.args[0] == "global":
+    if len(args) == 1 and args[0] == "global":
         message += f"Federation status (all known rooms):  \n"
-    elif len(command.args) == 0:
+    elif len(args) == 0:
         message += f"Federation status (this room only):  \n"
-        room_list = [command.room.room_id]
+        room_list = [ctx.room.id]
     else:
-        await plugin.respond_notice(command, "Usage: `federation [global]`")
-        return
+        raise UserError("Usage: `federation [global]`")
 
-    server_list_saved: dict[str, Server] | None = await plugin.read_data("server_list")
+    server_list_saved: dict[str, Server] = await read_servers(ctx)
     server: Server
     server_name: str
-    own_server: str = homeserver_name(command.client)
+    own_server: str = ctx.bot.server_name
 
-    for server_name in await plugin.get_connected_servers(command.client, room_list):
+    for server_name in ctx.federation.servers(room_list):
         # servers joined since the last update haven't been checked yet
-        server = (server_list_saved or {}).get(server_name)
+        server = server_list_saved.get(server_name)
         if server is None:
             message += f"{server_name}: not checked yet.  \n"
             continue
@@ -895,7 +968,7 @@ async def command_federation_status(command: Command):
             message += f"<font color=yellow>{server.server_name} online, unreachable from the bot</font>. "
         elif server.is_expired():
             message += f"<font color=red>{server.server_name} certificate expired</font>. "
-        elif server.cert_expiry and (datetime.datetime.now() + datetime.timedelta(days=plugin.read_config("warn_cert_expiry"))) > server.cert_expiry:
+        elif server.cert_expiry and (datetime.datetime.now() + datetime.timedelta(days=settings.warn_cert_expiry)) > server.cert_expiry:
             message += f"<font color=yellow>{server.server_name} warning</font>. "
         else:
             message += f"<font color=green>{server.server_name} online</font>. "
@@ -912,10 +985,7 @@ async def command_federation_status(command: Command):
         elif server.cert_expiry:
             message += f"**Cert expiry**: {server.cert_expiry} ({server.cert_expiry - datetime.datetime.now()}). "
 
-        num_users: int = len((await plugin.get_users_on_servers(command.client, [server.server_name], room_list))[server_name])
+        num_users: int = len(ctx.federation.users_on([server.server_name], room_list).get(server_name, []))
         message += f"**Users**: {num_users}.  \n"
 
-    await plugin.respond_notice(command, message)
-
-
-setup()
+    await ctx.reply(message)
