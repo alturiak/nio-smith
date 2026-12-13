@@ -10,16 +10,36 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 
+from dataclasses import dataclass
+
 import aiohttp
 import feedparser
-from nio import AsyncClient
 
-from core.bot_commands import Command
-from core.plugin import Plugin
+from smith_api import CommandContext, Context, MatrixRequestError, Plugin, TimerContext, UpgradeContext, UserError
 
-logger = logging.getLogger(__name__)
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.rss")
 
-plugin = Plugin("rss", "General", "Subscribe to RSS and Atom feeds and post their new items")
+
+@dataclass
+class Config:
+    """rss.yaml"""
+
+    # minutes between checks of the subscribed feeds, at least one
+    check_interval: float = 5
+    # the power level needed to add, remove and check feeds
+    power_level: int = 50
+    # new items posted per feed and check at most, older ones are counted only
+    max_items: int = 5
+    # the length of an item's preview at most, in characters
+    preview_length: int = 300
+    # feeds per room at most
+    max_feeds: int = 20
+    # allow feeds on loopback, private and other non-public addresses
+    allow_private_addresses: bool = False
+
+
+plugin = Plugin("rss", category="General", description="Subscribe to RSS and Atom feeds and post their new items", config=Config)
 
 # time to wait for a feed's server
 FETCH_TIMEOUT_SECONDS = 20
@@ -43,23 +63,6 @@ MARKDOWN_LINE_START = re.compile(r"^(\s*)([#>+\-=])")
 MARKDOWN_ORDERED_LIST = re.compile(r"^(\s*\d+)([.)])")
 
 type Feed = dict[str, Any]
-
-
-def setup():
-    plugin.add_config("check_interval", default_value=5)
-    plugin.add_config("power_level", default_value=50)
-    plugin.add_config("max_items", default_value=5)
-    plugin.add_config("preview_length", default_value=300)
-    plugin.add_config("max_feeds", default_value=20)
-    plugin.add_config("allow_private_addresses", default_value=False)
-
-    power_level: int = plugin.read_config("power_level")
-    plugin.add_command("rss_add", rss_add, "`rss_add <url> [label]` - subscribe this room to a feed", power_level=power_level)
-    plugin.add_command("rss_remove", rss_remove, "`rss_remove <url or number>` - unsubscribe this room from a feed", power_level=power_level)
-    plugin.add_command("rss_list", rss_list, "List the feeds this room is subscribed to")
-    plugin.add_command("rss_check", rss_check, "Check this room's feeds for new items now", power_level=power_level)
-    plugin.add_timer(check_feeds, frequency=datetime.timedelta(minutes=max(float(plugin.read_config("check_interval")), 1)))
-    plugin.add_room_upgrade_handler(migrate_room)
 
 
 class FeedError(Exception):
@@ -194,7 +197,7 @@ def entry_time(entry: dict[str, Any]) -> datetime.datetime | None:
         return None
 
 
-def compose_item(entry: dict[str, Any]) -> str:
+def compose_item(config: Config, entry: dict[str, Any]) -> str:
     """
     Format a feed's item: its title as a link, a preview of its summary, its author and date
     :param entry: the item as parsed by feedparser
@@ -207,7 +210,7 @@ def compose_item(entry: dict[str, Any]) -> str:
     summary: str = str(entry.get("summary") or "")
     if not summary and entry.get("content"):
         summary = str(entry["content"][0].get("value", ""))
-    if preview := preview_text(summary, int(plugin.read_config("preview_length"))):
+    if preview := preview_text(summary, int(config.preview_length)):
         # feeds often repeat the title as summary
         if preview != title:
             lines.append(escape(preview, line_start=True))
@@ -233,7 +236,7 @@ def feed_name(feed: Feed) -> str:
     return feed.get("label") or feed.get("title") or feed["url"]
 
 
-def compose_message(feed: Feed, entries: list[dict[str, Any]]) -> str:
+def compose_message(config: Config, feed: Feed, entries: list[dict[str, Any]]) -> str:
     """
     Format a message about a feed's new items, the most recent first. If there are more than max_items or the message gets
     too long, the oldest ones are left out
@@ -242,12 +245,12 @@ def compose_message(feed: Feed, entries: list[dict[str, Any]]) -> str:
     :return: the message
     """
 
-    max_items: int = max(int(plugin.read_config("max_items")), 1)
+    max_items: int = max(int(config.max_items), 1)
     shown: list[dict[str, Any]] = entries[:max_items]
     while True:
         count: int = len(entries)
         header: str = f"**{link(feed_name(feed), feed.get('link'))}**: {count} new item{'s' if count != 1 else ''}"
-        message: str = header + "\n\n" + "\n\n".join(compose_item(entry) for entry in shown)
+        message: str = header + "\n\n" + "\n\n".join(compose_item(config, entry) for entry in shown)
         if hidden := count - len(shown):
             message += f"\n\n*{hidden} older new item{'s' if hidden != 1 else ''} not shown*"
         if len(message) <= MAX_MESSAGE_LENGTH or len(shown) == 1:
@@ -258,7 +261,7 @@ def compose_message(feed: Feed, entries: list[dict[str, Any]]) -> str:
 # --- fetching
 
 
-async def check_address(url: str):
+async def check_address(url: str, allow_private: bool):
     """
     Refuse urls that aren't http(s), or whose host resolves to a loopback, private or otherwise non-public address, unless
     allow_private_addresses is set: the feed's content is posted to the room, which mustn't reveal services of the
@@ -271,7 +274,7 @@ async def check_address(url: str):
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise FeedError("only http and https urls are supported")
-    if plugin.read_config("allow_private_addresses"):
+    if allow_private:
         return
 
     try:
@@ -286,10 +289,11 @@ async def check_address(url: str):
             raise FeedError(f"{parts.hostname} is not a public address")
 
 
-async def fetch_feed(url: str, etag: str | None = None, modified: str | None = None) -> tuple[Any, str | None, str | None] | None:
+async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, modified: str | None = None) -> tuple[Any, str | None, str | None] | None:
     """
     Fetch and parse a feed
     :param url: the feed's url
+    :param allow_private: whether feeds on non-public addresses are allowed
     :param etag: ETag of the last response, to only get the feed if it has changed
     :param modified: Last-Modified of the last response, to only get the feed if it has changed
     :return: the parsed feed with the response's ETag and Last-Modified, or None if it hasn't changed
@@ -306,7 +310,7 @@ async def fetch_feed(url: str, etag: str | None = None, modified: str | None = N
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers) as session:
             # redirects are followed here, so that their targets are checked as well
             for _ in range(MAX_REDIRECTS + 1):
-                await check_address(url)
+                await check_address(url, allow_private)
                 async with session.get(url, allow_redirects=False) as response:
                     if response.status in (301, 302, 303, 307, 308) and "Location" in response.headers:
                         url = urljoin(url, response.headers["Location"])
@@ -389,69 +393,62 @@ def update_details(feed: Feed, parsed: Any, etag: str | None, modified: str | No
 # --- data
 
 
-async def read_feeds() -> dict[str, dict[str, Feed]]:
+async def read_feeds(ctx: Context) -> dict[str, dict[str, Feed]]:
     """
     :return: the subscribed feeds by room id and url
     """
 
-    return await plugin.read_data("feeds") or {}
+    return await ctx.data.get("feeds") or {}
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
-    """
-    Move the subscriptions of an upgraded room to its replacement
-    :param client:
-    :param old_room_id: the replaced room
-    :param new_room_id: its replacement
-    :return:
-    """
+@plugin.on_room_upgrade
+async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
+    """Move the subscriptions of an upgraded room to its replacement"""
 
-    feeds: dict[str, dict[str, Feed]] = await read_feeds()
+    feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
     if old_room_id in feeds:
         moved: dict[str, Feed] = feeds.pop(old_room_id)
         feeds[new_room_id] = moved | feeds.get(new_room_id, {})
-        await plugin.store_data("feeds", feeds)
+        await ctx.data.set("feeds", feeds)
     return []
 
 
 # --- commands
 
+NO_FEEDS: str = "This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`."
 
-async def rss_add(command: Command):
+
+@plugin.command(power_level=lambda config: config.power_level)
+async def rss_add(ctx: CommandContext, *args: str):
     """
-    Subscribe the room to a feed and post its most recent item. Its current items are marked as seen, only items added
-    later are posted by check_feeds
-    :param command:
-    :return:
+    `rss_add <url> [label]` - subscribe this room to a feed
+
+    Its most recent item is posted, its current items are marked as seen: only items added later are posted.
     """
 
-    if not command.args or not urlsplit(command.args[0]).scheme:
-        await plugin.respond_notice(command, "Usage: `rss_add <url> [label]`, e.g. `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`")
-        return
+    if not args or not urlsplit(args[0]).scheme:
+        raise UserError("Usage: `rss_add <url> [label]`, e.g. `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`")
 
-    url: str = command.args[0]
-    label: str = " ".join(command.args[1:])
-    room_id: str = command.room.room_id
-    feeds: dict[str, dict[str, Feed]] = await read_feeds()
+    url: str = args[0]
+    label: str = " ".join(args[1:])
+    room_id: str = ctx.room.id
+    feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
     room_feeds: dict[str, Feed] = feeds.get(room_id, {})
     if url in room_feeds:
-        await plugin.respond_notice(command, f"This room is subscribed to {escape(feed_name(room_feeds[url]))} already.")
-        return
-    if len(room_feeds) >= int(plugin.read_config("max_feeds")):
-        await plugin.respond_notice(command, f"This room is subscribed to {len(room_feeds)} feeds, the maximum. Remove one first.")
-        return
+        raise UserError(f"This room is subscribed to {escape(feed_name(room_feeds[url]))} already.")
+    if len(room_feeds) >= int(ctx.config.max_feeds):
+        raise UserError(f"This room is subscribed to {len(room_feeds)} feeds, the maximum. Remove one first.")
 
     try:
-        result = await fetch_feed(url)
+        result = await fetch_feed(url, ctx.config.allow_private_addresses)
     except FeedError as err:
-        await plugin.respond_notice(command, f"Could not subscribe to {escape(url)}: {escape(str(err))}")
-        return
+        raise UserError(f"Could not subscribe to {escape(url)}: {escape(str(err))}")
     parsed, etag, modified = result
 
     feed: Feed = {
         "url": url,
         "label": label,
-        "added_by": command.event.sender,
+        "added_by": ctx.event.sender,
         "added": time.time(),
         "seen": remember(parsed, []),
         "newest": newest_time(parsed.entries),
@@ -459,95 +456,111 @@ async def rss_add(command: Command):
     }
     update_details(feed, parsed, etag, modified)
     feeds.setdefault(room_id, {})[url] = feed
-    await plugin.store_data("feeds", feeds)
+    await ctx.data.set("feeds", feeds)
 
     count: int = len(parsed.entries)
     message: str = f"Subscribed to **{link(feed_name(feed), feed.get('link'))}** ({count} item{'s' if count != 1 else ''}). New items will be posted here."
     if parsed.entries:
         latest: dict[str, Any] = new_entries(parsed, [])[0]
-        message += "\n\nThe most recent item:\n\n" + compose_item(latest)
-    await plugin.respond_notice(command, message[:MAX_MESSAGE_LENGTH], link_previews=False)
+        message += "\n\nThe most recent item:\n\n" + compose_item(ctx.config, latest)
+    await ctx.reply(message[:MAX_MESSAGE_LENGTH], link_previews=False)
 
 
-async def rss_remove(command: Command):
-    """
-    Unsubscribe the room from a feed, given by url or by its number in rss_list
-    :param command:
-    :return:
-    """
+@plugin.command(power_level=lambda config: config.power_level)
+async def rss_remove(ctx: CommandContext, *args: str):
+    """`rss_remove <url or number>` - unsubscribe this room from a feed"""
 
-    if len(command.args) != 1:
-        await plugin.respond_notice(command, "Usage: `rss_remove <url or number>`, see `rss_list` for the numbers")
-        return
+    if len(args) != 1:
+        raise UserError("Usage: `rss_remove <url or number>`, see `rss_list` for the numbers")
 
-    feeds: dict[str, dict[str, Feed]] = await read_feeds()
-    room_feeds: dict[str, Feed] = feeds.get(command.room.room_id, {})
+    feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
+    room_feeds: dict[str, Feed] = feeds.get(ctx.room.id, {})
     urls: list[str] = list(room_feeds)
-    url: str = command.args[0]
+    url: str = args[0]
     if url.isdigit() and 1 <= int(url) <= len(urls):
         url = urls[int(url) - 1]
     if url not in room_feeds:
-        await plugin.respond_notice(command, f"This room isn't subscribed to {escape(command.args[0])}.")
-        return
+        raise UserError(f"This room isn't subscribed to {escape(args[0])}.")
 
     feed: Feed = room_feeds.pop(url)
     if not room_feeds:
-        del feeds[command.room.room_id]
-    await plugin.store_data("feeds", feeds)
-    await plugin.respond_notice(command, f"Unsubscribed from {escape(feed_name(feed))}.")
+        del feeds[ctx.room.id]
+    await ctx.data.set("feeds", feeds)
+    await ctx.reply(f"Unsubscribed from {escape(feed_name(feed))}.")
 
 
-async def rss_list(command: Command):
-    """
-    List the room's feeds, numbered for rss_remove
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def rss_list(ctx: CommandContext):
+    """List the feeds this room is subscribed to"""
 
-    room_feeds: dict[str, Feed] = (await read_feeds()).get(command.room.room_id, {})
+    room_feeds: dict[str, Feed] = (await read_feeds(ctx)).get(ctx.room.id, {})
     if not room_feeds:
-        await plugin.respond_notice(command, "This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.")
+        await ctx.reply(NO_FEEDS)
         return
 
-    interval = plugin.read_config("check_interval")
+    interval = ctx.config.check_interval
     lines: list[str] = [f"**Feeds of this room** (checked every {'minute' if interval == 1 else f'{interval} minutes'})  "]
     for number, feed in enumerate(room_feeds.values(), start=1):
         line: str = f"{number}. {link(feed_name(feed), feed.get('link'))}: {escape(feed['url'])}"
         if feed.get("error"):
             line += f" ⚠️ {escape(feed['error'])}"
         lines.append(line)
-    await plugin.respond_notice(command, "\n".join(lines), link_previews=False)
+    await ctx.reply("\n".join(lines), link_previews=False)
+
+
+@plugin.command(power_level=lambda config: config.power_level)
+async def rss_check(ctx: CommandContext):
+    """Check this room's feeds for new items now"""
+
+    if not (await read_feeds(ctx)).get(ctx.room.id):
+        await ctx.reply(NO_FEEDS)
+        return
+
+    checked: list[tuple[str, Feed, int]] = await check_feeds(ctx, [ctx.room.id])
+    new: int = sum(count for _, _, count in checked)
+    lines: list[str] = [
+        f"Checked {len(checked)} feed{'s' if len(checked) != 1 else ''}: " + (f"{new} new item{'s' if new != 1 else ''}." if new else "no new items.")
+    ]
+    lines += [f"⚠️ {escape(feed_name(feed))}: {escape(feed['error'])}" for _, feed, _ in checked if feed.get("error")]
+    await ctx.reply("  \n".join(lines))
 
 
 # --- timer
 
 
-async def check_feeds(client: AsyncClient, room_ids: list[str] | None = None) -> list[tuple[str, Feed, int]]:
+@plugin.every(lambda config: datetime.timedelta(minutes=max(float(config.check_interval), 1)))
+async def check_all_feeds(ctx: TimerContext):
+    """Check all subscribed feeds and post their new items"""
+
+    await check_feeds(ctx)
+
+
+async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[tuple[str, Feed, int]]:
     """
     Fetch the subscribed feeds and post their new items to the rooms subscribed to them. Each url is fetched once, also if
     several rooms are subscribed to it
-    :param client:
     :param room_ids: only check the feeds of these rooms, all if None
     :return: the checked subscriptions: room, feed and the number of new items posted
     """
 
-    feeds: dict[str, dict[str, Feed]] = await read_feeds()
+    feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
     # rooms the bot has left keep their subscriptions, e.g. if it's invited again, but aren't checked
     subscriptions: list[tuple[str, Feed]] = [
         (room_id, feed)
         for room_id, room_feeds in feeds.items()
-        if room_id in client.rooms and (room_ids is None or room_id in room_ids)
+        if ctx.bot.is_in_room(room_id) and (room_ids is None or room_id in room_ids)
         for feed in room_feeds.values()
     ]
     if not subscriptions:
         return []
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
+    allow_private: bool = ctx.config.allow_private_addresses
 
     async def fetch(url: str, etag: str | None, modified: str | None) -> tuple[Any, str | None, str | None] | None | FeedError:
         async with semaphore:
             try:
-                return await fetch_feed(url, etag, modified)
+                return await fetch_feed(url, allow_private, etag, modified)
             except FeedError as err:
                 return err
 
@@ -565,7 +578,7 @@ async def check_feeds(client: AsyncClient, room_ids: list[str] | None = None) ->
         result = by_url[feed["url"]]
         if isinstance(result, FeedError):
             if feed.get("error") != str(result):
-                logger.warning(f"Could not check feed {feed['url']} for {room_id}: {result}")
+                ctx.log.warning(f"Could not check feed {feed['url']} for {room_id}: {result}")
             feed["error"] = str(result)
             checked.append((room_id, feed, 0))
             continue
@@ -580,8 +593,10 @@ async def check_feeds(client: AsyncClient, room_ids: list[str] | None = None) ->
         if entries:
             # the title of a feed that has been renamed
             feed["title"] = " ".join(str(parsed.feed.get("title") or "").split()) or feed.get("title")
-            event_id: str | None = await plugin.send_notice(client, room_id, compose_message(feed, entries), link_previews=False)
-            if not event_id:
+            try:
+                await ctx.send(room_id, compose_message(ctx.config, feed, entries), link_previews=False)
+            except MatrixRequestError as err:
+                ctx.log.warning(f"Could not post the new items of {feed['url']} to {room_id}: {err}")
                 # the items stay unseen and the cache validators unchanged, so they're posted with the next check
                 feed["error"] = "the new items couldn't be posted"
                 checked.append((room_id, feed, 0))
@@ -591,28 +606,5 @@ async def check_feeds(client: AsyncClient, room_ids: list[str] | None = None) ->
         feed["newest"] = newest_time(parsed.entries, feed.get("newest"))
         checked.append((room_id, feed, len(entries)))
 
-    await plugin.store_data("feeds", feeds)
+    await ctx.data.set("feeds", feeds)
     return checked
-
-
-async def rss_check(command: Command):
-    """
-    Check the room's feeds now, post their new items and report the result
-    :param command:
-    :return:
-    """
-
-    if not (await read_feeds()).get(command.room.room_id):
-        await plugin.respond_notice(command, "This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.")
-        return
-
-    checked: list[tuple[str, Feed, int]] = await check_feeds(command.client, [command.room.room_id])
-    new: int = sum(count for _, _, count in checked)
-    lines: list[str] = [
-        f"Checked {len(checked)} feed{'s' if len(checked) != 1 else ''}: " + (f"{new} new item{'s' if new != 1 else ''}." if new else "no new items.")
-    ]
-    lines += [f"⚠️ {escape(feed_name(feed))}: {escape(feed['error'])}" for _, feed, _ in checked if feed.get("error")]
-    await plugin.respond_notice(command, "  \n".join(lines))
-
-
-setup()
