@@ -534,7 +534,8 @@ matrix-nio, which doesn't support either of the following.
   track it. Keys received before the feature is turned on are uploaded once, on its first start.
 - **Encryption:** with pycryptodome (AES-CTR, HMAC-SHA-256, HKDF, Curve25519), which the core already requires for
   cross-signing, or vodozemac where it offers the primitives.
-- Restoring from the backup is left to the Rust client: on matrix-nio, the bot only uploads.
+- Restoring room keys from the backup is left to the Rust client: on matrix-nio, the bot only uploads them. It restores
+  its cross-signing keys from secret storage, though, if they're missing or don't match the server's.
 
 This gives the migration a second way that doesn't depend on reading matrix-nio's store, protects the bot's keys and
 encrypted history against losing the store, and covers the key backup with a recovery key that Matrix 2.0 clients
@@ -624,7 +625,9 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    the bot can't read is replaced under the same conditions as cross-signing keys: the bot is the account's only session,
    or `replace_cross_signing_keys` is set (decided 2026-12-13). Checked against the spike module: matrix-sdk recovers the
    cross-signing keys and the backup key with the recovery key, its recovery and backup state are `Enabled`, and it
-   decrypts all 289 encrypted events of the test environment's recent rooms from the backup.
+   decrypts all 289 encrypted events of the test environment's recent rooms from the backup. Going beyond the plan,
+   the bot restores its cross-signing keys from secret storage with the recovery key if they're missing or don't match
+   the server's (ee8d87e, asked for 2026-12-13); room keys are still only backed up.
 5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface (`core.backend.Backend`),
    implemented with matrix-nio: the callbacks convert events to `smith_api.types` there, every plugin's `Host` is built
    on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)). The old interface's internals
