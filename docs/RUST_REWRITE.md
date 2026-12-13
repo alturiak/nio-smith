@@ -470,8 +470,8 @@ interface's `"daily"`/`"weekly"` right away, as before.
 The bundled plugins are rewritten for the new interface one at a time, starting with sample (the reference) and echo,
 then the plugins using most of the interface (dates, quote, rss, manage_bot, federation_status), so gaps in the new
 interface show early. Their commands, messages, configuration and data stay the same, so `tests/release_tests.py`
-checks each conversion unchanged. translate and cashup are deprecated themselves: they keep running on the compatibility
-layer without further changes.
+checks each conversion unchanged. cashup, coingecko and sonarr are deprecated themselves: they keep running on the
+compatibility layer without further changes, until they're removed.
 
 ## Migration
 
