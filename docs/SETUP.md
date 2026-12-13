@@ -6,7 +6,7 @@ Clone the repository to a path of your choice, e.g. `nio-smith`:
 If you're looking for a more stable experience, it's recommended to check out the latest tag:
 ```
 mkdir nio-smith
-git clone --branch v0.0.13 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
+git clone --branch v0.0.14 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 
 If you really want the latest development commits, e.g. to submit PRs, check out HEAD:
@@ -110,7 +110,7 @@ next to their code themselves don't work with a read-only plugin folder.
 If you've checked out a tag in step 1, switch to the latest tag.
 ```
 git fetch
-git checkout v0.0.13
+git checkout v0.0.14
 ```
 
 If you've checked out HEAD, just do
