@@ -787,13 +787,6 @@ def convert_servers(data: dict) -> dict:
     return {**data, "server_list": servers}
 
 
-@plugin.command("federation_update", rooms=lambda config: config.room_list)
-async def federation_update(ctx: CommandContext):
-    """Update all known server's data"""
-
-    await update_federation_status(ctx, forced_update=True)
-
-
 @plugin.every(lambda config: datetime.timedelta(minutes=config.check_frequency))
 async def check_federation(ctx: TimerContext):
     """Check the servers whose data is outdated, and announce changes"""
@@ -989,3 +982,10 @@ async def command_federation_status(ctx: CommandContext, *args: str):
         message += f"**Users**: {num_users}.  \n"
 
     await ctx.reply(message)
+
+
+@plugin.command("federation_update", rooms=lambda config: config.room_list)
+async def federation_update(ctx: CommandContext):
+    """Update all known server's data"""
+
+    await update_federation_status(ctx, forced_update=True)

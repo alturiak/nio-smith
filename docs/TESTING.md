@@ -339,14 +339,16 @@ core.pluginloader [INFO] Loaded plugin coingecko:
 core.pluginloader [INFO]   Commands: cgprice, cgdetails
 core.pluginloader [INFO] Loaded plugin dates:
 core.pluginloader [INFO]   Commands: date, date_add, date_del, date_edit, date_list, date_next, date_show
-core.pluginloader [INFO]   Timers:   dates.day_start (daily)
+core.pluginloader [INFO]   Hooks:    m.room.message
+core.pluginloader [INFO]   Timers:   dates.day_start (daily at 00:00), dates.check_reminders (every 0:00:30)
 core.pluginloader [INFO] Loaded plugin echo:
 core.pluginloader [INFO]   Commands: echo
 core.pluginloader [INFO] Loaded plugin federation_status:
 core.pluginloader [INFO]   Commands: federation, federation_update
-core.pluginloader [INFO]   Timers:   federation_status.update_federation_status (0:05:00)
+core.pluginloader [INFO]   Timers:   federation_status.check_federation (every 0:05:00)
 core.pluginloader [INFO] Loaded plugin friendly_frontends:
 core.pluginloader [INFO]   Commands: friendly_frontends
+core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
 core.pluginloader [INFO] Loaded plugin gamedetails:
 core.pluginloader [INFO]   Commands: gd, proton, deal
 core.pluginloader [INFO] Loaded plugin help:
@@ -366,28 +368,31 @@ core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
 core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
-core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
+core.pluginloader [INFO]   Timers:   rss.check_all_feeds (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
 core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown
 core.pluginloader [INFO]   Timers:   sample.daily (daily at 04:00)
 core.pluginloader [INFO] Loaded plugin songlinks:
 core.pluginloader [INFO]   Commands: songlinks
+core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
 core.pluginloader [INFO] Loaded plugin spruch:
 core.pluginloader [INFO]   Commands: spruch
 core.pluginloader [INFO] Loaded plugin translate:
 core.pluginloader [INFO]   Commands: translate
+core.pluginloader [INFO]   Hooks:    m.room.message
 core.pluginloader [INFO] Loaded plugin uptimerobot:
 core.pluginloader [INFO]   Commands: uptime, uptime_list, uptime_add, uptime_remove, uptime_downtime
-core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (0:00:30)
+core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (every 0:00:30)
 core.pluginloader [INFO] Loaded plugin wiki:
 core.pluginloader [INFO]   Commands: w, wd, wiki
 core.pluginloader [INFO] Loaded plugin wissen:
 core.pluginloader [INFO]   Commands: wissen
 core.pluginloader [INFO] Loaded plugin xkcd:
 core.pluginloader [INFO]   Commands: xkcd, xkcd_auto
-core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (1:00:00)
+core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (every 1:00:00)
 core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
+core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
 ```
 
 After the first sync, following `Logged in as`, the bot starts the plugins' timers (see
@@ -411,18 +416,19 @@ A plugin whose requirements aren't installed would be skipped with
 `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
 
 Before `Logged in as`, the bot logs that it drops a dynamic timer whose method the plugin doesn't define anymore:
-`core.plugin [WARNING] Dropping dynamic timer dates.removed_reminder_method of plugin dates: its method doesn't exist anymore`.
-`testenv.py start` adds this timer to the state of `dates` (`plugins/dates/dates_state.json`) each time, so that the bot
+`core.plugin [WARNING] Dropping dynamic timer coingecko.removed_method of plugin coingecko: its method doesn't exist anymore`.
+`testenv.py start` adds this timer to the state of `coingecko` (`plugins/coingecko/coingecko_state.json`), one of the
+plugins still using the old plugin interface, each time, so that the bot
 drops it at every start. Without this line, a timer of a removed method would be restored, and fail whenever it fires.
 
 `testenv.py start` also adds three entries in the data format of the dates plugin before version 2 to its data
 (`stored_dates` in `plugins/dates/dates.json`, jsonpickle objects of `plugins.dates.dates.StoreDate`), for the room
 `!legacy:localhost`, which doesn't exist, replacing what has been converted from them at the previous start: the dates
 `towel_day` (2030-05-25, without a time of day) and `elevenses` (2030-05-25 11:00), and the birthday of
-`@marty:localhost`, and deletes the backups saved when converting them at earlier starts. When the plugin first reads its
-data, at the start if its daily timer runs, at the latest with [`date_add`](#date_add), it saves a backup
-(`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`),
-converts them and logs `plugins.dates.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
+`@marty:localhost`, and deletes the backups saved when converting them at earlier starts. The data is written as the old
+plugin interface wrote it, without a version. When the plugin starts, it reads it as version 1 of its data, saves a
+backup (`plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}`), converts them and logs
+`plugins.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
 Without this line, or with fewer than 3 migrated, dates stored by earlier versions would be lost.
 
 Likewise, `testenv.py start` adds three quotes in the data format of the quote plugin before version 3 to its data

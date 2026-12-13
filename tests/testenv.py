@@ -85,8 +85,9 @@ DUMMY_CREDENTIAL = "release-tests"
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
 # not copied to the environment: caches, and the repositories of plugins developed in their own
 SKIPPED_DIRS = {"__pycache__", ".git"}
-# a dynamic timer of the dates plugin whose method doesn't exist, which the bot drops when it starts
-STALE_TIMER = "dates.removed_reminder_method"
+# a dynamic timer of the coingecko plugin, which still uses the old plugin interface, whose method doesn't exist, which the
+# bot drops when it starts
+STALE_TIMER = "coingecko.removed_method"
 # the room of the dates in the dates plugin's data format before version 2, which the plugin converts
 LEGACY_DATES_ROOM = "!legacy:localhost"
 # the room of a quote in the quote plugin's data format before version 3, and its legacy_room for the quotes without a room
@@ -646,11 +647,11 @@ class Environment:
 
     def plant_stale_timer(self):
         """
-        Add a dynamic timer to the dates plugin's state whose method the plugin doesn't define: the bot drops it when it
+        Add a dynamic timer to the coingecko plugin's state whose method the plugin doesn't define: the bot drops it when it
         loads the plugin, and logs that (docs/TESTING.md, "Bot start")
         """
 
-        path = os.path.join(self.dir, "plugins", "dates", "dates_state.json")
+        path = os.path.join(self.dir, "plugins", "coingecko", "coingecko_state.json")
         try:
             with open(path) as f:
                 state = json.load(f)
@@ -663,7 +664,7 @@ class Environment:
                 {
                     "py/object": "core.timer.Timer",
                     "name": STALE_TIMER,
-                    "method": {"py/function": f"plugins.dates.dates.{STALE_TIMER.split('.')[1]}"},
+                    "method": {"py/function": f"plugins.coingecko.coingecko.{STALE_TIMER.split('.')[1]}"},
                     "last_execution": None,
                     "timer_type": "dynamic",
                     "valid_frequencies": ["weekly", "daily", "hourly"],
@@ -706,6 +707,10 @@ class Environment:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
+        # written as the old plugin interface did, without a version, which the plugin reads as version 1 of its data and
+        # converts when it starts
+        if data.get("format") == "smith_api":
+            data = data.get("data") or {}
         data.get("dates", {}).get("rooms", {}).pop(LEGACY_DATES_ROOM, None)
         data.get("reminded", {}).pop(LEGACY_DATES_ROOM, None)
         legacy = [
