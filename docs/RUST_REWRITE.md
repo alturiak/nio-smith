@@ -2,10 +2,10 @@ Rewriting the core in Rust
 ===
 
 Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. The spike
-(phase 1) is done, see [Spike results](#spike-results). Phase 2 is under way on `master`: the package `smith_api`, run by
+(phase 1) is done, see [Spike results](#spike-results). Phases 2 and 3 are done on `master`: the package `smith_api`, run by
 the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)), its
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
-`docs/PLUGINS.md`.
+`docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated.
 
 ## Goals
 
@@ -383,8 +383,8 @@ All of `smith_api` in the tables above is implemented on matrix-nio, plus `smith
 is on `ctx.bot` and isn't privileged; `User.link()` is a coroutine (it needs the display name); `mention()` isn't there,
 `link()` mentions.
 
-**Next:** phase 3, the bundled plugins on `smith_api`; rebuilding the internals of `core/compat/plugin.py` on
-`smith_api` comes with phase 5, see [Phases](#phases).
+**Next:** phase 5, the backend boundary, with the internals of `core/compat/plugin.py` rebuilt on `smith_api`; phase 4
+(key backup) is optional, see [Phases](#phases).
 
 **Two boundaries:**
 
@@ -472,6 +472,21 @@ then the plugins using most of the interface (dates, quote, rss, manage_bot, fed
 interface show early. Their commands, messages, configuration and data stay the same, so `tests/release_tests.py`
 checks each conversion unchanged. cashup, coingecko and sonarr are deprecated themselves: they keep running on the
 compatibility layer without further changes, until they're removed.
+
+**Done (phase 3):** all other bundled plugins use `smith_api`, translate included. What the rewrites added to it:
+
+- `@plugin.on_old_state`: a plugin rewritten for `smith_api` gets the dynamic hooks, commands and timers of the old
+  interface's state once (`core/compat/state.py` reads it without importing the functions it refers to), e.g. the rooms
+  songlinks and friendly_frontends were turned on in, or xkcd's announcements still waiting for a reaction. The state is
+  set aside as `<name>_state.json.old` afterwards.
+- `item(old_names=[...])` for renamed configuration items, read with a warning (songlinks: `API-key` → `api_key`).
+- `msgtype=` for `ctx.send()`/`ctx.reply()`, for the chat effects dates celebrates birthdays with.
+- `Room.has_name`, `Room.invited` (manage_bot), and FakeBot honours the rooms commands are offered in.
+- Data stored as jsonpickle objects is converted by migrations from version 1 (quote, dates, federation_status).
+
+Dynamic timers and hooks set up each day (dates) became static timers and handlers working from the plugin's data. The
+deprecation warnings name the plugin and `docs/PLUGINS.md`; the parts of matrix-nio a plugin uses are found in its source
+when it's loaded (`core/compat/deprecation.py`), as the compatibility layer itself hands nio's objects around.
 
 ## Migration
 
@@ -601,8 +616,8 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - checks in `tests/release_tests.py` through the sample plugin, rewritten for `smith_api` as the reference: done
    - decided (2026-12-12): rebuilding the old interface's internals on `smith_api` moves to phase 5, with the
      compatibility module for the `client` old plugins get; the deprecation warnings follow phase 3
-3. **Bundled plugins:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins). sample,
-   echo, help, oracle, pick, roll, spruch, wiki and wissen are done. Afterwards: deprecation warnings for the old interface, with a `docs/BREAKING.md` entry.
+3. **Bundled plugins, done:** rewritten for `smith_api` one at a time, see [Bundled plugins](#bundled-plugins), except
+   the deprecated cashup, coingecko and sonarr; the old interface is deprecated, with a `docs/BREAKING.md` entry.
 4. **Key backup on matrix-nio (optional):** recovery key, secret storage and key backup as described above. Doesn't depend
    on Rust and could be merged to `master` early as well; the earlier it's released, the more installations can use it
    for the migration.
