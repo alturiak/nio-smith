@@ -388,6 +388,7 @@ class Context:
         mention_room: bool = False,
         mentions: bool = True,
         delay: int = 0,
+        msgtype: str = "",
     ) -> SentMessage:
         """
         Send a message or notice to a room
@@ -401,12 +402,21 @@ class Context:
         :param mention_room: whether the message mentions the whole room (`@room`), notifying all its members
         :param mentions: whether the users linked in the message are mentioned, notifying them
         :param delay: milliseconds to show the bot as typing before a message (not a notice) is sent, at most 1000
+        :param msgtype: another msgtype of a message (not a notice) than `m.text`, e.g. a chat effect like `nic.custom.confetti`,
+                        which Element shows to everyone who has the room open, if the text is its emoji
         :return: the sent message, e.g. to edit it later
         :raises MatrixRequestError: if it couldn't be sent
         """
 
         options = SendOptions(
-            notice=notice, markdown=markdown, expanded=expanded, link_previews=link_previews, mention_room=mention_room, mentions=mentions, delay=delay
+            notice=notice,
+            markdown=markdown,
+            expanded=expanded,
+            link_previews=link_previews,
+            mention_room=mention_room,
+            mentions=mentions,
+            delay=delay,
+            msgtype=msgtype,
         )
         event_id: str = await self._host.send(room_id, text, options)
         return SentMessage(self._host, room_id, event_id, notice=notice)
@@ -499,6 +509,7 @@ class RoomContext(Context):
         mention_room: bool = False,
         mentions: bool = True,
         delay: int = 0,
+        msgtype: str = "",
     ) -> SentMessage:
         """Send a message or notice to the room of the command or event, see send()"""
 
@@ -512,6 +523,7 @@ class RoomContext(Context):
             mention_room=mention_room,
             mentions=mentions,
             delay=delay,
+            msgtype=msgtype,
         )
 
 

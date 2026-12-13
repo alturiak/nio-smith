@@ -3,7 +3,7 @@ line-length = 160
 
 [tool.poetry]
 name = "nio-smith"
-version = "0.0.13"
+version = "0.0.14"
 description = "A plugin-based bot for @matrix-org"
 authors = ["alturiak"]
 license = "Apache-2.0"
@@ -13,11 +13,12 @@ Pillow = ">=13.0.0"
 aiofiles = ">=24.1"
 PyYAML = ">=6.0.1"
 commonmark = ">=0.9.1"
-# federation_status: reads the expiry dates of certificates, also expired ones (not_valid_after_utc since 42.0)
-cryptography = ">=42.0.0"
+# federation_status: reads the expiry dates of certificates, also expired ones (not_valid_after_utc since 42.0),
+# 50.0.0 fixes its security issues
+cryptography = ">=50.0.0"
 dateparser = ">=1.2.0"
-# federation_status: SRV records of homeservers
-dnspython = ">=2.0.0"
+# federation_status: SRV records of homeservers, 2.9.2 fixes its security issues
+dnspython = ">=2.9.2"
 feedparser = ">=6.0.11"
 freetranslate = ">=0.2.2"
 # optional: fuzzy matching of commands and display names, disabled if fuzzywuzzy isn't installed
@@ -26,14 +27,15 @@ humanize = ">=4.9.0"
 jsonpickle = ">=3.0.2,<5"
 matrix-nio = { version = ">=0.26.0,<0.27.0", extras = ["e2e"] }
 pycoingecko = ">=3.1.0"
-# signs the bot's cross-signing keys, matrix-nio's crypto library can't sign with other keys than the device's
+# signs the bot's cross-signing keys, matrix-nio's crypto library can't sign with other keys than the device's; encrypts
+# its secret storage
 pycryptodome = ">=3.19.1"
 python = ">=3.13,<4.0.0"
 python-Levenshtein = ">=0.26.1"
 python-dateutil = ">=2.8.2"
 requests = ">=2.33.0"
 urlextract = ">=1.9.0"
-# emoji verification, installed with matrix-nio[e2e], but used directly
+# emoji verification and the key backup, installed with matrix-nio[e2e], but used directly
 vodozemac = ">=0.9.0.post2"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
 wikipedia = ">=1.4.0"

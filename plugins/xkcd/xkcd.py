@@ -6,14 +6,12 @@ import os
 import random
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import requests
 from PIL import Image
-from nio import AsyncClient, ReactionEvent
 
-from core.bot_commands import Command
-from core.plugin import Plugin
+from smith_api import CommandContext, Context, EventContext, MatrixRequestError, OldState, Plugin, Reaction, TimerContext, UpgradeContext, UserError
 
 # how long a reaction to the notification about a new comic posts it
 REACTION_HOURS: int = 24
@@ -31,24 +29,23 @@ ARCHIVE_SECONDS: int = 3600
 # how many matching comics a search lists
 SEARCH_RESULTS: int = 10
 
-logger = logging.getLogger(__name__)
-plugin = Plugin("xkcd", "General", "Fetch an xkcd-comic and post it to the room")
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.xkcd")
 
 
-def setup():
-    """
-    This just moves the initial setup-commands to the top for better readability
-    :return: -
-    """
+@dataclass
+class Config:
+    """xkcd.yaml"""
 
-    plugin.add_config("url_only", is_required=True, default_value=False)
-    plugin.add_config("notification_only", is_required=True, default_value=True)
+    # post the link only, not the image
+    url_only: bool = False
+    # announce new comics, instead of posting them
+    notification_only: bool = True
     # replaced by xkcd_auto, only read once to move its rooms to the plugin's data
-    plugin.add_config("room_list", is_required=False, default_value=[])
-    plugin.add_command("xkcd", xkcd_command, "Post the most recent, a specific or a random xkcd-comic, or search them by title")
-    plugin.add_command("xkcd_auto", xkcd_auto_command, "Turn posting new xkcd-comics to this room on or off", power_level=50)
-    plugin.add_timer(xkcd_check, datetime.timedelta(hours=1))
-    plugin.add_room_upgrade_handler(migrate_room)
+    room_list: list[str] = field(default_factory=list)
+
+
+plugin = Plugin("xkcd", category="General", description="Fetch an xkcd-comic and post it to the room", config=Config)
 
 
 @dataclass
@@ -170,90 +167,71 @@ async def search_comics(terms: list[str]) -> list[tuple[int, str]] | None:
     return [comic for comic in comics if all(pattern.search(comic[1]) for pattern in patterns)]
 
 
-async def fetch_comic_image(comic: Comic) -> Image.Image | None:
+async def fetch_comic_image(ctx: Context, comic: Comic) -> Image.Image | None:
     """
     Fetch the double resolution image of a comic, or the normal one if there's none, as for older comics
-    :param comic: the Comic
-    :return:    Image-Object if successfully retrieved,
-                None otherwise
+    :return: the image, None if it couldn't be retrieved
     """
 
     root, extension = os.path.splitext(comic.image_link)
-    image: Image.Image | None = await plugin.fetch_image_from_url(f"{root}_2x{extension}")
+    image: Image.Image | None = await ctx.fetch_image(f"{root}_2x{extension}")
     if image is None:
-        image = await plugin.fetch_image_from_url(comic.image_link)
+        image = await ctx.fetch_image(comic.image_link)
     return image
 
 
-async def post_xkcd(client: AsyncClient, room_id: str, comic: Comic):
-    """
-    Post an xkcd-comic to a room
-    :param client:
-    :param room_id:
-    :param comic:
-    :return:
-    """
+async def post_xkcd(ctx: Context, room_id: str, comic: Comic):
+    """Post an xkcd-comic to a room"""
 
     message: str = await format_message(comic)
-    if plugin.read_config("url_only") == False:
-        image: Image.Image | None = await fetch_comic_image(comic)
+    if not ctx.config.url_only:
+        image: Image.Image | None = await fetch_comic_image(ctx, comic)
         if image is not None:
             # the comic is shown already, a preview of the links would only take up space
-            await plugin.send_image(client, room_id, image, caption=message, markdown_convert=False, link_previews=False)
-        else:
-            # error retrieving the actual image or interactive comic without one, the link to the comic is all there is
-            await plugin.send_message(client, room_id, message, markdown_convert=False)
-
-    else:
-        # relies on clients' link previews to show the comic
-        await plugin.send_message(client, room_id, message, markdown_convert=False)
+            await ctx.send_image(room_id, image, caption=message, markdown=False, link_previews=False)
+            return
+    # relies on clients' link previews to show the comic, or there's no image, e.g. for interactive comics
+    await ctx.send(room_id, message, notice=False, markdown=False)
 
 
-async def xkcd_command(command: Command):
-    """
-    Parse !xkcd-command and post comic to room if successfully fetched
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def xkcd(ctx: CommandContext, *search: str):
+    """Post the most recent, a specific or a random xkcd-comic, or search them by title"""
 
     comic: Comic | None
 
-    if len(command.args) == 0:
+    if len(search) == 0:
         # post most recent comic
         comic = await get_comic()
 
-    elif len(command.args) == 1 and command.args[0].isdigit():
+    elif len(search) == 1 and search[0].isdigit():
         # get a specific comic by id
         try:
-            comic = await get_comic(int(command.args[0]))
+            comic = await get_comic(int(search[0]))
         except ComicNotFound:
             latest: Comic | None = await get_comic()
-            if latest is not None and int(command.args[0]) > latest.number:
-                await plugin.respond_notice(command, f"There's no comic {command.args[0]}, the latest is {latest.number}.")
-            else:
-                await plugin.respond_notice(command, f"There's no comic {command.args[0]}.")
-            return
+            if latest is not None and int(search[0]) > latest.number:
+                raise UserError(f"There's no comic {search[0]}, the latest is {latest.number}.")
+            raise UserError(f"There's no comic {search[0]}.")
 
-    elif len(command.args) == 1 and command.args[0].casefold() == "random":
+    elif len(search) == 1 and search[0].casefold() == "random":
         comic = await get_random_comic()
 
     else:
         # search the comics' titles
-        results: list[tuple[int, str]] | None = await search_comics(command.args)
+        results: list[tuple[int, str]] | None = await search_comics(list(search))
         if results is None:
-            await plugin.respond_notice(command, "Error searching comics.")
+            raise UserError("Error searching comics.")
+        if not results:
+            await ctx.reply(f"No comic found for &quot;{html.escape(' '.join(search))}&quot;.", markdown=False)
             return
-        elif not results:
-            await plugin.respond_notice(command, f"No comic found for &quot;{html.escape(' '.join(command.args))}&quot;.", markdown_convert=False)
-            return
-        elif len(results) > 1:
+        if len(results) > 1:
             lines: list[str] = [f"{number}: {html.escape(title)}" for number, title in results[:SEARCH_RESULTS]]
             if len(results) > SEARCH_RESULTS:
                 lines.append(f"and {len(results) - SEARCH_RESULTS} more")
-            await plugin.respond_notice(
-                command,
-                f"{len(results)} comics found, post one with <code>{plugin.command_prefix}xkcd &lt;id&gt;</code>:<br>\n" + "<br>\n".join(lines),
-                markdown_convert=False,
+            await ctx.reply(
+                f"{len(results)} comics found, post one with <code>{ctx.bot.command_prefix}xkcd &lt;id&gt;</code>:<br>\n" + "<br>\n".join(lines),
+                markdown=False,
             )
             return
         try:
@@ -262,131 +240,109 @@ async def xkcd_command(command: Command):
             comic = None
 
     if comic is None:
-        await plugin.respond_notice(command, "Error fetching comic.")
-    else:
-        await post_xkcd(command.client, command.room.room_id, comic)
+        raise UserError("Error fetching comic.")
+    await post_xkcd(ctx, ctx.room.id, comic)
 
 
-async def xkcd_react(client: AsyncClient, room_id: str, event: ReactionEvent):
-    """
-    Triggered by a reaction to an xkcd_check message, posts the most recent xkcd-Comic if it's a 👀-reaction
-    :param client:
-    :param room_id: (str) the room-id, the reaction has been received on
-    :param event: the event of the reaction
-    :return:
-    """
+@plugin.handler
+async def xkcd_react(ctx: EventContext[Reaction]):
+    """Post the most recent comic when someone reacts with 👀 to the announcement of a new one, once per room"""
 
-    if event.key == REACTION_KEY and plugin.has_hook("m.reaction", xkcd_react, [room_id]):
-        comic: Comic | None = await get_comic()
-        if comic is not None:
-            await post_xkcd(client, room_id, comic)
-        plugin.del_hook("m.reaction", xkcd_react, [room_id])
+    if ctx.event.key != REACTION_KEY:
+        return
+    ctx.unwatch(Reaction, handler=xkcd_react, of=ctx.event.relates_to)
+    comic: Comic | None = await get_comic()
+    if comic is not None:
+        await post_xkcd(ctx, ctx.room.id, comic)
 
 
-async def read_rooms() -> list[str]:
+@plugin.on_old_state
+async def pending_announcements(ctx: Context, state: OldState):
+    """Take over the announcements of new comics that still post the comic when reacted to, kept as dynamic hooks by the old plugin interface"""
+
+    for hook in state.hooks:
+        if hook.event_type == "m.reaction" and hook.handler == "xkcd_react":
+            for event_id in hook.event_ids:
+                ctx.watch(Reaction, of=event_id, rooms=hook.rooms, handler=xkcd_react, expires=datetime.timedelta(hours=REACTION_HOURS))
+
+
+async def read_rooms(ctx: Context) -> list[str]:
     """
     Read the rooms new comics are posted to. They used to be configured as room_list, which is moved to the plugin's data
     the first time.
     :return: the rooms' ids
     """
 
-    rooms: list[str] | None = await plugin.read_data("rooms")
+    rooms: list[str] | None = await ctx.data.get("rooms")
     if rooms is None:
-        rooms = plugin.read_config("room_list") or []
+        rooms = list(ctx.config.room_list)
         if rooms:
-            await plugin.store_data("rooms", rooms)
-            logger.warning(f"Moved the rooms of room_list to the plugin's data, remove room_list from {plugin.config_items_filename}, use xkcd_auto instead")
+            await ctx.data.set("rooms", rooms)
+            ctx.log.warning("Moved the rooms of room_list to the plugin's data, remove room_list from plugins/xkcd/xkcd.yaml, use xkcd_auto instead")
     return rooms
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
-    """
-    Post new comics to the replacement of an upgraded room
-    :param client:
-    :param old_room_id: the replaced room
-    :param new_room_id: its replacement
-    :return:
-    """
+@plugin.on_room_upgrade
+async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
+    """Post new comics to the replacement of an upgraded room"""
 
-    rooms: list[str] = await read_rooms()
+    rooms: list[str] = await read_rooms(ctx)
     if old_room_id in rooms:
         rooms.remove(old_room_id)
         if new_room_id not in rooms:
             rooms.append(new_room_id)
-        await plugin.store_data("rooms", rooms)
+        await ctx.data.set("rooms", rooms)
     return []
 
 
-async def xkcd_auto_command(command: Command):
-    """
-    Turn posting new comics to the current room on or off
-    :param command:
-    :return:
-    """
+@plugin.command(power_level=50)
+async def xkcd_auto(ctx: CommandContext):
+    """Turn posting new xkcd-comics to this room on or off"""
 
-    if command.args:
-        await plugin.respond_notice(command, f"Usage: `{plugin.command_prefix}xkcd_auto`")
-        return
-
-    room_id: str = command.room.room_id
-    rooms: list[str] = await read_rooms()
-    if room_id in rooms:
-        rooms.remove(room_id)
-        await plugin.store_data("rooms", rooms)
-        await plugin.respond_notice(command, "New comics won't be posted to this room anymore.")
+    rooms: list[str] = await read_rooms(ctx)
+    if ctx.room.id in rooms:
+        rooms.remove(ctx.room.id)
+        await ctx.data.set("rooms", rooms)
+        await ctx.reply("New comics won't be posted to this room anymore.")
     else:
-        rooms.append(room_id)
-        await plugin.store_data("rooms", rooms)
-        if plugin.read_config("notification_only") == True:
-            await plugin.respond_notice(command, "New comics will be announced in this room.")
+        rooms.append(ctx.room.id)
+        await ctx.data.set("rooms", rooms)
+        if ctx.config.notification_only:
+            await ctx.reply("New comics will be announced in this room.")
         else:
-            await plugin.respond_notice(command, "New comics will be posted to this room.")
+            await ctx.reply("New comics will be posted to this room.")
 
 
-async def xkcd_check(client):
-    """
-    Check for a new xkcd comic and post it, or a message about its availability, to the rooms it has been turned on for
-    :param client:
-    :return:
-    """
+@plugin.every(datetime.timedelta(hours=1))
+async def xkcd_check(ctx: TimerContext):
+    """Check for a new xkcd comic and post it, or a message about its availability, to the rooms it has been turned on for"""
 
-    room_list: list[str] = await read_rooms()
-    if room_list:
-        known_recent: int = await plugin.read_data("known_recent") or 0
-
-        comic: Comic | None = await get_comic()
-        if comic is None:
-            return
-        if comic.number > known_recent:
-            if plugin.read_config("notification_only") == True:
-                # notification_only is set, only post a notification about a new comic
-                plugin.del_hook("m.reaction", xkcd_react)
-                message_ids: list[str] = []
-                for room_id in room_list:
-                    message_id: str | None = await plugin.send_notice(
-                        client,
-                        room_id,
-                        f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `{plugin.command_prefix}xkcd` or {REACTION_KEY} to display.",
-                        # the comic is only shown when asked for
-                        link_previews=False,
-                    )
-                    if message_id is not None:
-                        await plugin.send_reaction(client, room_id, message_id, REACTION_KEY)
-                        message_ids.append(message_id)
-                if message_ids:
-                    plugin.add_hook(
-                        "m.reaction",
-                        xkcd_react,
-                        room_list,
-                        message_ids,
-                        hook_type="dynamic",
-                        expires_after=datetime.timedelta(hours=REACTION_HOURS),
-                    )
-
-            else:
-                for room_id in room_list:
-                    await post_xkcd(client, room_id, comic)
-            await plugin.store_data("known_recent", comic.number)
-
-
-setup()
+    room_list: list[str] = await read_rooms(ctx)
+    if not room_list:
+        return
+    known_recent: int = await ctx.data.get("known_recent") or 0
+    comic: Comic | None = await get_comic()
+    if comic is None or comic.number <= known_recent:
+        return
+    if ctx.config.notification_only:
+        # only announce a new comic, a reaction to the announcement posts it
+        ctx.unwatch(Reaction, handler=xkcd_react)
+        for room_id in room_list:
+            try:
+                sent = await ctx.send(
+                    room_id,
+                    f"New xkcd-Comic: [{comic.title} ({comic.number})]({comic.link}). `{ctx.bot.command_prefix}xkcd` or {REACTION_KEY} to display.",
+                    # the comic is only shown when asked for
+                    link_previews=False,
+                )
+                ctx.watch(Reaction, of=sent, handler=xkcd_react, expires=datetime.timedelta(hours=REACTION_HOURS))
+                await sent.react(REACTION_KEY)
+            except MatrixRequestError as err:
+                ctx.log.warning(f"Could not announce xkcd {comic.number} in {room_id}: {err}")
+    else:
+        for room_id in room_list:
+            try:
+                await post_xkcd(ctx, room_id, comic)
+            except MatrixRequestError as err:
+                ctx.log.warning(f"Could not post xkcd {comic.number} to {room_id}: {err}")
+    await ctx.data.set("known_recent", comic.number)

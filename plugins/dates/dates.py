@@ -5,16 +5,36 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
-from nio import AsyncClient, RoomMessageText
-
-from core.plugin import Plugin
 import datetime
 from shlex import split
 import logging
+from typing import Any
+
 from dateparser.date import DateDataParser
 
-logger = logging.getLogger(__name__)
-plugin = Plugin("dates", "General", "Stores dates and birthdays, posts reminders")
+from smith_api import CommandContext, Context, EventContext, MatrixRequestError, Message, OldState, Plugin, Room, TimerContext, UpgradeContext
+
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.dates")
+
+
+@dataclass
+class Config:
+    """dates.yaml"""
+
+    # the time of day of the reminders at the start of the day, HH:MM
+    reminder_time: str | int = "08:00"
+    # where yearly dates on February 29 occur in other years: february_28, march_1 or leap_years_only
+    leap_day: str = "february_28"
+    # the power level needed to change or delete dates and birthdays others have added
+    power_level: int = 50
+    # minutes between two chat effects celebrating birthdays in a room at least
+    celebration_interval: float = 60
+
+
+plugin = Plugin("dates", category="General", description="Stores dates and birthdays, posts reminders", config=Config, data_version=2)
+# the configuration, for the helpers without a context
+settings: Config = Config()
 
 celebratory_emoji: list[str] = [
     "🎉",
@@ -73,23 +93,16 @@ MONTHS: list[str] = ["January", "February", "March", "April", "May", "June", "Ju
 
 # time of the last chat effect posted for a birthday, by room
 last_tada: dict[str, datetime.datetime] = {}
+# how often the reminders of today's dates are checked
+REMINDER_CHECK: datetime.timedelta = datetime.timedelta(seconds=30)
 
 
-def setup():
-    plugin.add_command("date", date, "Display the next upcoming date and birthday, or a specific date")
-    plugin.add_command("date_add", date_add, "Add a date or birthday, optionally recurring yearly, monthly or weekly")
-    plugin.add_command("date_del", date_del, "Delete a date or birthday")
-    plugin.add_command("date_edit", date_edit, "Change a date or birthday")
-    plugin.add_command("date_list", date_list, "Display a list of all dates and birthdays")
-    plugin.add_command("date_next", date_next, "Display the next upcoming date and birthday")
-    plugin.add_command("date_show", date_show, "Display a specific date or birthday")
-    plugin.add_config("reminder_time", default_value="08:00")
-    plugin.add_config("leap_day", default_value="february_28")
-    plugin.add_config("power_level", default_value=50)
-    plugin.add_config("celebration_interval", default_value=60)
-    plugin.add_timer(day_start, frequency="daily")
-    plugin.add_room_upgrade_handler(migrate_room)
-    # log invalid values once, when loading the plugin
+@plugin.on_start
+async def read_settings(ctx: Context):
+    """Read the configuration, logging invalid values once"""
+
+    global settings
+    settings = ctx.config
     reminder_time(warn=True)
     leap_day(warn=True)
 
@@ -100,7 +113,7 @@ def reminder_time(warn: bool = False) -> datetime.time:
     :return: the time of day of the reminders at the start of the day, from the configuration item reminder_time
     """
 
-    value = plugin.read_config("reminder_time")
+    value = settings.reminder_time
     if isinstance(value, int):
         # YAML 1.1 reads unquoted times without a leading zero, like 18:30, as numbers in base 60
         value = f"{value // 60}:{value % 60:02d}"
@@ -118,7 +131,7 @@ def leap_day(warn: bool = False) -> tuple[int, int] | None:
     :return: month and day yearly entries on February 29 occur on in years without one, None if they don't occur in them
     """
 
-    value = plugin.read_config("leap_day")
+    value = settings.leap_day
     if value not in LEAP_DAY_OPTIONS:
         if warn:
             logger.warning(f"dates: invalid leap_day {value!r}, using february_28 (valid: {', '.join(LEAP_DAY_OPTIONS)})")
@@ -539,44 +552,52 @@ def summary(entry: Entry, names: dict[str, str]) -> str:
     return f"{when(entry, upcoming)}{f' ({details})' if details else ''}"
 
 
-async def display_names(client: AsyncClient, room_id: str) -> dict[str, str]:
+async def display_names(room: Room | None) -> dict[str, str]:
     """
     :return: the display names of the room's members by user id
     """
 
-    response = await client.joined_members(room_id)
-    return {member.user_id: member.display_name or localpart(member.user_id) for member in getattr(response, "members", [])}
+    if room is None:
+        return {}
+    return {member.id: member.display_name if member.display_name != member.id else localpart(member.id) for member in await room.members()}
 
 
-async def read_rooms() -> dict[str, dict[str, dict[str, dict]]]:
+def room_of(ctx: Context, room_id: str) -> Room | None:
+    """:return: a room the bot is in, None if it isn't"""
+
+    return next((room for room in ctx.bot.rooms() if room.id == room_id), None)
+
+
+async def react(ctx: CommandContext, key: str):
+    """React to the command"""
+
+    await ctx.room.message(ctx.event.id).react(key)
+
+
+async def read_rooms(ctx: Context) -> dict[str, dict[str, dict[str, dict]]]:
     """
-    Read the entries of all rooms, migrating data stored by earlier versions first.
-    Changes are stored with store_rooms() right after reading, without awaiting anything else in between, so that changes
-    made in the meantime aren't overwritten.
+    Read the entries of all rooms
     :return: the rooms' data by room id: {"dates": {name: date}, "birthdays": {user id: birthday}}
     """
 
-    legacy: dict[str, StoreDate] | None = await plugin.read_data("stored_dates")
-    if legacy is not None:
-        await migrate_stored_dates(legacy)
-    data: dict | None = await plugin.read_data("dates")
+    data: dict | None = await ctx.data.get("dates")
     return data["rooms"] if data else {}
 
 
-async def store_rooms(rooms: dict[str, dict[str, dict[str, dict]]]):
+async def store_rooms(ctx: Context, rooms: dict[str, dict[str, dict[str, dict]]]):
     # rooms without entries aren't kept
     rooms = {room_id: {kind: entries for kind, entries in room.items() if entries} for room_id, room in rooms.items()}
-    await plugin.store_data("dates", {"version": STORAGE_VERSION, "rooms": {room_id: room for room_id, room in rooms.items() if room}})
+    await ctx.data.set("dates", {"version": STORAGE_VERSION, "rooms": {room_id: room for room_id, room in rooms.items() if room}})
 
 
-async def store_entry(entry: Entry):
+async def store_entry(ctx: Context, entry: Entry):
     """
     Store an entry, replacing one of the same key
     """
 
-    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms()
+    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
     rooms.setdefault(entry.room, {}).setdefault(entry.kind, {})[entry.key] = entry.to_dict()
-    await store_rooms(rooms)
+    await store_rooms(ctx, rooms)
 
 
 def room_entries(rooms: dict[str, dict[str, dict[str, dict]]], room_id: str | None = None) -> list[Entry]:
@@ -593,104 +614,113 @@ def room_entries(rooms: dict[str, dict[str, dict[str, dict]]], room_id: str | No
     ]
 
 
-async def find_entry(command, name: str) -> Entry | None:
+async def find_entry(ctx: CommandContext, name: str) -> Entry | None:
     """
     :return: the entry of the room a command has been sent to: the birthday of a member given by display name or user id, or
              the date of the given name
     """
 
-    member = await plugin.is_user_in_room(command.client, command.room.room_id, name)
-    room: dict[str, dict[str, dict]] = (await read_rooms()).get(command.room.room_id, {})
-    for kind, key in (("birthdays", member.user_id if member else None), ("dates", name), ("birthdays", name)):
+    member = await ctx.users.find(ctx.room.id, name)
+    room: dict[str, dict[str, dict]] = (await read_rooms(ctx)).get(ctx.room.id, {})
+    for kind, key in (("birthdays", member.id if member else None), ("dates", name), ("birthdays", name)):
         if key in room.get(kind, {}):
-            return Entry.from_dict(command.room.room_id, kind, key, room[kind][key])
+            return Entry.from_dict(ctx.room.id, kind, key, room[kind][key])
     return None
 
 
-async def may_change(command, entry: Entry) -> bool:
+async def may_change(ctx: CommandContext, entry: Entry) -> bool:
     """
     Check whether the sender of a command may change or delete an entry: the user who added it, the birthday person and
     users with the configured power level may. Answers the command if not.
     :return: True if the sender may change the entry
     """
 
-    sender: str = command.event.sender
-    power_level: int = plugin.read_config("power_level")
+    sender: str = ctx.event.sender
+    power_level: int = ctx.config.power_level
     if sender in (entry.added_by, entry.key if entry.birthday else None):
         return True
-    if await plugin.get_user_power_level(command.client, command.room, sender) >= power_level:
+    if await ctx.room.power_level(sender) >= power_level:
         return True
-    names: dict[str, str] = await display_names(command.client, entry.room)
+    names: dict[str, str] = await display_names(ctx.room)
     added_by: str = f", added by {names.get(entry.added_by) or localpart(entry.added_by)}," if entry.added_by else ""
-    await plugin.respond_notice(command, f"Changing {entry_name(entry, names)}{added_by} requires power level {power_level}.")
-    await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
+    await ctx.reply(f"Changing {entry_name(entry, names)}{added_by} requires power level {power_level}.")
+    await react(ctx, "❌")
     return False
 
 
-def schedule_reminders(entry: Entry):
+def attribute(old: Any, name: str, default: Any = None) -> Any:
     """
-    Start posting reminders and celebrating birthdays for an entry which has been added or changed, if it is today
-    """
-
-    if not entry.is_today():
-        return
-    if not plugin.has_timer_for_method(post_reminders):
-        plugin.add_timer(post_reminders, timer_type="dynamic")
-    if entry.birthday:
-        plugin.add_hook("m.room.message", birthday_tada, room_id_list=[entry.room], hook_type="dynamic")
-
-
-async def migrate_stored_dates(legacy: dict[str, StoreDate]):
-    """
-    Convert the dates stored by versions before STORAGE_VERSION 2, keeping a backup of the old data
-    :param legacy: the old dates by "room id::name"
+    :return: an attribute of an object stored by an earlier version: restored by jsonpickle, or a dictionary if its class
+             couldn't be imported
     """
 
-    await plugin.backup_data()
-    data: dict = await plugin.read_data("dates") or {"version": STORAGE_VERSION, "rooms": {}}
-    reminded: dict = await plugin.read_data("reminded") or {}
+    if isinstance(old, dict):
+        return old.get(name, default)
+    return getattr(old, name, default)
+
+
+@plugin.migration(from_version=1)
+def migrate_stored_dates(data: dict) -> dict:
+    """
+    Data of the old plugin interface: convert the dates stored by versions before STORAGE_VERSION 2 under "stored_dates",
+    jsonpickle objects of StoreDate, by "room id::name"
+    """
+
+    legacy: dict[str, Any] = data.pop("stored_dates", None) or {}
+    data.pop("last_tada", None)
+    if not legacy:
+        return data
+    dates: dict = data.get("dates") or {"version": STORAGE_VERSION, "rooms": {}}
+    reminded: dict = data.get("reminded") or {}
     today: datetime.date = datetime.date.today()
     migrated: int = 0
     for store_date in legacy.values():
+        stored: Any = attribute(store_date, "date")
+        if not isinstance(stored, datetime.datetime):
+            logger.warning(f"dates: can't migrate {attribute(store_date, 'id')}, its date isn't readable")
+            continue
         # dates were stored in local time without time zone, those without a time of day at midnight
-        date: datetime.datetime = store_date.date.astimezone()
-        kind: str = "birthdays" if store_date.date_type == "birthday" else "dates"
+        date: datetime.datetime = stored.astimezone()
+        kind: str = "birthdays" if attribute(store_date, "date_type") == "birthday" else "dates"
         if kind == "birthdays":
             # the display name the birthday was added with, now looked up when shown
-            entry: Entry = Entry(store_date.mx_room, store_date.name, date.date(), kind=kind, repeat="yearly")
+            entry: Entry = Entry(attribute(store_date, "mx_room"), attribute(store_date, "name"), date.date(), kind=kind, repeat="yearly")
         else:
-            entry = Entry(store_date.mx_room, store_date.name, date.date() if date.time() == datetime.time() else date)
-            entry.description = getattr(store_date, "description", "")
-        entry.added_by = getattr(store_date, "added_by", None)
-        entries: dict[str, dict] = data["rooms"].setdefault(entry.room, {}).setdefault(kind, {})
+            entry = Entry(attribute(store_date, "mx_room"), attribute(store_date, "name"), date.date() if date.time() == datetime.time() else date)
+            entry.description = attribute(store_date, "description", "") or ""
+        entry.added_by = attribute(store_date, "added_by")
+        entries: dict[str, dict] = dates["rooms"].setdefault(entry.room, {}).setdefault(kind, {})
         if entry.key in entries:
             continue
         entries[entry.key] = entry.to_dict()
         migrated += 1
         # today's reminders which have been posted already aren't posted again
-        last_reminded: datetime.datetime | None = getattr(store_date, "last_reminded", None)
-        if last_reminded and last_reminded.date() == today and entry.is_today():
+        last_reminded: Any = attribute(store_date, "last_reminded")
+        if isinstance(last_reminded, datetime.datetime) and last_reminded.date() == today and entry.is_today():
             stage: str = "now" if entry.has_time and last_reminded.astimezone() >= entry.occurrence() else "day"
             reminded.setdefault(entry.room, {}).setdefault(kind, {})[entry.key] = {"occurrence": encode_date(entry.occurrence()), "stage": stage}
-    await plugin.store_data("dates", data)
-    await plugin.store_data("reminded", reminded)
-    await plugin.clear_data("stored_dates")
-    await plugin.clear_data("last_tada")
     logger.info(f"dates: migrated {migrated} of {len(legacy)} dates and birthdays to the storage format of version {STORAGE_VERSION}")
+    return {**data, "dates": dates, "reminded": reminded}
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
+@plugin.on_old_state
+async def old_registrations(ctx: Context, state: OldState):
+    """
+    The old plugin interface kept a dynamic timer posting today's reminders and hooks celebrating birthdays: both follow
+    from the plugin's data now
+    """
+
+
+@plugin.on_room_upgrade
+async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
     """
     Move the entries of an upgraded room to its replacement
-    :param client:
-    :param old_room_id: the replaced room
-    :param new_room_id: its replacement
     :return: messages about entries which couldn't be moved
     """
 
     notes: list[str] = []
     for name in ("dates", "reminded"):
-        data: dict = (await read_rooms()) if name == "dates" else (await plugin.read_data("reminded") or {})
+        data: dict = (await read_rooms(ctx)) if name == "dates" else (await ctx.data.get("reminded") or {})
         old_room: dict[str, dict] = data.get(old_room_id, {})
         new_room: dict[str, dict] = data.setdefault(new_room_id, {})
         for kind, entries in old_room.items():
@@ -704,23 +734,20 @@ async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) 
         if not any(old_room.values()):
             data.pop(old_room_id, None)
         if name == "dates":
-            await store_rooms(data)
+            await store_rooms(ctx, data)
         else:
-            await plugin.store_data("reminded", data)
+            await ctx.data.set("reminded", {room_id: room for room_id, room in data.items() if room})
     if old_room_id in last_tada:
         last_tada.setdefault(new_room_id, last_tada.pop(old_room_id))
     return notes
 
 
-async def reply_usage_message(command) -> str:
+async def reply_usage_message(ctx: CommandContext):
     """
     Reply with a detailed usage message
-    :param command:
-    :return:
     """
 
-    return await plugin.respond_notice(
-        command,
+    await ctx.reply(
         "Usage: `date_add <name or username> <date in most common formats> [description] [--yearly|--monthly|--weekly]`  \n"
         "Example: `date_add second_breakfast tomorrow`  \n"
         'Example: `date_add flux_capacitor "in 88 days" "Great Scott!"`  \n'
@@ -731,76 +758,67 @@ async def reply_usage_message(command) -> str:
     )
 
 
-async def date(command):
-    """
-    Display the next or a specific date
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def date(ctx: CommandContext, *args: str):
+    """Display the next upcoming date and birthday, or a specific date"""
 
-    if len(command.args) == 0:
-        await date_next(command)
-
-    elif len(command.args) == 1:
-        await date_show(command)
-
+    if len(args) == 0:
+        await date_next(ctx)
+    elif len(args) == 1:
+        await date_show(ctx, *args)
     else:
-        await plugin.respond_notice(command, "Usage: `date [name or username]`")
+        await ctx.reply("Usage: `date [name or username]`")
 
 
-async def date_add(command):
-    """
-    Add a date, optionally recurring, or, if the name is a member of the room, a birthday
-    :param command: (Command) the command issued to the bot
-    :return:
-    """
+@plugin.command()
+async def date_add(ctx: CommandContext, *command_args: str):
+    """Add a date or birthday, optionally recurring yearly, monthly or weekly"""
 
-    if len(command.args) < 2:
-        await reply_usage_message(command)
+    if len(command_args) < 2:
+        await reply_usage_message(ctx)
         return
 
-    name: str = command.args[0]
-    room_id: str = command.room.room_id
+    name: str = command_args[0]
+    room_id: str = ctx.room.id
     # split remaining args by quoted substrings
     try:
-        args, options = take_options(split(" ".join(command.args[1:])))
+        args, options = take_options(split(" ".join(command_args[1:])))
     except ValueError:
-        await reply_usage_message(command)
+        await reply_usage_message(ctx)
         return
     if not args or len(options) > 1:
-        await reply_usage_message(command)
+        await reply_usage_message(ctx)
         return
     repeat: str | None = options[0] if options and options[0] != "once" else None
 
-    member = await plugin.is_user_in_room(command.client, room_id, name, strictness="strict")
+    member = await ctx.users.find(room_id, name, strictness="strict")
     if member and repeat not in (None, "yearly"):
-        await plugin.respond_notice(command, f"{html.escape(name)} is a member of this room: birthdays recur yearly.")
-        await plugin.send_reaction(command.client, room_id, command.event.event_id, "❌")
+        await ctx.reply(f"{html.escape(name)} is a member of this room: birthdays recur yearly.")
+        await react(ctx, "❌")
         return
 
     parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(args[0], member is not None, "yearly" if member else repeat)
     if parsed is None:
-        await plugin.respond_notice(command, "Invalid date. Usage: `date_add <name or username> <date> [description] [--yearly|--monthly|--weekly]`")
-        await plugin.send_reaction(command.client, room_id, command.event.event_id, "❌")
+        await ctx.reply("Invalid date. Usage: `date_add <name or username> <date> [description] [--yearly|--monthly|--weekly]`")
+        await react(ctx, "❌")
         return
 
     if member:
-        entry: Entry = Entry(room_id, member.user_id, parsed[0], kind="birthdays", repeat="yearly", year_known=parsed[1])
+        entry: Entry = Entry(room_id, member.id, parsed[0], kind="birthdays", repeat="yearly", year_known=parsed[1])
     else:
         entry = Entry(room_id, name, parsed[0], repeat=repeat, year_known=parsed[1], description=" ".join(args[1:]))
-    entry.added_by, entry.added = command.event.sender, now()
+    entry.added_by, entry.added = ctx.event.sender, now()
 
     existing: Entry | None = next(
-        (stored for stored in room_entries(await read_rooms(), room_id) if (stored.kind, stored.key) == (entry.kind, entry.key)), None
+        (stored for stored in room_entries(await read_rooms(ctx), room_id) if (stored.kind, stored.key) == (entry.kind, entry.key)), None
     )
     if existing and not entry.birthday:
-        await plugin.respond_notice(command, f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown_convert=False)
+        await ctx.reply(f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown=False)
         return
-    await store_entry(entry)
-    schedule_reminders(entry)
+    await store_entry(ctx, entry)
 
     if entry.birthday:
-        names: dict[str, str] = {member.user_id: member.display_name}
+        names: dict[str, str] = {member.id: member.display_name}
         if existing:
             message: str = f"Birthday of {entry_name(entry, names)} changed from {stored_date(existing)} to {summary(entry, names)}."
         else:
@@ -808,34 +826,58 @@ async def date_add(command):
     else:
         kind: str = f"{entry.repeat.capitalize()} date" if entry.repeat else "Date"
         message = f"{kind} {entry.key} added for {summary(entry, {})}."
-    await plugin.respond_notice(command, message)
-    await plugin.send_reaction(command.client, room_id, command.event.event_id, "✅")
+    await ctx.reply(message)
+    await react(ctx, "✅")
+    # a date of today is reminded of right away
+    await post_reminders(ctx)
 
 
-async def date_edit(command):
-    """
-    Change the date, description or recurrence of an entry
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def date_del(ctx: CommandContext, *args: str):
+    """Delete a date or birthday"""
+
+    if len(args) != 1:
+        await ctx.reply("Usage: `date_del <name or username>`")
+        return
+
+    entry: Entry | None = await find_entry(ctx, args[0])
+    if entry is None:
+        await react(ctx, "❌")
+        return
+    if not await may_change(ctx, entry):
+        return
+
+    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
+    rooms.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None)
+    await store_rooms(ctx, rooms)
+    # a date added again under the same name gets its reminders again
+    reminded: dict = await ctx.data.get("reminded") or {}
+    if reminded.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None):
+        await ctx.data.set("reminded", reminded)
+    await react(ctx, "✅")
+
+
+@plugin.command()
+async def date_edit(ctx: CommandContext, *command_args: str):
+    """Change a date or birthday"""
 
     usage: str = "Usage: `date_edit <name or username> <date or -> [description] [--yearly|--monthly|--weekly|--once]`"
     try:
-        args, options = take_options(split(" ".join(command.args[1:])))
+        args, options = take_options(split(" ".join(command_args[1:])))
     except ValueError:
         args, options = [], ["invalid"]
-    if not command.args or len(options) > 1 or not (args or options):
-        await plugin.respond_notice(command, usage)
+    if not command_args or len(options) > 1 or not (args or options):
+        await ctx.reply(usage)
         return
 
-    entry: Entry | None = await find_entry(command, command.args[0])
+    entry: Entry | None = await find_entry(ctx, command_args[0])
     if entry is None:
-        await plugin.respond_notice(command, f"Error: date {html.escape(command.args[0])} not found.")
+        await ctx.reply(f"Error: date {html.escape(command_args[0])} not found.")
         return
     if entry.birthday and (options or len(args) > 1):
-        await plugin.respond_notice(command, "Birthdays recur yearly and have no description. Usage: `date_edit <username> <date>`")
+        await ctx.reply("Birthdays recur yearly and have no description. Usage: `date_edit <username> <date>`")
         return
-    if not await may_change(command, entry):
+    if not await may_change(ctx, entry):
         return
 
     # the next occurrence as the entry recurs so far, for a yearly date without a year that doesn't recur yearly anymore
@@ -845,8 +887,8 @@ async def date_edit(command):
     if args and args[0] != "-":
         parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(args[0], entry.birthday, entry.repeat)
         if parsed is None:
-            await plugin.respond_notice(command, f"Invalid date. {usage}")
-            await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
+            await ctx.reply(f"Invalid date. {usage}")
+            await react(ctx, "❌")
             return
         entry.date, entry.year_known = parsed
     elif not entry.year_known and entry.repeat != "yearly":
@@ -855,110 +897,30 @@ async def date_edit(command):
     if len(args) > 1:
         entry.description = " ".join(args[1:])
 
-    await store_entry(entry)
-    schedule_reminders(entry)
-    names: dict[str, str] = await display_names(command.client, entry.room) if entry.birthday else {}
+    await store_entry(ctx, entry)
+    names: dict[str, str] = await display_names(ctx.room) if entry.birthday else {}
     kind: str = (
         f"Birthday of {entry_name(entry, names)}"
         if entry.birthday
         else f"{entry.repeat.capitalize()} date {entry.key}" if entry.repeat else f"Date {entry.key}"
     )
-    await plugin.respond_notice(command, f"{kind} changed to {summary(entry, names)}.")
-    await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "✅")
+    await ctx.reply(f"{kind} changed to {summary(entry, names)}.")
+    await react(ctx, "✅")
+    # a date changed to today is reminded of right away
+    await post_reminders(ctx)
 
 
-async def date_del(command):
-    """
-    Delete a date
-    :param command:
-    :return:
-    """
+@plugin.command()
+async def date_list(ctx: CommandContext, *args: str):
+    """Display a list of all dates and birthdays"""
 
-    if len(command.args) != 1:
-        await plugin.respond_notice(command, "Usage: `date_del <name or username>`")
+    if len(args) > 0:
+        await ctx.reply("Usage: `date_list`")
         return
 
-    entry: Entry | None = await find_entry(command, command.args[0])
-    if entry is None:
-        await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
-        return
-    if not await may_change(command, entry):
-        return
-
-    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms()
-    rooms.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None)
-    await store_rooms(rooms)
-    # a date added again under the same name gets its reminders again
-    reminded: dict = await plugin.read_data("reminded") or {}
-    if reminded.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None):
-        await plugin.store_data("reminded", reminded)
-    await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "✅")
-
-
-async def date_show(command):
-    """
-    Display a specific date
-    :param command:
-    :return:
-    """
-
-    if len(command.args) != 1:
-        await plugin.respond_notice(command, "Usage: `date_show <name or username>`")
-        await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
-        return
-
-    entry: Entry | None = await find_entry(command, command.args[0])
-    if entry:
-        await plugin.respond_message(command, date_line(entry, await display_names(command.client, entry.room)), markdown_convert=False)
-    else:
-        await plugin.respond_notice(command, f"Error: date {command.args[0]} not found.")
-
-
-async def date_next(command):
-    """
-    Display the next, upcoming date
-    :param command:
-    :return:
-    """
-
-    if len(command.args) > 0:
-        await plugin.respond_notice(command, "Usage: `date_next`")
-        return
-
-    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms()
-    if not rooms:
-        await plugin.respond_notice(command, f"No dates stored. Try `date_add`.")
-        return
-
-    entries: list[Entry] = room_entries(rooms, command.room.room_id)
-    upcoming: list[Entry] = [entry for entry in entries if not entry.birthday and not entry.is_past()]
-    next_date: Entry | None = min(upcoming, key=Entry.sort_key, default=None)
-    next_birthday: Entry | None = min((entry for entry in entries if entry.birthday), key=Entry.sort_key, default=None)
-
-    if next_date is None and next_birthday is None:
-        await plugin.respond_notice(command, f"No upcoming dates for this room.")
-        return
-    names: dict[str, str] = await display_names(command.client, command.room.room_id) if next_birthday else {}
-    lines: list[str] = [date_line(next_date, names) if next_date else color("No upcoming dates for this room.", GREY_COLOR)]
-    if next_birthday:
-        lines.append(date_line(next_birthday, names))
-    await plugin.respond_message(command, "<br>\n".join(lines), markdown_convert=False)
-
-
-async def date_list(command):
-    """
-    Display a list of all dates
-    :param command:
-    :return:
-    """
-
-    if len(command.args) > 0:
-        await plugin.respond_notice(command, "Usage: `date_list`")
-        return
-
-    entries: list[Entry] = room_entries(await read_rooms(), command.room.room_id)
+    entries: list[Entry] = room_entries(await read_rooms(ctx), ctx.room.id)
     if not entries:
-        await plugin.send_reaction(command.client, command.room.room_id, command.event.event_id, "❌")
+        await react(ctx, "❌")
         return
 
     # single dates by their time, followed by recurring dates and birthdays by their next occurrence
@@ -970,39 +932,67 @@ async def date_list(command):
         ([entry for entry in recurring if entry.birthday], "birthday"),
     )
     totals: list[str] = [plural(len(kind), unit) for kind, unit in counts if kind]
-    names: dict[str, str] = await display_names(command.client, command.room.room_id) if counts[2][0] else {}
+    names: dict[str, str] = await display_names(ctx.room) if counts[2][0] else {}
     lines: list[str] = ["<b>Dates of this room</b>"] + [date_line(entry, names) for entry in single + recurring] + [f"<i>{' · '.join(totals)}</i>"]
-    await plugin.respond_message(command, "<br>\n".join(lines), markdown_convert=False)
+    await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
 
 
-async def day_start(client):
-    """
-    Setup at the start of the day: set up the reminders and birthday hooks for today's entries, forget past reminders
-    :param client:
-    :return:
-    """
+@plugin.command()
+async def date_next(ctx: CommandContext, *args: str):
+    """Display the next upcoming date and birthday"""
+
+    if len(args) > 0:
+        await ctx.reply("Usage: `date_next`")
+        return
+
+    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
+    if not rooms:
+        await ctx.reply("No dates stored. Try `date_add`.")
+        return
+
+    entries: list[Entry] = room_entries(rooms, ctx.room.id)
+    upcoming: list[Entry] = [entry for entry in entries if not entry.birthday and not entry.is_past()]
+    next_date: Entry | None = min(upcoming, key=Entry.sort_key, default=None)
+    next_birthday: Entry | None = min((entry for entry in entries if entry.birthday), key=Entry.sort_key, default=None)
+
+    if next_date is None and next_birthday is None:
+        await ctx.reply("No upcoming dates for this room.")
+        return
+    names: dict[str, str] = await display_names(ctx.room) if next_birthday else {}
+    lines: list[str] = [date_line(next_date, names) if next_date else color("No upcoming dates for this room.", GREY_COLOR)]
+    if next_birthday:
+        lines.append(date_line(next_birthday, names))
+    await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
+
+
+@plugin.command()
+async def date_show(ctx: CommandContext, *args: str):
+    """Display a specific date or birthday"""
+
+    if len(args) != 1:
+        await ctx.reply("Usage: `date_show <name or username>`")
+        await react(ctx, "❌")
+        return
+
+    entry: Entry | None = await find_entry(ctx, args[0])
+    if entry:
+        await ctx.reply(date_line(entry, await display_names(ctx.room)), notice=False, markdown=False)
+    else:
+        await ctx.reply(f"Error: date {args[0]} not found.")
+
+
+@plugin.daily("00:00")
+async def day_start(ctx: TimerContext):
+    """At the start of the day: forget the reminders of past occurrences and when birthdays have been celebrated"""
 
     last_tada.clear()
-    plugin.del_timer(post_reminders)
-    plugin.del_hook("m.room.message", birthday_tada)
-
-    today_entries: list[Entry] = [entry for entry in room_entries(await read_rooms()) if entry.is_today()]
-
-    # reminders of past occurrences aren't needed anymore
-    reminded: dict = await plugin.read_data("reminded") or {}
+    reminded: dict = await ctx.data.get("reminded") or {}
     yesterday: datetime.date = datetime.date.today() - datetime.timedelta(days=1)
     for room in reminded.values():
         for entries in room.values():
             for key in [key for key, state in entries.items() if datetime.date.fromisoformat(state["occurrence"][:10]) < yesterday]:
                 del entries[key]
-    await plugin.store_data("reminded", {room_id: room for room_id, room in reminded.items() if any(room.values())})
-
-    if today_entries:
-        if not plugin.has_timer_for_method(post_reminders):
-            plugin.add_timer(post_reminders, timer_type="dynamic")
-        birthday_rooms: list[str] = sorted({entry.room for entry in today_entries if entry.birthday})
-        if birthday_rooms:
-            plugin.add_hook("m.room.message", birthday_tada, room_id_list=birthday_rooms, hook_type="dynamic")
+    await ctx.data.set("reminded", {room_id: room for room_id, room in reminded.items() if any(room.values())})
 
 
 def due_reminder(entry: Entry, reminded: dict) -> str | None:
@@ -1026,69 +1016,74 @@ def due_reminder(entry: Entry, reminded: dict) -> str | None:
     return stage
 
 
-async def set_reminded(entry: Entry, stage: str):
+async def set_reminded(ctx: Context, entry: Entry, stage: str):
     """
     Remember that a reminder has been posted for the current occurrence of an entry
     """
 
-    reminded: dict = await plugin.read_data("reminded") or {}
+    reminded: dict = await ctx.data.get("reminded") or {}
     reminded.setdefault(entry.room, {}).setdefault(entry.kind, {})[entry.key] = {"occurrence": encode_date(entry.occurrence()), "stage": stage}
-    await plugin.store_data("reminded", reminded)
+    await ctx.data.set("reminded", reminded)
 
 
-async def post_reminders(client):
+@plugin.every(REMINDER_CHECK)
+async def check_reminders(ctx: TimerContext):
+    """Post the reminders of today's entries which are due"""
+
+    await post_reminders(ctx)
+
+
+async def post_reminders(ctx: Context):
     """
     Post the reminders of today's entries: from the configured reminder_time on, and at the time of dates with a time of day
-    :param client:
-    :return:
     """
 
-    for entry in room_entries(await read_rooms()):
-        if not entry.is_today():
+    for entry in room_entries(await read_rooms(ctx)):
+        if not entry.is_today() or not ctx.bot.is_in_room(entry.room):
             continue
         # the entries might have been changed or reminded of while posting the previous reminder
-        if entry not in room_entries(await read_rooms(), entry.room):
+        if entry not in room_entries(await read_rooms(ctx), entry.room):
             continue
-        stage: str | None = due_reminder(entry, await plugin.read_data("reminded") or {})
+        stage: str | None = due_reminder(entry, await ctx.data.get("reminded") or {})
         if stage is None:
             continue
 
-        message_id: str | None
         years: int | None = entry.years(entry.occurrence())
-        if entry.birthday:
-            user_link: str = await plugin.link_user_by_id(client, entry.room, entry.key)
-            birthday: str = f"{ordinal(years)} birthday" if years else "birthday"
-            message_id = await plugin.send_message(client, entry.room, f"🎉 @room, it's {user_link}'s {birthday}! 🎉  \n", mention_room=True)
-            if message_id:
+        try:
+            if entry.birthday:
+                room: Room | None = room_of(ctx, entry.room)
+                member = await room.member(entry.key) if room else None
+                user_link: str = member.link() if member else entry.key
+                birthday: str = f"{ordinal(years)} birthday" if years else "birthday"
+                sent = await ctx.send(entry.room, f"🎉 @room, it's {user_link}'s {birthday}! 🎉  \n", notice=False, mention_room=True)
                 # post 3 to 6 random emoji
                 for emoji in random.sample(celebratory_emoji, random.randint(3, 6)):
-                    await plugin.send_reaction(client, entry.room, message_id, emoji)
-
-        else:
-            if stage == "day":
-                parts: list[str] = [f"{REMINDER_EMOJI} <b>{html.escape(entry.key)}</b> is today"]
-                if entry.has_time:
-                    parts.append(f"{entry.occurrence():%H:%M}")
+                    await sent.react(emoji)
             else:
-                parts = [f"{NOW_EMOJI} <b>{html.escape(entry.key)}</b> is now"]
-            parts.append(years_text(entry, entry.occurrence()))
-            parts.append(html.escape(entry.description))
-            message_id = await plugin.send_message(client, entry.room, " · ".join(part for part in parts if part), markdown_convert=False)
+                if stage == "day":
+                    parts: list[str] = [f"{REMINDER_EMOJI} <b>{html.escape(entry.key)}</b> is today"]
+                    if entry.has_time:
+                        parts.append(f"{entry.occurrence():%H:%M}")
+                else:
+                    parts = [f"{NOW_EMOJI} <b>{html.escape(entry.key)}</b> is now"]
+                parts.append(years_text(entry, entry.occurrence()))
+                parts.append(html.escape(entry.description))
+                await ctx.send(entry.room, " · ".join(part for part in parts if part), notice=False, markdown=False)
+        except MatrixRequestError as err:
+            # e.g. rate-limited for too long: it's tried again the next time
+            ctx.log.warning(f"dates: could not post the reminder of {entry.key} to {entry.room}: {err}")
+            continue
+        await set_reminded(ctx, entry, stage)
 
-        # if the reminder couldn't be posted (e.g. rate-limited for too long), it's tried again the next time the timer runs
-        if message_id:
-            await set_reminded(entry, stage)
 
-
-def mentions(event: RoomMessageText, user_id: str) -> bool:
+def mentions(event: Message, user_id: str) -> bool:
     """
     :return: True if a message has been sent by a user, or mentions them: in its m.mentions or by a link to them
     """
 
     if event.sender == user_id:
         return True
-    content: dict = event.source.get("content", {})
-    if user_id in (content.get("m.mentions") or {}).get("user_ids", []):
+    if user_id in (event.content.get("m.mentions") or {}).get("user_ids", []):
         return True
     formatted: str = event.formatted_body or ""
     return any(f"matrix.to/#/{user}" in formatted for user in (user_id, quote(user_id)))
@@ -1103,32 +1098,27 @@ def names(text: str, display_name: str) -> bool:
     return bool(display_name) and re.search(rf"(?<!\w){re.escape(display_name)}(?!\w)", text, re.IGNORECASE) is not None
 
 
-async def birthday_tada(client: AsyncClient, room_id: str, event: RoomMessageText):
+@plugin.on(Message)
+async def birthday_tada(ctx: EventContext[Message]):
     """
     Post a chat effect when a birthday person posts a message, someone mentions them or writes their current display name,
     not more often than every celebration_interval minutes per room
-    :param client:
-    :param room_id:
-    :param event:
-    :return:
     """
 
-    interval: datetime.timedelta = datetime.timedelta(minutes=plugin.read_config("celebration_interval"))
+    room_id: str = ctx.room.id
+    interval: datetime.timedelta = datetime.timedelta(minutes=ctx.config.celebration_interval)
     if room_id in last_tada and last_tada[room_id] > now() - interval:
         return
 
-    birthdays: list[Entry] = [entry for entry in room_entries(await read_rooms(), room_id) if entry.birthday and entry.is_today()]
+    birthdays: list[Entry] = [entry for entry in room_entries(await read_rooms(ctx), room_id) if entry.birthday and entry.is_today()]
     if not birthdays:
         return
-    celebrated: bool = any(mentions(event, entry.key) for entry in birthdays)
+    celebrated: bool = any(mentions(ctx.event, entry.key) for entry in birthdays)
     if not celebrated:
         # the display names they have now, which may have changed since their birthdays were added
-        display_name: dict[str, str] = await display_names(client, room_id)
-        celebrated = any(names(event.body or "", display_name.get(entry.key, "")) for entry in birthdays)
+        display_name: dict[str, str] = await display_names(ctx.room)
+        celebrated = any(names(ctx.event.body or "", display_name.get(entry.key, "")) for entry in birthdays)
     if celebrated:
         msgtype: str = random.choice(list(CHAT_EFFECTS))
-        await plugin.send_message(client, room_id, CHAT_EFFECTS[msgtype], markdown_convert=False, msgtype=msgtype)
+        await ctx.reply(CHAT_EFFECTS[msgtype], notice=False, markdown=False, msgtype=msgtype)
         last_tada[room_id] = now()
-
-
-setup()

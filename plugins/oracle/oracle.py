@@ -1,8 +1,14 @@
-from core.plugin import Plugin
 import random
 
+from smith_api import CommandContext, Plugin
 
-async def oracle(command):
+plugin = Plugin("oracle", category="General", description="Plugin to provide a simple, randomized !oracle")
+
+
+@plugin.command()
+async def oracle(ctx: CommandContext, *question: str):
+    """predict the inevitable future"""
+
     oracles = (
         "Das ist gut m\xf6glich.",
         "Ist das wirklich Ihr Ernst?",
@@ -43,9 +49,4 @@ async def oracle(command):
         "Es k\xf6nnte bald Wirklichkeit werden.",
         "Die Zeit wird es zeigen.",
     )
-    message = "**Antwort:** " + random.choice(oracles)
-    await plugin.respond_message(command, message, delay=200)
-
-
-plugin = Plugin("oracle", "General", "Plugin to provide a simple, randomized !oracle")
-plugin.add_command("oracle", oracle, "predict the inevitable future")
+    await ctx.reply("**Antwort:** " + random.choice(oracles), notice=False, delay=200)

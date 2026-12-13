@@ -106,6 +106,9 @@ class Config:
         self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=False)
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.exclude_insecure_devices = self._get_cfg(["matrix", "exclude_insecure_devices"], default=True, required=False)
+        # backing up the bot's keys on the server, with a recovery key (core/keybackup.py)
+        self.key_backup = self._get_cfg(["matrix", "key_backup"], default=True, required=False)
+        self.recovery_key: str | None = self._get_cfg(["matrix", "recovery_key"], default=None, required=False)
         self.botmasters = self._get_cfg(["matrix", "botmasters"], required=False, default=[])
 
         self.command_prefix = self._get_cfg(["command_prefix"], default="!")

@@ -35,8 +35,10 @@ This plugin requires configuration in `songlinks.yaml` (copy `songlinks.sample.y
 
 - `allowed_domains`: Mandatory list of allowed domains referencing their respective url-pattern
 - `patterns`: Mandatory list of patterns referenced by allowed_domains
-- `allowed_rooms`: List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
-- `API-key`: API-key to musiclink.one
+- `room_list`: List of room ids the command `songlinks` is offered in (if empty, all rooms)
+- `api_key`: API-key to musiclink.one, earlier named `API-key`, which is still read for now
+
+The rooms songlinks are enabled in are kept in `plugins/songlinks/songlinks.json` in the data folder.
 
 ## External Requirements
 

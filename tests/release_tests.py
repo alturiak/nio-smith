@@ -15,6 +15,7 @@ tested manually.
 import argparse
 import asyncio
 import calendar
+import contextlib
 import datetime
 import json
 import logging
@@ -46,7 +47,8 @@ from email.utils import formatdate
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.crosssigning import CrossSigning  # noqa: E402
+from core.crosssigning import KEY_USAGES, CrossSigning, SigningKey, decode_base64, verify_signature  # noqa: E402
+from core.keybackup import backup_public_key, decode_recovery_key, decrypt_secret, decrypt_session, matches_description  # noqa: E402
 from core.version import VERSION  # noqa: E402
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
@@ -288,6 +290,19 @@ class User:
             await asyncio.sleep(0.2)
         return collect()
 
+    async def master_key(self, user_id: str) -> str | None:
+        """:return: a user's public master key, as the user's client sees it, None if the user has none"""
+
+        response = await self.client.send(
+            "POST",
+            "/_matrix/client/v3/keys/query",
+            data=json.dumps({"device_keys": {user_id: []}}),
+            headers={"Authorization": f"Bearer {self.client.access_token}", "Content-Type": "application/json"},
+        )
+        async with response:
+            keys: dict = await response.json()
+        return next(iter(keys.get("master_keys", {}).get(user_id, {}).get("keys", {}).values()), None)
+
     async def unsigned_devices(self, user_id: str) -> list[str] | None:
         """
         Query a user's keys, as the user's client sees them, for devices that aren't cross-signed by their owner
@@ -439,7 +454,7 @@ def text(events: list) -> str:
         elif isinstance(e, RoomMessageImage):
             texts.append(f"<image {e.body}>")
         else:
-            texts.append(shown(e))
+            texts.append(shown(e) or f"<{type(e).__name__}>")
     return " ‖ ".join(texts)
 
 
@@ -753,10 +768,13 @@ async def wait_for(predicate: Callable[[], Awaitable[bool]], wait: float = 20) -
     return False
 
 
-async def message_rate_limit(args, limited: bool):
+@contextlib.asynccontextmanager
+async def admin_session(args, as_bot: bool = False):
     """
-    Give the bot a rate limit for messages, or remove it again. Synapse's default is 10 at once, then one every 5 seconds,
-    but the admin API only takes whole messages per second: 10 at once, then one a second
+    A session logged in as the admin of hs1, logged out again afterwards
+    :param as_bot: logged in as the bot instead, through the admin API, without a device of its own: reads what only the bot
+                   may read, e.g. its account data and its key backup
+    :return: the session and the headers authenticating its requests
     """
 
     async with ClientSession() as session:
@@ -767,18 +785,110 @@ async def message_rate_limit(args, limited: bool):
             token: str | None = (await response.json()).get("access_token")
         if not token:
             raise RuntimeError(f"Could not log in as {ADMIN} on {args.hs1}: set up the test environment again with tests/testenv.py setup")
-        headers: dict[str, str] = {"Authorization": f"Bearer {token}"}
-        url: str = f"{args.hs1}/_synapse/admin/v1/users/{quote(args.bot, safe='')}/override_ratelimit"
+        admin: dict[str, str] = {"Authorization": f"Bearer {token}"}
+        # Synapse gives the bot's session a device, which logging out keeps: it's deleted instead, as the bot replaces its
+        # secret storage only if it's the account's only session
+        bot_device: str | None = None
         try:
-            if limited:
-                async with session.post(url, json={"messages_per_second": 1, "burst_count": 10}, headers=headers) as response:
-                    response.raise_for_status()
+            if not as_bot:
+                yield session, admin
             else:
-                async with session.delete(url, headers=headers) as response:
+                async with session.post(f"{args.hs1}/_synapse/admin/v1/users/{quote(args.bot, safe='')}/login", json={}, headers=admin) as response:
                     response.raise_for_status()
+                    headers: dict[str, str] = {"Authorization": f"Bearer {(await response.json())['access_token']}"}
+                async with session.get(f"{args.hs1}/_matrix/client/v3/account/whoami", headers=headers) as response:
+                    bot_device = (await response.json()).get("device_id")
+                yield session, headers
         finally:
-            async with session.post(f"{args.hs1}/_matrix/client/v3/logout", json={}, headers=headers):
+            if bot_device:
+                async with session.delete(f"{args.hs1}/_synapse/admin/v2/users/{quote(args.bot, safe='')}/devices/{quote(bot_device, safe='')}", headers=admin):
+                    pass
+            async with session.post(f"{args.hs1}/_matrix/client/v3/logout", json={}, headers=admin):
                 pass
+
+
+async def message_rate_limit(args, limited: bool):
+    """
+    Give the bot a rate limit for messages, or remove it again. Synapse's default is 10 at once, then one every 5 seconds,
+    but the admin API only takes whole messages per second: 10 at once, then one a second
+    """
+
+    async with admin_session(args) as (session, headers):
+        url: str = f"{args.hs1}/_synapse/admin/v1/users/{quote(args.bot, safe='')}/override_ratelimit"
+        if limited:
+            async with session.post(url, json={"messages_per_second": 1, "burst_count": 10}, headers=headers) as response:
+                response.raise_for_status()
+        else:
+            async with session.delete(url, headers=headers) as response:
+                response.raise_for_status()
+
+
+class BotReader:
+    """
+    Reads what only the bot may read, e.g. its account data and its key backup, as a client restoring the bot with its
+    recovery key from its store would. Logged in as the bot through the admin API, without a device of its own
+    """
+
+    def __init__(self, args, session: ClientSession, headers: dict[str, str]):
+        self.args = args
+        self.session = session
+        self.headers = headers
+
+    async def get(self, path: str) -> dict | None:
+        async with self.session.get(f"{self.args.hs1}/_matrix/client/v3{path}", headers=self.headers) as response:
+            return await response.json() if response.status == 200 else None
+
+    async def account_data(self, event_type: str) -> dict:
+        return await self.get(f"/user/{quote(self.args.bot, safe='')}/account_data/{quote(event_type, safe='')}") or {}
+
+    def recovery_key(self) -> bytes:
+        with open(os.path.join(self.args.bot_store, "recovery_key")) as f:
+            return decode_recovery_key(f.read())
+
+    async def secret(self, name: str) -> str | None:
+        """A secret of the bot's secret storage, decrypted with its recovery key"""
+
+        key_id: str | None = (await self.account_data("m.secret_storage.default_key")).get("key")
+        encrypted: dict | None = (await self.account_data(name)).get("encrypted", {}).get(key_id)
+        return decrypt_secret(self.recovery_key(), name, encrypted) if encrypted else None
+
+    async def secret_storage_problems(self, master_key: str | None) -> list[str]:
+        """
+        :param master_key: the bot's public master key, as others see it
+        :return: what's missing or wrong in the bot's secret storage and key backup, empty if its keys can be recovered
+        """
+
+        try:
+            key: bytes = self.recovery_key()
+        except (OSError, ValueError) as err:
+            return [f"no recovery key in {self.args.bot_store}: {err!r}"]
+        key_id: str | None = (await self.account_data("m.secret_storage.default_key")).get("key")
+        if not key_id or not matches_description(key, await self.account_data(f"m.secret_storage.key.{key_id}")):
+            return [f"the recovery key doesn't match the default secret storage key {key_id}"]
+
+        problems: list[str] = [f"m.cross_signing.{usage} missing" for usage in KEY_USAGES if not await self.secret(f"m.cross_signing.{usage}")]
+        master_seed: str | None = await self.secret("m.cross_signing.master")
+        if master_seed and SigningKey(decode_base64(master_seed)).public_key != master_key:
+            problems.append("m.cross_signing.master isn't the bot's master key")
+        backup_key: str | None = await self.secret("m.megolm_backup.v1")
+        version: dict = await self.get("/room_keys/version") or {}
+        auth_data: dict = version.get("auth_data", {})
+        if not backup_key or backup_public_key(backup_key) != auth_data.get("public_key"):
+            problems.append(f"m.megolm_backup.v1 doesn't match the backup {version.get('version')}")
+        signature: str | None = auth_data.get("signatures", {}).get(self.args.bot, {}).get(f"ed25519:{master_key}")
+        if not master_key or not verify_signature(master_key, auth_data, signature):
+            problems.append(f"the backup {version.get('version')} isn't signed by the bot's master key")
+        return problems
+
+    async def backed_up_session(self, room_id: str, session_id: str) -> dict | None:
+        """:return: a room key in the bot's key backup, decrypted with the backup key, None if it isn't there"""
+
+        backup_key: str | None = await self.secret("m.megolm_backup.v1")
+        version: str | None = (await self.get("/room_keys/version") or {}).get("version")
+        if not backup_key or not version:
+            return None
+        backed_up: dict | None = await self.get(f"/room_keys/keys/{quote(room_id, safe='')}/{quote(session_id, safe='')}?version={version}")
+        return decrypt_session(backup_key, backed_up["session_data"]) if backed_up else None
 
 
 async def run(args) -> bool:
@@ -808,10 +918,15 @@ async def run(args) -> bool:
         check(name, bool(re.search(pattern, text(events), re.S)), text(events))
         return events
 
+    exit_stack = contextlib.AsyncExitStack()
     try:
         # --- bot start: the bot sets up its cross-signing keys before logging "Logged in as"
         unsigned: dict[str, list[str] | None] = {user.name: await user.unsigned_devices(bot) for user in (alice, bob)}
         check("bot's devices are cross-signed", all(devices == [] for devices in unsigned.values()), str(unsigned))
+        # the bot backs up its keys after setting up cross-signing (matrix.key_backup)
+        bot_reader = BotReader(args, *await exit_stack.enter_async_context(admin_session(args, as_bot=True)))
+        problems: list[str] = await bot_reader.secret_storage_problems(await alice.master_key(bot))
+        check("bot's keys are in secret storage", not problems, "; ".join(problems))
 
         # --- invites and rooms
         stamp = time.strftime("%H:%M:%S")
@@ -853,6 +968,14 @@ async def run(args) -> bool:
         # --- commands
         unsigned_start: int = len(alice_unsigned.received)
         await expect("echo in encrypted room", alice, main, "echo hello alice", r"hello alice")
+        # the bot uploads the room key of alice's message to its key backup after the sync that brought it
+        alice_session: str = alice.client.olm.outbound_group_sessions[main].id
+
+        async def alice_key_backed_up() -> bool:
+            backed_up: dict | None = await bot_reader.backed_up_session(main, alice_session)
+            return bool(backed_up) and backed_up.get("sender_key") == alice.client.olm.account.identity_keys["curve25519"]
+
+        check("room keys in key backup", await wait_for(alice_key_backed_up, wait=20), alice_session)
         # MSC4153: the bot doesn't share the room key with alice's device that isn't cross-signed
         ok = await wait_for(lambda: as_awaitable(any(r == main for r, _ in alice_unsigned.received[unsigned_start:])), wait=10)
         seen = [e for r, e in alice_unsigned.received[unsigned_start:] if r == main]
@@ -910,7 +1033,9 @@ async def run(args) -> bool:
         check("message starting with * isn't an edit", text(events) == "fluxing", text(events))
         await expect("power level not met", carol, main, "quote_del x", r"Required power level for command quote_del x not met")
         events = await bob.ask(main, f"{p}quote_del x", wait=FEDERATION_WAIT)
-        check("power level met (other server)", "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events), text(events))
+        check(
+            "power level met (other server)", f"Usage: `{p}quote_del <quote_id>`" in text(events) and "Required power level" not in text(events), text(events)
+        )
 
         # --- plugins
         await expect(
@@ -926,8 +1051,10 @@ async def run(args) -> bool:
             replies.append(text(await alice.ask(main, f"{p}pick , not: python is %s useful")))
         ok = all(re.fullmatch(r"python is (\*\*not\*\* )?useful", reply) for reply in replies) and "python is useful" in replies
         check("pick with empty item and placeholder", ok, " | ".join(replies))
+        await expect("pick with the sender's name", alice, main, "pick nose", r"^Eeeew! alice, do that somewhere private!$")
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
+        await expect("roll without dice", alice, main, "roll", rf"^`<dice>` is missing\.\s+Usage: `{re.escape(p)}roll <dice> \[<comment> \.\.\.\]`$")
 
         async def measure(condition: str) -> list:
             """Send meter alice <condition> and collect the message and its edits up to the result, their number depends on the level"""
@@ -1335,6 +1462,27 @@ async def run(args) -> bool:
         await expect("quote_del", alice, main, f"quote_del {qid}", rf"^Quote {qid} deleted$")
         await expect("quote_del of a deleted quote", alice, main, f"quote_del {qid}", rf"^Quote {qid} is already deleted$")
         await expect("quote_restore", alice, main, f"quote_restore {qid}", rf"^Quote {qid} restored$")
+        # main has the two quotes added above, its ids are listed as a range from three in a row on
+        await expect("quote_list", alice, main, "quote_list", rf"^\*\*Quotes of this room:\*\* {first_qid}, {qid}\s")
+        await expect(
+            "quote_list from an id",
+            alice,
+            main,
+            f"quote_list {first_qid}",
+            rf"^\*\*Quotes from {first_qid} on:\*\*\s+{first_qid}: <alice> hello there {re.escape(stamp)}\s+{qid}: <Arthur> Don't panic\s*$",
+        )
+        await expect(
+            "quote_search",
+            alice,
+            main,
+            f"quote_search {stamp}",
+            rf"^\*\*2 quotes match\*\* {re.escape(stamp)}:\s+{first_qid}: <alice> hello there.*\s+{qid}: \\\[see \\\[Heart of Gold.*`{re.escape(p)}quote <id>` posts",
+        )
+        await expect("quote with an unknown id", alice, main, "quote 99999999", rf"^Quote 99999999 not found, the nearest is {qid}$")
+        # the last quote posted in main is {qid}, found by quote search with an apostrophe
+        await expect("quote prev", alice, main, "quote prev", rf"^\*\*Quote {first_qid}\*\*:")
+        await expect("quote next", alice, main, "quote next", rf"^\*\*Quote {qid}\*\*:")
+        await expect("quote next at the end", alice, main, "quote next", rf"^No quote after {qid}$")
         # reactions to posted quotes are counted once per user, and added by the bot when the quote is posted again
         posted_ids: list[str] = []
         for _ in range(2):
@@ -1372,6 +1520,13 @@ async def run(args) -> bool:
         check("quote_share announces it in the other room", await wait_for(share_announced, wait=15))
         await expect("quote_share lists the shares", alice, main, "quote_share", rf"Quotes of this room are shared with:.*plain {re.escape(stamp)}")
         await expect("shared quotes are shown", alice, plain, f"quote {first_qid}", r"hello there")
+        await expect(
+            "quote_list shows shared quotes",
+            alice,
+            plain,
+            "quote_list",
+            rf"^\*\*Shared by main {re.escape(stamp)} \(`{re.escape(main)}`\):\*\* {first_qid}, {qid}\s",
+        )
         await expect(
             "shared quotes are changed in their room",
             alice,
@@ -1413,7 +1568,9 @@ async def run(args) -> bool:
         federation_tester.unreachable.clear()
         await alice.send(main, f"{p}federation_update")
         await expect("wiki", alice, main, "wiki Matrix (protocol)", r"en\.wikipedia\.org", wait=30)
-        await expect("wd", alice, main, "wd Python", r"de\.wikipedia\.org", wait=30)
+        await expect("wd", alice, main, "wd Zurück in die Zukunft", r"de\.wikipedia\.org", wait=30)
+        # the article of that title, which the wikipedia library's suggestion would have changed to "futural"
+        await expect("w with the exact title", alice, main, "w futurama", r"^\[Futurama\]\(https://en\.wikipedia\.org/wiki/Futurama\): ", wait=30)
         await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353: Python", wait=40)
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<encrypted image xkcd 353: Python", wait=40)
@@ -1579,7 +1736,7 @@ async def run(args) -> bool:
         await expect("sample_read reads it", alice, main, "sample_read", r"^Message: Who you gonna call\?$")
         await expect("sample_clear clears it", alice, main, "sample_clear", r"^Message cleared$")
         await expect("UserError posted to the room", alice, main, "sample_clear", r"^Could not clear message as no message was stored$")
-        await expect("smith_api power level not met", carol, main, "sample_store Slimer", r"^Required power level for command sample_store not met")
+        await expect("smith_api power level not met", carol, main, "sample_store Slimer", r"^Required power level for command sample_store Slimer not met")
         await expect(
             "wrong argument answered with usage",
             alice,
@@ -1653,7 +1810,8 @@ async def run(args) -> bool:
             "added command runs", alice, main, "sample_remove_command", r"^Dynamic command `sample_remove_command` and hook for reactions deactivated\.$"
         )
         events = await alice.ask(main, f"{p}help sample")
-        check("help doesn't list removed commands", "sample_schedule" in text(events) and "sample_remove_command" not in text(events), text(events))
+        listed: str = text(events)
+        check("help doesn't list removed commands", f"`{p}sample_schedule " in listed and f"`{p}sample_remove_command`" not in listed, listed)
 
         # notices kept in step with the words of a command, as it's edited
         events = await alice.ask(main, f"{p}sample_notices Venkman _Slimer Stantz", count=2)
@@ -1696,7 +1854,7 @@ async def run(args) -> bool:
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
             await expect("quotes moved to the replacement room", alice, replacement, f"quote {upgrade_qid}", rf"Great Scott! {re.escape(stamp)}")
             events = await alice.ask(replacement, f"{p}quote_del x")
-            ok = "Usage: quote_delete <id>" in text(events) and "Required power level" not in text(events)
+            ok = f"Usage: `{p}quote_del <quote_id>`" in text(events) and "Required power level" not in text(events)
             check("creator of a version 12 room has full power", ok, text(events))
 
         # --- managing the bot, after the room upgrade so that the list contains the replacement room
@@ -1841,6 +1999,7 @@ async def run(args) -> bool:
         check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
 
     finally:
+        await exit_stack.aclose()
         for user in users:
             await user.stop()
         await feed_server.stop()
@@ -1871,6 +2030,7 @@ def main():
         default=FEDERATION_TESTER_PORT,
         help="port of the federation tester served for the federation_status plugin (default: %(default)s)",
     )
+    parser.add_argument("--bot-store", default="store", help="the bot's store, holding its recovery key (default: %(default)s)")
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
     args = parser.parse_args()
 

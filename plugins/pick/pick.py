@@ -2,14 +2,19 @@ __description__ = "Pick a random item from a given list of items. The trigger is
 __version__ = "1.0"
 __author__ = "Dingo"
 
-from core.plugin import Plugin
-import re
 import random
+import re
+
+from smith_api import CommandContext, Plugin
+
+plugin = Plugin("pick", category="General", description="Plugin to provide a simple, randomized !pick")
 
 
-async def pick(command):
+@plugin.command()
+async def pick(ctx: CommandContext, *items: str):
+    """aids you in those really important life decisions"""
 
-    message = " ".join(command.args)
+    message = " ".join(items)
     message = message.replace(" and say:", ":")
     try:
         pickstring, saystring = re.split(r": ", message, maxsplit=1)
@@ -112,8 +117,8 @@ async def pick(command):
     chosen = random.choice(picks)
     if picks != [""]:
         msg = text
-        # msg = msg.replace("%u", event.user)
-        # msg = msg.replace("%c", str(event.channel))
+        msg = msg.replace("%u", await ctx.sender.display_name())
+        msg = msg.replace("%c", ctx.room.name)
         # an empty item (e.g. in `, not: the cake is %s a lie`) inserts nothing, markdown would show "****" otherwise
         msg = msg.replace("%S", f"**{chosen.upper()}**" if chosen else "")
         msg = msg.replace("%s", f"**{chosen}**" if chosen else "")
@@ -124,8 +129,4 @@ async def pick(command):
     else:
         return None
 
-    await plugin.respond_message(command, msg, delay=200)
-
-
-plugin = Plugin("pick", "General", "Plugin to provide a simple, randomized !pick")
-plugin.add_command("pick", pick, "aids you in those really important life decisions")
+    await ctx.reply(msg, notice=False, delay=200)

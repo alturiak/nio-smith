@@ -7,15 +7,42 @@ import re
 import time
 from typing import Any
 
+from dataclasses import dataclass
+
 import aiohttp
-from nio import AsyncClient
 
-from core.bot_commands import Command
-from core.plugin import Plugin
+from smith_api import CommandContext, Context, MatrixRequestError, Plugin, TimerContext, UpgradeContext
 
-logger = logging.getLogger(__name__)
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.uptimerobot")
 
-plugin = Plugin("uptimerobot", "General", "Monitor UptimeRobot status pages and post outages and recoveries")
+
+@dataclass
+class Config:
+    """uptimerobot.yaml"""
+
+    # minutes between checks of the status pages, at least 0.5
+    check_interval: float = 1
+    # the power level needed to add, remove and configure status pages
+    power_level: int = 50
+    # status pages per room at most
+    max_dashboards: int = 10
+    # days of uptime shown as bars, none if 0
+    bar_days: int = 30
+    # the site serving the status pages
+    base_url: str = "https://stats.uptimerobot.com"
+
+
+plugin = Plugin("uptimerobot", category="General", description="Monitor UptimeRobot status pages and post outages and recoveries", config=Config)
+# the configuration, for the helpers without a context
+settings: Config = Config()
+
+
+@plugin.on_start
+async def read_settings(ctx: Context):
+    global settings
+    settings = ctx.config
+
 
 # time to wait for UptimeRobot's response
 FETCH_TIMEOUT_SECONDS = 20
@@ -44,12 +71,12 @@ type Dashboard = dict[str, Any]
 type Monitor = dict[str, Any]
 
 
-def check_interval() -> float:
+def check_interval(config: Config) -> float:
     """
     :return: the minutes between checks of the status pages, at least 0.5
     """
 
-    return max(float(plugin.read_config("check_interval")), 0.5)
+    return max(float(config.check_interval), 0.5)
 
 
 def interval_text() -> str:
@@ -57,35 +84,12 @@ def interval_text() -> str:
     :return: how often the status pages are checked, e.g. "every minute", "every 30 seconds"
     """
 
-    minutes: float = check_interval()
+    minutes: float = check_interval(settings)
     if minutes == 1:
         return "every minute"
     if minutes < 1:
         return f"every {round(minutes * 60)} seconds"
     return f"every {minutes:g} minutes"
-
-
-def setup():
-    plugin.add_config("check_interval", default_value=1)
-    plugin.add_config("power_level", default_value=50)
-    plugin.add_config("max_dashboards", default_value=10)
-    plugin.add_config("bar_days", default_value=30)
-    plugin.add_config("base_url", default_value="https://stats.uptimerobot.com")
-
-    power_level: int = plugin.read_config("power_level")
-    plugin.add_command("uptime", uptime, "`uptime [number or url]` - post the status of the room's (or any) UptimeRobot status pages")
-    plugin.add_command("uptime_list", uptime_list, "List the UptimeRobot status pages this room monitors")
-    plugin.add_command("uptime_add", uptime_add, "`uptime_add <url>` - post outages and recoveries of an UptimeRobot status page here", power_level=power_level)
-    plugin.add_command("uptime_remove", uptime_remove, "`uptime_remove <number or url>` - stop monitoring a status page", power_level=power_level)
-    plugin.add_command(
-        "uptime_downtime",
-        uptime_downtime,
-        "`uptime_downtime [number or url] <HH:MM-HH:MM|off>` - don't post outages during a daily downtime",
-        power_level=power_level,
-    )
-    # the plugin loader runs timers at most every 30 seconds
-    plugin.add_timer(check_dashboards, frequency=datetime.timedelta(minutes=check_interval()))
-    plugin.add_room_upgrade_handler(migrate_room)
 
 
 class StatusPageError(Exception):
@@ -96,7 +100,7 @@ class StatusPageError(Exception):
 
 
 def base_url() -> str:
-    return str(plugin.read_config("base_url")).rstrip("/")
+    return str(settings.base_url).rstrip("/")
 
 
 def page_url(key: str) -> str:
@@ -398,7 +402,7 @@ def compose_overview(key: str, title: str | None, monitors: list[Monitor], dashb
     :return: the message, HTML
     """
 
-    days: int = max(int(plugin.read_config("bar_days")), 0)
+    days: int = max(int(settings.bar_days), 0)
     header: list[str] = [f"<b>{link(title or 'UptimeRobot status page', page_url(key))}</b>", overall_status(monitors)]
     up, down, paused = status_counts(monitors)
     footer: list[str] = [f"Up: {up} · Down: {down} · Paused: {paused}"]
@@ -513,12 +517,12 @@ def in_downtime(downtime: str | None, now: datetime.datetime | None = None) -> b
 # --- data
 
 
-async def read_dashboards() -> dict[str, dict[str, Dashboard]]:
+async def read_dashboards(ctx: Context) -> dict[str, dict[str, Dashboard]]:
     """
     :return: the monitored status pages by room id and key
     """
 
-    return await plugin.read_data("dashboards") or {}
+    return await ctx.data.get("dashboards") or {}
 
 
 def monitor_states(monitors: list[Monitor], previous: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
@@ -562,201 +566,52 @@ def name(dashboard: Dashboard) -> str:
     return dashboard.get("title") or page_url(dashboard["key"])
 
 
-async def migrate_room(client: AsyncClient, old_room_id: str, new_room_id: str) -> list[str]:
-    """
-    Move the status pages of an upgraded room to its replacement
-    :param client:
-    :param old_room_id: the replaced room
-    :param new_room_id: its replacement
-    :return:
-    """
+@plugin.on_room_upgrade
+async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
+    """Move the status pages of an upgraded room to its replacement"""
 
-    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards()
+    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards(ctx)
     if old_room_id in dashboards:
         moved: dict[str, Dashboard] = dashboards.pop(old_room_id)
         dashboards[new_room_id] = moved | dashboards.get(new_room_id, {})
-        await plugin.store_data("dashboards", dashboards)
+        await ctx.data.set("dashboards", dashboards)
     return []
 
 
 # --- commands
 
 
-async def reply(command: Command, message: str):
+async def reply(ctx: CommandContext, message: str):
     """
     Reply to a command with a notice
-    :param command:
     :param message: the reply, HTML
-    :return:
     """
 
-    await plugin.respond_notice(command, message, markdown_convert=False, link_previews=False)
+    await ctx.reply(message, markdown=False, link_previews=False)
 
 
-async def uptime_add(command: Command):
+@plugin.command()
+async def uptime(ctx: CommandContext, *args: str):
     """
-    Monitor a status page in the room and post its status. Its current outages are taken as known, only later outages
-    and recoveries are posted by check_dashboards
-    :param command:
-    :return:
-    """
+    `uptime [number or url]` - post the status of the room's (or any) UptimeRobot status pages
 
-    if len(command.args) != 1:
-        await reply(command, f"Usage: <code>uptime_add &lt;url&gt;</code>, e.g. <code>uptime_add {base_url()}/5pxvyX9TDZ</code>")
-        return
-    key: str | None = parse_key(command.args[0])
-    if not key:
-        await reply(command, f"{html.escape(command.args[0])} is not a status page on {html.escape(base_url())}.")
-        return
-
-    room_id: str = command.room.room_id
-    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards()
-    room_dashboards: dict[str, Dashboard] = dashboards.get(room_id, {})
-    if key in room_dashboards:
-        await reply(command, f"This room monitors {html.escape(name(room_dashboards[key]))} already.")
-        return
-    if len(room_dashboards) >= int(plugin.read_config("max_dashboards")):
-        await reply(command, f"This room monitors {len(room_dashboards)} status pages, the maximum. Remove one first.")
-        return
-
-    try:
-        monitors: list[Monitor] = await fetch_monitors(key)
-    except StatusPageError as err:
-        await reply(command, f"Could not add {html.escape(page_url(key))}: {html.escape(str(err))}")
-        return
-
-    dashboard: Dashboard = {
-        "key": key,
-        "title": await fetch_title(key, monitors),
-        "added_by": command.event.sender,
-        "added": time.time(),
-        "downtime": None,
-        "error": None,
-        "monitors": monitor_states(monitors),
-    }
-    dashboards.setdefault(room_id, {})[key] = dashboard
-    await plugin.store_data("dashboards", dashboards)
-
-    count: int = len(monitors)
-    message: str = (
-        f"Monitoring <b>{html.escape(name(dashboard))}</b> ({count} monitor{'s' if count != 1 else ''}). Outages and recoveries will be posted here.<br>\n<br>\n"
-        + compose_overview(key, dashboard["title"], monitors, dashboard)
-    )
-    await reply(command, message)
-
-
-async def uptime_remove(command: Command):
-    """
-    Stop monitoring a status page, given by its number in uptime_list, its url or key
-    :param command:
-    :return:
-    """
-
-    if len(command.args) != 1:
-        await reply(command, "Usage: <code>uptime_remove &lt;number or url&gt;</code>, see <code>uptime_list</code> for the numbers")
-        return
-    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards()
-    room_dashboards: dict[str, Dashboard] = dashboards.get(command.room.room_id, {})
-    key: str | None = resolve(room_dashboards, command.args[0])
-    if not key:
-        await reply(command, f"This room doesn't monitor {html.escape(command.args[0])}.")
-        return
-
-    dashboard: Dashboard = room_dashboards.pop(key)
-    if not room_dashboards:
-        del dashboards[command.room.room_id]
-    await plugin.store_data("dashboards", dashboards)
-    await reply(command, f"Stopped monitoring {html.escape(name(dashboard))}.")
-
-
-async def uptime_downtime(command: Command):
-    """
-    Set or remove a status page's daily downtime, in which outages aren't posted. Outages lasting beyond it are posted
-    when it ends. The status page may be left out if the room monitors only one
-    :param command:
-    :return:
-    """
-
-    usage: str = "Usage: <code>uptime_downtime [number or url] &lt;HH:MM-HH:MM|off&gt;</code>, e.g. <code>uptime_downtime 1 05:15-05:30</code>"
-    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards()
-    room_dashboards: dict[str, Dashboard] = dashboards.get(command.room.room_id, {})
-    args: list[str] = command.args
-    if len(args) == 1 and len(room_dashboards) == 1:
-        args = ["1"] + args
-    if len(args) != 2:
-        await reply(command, usage)
-        return
-
-    key: str | None = resolve(room_dashboards, args[0])
-    if not key:
-        await reply(command, f"This room doesn't monitor {html.escape(args[0])}.")
-        return
-    dashboard: Dashboard = room_dashboards[key]
-    if args[1].lower() in ("off", "none", "-"):
-        dashboard["downtime"] = None
-        await plugin.store_data("dashboards", dashboards)
-        await reply(command, f"Removed the downtime of {html.escape(name(dashboard))}, all outages will be posted.")
-        return
-
-    downtime: str | None = parse_downtime(args[1])
-    if not downtime:
-        await reply(command, usage)
-        return
-    dashboard["downtime"] = downtime
-    await plugin.store_data("dashboards", dashboards)
-    start, end = downtime.split("-")
-    await reply(
-        command,
-        f"Outages of {html.escape(name(dashboard))} starting between {start} and {end} won't be posted, unless they last beyond {end}.",
-    )
-
-
-async def uptime_list(command: Command):
-    """
-    List the room's status pages, numbered for uptime_remove and uptime_downtime, with their downtimes and the result
-    of their last check
-    :param command:
-    :return:
-    """
-
-    room_dashboards: dict[str, Dashboard] = (await read_dashboards()).get(command.room.room_id, {})
-    if not room_dashboards:
-        await reply(command, "This room doesn't monitor any status pages. Moderators can add one with <code>uptime_add &lt;url&gt;</code>.")
-        return
-
-    lines: list[str] = [f"<b>Status pages of this room</b> (checked {interval_text()})"]
-    for number, dashboard in enumerate(room_dashboards.values(), start=1):
-        count: int = len(dashboard.get("monitors") or {})
-        line: str = f"{number}. {link(name(dashboard), page_url(dashboard['key']))} · {count} monitor{'s' if count != 1 else ''}"
-        if dashboard.get("downtime"):
-            line += f" · outages aren't posted {dashboard['downtime'].replace('-', '–')}"
-        if dashboard.get("error"):
-            line += f" · ⚠️ {html.escape(dashboard['error'])}"
-        lines.append(line)
-    await reply(command, "<br>\n".join(lines))
-
-
-async def uptime(command: Command):
-    """
     Post the status of the room's status pages, of one of them, or of any status page given by its url
-    :param command:
-    :return:
     """
 
-    room_dashboards: dict[str, Dashboard] = (await read_dashboards()).get(command.room.room_id, {})
-    if len(command.args) > 1:
-        await reply(command, "Usage: <code>uptime [number or url]</code>")
+    room_dashboards: dict[str, Dashboard] = (await read_dashboards(ctx)).get(ctx.room.id, {})
+    if len(args) > 1:
+        await reply(ctx, "Usage: <code>uptime [number or url]</code>")
         return
-    if command.args:
-        key: str | None = resolve(room_dashboards, command.args[0]) or parse_key(command.args[0])
+    if args:
+        key: str | None = resolve(room_dashboards, args[0]) or parse_key(args[0])
         if not key:
-            await reply(command, f"{html.escape(command.args[0])} is not a status page on {html.escape(base_url())}.")
+            await reply(ctx, f"{html.escape(args[0])} is not a status page on {html.escape(base_url())}.")
             return
         keys: list[str] = [key]
     else:
         keys = list(room_dashboards)
     if not keys:
-        await reply(command, "This room doesn't monitor any status pages. Moderators can add one with <code>uptime_add &lt;url&gt;</code>.")
+        await reply(ctx, "This room doesn't monitor any status pages. Moderators can add one with <code>uptime_add &lt;url&gt;</code>.")
         return
 
     results = await asyncio.gather(*(fetch_monitors(key) for key in keys), return_exceptions=True)
@@ -774,25 +629,171 @@ async def uptime(command: Command):
             messages.append(prefix + compose_overview(key, title, result, dashboard))
     # one message per status page, which keeps each of them below the size limit of events
     for message in messages:
-        await reply(command, message)
+        await reply(ctx, message)
 
 
 # --- timer
 
 
-async def check_dashboards(client: AsyncClient):
+@plugin.command()
+async def uptime_list(ctx: CommandContext):
+    """
+    List the UptimeRobot status pages this room monitors
+
+    List the room's status pages, numbered for uptime_remove and uptime_downtime, with their downtimes and the result
+    of their last check
+    """
+
+    room_dashboards: dict[str, Dashboard] = (await read_dashboards(ctx)).get(ctx.room.id, {})
+    if not room_dashboards:
+        await reply(ctx, "This room doesn't monitor any status pages. Moderators can add one with <code>uptime_add &lt;url&gt;</code>.")
+        return
+
+    lines: list[str] = [f"<b>Status pages of this room</b> (checked {interval_text()})"]
+    for number, dashboard in enumerate(room_dashboards.values(), start=1):
+        count: int = len(dashboard.get("monitors") or {})
+        line: str = f"{number}. {link(name(dashboard), page_url(dashboard['key']))} · {count} monitor{'s' if count != 1 else ''}"
+        if dashboard.get("downtime"):
+            line += f" · outages aren't posted {dashboard['downtime'].replace('-', '–')}"
+        if dashboard.get("error"):
+            line += f" · ⚠️ {html.escape(dashboard['error'])}"
+        lines.append(line)
+    await reply(ctx, "<br>\n".join(lines))
+
+
+@plugin.command(power_level=lambda config: config.power_level)
+async def uptime_add(ctx: CommandContext, *args: str):
+    """
+    `uptime_add <url>` - post outages and recoveries of an UptimeRobot status page here
+
+    Monitor a status page in the room and post its status. Its current outages are taken as known, only later outages
+    and recoveries are posted by check_dashboards
+    """
+
+    if len(args) != 1:
+        await reply(ctx, f"Usage: <code>uptime_add &lt;url&gt;</code>, e.g. <code>uptime_add {base_url()}/5pxvyX9TDZ</code>")
+        return
+    key: str | None = parse_key(args[0])
+    if not key:
+        await reply(ctx, f"{html.escape(args[0])} is not a status page on {html.escape(base_url())}.")
+        return
+
+    room_id: str = ctx.room.id
+    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards(ctx)
+    room_dashboards: dict[str, Dashboard] = dashboards.get(room_id, {})
+    if key in room_dashboards:
+        await reply(ctx, f"This room monitors {html.escape(name(room_dashboards[key]))} already.")
+        return
+    if len(room_dashboards) >= int(settings.max_dashboards):
+        await reply(ctx, f"This room monitors {len(room_dashboards)} status pages, the maximum. Remove one first.")
+        return
+
+    try:
+        monitors: list[Monitor] = await fetch_monitors(key)
+    except StatusPageError as err:
+        await reply(ctx, f"Could not add {html.escape(page_url(key))}: {html.escape(str(err))}")
+        return
+
+    dashboard: Dashboard = {
+        "key": key,
+        "title": await fetch_title(key, monitors),
+        "added_by": ctx.event.sender,
+        "added": time.time(),
+        "downtime": None,
+        "error": None,
+        "monitors": monitor_states(monitors),
+    }
+    dashboards.setdefault(room_id, {})[key] = dashboard
+    await ctx.data.set("dashboards", dashboards)
+
+    count: int = len(monitors)
+    message: str = (
+        f"Monitoring <b>{html.escape(name(dashboard))}</b> ({count} monitor{'s' if count != 1 else ''}). Outages and recoveries will be posted here.<br>\n<br>\n"
+        + compose_overview(key, dashboard["title"], monitors, dashboard)
+    )
+    await reply(ctx, message)
+
+
+@plugin.command(power_level=lambda config: config.power_level)
+async def uptime_remove(ctx: CommandContext, *args: str):
+    """
+    `uptime_remove <number or url>` - stop monitoring a status page
+
+    Stop monitoring a status page, given by its number in uptime_list, its url or key
+    """
+
+    if len(args) != 1:
+        await reply(ctx, "Usage: <code>uptime_remove &lt;number or url&gt;</code>, see <code>uptime_list</code> for the numbers")
+        return
+    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards(ctx)
+    room_dashboards: dict[str, Dashboard] = dashboards.get(ctx.room.id, {})
+    key: str | None = resolve(room_dashboards, args[0])
+    if not key:
+        await reply(ctx, f"This room doesn't monitor {html.escape(args[0])}.")
+        return
+
+    dashboard: Dashboard = room_dashboards.pop(key)
+    if not room_dashboards:
+        del dashboards[ctx.room.id]
+    await ctx.data.set("dashboards", dashboards)
+    await reply(ctx, f"Stopped monitoring {html.escape(name(dashboard))}.")
+
+
+@plugin.command(power_level=lambda config: config.power_level)
+async def uptime_downtime(ctx: CommandContext, *args: str):
+    """
+    `uptime_downtime [number or url] <HH:MM-HH:MM|off>` - don't post outages during a daily downtime
+
+    Set or remove a status page's daily downtime, in which outages aren't posted. Outages lasting beyond it are posted
+    when it ends. The status page may be left out if the room monitors only one
+    """
+
+    usage: str = "Usage: <code>uptime_downtime [number or url] &lt;HH:MM-HH:MM|off&gt;</code>, e.g. <code>uptime_downtime 1 05:15-05:30</code>"
+    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards(ctx)
+    room_dashboards: dict[str, Dashboard] = dashboards.get(ctx.room.id, {})
+    args: list[str] = list(args)
+    if len(args) == 1 and len(room_dashboards) == 1:
+        args = ["1"] + args
+    if len(args) != 2:
+        await reply(ctx, usage)
+        return
+
+    key: str | None = resolve(room_dashboards, args[0])
+    if not key:
+        await reply(ctx, f"This room doesn't monitor {html.escape(args[0])}.")
+        return
+    dashboard: Dashboard = room_dashboards[key]
+    if args[1].lower() in ("off", "none", "-"):
+        dashboard["downtime"] = None
+        await ctx.data.set("dashboards", dashboards)
+        await reply(ctx, f"Removed the downtime of {html.escape(name(dashboard))}, all outages will be posted.")
+        return
+
+    downtime: str | None = parse_downtime(args[1])
+    if not downtime:
+        await reply(ctx, usage)
+        return
+    dashboard["downtime"] = downtime
+    await ctx.data.set("dashboards", dashboards)
+    start, end = downtime.split("-")
+    await reply(
+        ctx,
+        f"Outages of {html.escape(name(dashboard))} starting between {start} and {end} won't be posted, unless they last beyond {end}.",
+    )
+
+
+@plugin.every(lambda config: datetime.timedelta(minutes=check_interval(config)))
+async def check_dashboards(ctx: TimerContext):
     """
     Fetch the monitored status pages and post outages, recoveries and monitors added to or removed from them to the rooms
     monitoring them. Each status page is fetched once, also if several rooms monitor it. Outages starting in a status
     page's downtime are posted when it ends, if they last that long, their recoveries only if the outage has been posted
-    :param client:
-    :return:
     """
 
-    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards()
+    dashboards: dict[str, dict[str, Dashboard]] = await read_dashboards(ctx)
     # rooms the bot has left keep their status pages, e.g. if it's invited again, but aren't checked
     subscriptions: list[tuple[str, Dashboard]] = [
-        (room_id, dashboard) for room_id, room_dashboards in dashboards.items() if room_id in client.rooms for dashboard in room_dashboards.values()
+        (room_id, dashboard) for room_id, room_dashboards in dashboards.items() if ctx.bot.is_in_room(room_id) for dashboard in room_dashboards.values()
     ]
     if not subscriptions:
         return
@@ -816,7 +817,7 @@ async def check_dashboards(client: AsyncClient):
         result = by_key[key]
         if isinstance(result, StatusPageError):
             if dashboard.get("error") != str(result):
-                logger.warning(f"Could not check status page {key} for {room_id}: {result}")
+                ctx.log.warning(f"Could not check status page {key} for {room_id}: {result}")
             dashboard["error"] = str(result)
             continue
         dashboard["error"] = None
@@ -854,13 +855,13 @@ async def check_dashboards(client: AsyncClient):
 
         if changes:
             message: str = compose_changes(key, dashboard.get("title"), changes, result)
-            if not await plugin.send_notice(client, room_id, message, markdown_convert=False, link_previews=False):
+            try:
+                await ctx.send(room_id, message, markdown=False, link_previews=False)
+            except MatrixRequestError as err:
+                ctx.log.warning(f"Could not post the changes of status page {key} to {room_id}: {err}")
                 # the states stay unchanged, so the changes are posted with the next check
                 dashboard["error"] = "the latest changes couldn't be posted"
                 continue
         dashboard["monitors"] = states
 
-    await plugin.store_data("dashboards", dashboards)
-
-
-setup()
+    await ctx.data.set("dashboards", dashboards)

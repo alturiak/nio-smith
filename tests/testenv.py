@@ -85,13 +85,17 @@ DUMMY_CREDENTIAL = "release-tests"
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
 # not copied to the environment: caches, and the repositories of plugins developed in their own
 SKIPPED_DIRS = {"__pycache__", ".git"}
-# a dynamic timer of the dates plugin whose method doesn't exist, which the bot drops when it starts
-STALE_TIMER = "dates.removed_reminder_method"
+# a dynamic timer of the coingecko plugin, which still uses the old plugin interface, whose method doesn't exist, which the
+# bot drops when it starts
+STALE_TIMER = "coingecko.removed_method"
 # the room of the dates in the dates plugin's data format before version 2, which the plugin converts
 LEGACY_DATES_ROOM = "!legacy:localhost"
 # the room of a quote in the quote plugin's data format before version 3, and its legacy_room for the quotes without a room
 LEGACY_QUOTES_ROOM = "!quotes:localhost"
 LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
+# the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it
+# takes over
+OLD_STATE_ROOM = "!songlinks:localhost"
 
 
 def log(message: str):
@@ -352,11 +356,14 @@ class Environment:
         configuration files from the samples.
         """
 
-        def configure(plugin: str, settings: dict, keep: bool = False):
-            # keep: don't replace settings which are configured already
+        def configure(plugin: str, settings: dict, keep: bool = False, renamed: dict[str, str] | None = None):
+            # keep: don't replace settings which are configured already, renamed: new names of items by their old ones
             config_path = os.path.join(self.dir, "plugins", plugin, f"{plugin}.yaml")
             with open(config_path) as f:
                 config: dict = yaml.safe_load(f) or {}
+            for old_name, new_name in (renamed or {}).items():
+                if old_name in config:
+                    config.setdefault(new_name, config.pop(old_name))
             config = {**settings, **config} if keep else {**config, **settings}
             with open(config_path, "w") as f:
                 yaml.safe_dump(config, f, sort_keys=False)
@@ -398,7 +405,7 @@ class Environment:
         )
         # only checked as far as possible without an account, real credentials entered by hand are kept
         configure("gamedetails", {"pcgw_username": DUMMY_CREDENTIAL, "pcgw_password": DUMMY_CREDENTIAL}, keep=True)
-        configure("songlinks", {"API-key": DUMMY_CREDENTIAL}, keep=True)
+        configure("songlinks", {"api_key": DUMMY_CREDENTIAL}, keep=True, renamed={"API-key": "api_key"})
         configure("youtube", {"api_key": DUMMY_CREDENTIAL}, keep=True)
 
     def sync_plugins(self):
@@ -640,11 +647,11 @@ class Environment:
 
     def plant_stale_timer(self):
         """
-        Add a dynamic timer to the dates plugin's state whose method the plugin doesn't define: the bot drops it when it
+        Add a dynamic timer to the coingecko plugin's state whose method the plugin doesn't define: the bot drops it when it
         loads the plugin, and logs that (docs/TESTING.md, "Bot start")
         """
 
-        path = os.path.join(self.dir, "plugins", "dates", "dates_state.json")
+        path = os.path.join(self.dir, "plugins", "coingecko", "coingecko_state.json")
         try:
             with open(path) as f:
                 state = json.load(f)
@@ -657,7 +664,7 @@ class Environment:
                 {
                     "py/object": "core.timer.Timer",
                     "name": STALE_TIMER,
-                    "method": {"py/function": f"plugins.dates.dates.{STALE_TIMER.split('.')[1]}"},
+                    "method": {"py/function": f"plugins.coingecko.coingecko.{STALE_TIMER.split('.')[1]}"},
                     "last_execution": None,
                     "timer_type": "dynamic",
                     "valid_frequencies": ["weekly", "daily", "hourly"],
@@ -670,8 +677,8 @@ class Environment:
     def plant_legacy_dates(self):
         """
         Add dates in the dates plugin's data format before version 2 (jsonpickle objects in stored_dates) to its data, replacing
-        what has been converted from them before: the plugin converts them when it first reads its data, and logs that
-        (docs/TESTING.md, "Bot start"). The backups the plugin saved when converting them before are deleted.
+        what has been converted from them before: the plugin converts them when it starts, and logs that (docs/TESTING.md,
+        "Bot start"). The backups the plugin saved when converting them before are deleted.
         """
 
         def legacy_datetime(value: datetime.datetime) -> dict:
@@ -700,6 +707,10 @@ class Environment:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
+        # written as the old plugin interface did, without a version, which the plugin reads as version 1 of its data and
+        # converts when it starts
+        if data.get("format") == "smith_api":
+            data = data.get("data") or {}
         data.get("dates", {}).get("rooms", {}).pop(LEGACY_DATES_ROOM, None)
         data.get("reminded", {}).pop(LEGACY_DATES_ROOM, None)
         legacy = [
@@ -711,11 +722,36 @@ class Environment:
         with open(path, "w") as f:
             json.dump(data, f)
 
+    def plant_old_songlinks_state(self):
+        """
+        Write the state of the songlinks plugin as the old plugin interface did, with songlinks turned on in OLD_STATE_ROOM as
+        dynamic hooks: the plugin takes them over when it starts, and the bot logs that (docs/TESTING.md, "Bot start")
+        """
+
+        def hook(event_type: str, method: str) -> dict:
+            return {
+                "py/object": "core.plugin.PluginHook",
+                "event_type": event_type,
+                "method": {"py/function": f"plugins.songlinks.songlinks.{method}"},
+                "room_id_list": [OLD_STATE_ROOM],
+                "event_ids": [],
+                "hook_type": "dynamic",
+            }
+
+        # dynamic commands, dynamic hooks, timers and buttons
+        state = {
+            "py/tuple": [{}, {"m.room.message": [hook("m.room.message", "songlinks_message")], "m.replace": [hook("m.replace", "songlinks_edit")]}, [], {}]
+        }
+        path = os.path.join(self.dir, "plugins", "songlinks", "songlinks_state.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(state, f)
+
     def plant_legacy_quotes(self):
         """
         Add quotes in the quote plugin's data format before version 3 (jsonpickle objects in quotes) to its data, replacing
-        what has been converted from them before: the plugin converts them when it first reads its data, and logs that
-        (docs/TESTING.md, "Bot start"). The backups the plugin saved when converting them before are deleted.
+        what has been converted from them before: the plugin converts them when it starts, and logs that (docs/TESTING.md,
+        "Bot start"). The backups the plugin saved when converting them before are deleted.
         """
 
         def legacy_line(nick: str | None, message: str, message_type: str) -> dict:
@@ -737,6 +773,10 @@ class Environment:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
+        # written as the old plugin interface did, without a version, which the plugin reads as version 1 of its data and
+        # converts when it starts
+        if data.get("format") == "smith_api":
+            data = data.get("data") or {}
         for room_id in (LEGACY_QUOTES_ROOM, LEGACY_QUOTES_TARGET, ""):
             data.get("store", {}).get("rooms", {}).pop(room_id, None)
         legacy = [
@@ -762,6 +802,7 @@ class Environment:
         self.plant_stale_timer()
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
+        self.plant_old_songlinks_state()
         self.start_homeservers()
         self.start_bot()
         log(f"Running. Run the tests with: {self.test_command()}")

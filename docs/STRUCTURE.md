@@ -79,6 +79,17 @@ support. The private keys are kept in `<store_filepath>/cross_signing.json`. If 
 keys the bot doesn't have, they're only replaced if `matrix.replace_cross_signing_keys` is set. Its encrypted to-device
 messages carry its signed device keys (MSC4147), added to matrix-nio's Olm machine.
 
+#### `core/keybackup.py`
+
+Backs up the bot's keys on the homeserver, which matrix-nio doesn't support, unless `matrix.key_backup` is false: a
+recovery key (`<store_filepath>/recovery_key`, or `matrix.recovery_key`), secret storage in the bot's account data
+holding the cross-signing private keys and the backup key, and a server-side key backup signed by the bot's device and
+master key, to which every room key in matrix-nio's store is uploaded after the sync that brought it. Which keys are
+backed up is kept in `<store_filepath>/key_backup.json`. Secret storage or a backup the bot can't read is replaced under
+the same conditions as cross-signing keys. It reads the room keys from matrix-nio's Olm machine
+(`inbound_group_store`): check it before upgrading matrix-nio. The bot doesn't restore from the backup, that's left to
+the Rust client of the planned rewrite.
+
 #### `core/devicetrust.py`
 
 Excludes devices that aren't cross-signed by their owner (MSC4153), unless `matrix.exclude_insecure_devices` is false:
@@ -101,7 +112,7 @@ defined for when a error is found while the config file is being processed.
 
 The old plugin interface, as described in [plugins/README.md](../plugins/README.md): plugins import `Plugin` from
 `core/plugin.py`, it's implemented in `core/compat/plugin.py`. Its classes keep the module name `core.plugin`, by which
-jsonpickle refers to them in the plugins' state. New plugins use `smith_api` ([PLUGINS.md](PLUGINS.md)).
+jsonpickle refers to them in the plugins' state. It's deprecated, new plugins use `smith_api` ([PLUGINS.md](PLUGINS.md)).
 
 #### `core/files.py`
 
@@ -157,6 +168,20 @@ and keeps backups. Data stored by the old interface (jsonpickle) is read as vers
 The adapter between the plugin loader and plugins of the old interface (`LegacyPlugin`): runs their commands, hooks,
 buttons and timers with matrix-nio's objects, as they expect them. `PluginView` shows plugins of the new interface to
 those of the old one, e.g. to help, as they know plugins.
+
+#### `core/compat/deprecation.py`
+
+Logs that a plugin uses the deprecated old interface when the plugin loader loads it, and each part of matrix-nio it
+uses once (`from nio import ...`, `command.client`, hooks and timers, whose handlers get nio's objects), found in the
+plugin's source, as the compatibility layer itself hands nio's objects around.
+
+#### `core/compat/state.py`
+
+Reads the state of the old interface (`<name>_state.json`, jsonpickle) for plugins rewritten for `smith_api`, without
+importing the functions it refers to: their dynamic hooks, dynamic commands and timers, handed to their handlers declared
+with `@plugin.on_old_state` when the bot starts. The state is set aside as `<name>_state.json.old` afterwards. For plugins
+without such handlers it's set aside right away, with a warning if it held dynamic registrations they don't take over,
+otherwise with an info line, as the last runs of static timers aren't worth one.
 
 #### `core/powerlevels.py`
 
@@ -224,7 +249,7 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
   `daily(at=)`, `weekly(on=, at=)`, `handler` (for dynamic registrations), `migration`, `on_start`, `on_stop`,
-  `on_room_upgrade`; `resource()` for files shipped with the plugin
+  `on_room_upgrade`, `on_old_state`; `resource()` for files shipped with the plugin
 - `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, `ButtonContext`, with
   `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data, its dynamic commands and
   its scheduled calls (`ctx.schedule`), its folder for other files (`ctx.files`), finding users (`ctx.users`), the
@@ -235,7 +260,9 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
   plugins and commands as help shows them
 - `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature (users and rooms looked up), and
   their usage line
-- `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
+- `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`,
+  with `item(old_names=)` for renamed items
+- `smith_api/oldstate.py`: the dynamic registrations of the old interface (`OldState`), handed to `on_old_state` handlers
 - `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver, `PrivilegeError`
 - `smith_api/testing.py`: `FakeBot`, running a plugin's handlers without a homeserver, e.g. in unit tests
 

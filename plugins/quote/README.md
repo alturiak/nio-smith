@@ -7,7 +7,7 @@ Quotes are kept per room: each room only shows, searches and changes its own quo
 ## Commands
 ### quote
 Post quotes, either randomly, by id, or by search string  
-Usage: `!quote [id|search string [match]]`  
+Usage: `!quote [id|next|prev|search string [match]]`  
 
 Example: post a random quote:  
 `!quote`
@@ -36,8 +36,10 @@ Example: post one of the quotes containing the word "milk", displaying the numbe
 >   
 > Match 1 of 2
 
-If nothing matches, the bot answers `No quote found matching ['test']`, an unknown id or one of another room
-`Quote 999 not found`, and in a room without quotes `Error: no quotes stored`.
+If nothing matches, the bot answers `No quote found matching ['test']`, an unknown id or one of another room with the
+nearest ids shown in the room, e.g. `Quote 8 not found, the nearest are 7 and 12`, and in a room without quotes
+`Error: no quotes stored`. `quote_list` lists the ids of the quotes shown in the room, `quote_search` all quotes matching
+search terms.
 
 Example: post the second quote containing the word "milk":  
 `!quote milk 2`
@@ -52,6 +54,47 @@ quotes are shown as text.
 
 Words in quotation marks are searched for as one term, e.g. `!quote "drink my milk"`. Apostrophes, as in `!quote don't`,
 don't need to be balanced.
+
+Example: post the quote after the one posted last in the room, or before it:  
+`!quote next`, `!quote prev`
+
+Without a quote posted before, they post the first or the last quote. At the end, the bot answers e.g.
+`No quote after 123`. To search for the word "next", put it in quotation marks: `!quote "next"`.
+
+### quote_list
+List the ids of the quotes shown in the room, or the quotes from an id on with their first line  
+Usage: `!quote_list [<id>]`
+
+Example: `!quote_list`
+> **Quotes of this room:** 1–5, 9, 12, 13  
+> **Shared by Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`):** 17–20  
+>
+> `!quote_list <id>` lists the quotes from an id on with their first line.
+
+Three or more ids in a row are shown as a range. Deleted quotes aren't listed.
+
+Example: `!quote_list 12`
+> **Quotes from 12 on:**  
+> 12: &lt;Moss&gt; I came here to drink milk and kick ass.  
+> 13: \* Roy hides under his desk  
+> 17: &lt;Douglas&gt; Sauce
+
+Up to 5 quotes are listed, with their first message or action shortened to 80 characters, followed by e.g.
+``More: `!quote_list 54` `` if there are more. An id above the last one is answered with
+`No quotes from 200 on, the last one is 123`.
+
+### quote_search
+List the quotes matching search terms, with the line they're found in  
+Usage: `!quote_search <search terms>`
+
+Example: `!quote_search milk`
+> **2 quotes match** milk:  
+> 1: &lt;Moss&gt; I came here to drink milk and kick ass.  
+> 42: &lt;Roy&gt; Did you drink my milk?  
+>
+> `!quote <id>` posts one of them.
+
+Search terms are matched like those of `quote`. Up to 5 quotes are listed, followed by e.g. `… and 12 more`.
 
 
 ### quote_add
@@ -81,14 +124,15 @@ Each way of adding a quote is answered with its id:
 In matrix-style, each nickname needs a message in the following line, otherwise the bot answers e.g.
 `Error: the nickname in line 3 has no message, quote not added`.
 
-Without text, the bot answers `Usage: quote_add <quote_text>`.
+Without text, the bot answers ``Usage: `!quote_add <quote_text>` ``.
 
 ### quote_del (Power Level: 50)
 Delete (hide) a quote by id. The quote can be restored by `quote_restore`.  
 Usage: `!quote_del 1`
 > Quote 1 deleted
 
-An unknown id is answered with `Quote 1 not found`, a quote which has been deleted already with
+An unknown id is answered with the nearest ids of the room's own quotes, e.g. `Quote 8 not found, the nearest are 7 and
+12`, a quote which has been deleted already with
 `Quote 1 is already deleted`.
 
 ### quote_restore (Power Level: 50)
@@ -104,7 +148,7 @@ there. They can only be changed in the room they belong to, other rooms answer
 `Quote 1 is shared by another room and can only be changed there`. Quotes another room shares with this one aren't shared
 on. Both the bot and the user sharing the quotes need to be members of the other room, which is told about it.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `!quote_share [<room id>]`
+Usage: `!quote_share [<room>]`, the other room by its id, address (`#name:server`) or a link to it
 
 Example: `!quote_share !mkCvbnQAQkRKbBzWan:pack.rocks`
 > Quotes of this room are now shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`): they're shown there, but can only
@@ -125,7 +169,7 @@ A room the bot or the user isn't in is answered with e.g.
 ### quote_unshare (Power Level: 50)
 Stop sharing the quotes of the room with another room.  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-Usage: `!quote_unshare <room id>`
+Usage: `!quote_unshare <room>`
 > Quotes of this room are no longer shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`)
 
 ### quote_links (Power Level: 100)
@@ -243,8 +287,9 @@ This plugin allows configuration in `quote.yaml`:
 ## Storage
 The quotes are stored in `plugins/quote/quote.json` as plain JSON, per room, with who added, deleted or changed them and
 when, earlier versions of changed quotes, the users who reacted to them, and the rooms they're shared with. Quotes stored
-by earlier versions of the plugin (jsonpickle objects) are converted when the plugin first reads them, after saving a
-backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`.
+by earlier versions of the plugin (jsonpickle objects) are converted when the plugin starts, after saving a backup as
+`plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}`. Quotes of rooms upgraded meanwhile are moved to their replacement
+then.
 
 ## External Requirements
 - none

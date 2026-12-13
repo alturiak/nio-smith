@@ -19,6 +19,7 @@ from nio import AsyncClient
 
 from core import paths, roommap
 from core.compat.legacy import PluginView
+from core.compat.state import holds_dynamic_registrations, read_old_state
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
@@ -32,6 +33,7 @@ from smith_api.context import ButtonContext, CommandContext, Context, EventConte
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
 from smith_api.host import DynamicCommand, ScheduledCall, Watch
+from smith_api.oldstate import OldState
 from smith_api.plugin import COMMAND_NAME, CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
 from smith_api.types import CommandSummary, Edit, Event, Message, PluginSummary, Reaction, SentMessage
 
@@ -220,9 +222,13 @@ class SmithPlugin(LoadedPlugin):
             self.config = smith_config.load(plugin.config_class, values, self.__config_filename)
             if unknown := smith_config.unknown_items(plugin.config_class, values):
                 logger.warning(f"{self.__config_filename}: unknown items {', '.join(unknown)}, they're ignored")
+            for old_name, name in smith_config.renamed_items(plugin.config_class, values):
+                logger.warning(f"{self.__config_filename}: `{old_name}` has been renamed to `{name}`, rename it, the old name is going to be ignored")
         self.__store: JsonFileStore = JsonFileStore(plugin, f"{basepath}.json")
         # the state isn't saved before it has been loaded, so that it isn't overwritten
         self.__state_loaded: bool = False
+        # the state of the old plugin interface and where it was read, until the plugin's handlers have taken it over
+        self.__old_state: tuple[OldState, str] | None = None
         self.concurrent = plugin.concurrent
         self.registry: Registry = Registry(plugin, self.__registrations_changed)
         # the loaded plugins as help shows them, set by the plugin loader
@@ -504,19 +510,23 @@ class SmithPlugin(LoadedPlugin):
             preserve_damaged_file(source)
             return
         if not isinstance(state, dict) or state.get("format") != STATE_FORMAT:
-            # e.g. a plugin rewritten for this interface, whose dynamic registrations of the old one aren't taken over
-            backup: str = f"{self.__state_filename}.old"
-            logger.warning(
-                f"{source} is the state of the old plugin interface, which plugin {self.name} doesn't use anymore. "
-                f"Starting without it, it's kept as {backup}."
-            )
+            # e.g. a plugin rewritten for this interface: its handlers of the old state take over its dynamic registrations
+            # at the start, see start_calls(), the state is set aside afterwards
+            if self.plugin.old_state_handlers:
+                try:
+                    with open(source) as file:
+                        self.__old_state = (read_old_state(file.read()), source)
+                    return
+                except (OSError, ValueError) as err:
+                    logger.error(f"Could not read the dynamic registrations of the old plugin interface in {source} for plugin {self.name}: {err}")
+                self.__set_aside_old_state(source)
+                return
             try:
-                os.makedirs(os.path.dirname(backup) or ".", exist_ok=True)
-                shutil.copy2(source, backup)
-                if source == self.__state_filename:
-                    os.remove(source)
-            except OSError as err:
-                logger.error(f"Could not move {source} to {backup}: {err}")
+                with open(source) as file:
+                    dynamic: bool = holds_dynamic_registrations(file.read())
+            except (OSError, ValueError):
+                dynamic = True
+            self.__set_aside_old_state(source, timers_only=not dynamic)
             return
         last_runs: dict[str, str] = state.get("timers") or {}
         for name in self.__timers:
@@ -527,10 +537,50 @@ class SmithPlugin(LoadedPlugin):
                     logger.warning(f"{self.__state_filename}: ignoring the last run of {name}, {last_run!r} isn't a time")
         self.registry.load(state, self.__state_filename)
 
+    def __set_aside_old_state(self, source: str, taken_over: bool = False, timers_only: bool = False) -> None:
+        """
+        Keep the state of the old plugin interface as `<name>_state.json.old`, as this interface doesn't read it
+        :param taken_over: whether the plugin's handlers have taken over its dynamic registrations
+        :param timers_only: whether it holds nothing but the last runs of the plugin's static timers, which start over
+        """
+
+        backup: str = f"{self.__state_filename}.old"
+        if taken_over:
+            logger.info(f"Plugin {self.name} has taken over the dynamic registrations of the old plugin interface in {source}, it's kept as {backup}.")
+        elif timers_only:
+            logger.info(
+                f"Plugin {self.name} doesn't use the state of the old plugin interface in {source} anymore, which only held the last runs of its "
+                f"timers: they start over. It's kept as {backup}."
+            )
+        else:
+            logger.warning(
+                f"{source} is the state of the old plugin interface, which plugin {self.name} doesn't use anymore. Starting without it, it's kept as {backup}."
+            )
+        try:
+            os.makedirs(os.path.dirname(backup) or ".", exist_ok=True)
+            shutil.copy2(source, backup)
+            if source == self.__state_filename:
+                os.remove(source)
+        except OSError as err:
+            logger.error(f"Could not move {source} to {backup}: {err}")
+
+    async def __take_over_old_state(self) -> None:
+        """Run the handlers of the old state, then set it aside: if one fails, the plugin is unloaded and it's kept"""
+
+        if self.__old_state is None:
+            return
+        old_state, source = self.__old_state
+        for handler in self.plugin.old_state_handlers:
+            await handler(Context(self.host), old_state)
+        self.__old_state = None
+        self.__set_aside_old_state(source, taken_over=True)
+        self.save_state()
+
     def save_state(self) -> None:
         """Save the last runs of the timers and the dynamic registrations"""
 
-        if not self.__state_loaded:
+        # not before the old state has been taken over, which would overwrite it
+        if not self.__state_loaded or self.__old_state is not None:
             return
         last_runs: dict[str, str] = {name: last_run.isoformat() for name, last_run in self.__last_runs.items()}
         registrations: dict[str, Any] = self.registry.to_json()
@@ -567,7 +617,8 @@ class SmithPlugin(LoadedPlugin):
         self.registry.migrate_room(old_room_id, new_room_id)
 
     def start_calls(self) -> list[Call]:
-        return [Call(f"start handler {handler.__qualname__}", functools.partial(handler, Context(self.host))) for handler in self.plugin.start_handlers]
+        calls: list[Call] = [Call("handlers of the old state", self.__take_over_old_state)] if self.__old_state is not None else []
+        return calls + [Call(f"start handler {handler.__qualname__}", functools.partial(handler, Context(self.host))) for handler in self.plugin.start_handlers]
 
     def stop_calls(self) -> list[Call]:
         return [

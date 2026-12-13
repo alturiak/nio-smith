@@ -222,8 +222,8 @@ entries separately (`reminded`):
 ```
 Dates are stored as `YYYY-MM-DD` without a time of day, with one as ISO 8601 with their UTC offset, yearly dates and
 birthdays without a year as `--MM-DD`. The date of a recurring date is its first occurrence. Data of earlier versions
-(`stored_dates`) is converted when the plugin first reads its data, after saving a backup as
-`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`, and logged as
+(`stored_dates`) is converted when the plugin starts, after saving a backup as
+`plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}`, and logged as
 `dates: migrated {n} of {total} dates and birthdays to the storage format of version 2`. Earlier versions can't read the
 new format.
 

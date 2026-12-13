@@ -7,8 +7,10 @@ client is reachable from it, so plugins keep working when the bot moves from mat
 
 The [sample plugin](../plugins/sample/sample.py) shows most of the interface, and serves as a template.
 
-The old interface (`core.plugin.Plugin`, see [plugins/README.md](../plugins/README.md)) keeps working for now. It's
-going to be deprecated, see [Moving from the old interface](#moving-from-the-old-interface).
+The old interface (`core.plugin.Plugin`, see [plugins/README.md](../plugins/README.md)) is deprecated: it keeps working
+until it's removed in a later release, announced in [BREAKING.md](BREAKING.md). A plugin using it is loaded with a
+warning, and with one for each part of matrix-nio it uses, which stops working first. See
+[Moving from the old interface](#moving-from-the-old-interface).
 
 ## A first plugin
 
@@ -43,7 +45,8 @@ All handlers are coroutine functions (`async def`).
   new_room_id)` (moving everything to another room as after a room upgrade, without verifying that it is the
   replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
-  keeps it from being loaded
+  keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited` and
+  `msgtype=` for `send()` and `reply()`
 
 ## Declarations
 
@@ -55,6 +58,7 @@ All handlers are coroutine functions (`async def`).
 | `@plugin.handler` | a handler dynamic registrations refer to, see [Dynamic registrations](#dynamic-registrations) |
 | `@plugin.on_start`, `@plugin.on_stop` | when the bot starts and stops, e.g. to open and close a session with a service |
 | `@plugin.on_room_upgrade` | moving what the plugin keeps about a room to its replacement |
+| `@plugin.on_old_state` | taking over the dynamic registrations of the old interface, see [Moving from the old interface](#moving-from-the-old-interface) |
 | `@plugin.migration(from_version=)` | converting stored data to the next `data_version` |
 
 Options of declarations may be read from the plugin's configuration, as a function of it:
@@ -112,7 +116,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
-| `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
+| `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=, msgtype=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
 | `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
 | `await ctx.fetch_image(url)` | an image from a URL, `None` if it couldn't be fetched or isn't one |
 | `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
@@ -124,7 +128,7 @@ Contexts of commands, events and buttons also have:
 
 | Member | What it offers |
 |---|---|
-| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
+| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `has_name` (a name or an address, clients name other rooms after their members), `invited` (the invited members), `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
 | `ctx.sender` | `User` with `id`, `server`, `await display_name()`, `await link()` (a link with the display name, which mentions the user) |
 | `await ctx.reply(text, ...)` | sends to the room of the command or event, like `send()` |
 
@@ -133,7 +137,8 @@ Contexts of commands, events and buttons also have:
 
 `expanded` is Markdown shown only after expanding the message, e.g. details below a summary. `mentions` decides whether
 users linked in the text are notified, `mention_room` whether the whole room is (`@room`). `delay` shows the bot as typing
-for up to a second before sending a message.
+for up to a second before sending a message. `msgtype` sends a message with another msgtype than `m.text`, e.g. a chat
+effect like `nic.custom.confetti`, which Element shows to everyone who has the room open if the text is its emoji.
 
 ## Errors
 
@@ -163,6 +168,19 @@ The items are read from `plugins/rss/rss.yaml` in the configuration folder. Miss
 wrong type keep the plugin from being loaded, with a message naming them; unknown items are logged as a warning. Room
 ids in the configuration are translated to their replacements after room upgrades. Ship a `rss.sample.yaml` with the
 plugin as a template.
+
+An item that has been renamed, e.g. from a name that isn't a Python identifier, is declared with `item()`, which takes
+what `dataclasses.field()` takes. Its earlier names are still read if it isn't given by its name, with a warning to
+rename it:
+
+```python
+from smith_api import item
+
+
+@dataclass
+class Config:
+    api_key: str = item(old_names=["API-key"])
+```
 
 ## Data
 
@@ -343,13 +361,14 @@ async def test_cake():
 - `await bot.command(text, room_id=, sender=)`, `await bot.message(body, room_id=, sender=, relates_to=)`,
   `await bot.react(event_id, key, room_id=, sender=)` (clicking buttons), `await bot.edit(event_id, body, room_id=,
   sender=)` run the handlers like the bot: commands, events and watches. A `UserError` is posted as a notice, wrong
-  arguments and missing power levels are answered, other exceptions are raised to the test.
+  arguments and missing power levels are answered, commands aren't run in rooms they aren't offered in, other exceptions
+  are raised to the test.
 - `await bot.run_timer(handler)`, `await bot.run_scheduled(now)` (the scheduled calls due at a time),
   `await bot.start()`, `await bot.stop()`, `await bot.upgrade_room(old_room_id, new_room_id)`.
 - `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`),
   `bot.texts(room_id)`: the current texts of those not redacted. `bot.watches`, `bot.buttons`, `bot.scheduled`,
-  `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.profiles`, `bot.aliases` and `bot.images` set what
-  `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
+  `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.room_names`, `bot.invited`, `bot.profiles`, `bot.aliases` and `bot.images` set what
+  room names, invited members, `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
 - Watches end when they expire, not after a number of messages, and fuzzy matching of names isn't available.
 
 ## Moving from the old interface
@@ -363,7 +382,7 @@ async def test_cake():
 | `command.room.room_id`, `command.room.display_name` | `ctx.room.id`, `ctx.room.name` |
 | `respond_notice`, `respond_message` | `await ctx.reply(text)`, `await ctx.reply(text, notice=False)` |
 | `send_notice`, `send_message` | `await ctx.send(room_id, text, notice=…)` |
-| `expanded_message`, `link_previews`, `mention_room`, `mention_users`, `delay`, `markdown_convert` | `expanded=`, `link_previews=`, `mention_room=`, `mentions=`, `delay=`, `markdown=` |
+| `expanded_message`, `link_previews`, `mention_room`, `mention_users`, `delay`, `markdown_convert`, `msgtype` | `expanded=`, `link_previews=`, `mention_room=`, `mentions=`, `delay=`, `markdown=`, `msgtype=` |
 | `replace_notice`, `replace_message` | `await sent.edit(text)` |
 | `redact_message`, `send_reaction` | `await sent.redact()`, `await sent.react(key)` |
 | `add_buttons`, `del_buttons`, `get_buttons` | `await sent.add_buttons()`, `await sent.remove_buttons()`, `sent.buttons()` |
@@ -391,4 +410,23 @@ async def test_cake():
 | `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()`, `core.roommap.resolve` | `await ctx.request_room_upgrade(old, new)`, `await ctx.leave_room(room_id, forget=)` (`Plugin(..., privileged=True)`), `ctx.bot.resolve_room(room_id)` |
 
 Data stored by the old interface is read by a plugin rewritten for `smith_api` as version 1 of its data. The state of its
-dynamic registrations (`<name>_state.json`) isn't taken over: it's kept as `<name>_state.json.old`.
+dynamic registrations (`<name>_state.json`) isn't read by the bot: it's kept as `<name>_state.json.old`. A plugin takes
+over what it stands for, e.g. the rooms a feature was turned on in with dynamic hooks, with a handler declared with
+`@plugin.on_old_state`. It's run once, when the bot starts and finds the old state, before the start handlers, and gets
+an `OldState`; the old state is set aside afterwards. If the handler raises an exception, the plugin is unloaded and the
+old state is kept for the next start:
+
+```python
+@plugin.on_old_state
+async def enabled_rooms(ctx: Context, state: OldState):
+    await ctx.data.set("rooms", state.hook_rooms("m.room.message", "songlinks_message"))
+```
+
+- `state.hooks`: the dynamic hooks, `OldHook` with `event_type` (`m.room.message`, `m.reaction`, `m.replace`), `handler`
+  (the name of the function they called), `rooms`, `event_ids` and `context` (what `set_hook_context()` kept, by event id)
+- `state.commands`: the dynamic commands, `OldCommand` with `name`, `handler`, `help`, `power_level` and `rooms`
+- `state.timers`: the timers, `OldTimer` with `name`, `handler`, `frequency`, `last_run` and `dynamic`
+- `state.hook_rooms(event_type, handler)`: the rooms of the hooks of an event type calling a function
+
+Rooms are translated to their replacements after room upgrades. The functions aren't imported, as they may not exist
+anymore. `await bot.old_state(state)` runs the handlers in tests with `FakeBot`.

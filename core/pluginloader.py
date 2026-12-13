@@ -18,6 +18,7 @@ from nio import AsyncClient, RoomGetEventResponse
 import smith_api
 from core import fuzzy, paths, roommap
 from core.chat_functions import redact_event, send_text_to_room
+from core.compat.deprecation import warn_deprecated
 from core.compat.legacy import LegacyPlugin
 from core.config import Config
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
@@ -208,6 +209,7 @@ class PluginLoader:
 
         plugin: Any = getattr(module, "plugin", None)
         if isinstance(plugin, Plugin):
+            warn_deprecated(plugin.name, os.path.join(folder, name))
             return LegacyPlugin(plugin, self.__client, self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:

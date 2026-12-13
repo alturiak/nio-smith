@@ -3,16 +3,49 @@ Breaking changes
 Changes that require action when upgrading, newest first. Releases are listed under "Recent" for two months after
 their release, then under "Past".
 
+## Versions
+nio-smith follows [semantic versioning](https://semver.org). Its public interface, which these entries are about:
+- `smith_api`, the plugin interface ([PLUGINS.md](PLUGINS.md)). `smith_api.API_VERSION` rises with each release adding
+  to it, so that plugins can require the version they're written for (`Plugin(api=)`).
+- `config.yaml`, the configuration files of the bundled plugins, the command line of `main.py` and its environment
+  variables ([SETUP.md](SETUP.md)).
+- The data and state the bot and the bundled plugins keep. Upgrading converts them, but earlier versions may not be able
+  to read them afterwards.
+- The requirements: raising the minimum version of Python, matrix-nio or a plugin's requirements is a breaking change.
+
+Everything else in `core/` isn't part of it, including the deprecated old plugin interface (`core.plugin`), which keeps
+working until its removal is announced here. What users see of the bundled plugins' commands is described in the
+release notes.
+
+Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0.2.0), others the patch version
+(0.1.0 → 0.1.1). 1.0.0 is the release completing the rewrite of the core in Rust, removing matrix-nio. From then on, breaking changes raise the major
+version, deprecations and new features the minor version, and fixes alone the patch version.
+
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### A plugin folder given to main.py adds to the bundled plugins
+### Deprecations
+- The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, the helpers of `core.chat_functions`,
+  `core.membership`, `core.roommap` and `core.version` used by plugins, and everything from matrix-nio: `command.client`,
+  `command.room`, `command.event`, `plugin.get_client()`, the clients, rooms and events handed to hooks, timers, buttons
+  and room upgrade handlers, `from nio import ...`) is deprecated, replaced by `smith_api`. Plugins using it keep working
+  until it's removed in a later release, announced here, and are loaded with the warning
+  `Plugin {name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release.`,
+  and one warning for each part of matrix-nio they use, which stops working first. All bundled plugins except the
+  deprecated cashup, coingecko and sonarr use `smith_api`. To update a plugin of your own, see
+  [PLUGINS.md](PLUGINS.md#moving-from-the-old-interface).
+- Plugin songlinks: the item `API-key` in `plugins/songlinks/songlinks.yaml` is renamed to `api_key`. `API-key` is still
+  read for now, with a warning to rename it.
+
+## Recent
+### v0.0.14 (2026-12-13)
+#### A plugin folder given to main.py adds to the bundled plugins
 The bot always loads the plugins in `plugins` next to `main.py`. A folder given as the second argument
 (`python main.py config.yaml myplugins`) is searched after it, like those given with the new option `--plugin-dir` or in
 `NIO_SMITH_PLUGIN_DIRS`, instead of replacing it: a plugin found in both is loaded from `plugins`, the other one is
 skipped with a warning. To leave out bundled plugins, add them to `plugins.denylist` in `config.yaml`.
 
-### A configuration file given to main.py sets the configuration folder
+#### A configuration file given to main.py sets the configuration folder
 The configuration of plugins is read from `plugins/<name>/<name>.yaml` next to the bot's configuration file, its new
 configuration folder (`--config-dir`, `NIO_SMITH_CONFIG_DIR`), and their data from `plugins/<name>/` in the data folder
 (`--data-dir`, `NIO_SMITH_DATA_DIR`), both the working directory by default (see
@@ -21,14 +54,14 @@ with a configuration file in its working directory. If the configuration file is
 configuration files are still read from `plugins/<name>/` in the working directory, with a warning: move them next to
 the configuration file.
 
-### Plugin federation_status
-#### Requires cryptography and dnspython instead of pytz
+#### Plugin federation_status
+##### Requires cryptography and dnspython instead of pytz
 The federation_status plugin reads certificates with [cryptography](https://pypi.org/project/cryptography/), which
 also reads expired ones, and looks up SRV records with [dnspython](https://pypi.org/project/dnspython/), instead of
 using `pytz`: install them with `pip install -r plugins/federation_status/requirements.txt`, or the plugin is skipped
 on start. `pytz` can be removed if no other software needs it.
 
-#### Servers are checked from the bot
+##### Servers are checked from the bot
 The plugin checks the homeservers itself, and asks the bot's homeserver whether it reaches them. Servers the bot's
 homeserver can't reach are reported as offline, even if the bot or the federation tester reaches them. Servers whose
 certificates are invalid, e.g. self-signed, or whose keys aren't signed are offline: set `verify_certificates: false`
@@ -38,7 +71,7 @@ the federation tester doesn't reach it, and about servers the bot or its homeser
 learns the names of all servers the bot shares rooms with. Servers can no longer be checked with the federation tester
 alone.
 
-### Plugin quote: quotes are kept per room, in a new format
+#### Plugin quote: quotes are kept per room, in a new format
 Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.
 The plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it, after
 saving a backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format: to go
@@ -50,8 +83,8 @@ If `manage_quote_rooms` is set to an admin room, quotes of other rooms can no lo
 with quotes to it, or remove it to allow changes in every room by users with power level 50. `quote_upgrade` has been
 removed, quotes are converted automatically.
 
-### Plugin dates
-#### Data is stored in a new format
+#### Plugin dates
+##### Data is stored in a new format
 The dates plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it,
 after saving a backup as `plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:
 to go back to one, restore the backup. Dates which had been entered with the time 00:00 are taken as dates without a
@@ -59,21 +92,20 @@ time of day, as they were shown. A birthday person is celebrated with a chat eff
 current display name as a word of its own, no longer when it's part of a word (`al` in `verbal`), and when they're
 mentioned or linked.
 
-#### Reminders are posted at 08:00
+##### Reminders are posted at 08:00
 Reminders of the day's dates and birthday announcements are posted at 08:00 in the bot's time zone, instead of right
 after midnight. Set `reminder_time` in `plugins/dates/dates.yaml` for another time, e.g. `reminder_time: "00:00"` for
 the previous behaviour. Reminders at the time of a date are posted at that time, as before.
 
-#### Birthdays on February 29 are celebrated on February 28 in other years
+##### Birthdays on February 29 are celebrated on February 28 in other years
 The dates plugin announces birthdays on February 29 on February 28 in years without one, instead of only in leap years.
 Set `leap_day: march_1` in `plugins/dates/dates.yaml` for March 1, `leap_day: leap_years_only` for the previous behaviour.
 
-#### Everyone can delete the dates they added
+##### Everyone can delete the dates they added
 `date_del` no longer needs power level 50 for dates a user has added and for their own birthday, and the new `date_edit`
 follows the same rules. Entries added by others still need power level 50, configurable with `power_level` in
 `plugins/dates/dates.yaml`. Entries added before this version have no record of who added them, so they need it too.
 
-## Recent
 ### v0.0.13 (2026-12-06)
 #### Repository moved to code.pack.rocks
 The repository moved from Codeberg to https://code.pack.rocks/alturiak/nio-smith. The repository on Codeberg is

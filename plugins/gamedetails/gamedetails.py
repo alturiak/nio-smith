@@ -12,13 +12,31 @@ try:
 except ImportError:  # optional dependency (pip install howlongtobeatpy): without it the HowLongToBeat cells show n/a
     HowLongToBeat = None
     SearchModifiers = None
-from core.bot_commands import Command
-from core.plugin import Plugin
+from dataclasses import dataclass, field
 import logging
 
-logger = logging.getLogger(__name__)
+from smith_api import CommandContext, Context, Plugin, UserError
 
-plugin = Plugin("gamedetails", "General", "Displays details from various sources for a given game title")
+# the plugin's logger, as ctx.log, for the functions without a context
+logger = logging.getLogger("plugins.gamedetails")
+
+
+@dataclass
+class Config:
+    """gamedetails.yaml"""
+
+    # PCGamingWiki only allows Cargo queries for signed-in users (error "permissiondenied" otherwise);
+    # use a bot password from Special:BotPasswords here ("<account>@<botname>"), see pcgw_login()
+    pcgw_username: str
+    pcgw_password: str
+    # the rooms the commands are offered in, all if empty
+    room_list: list[str] = field(default_factory=list)
+    # show prices, deals and all-time lows from IsThereAnyDeal, needs itad_api_key
+    enable_itad: bool = False
+    itad_api_key: str = ""
+
+
+plugin = Plugin("gamedetails", category="General", description="Displays details from various sources for a given game title", config=Config)
 
 PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
 REQUEST_TIMEOUT = 10  # seconds; a hanging upstream must not block the bot forever
@@ -39,19 +57,6 @@ PETDOG_PAGE_DELAY = 0.2  # seconds between two requests of a crawl
 PETDOG_REFRESH_SECONDS = 24 * 3600  # the list is crawled again once the cache is this old
 PETDOG_RETRY_SECONDS = 15 * 60  # after a failed crawl Steam is left alone for this long
 PETDOG_MAX_TEXT = 200  # characters of the curator's blurb shown in the card
-
-
-def setup():
-    plugin.add_config("room_list", default_value=None, is_required=False)
-    plugin.add_config("enable_itad", default_value=False, is_required=True)
-    plugin.add_config("itad_api_key", default_value=None, is_required=False)
-    # PCGamingWiki only allows Cargo queries for signed-in users (error "permissiondenied" otherwise);
-    # use a bot password from Special:BotPasswords here ("<account>@<botname>"), see pcgw_login()
-    plugin.add_config("pcgw_username", default_value=None, is_required=True)
-    plugin.add_config("pcgw_password", default_value=None, is_required=True)
-    plugin.add_command("gd", gamedetails_command, "`gd <game title>` - Displays details from various sources for a given game title")
-    plugin.add_command("proton", proton_command, "`proton <game title>` - Displays the Linux release and ProtonDB rating of a given game title")
-    plugin.add_command("deal", deal_command, "`deal <game title>` - Displays the prices, best current deal and all-time low of a given game title")
 
 
 proton_weight: dict[str, int] = {"platinum": 5, "gold": 4, "silver": 3, "bronze": 2, "borked": 1}
@@ -108,7 +113,7 @@ class Game:
 _pcgw_session: requests.Session | None = None
 
 
-def pcgw_login() -> requests.Session | None:
+def pcgw_login(username: str, password: str) -> requests.Session | None:
     """
     Log in to PCGamingWiki with a bot password (MediaWiki action=login) and return the authenticated session,
     or None on failure. Cargo queries are limited to signed-in users there.
@@ -116,8 +121,6 @@ def pcgw_login() -> requests.Session | None:
     cannot do without a browser, so pcgw_username/pcgw_password must be a bot password created at
     https://www.pcgamingwiki.com/wiki/Special:BotPasswords: username "<account>@<botname>", password as generated there.
     """
-    username = plugin.read_config("pcgw_username")
-    password = plugin.read_config("pcgw_password")
     if not username or not password:
         logger.error("pcgamingwiki: pcgw_username/pcgw_password are not configured; Cargo queries need a login")
         return None
@@ -150,14 +153,14 @@ def pcgw_login() -> requests.Session | None:
     return session
 
 
-def get_pcgw_session(force_new: bool = False) -> requests.Session | None:
+def get_pcgw_session(config: Config, force_new: bool = False) -> requests.Session | None:
     global _pcgw_session
     if force_new or _pcgw_session is None:
-        _pcgw_session = pcgw_login()
+        _pcgw_session = pcgw_login(config.pcgw_username, config.pcgw_password)
     return _pcgw_session
 
 
-def fetch_pcgw_infobox(page_name: str) -> dict[str, Any] | None:
+def fetch_pcgw_infobox(config: Config, page_name: str) -> dict[str, Any] | None:
     """
     Fetch release dates and Steam AppIDs from the PCGamingWiki "Game" Cargo table (formerly Infobox_game; see Special:CargoTables).
     Returns the row as a dict (keys use spaces, e.g. "Released Windows"), or None if the
@@ -179,7 +182,7 @@ def fetch_pcgw_infobox(page_name: str) -> dict[str, Any] | None:
     data: dict[str, Any] = {}
     for attempt in (1, 2):
         # on the second attempt log in again: the cached session may have expired
-        session = get_pcgw_session(force_new=(attempt == 2))
+        session = get_pcgw_session(config, force_new=(attempt == 2))
         if session is None:
             return None
 
@@ -206,8 +209,7 @@ def fetch_pcgw_infobox(page_name: str) -> dict[str, Any] | None:
     return rows[0].get("title") or {}
 
 
-async def fetch_is_there_any_deal(steam_app_id: int):
-    api_key = plugin.read_config("itad_api_key")
+async def fetch_is_there_any_deal(api_key: str, steam_app_id: int):
     lookup_url = "https://api.isthereanydeal.com/games/lookup/v1"
     steam_app_id = int(steam_app_id)
     lookup_response = await asyncio.to_thread(requests.get, lookup_url, params={"key": api_key, "appid": steam_app_id}, timeout=REQUEST_TIMEOUT)
@@ -406,7 +408,7 @@ def fetch_petdog_list() -> dict[int, str] | None:
     return entries
 
 
-async def fetch_canyoupetthedog(steam_app_ids: list[int]) -> str | None:
+async def fetch_canyoupetthedog(ctx: Context, steam_app_ids: list[int]) -> str | None:
     """
     The curator's blurb for the game (an empty string if the entry has no text), or None if the curator has not listed it (or there is no Steam app ID).
     The first call crawls the whole list (about 20 requests), the result is cached in the plugin data and crawled again once a day.
@@ -420,7 +422,7 @@ async def fetch_canyoupetthedog(steam_app_ids: list[int]) -> str | None:
         _petdog_lock = asyncio.Lock()
     try:
         async with _petdog_lock:
-            cache = await plugin.read_data("petdog_curator_cache") or {}
+            cache = await ctx.data.get("petdog_curator_cache") or {}
             # the plugin data is saved as JSON, which turns the integer keys into text: after a restart the cache holds "264710", not 264710
             entries: dict[int, str] = {int(k): v for k, v in (cache.get("entries") or {}).items() if str(k).isdigit()}
             now = _now()
@@ -440,7 +442,7 @@ async def fetch_canyoupetthedog(steam_app_ids: list[int]) -> str | None:
                         )
                     else:
                         entries = fresh
-                        await plugin.store_data("petdog_curator_cache", {"entries": entries, "updated": now})
+                        await ctx.data.set("petdog_curator_cache", {"entries": entries, "updated": now})
                         logger.info("canyoupetthedog: list cached, next refresh in %d h", PETDOG_REFRESH_SECONDS // 3600)
             else:
                 age = now - cache.get("updated", 0)
@@ -700,18 +702,17 @@ def build_deal_message(game: Game, title: str, page_url: str | None) -> str:
     return "\n\n".join([heading_block(title, page_url), price_block(game)])
 
 
-async def find_game(command: Command, name: str) -> tuple[str, str | None, dict[str, Any]] | None:
+async def find_game(ctx: CommandContext, name: str, words: tuple[str, ...]) -> tuple[str, str | None, dict[str, Any]]:
     """
-    Look up the command's game title on PCGamingWiki and fetch its infobox. Answers the command if the title is missing,
-    isn't a page name or can't be looked up.
-    :param command: the command, its arguments are the title
+    Look up the command's game title on PCGamingWiki and fetch its infobox
     :param name: the command's name, for the usage message
-    :return: the title, the url of its page and its infobox, or None if the command has been answered
+    :param words: the command's arguments, the title
+    :return: the title, the url of its page and its infobox
+    :raises UserError: if the title is missing, isn't a page name or can't be looked up
     """
-    if len(command.args) == 0:
-        await plugin.respond_notice(command, f"Usage: {name} <game title>")
-        return None
-    searchstring = " ".join(command.args)
+    if len(words) == 0:
+        raise UserError(f"Usage: {name} <game title>")
+    searchstring = " ".join(words)
     # search for game title on pcgamingwiki.com
     r = await asyncio.to_thread(
         requests.get,
@@ -725,22 +726,18 @@ async def find_game(command: Command, name: str) -> tuple[str, str | None, dict[
         timeout=REQUEST_TIMEOUT,
     )
     if r.status_code != 200:
-        await plugin.respond_notice(command, f"Error searching pcgamingwiki for {searchstring}")
-        return None
+        raise UserError(f"Error searching pcgamingwiki for {searchstring}")
     data = r.json()
     results = {page: {"description": desc, "url": url} for page, desc, url in zip(data[1], data[2], data[3])}
     if searchstring not in results:
         if results:
             suggestions = "  \n * ".join(results.keys())
-            await plugin.respond_notice(command, f"No exact matches. Try one the following:  \n * {suggestions}")
-        else:
-            await plugin.respond_notice(command, f"No matches found.")
-        return None
+            raise UserError(f"No exact matches. Try one the following:  \n * {suggestions}")
+        raise UserError("No matches found.")
     # retrieve details from pcgamingwiki
-    infobox = await asyncio.to_thread(fetch_pcgw_infobox, searchstring)
+    infobox = await asyncio.to_thread(fetch_pcgw_infobox, ctx.config, searchstring)
     if infobox is None:
-        await plugin.respond_notice(command, f"Error fetching details from pcgamingwiki for {searchstring}")
-        return None
+        raise UserError(f"Error fetching details from pcgamingwiki for {searchstring}")
     return searchstring, results[searchstring].get("url"), infobox
 
 
@@ -770,11 +767,11 @@ async def fetch_proton(game: Game, steam_ids: list[str]):
         game.steamid = int(steam_ids[0])
 
 
-async def fetch_prices(game: Game):
+async def fetch_prices(config: Config, game: Game):
     """Prices: Steam from its own store API (ITAD's Steam price as fallback), GOG, best deal and all-time low from ITAD"""
     itad_data = None
-    if plugin.read_config("enable_itad") and game.steamid:
-        itad_data = await fetch_is_there_any_deal(game.steamid)
+    if config.enable_itad and game.steamid:
+        itad_data = await fetch_is_there_any_deal(config.itad_api_key, game.steamid)
 
     itad_prices = itad_prices_by_shop(itad_data)
     steam_price = await asyncio.to_thread(fetch_steam_price, game.steamid) if game.steamid else None
@@ -793,21 +790,16 @@ async def fetch_prices(game: Game):
         game.itad_historical_low, game.itad_currency = history_low
 
 
-async def respond_card(command: Command, message: str):
+async def respond_card(ctx: CommandContext, message: str):
     # HTML, not Markdown: commonmark can't render tables (see build_game_message)
-    await plugin.respond_message(command, message, markdown_convert=False, link_previews=False)
+    await ctx.reply(message, notice=False, markdown=False, link_previews=False)
 
 
-async def gamedetails_command(command: Command):
-    """
-    Display details from various sources for a given game title
-    :param command:
-    :return:
-    """
-    found = await find_game(command, "gd")
-    if found is None:
-        return
-    title, page_url, infobox = found
+@plugin.command(rooms=lambda config: config.room_list)
+async def gd(ctx: CommandContext, *title: str):
+    """`gd <game title>` - Displays details from various sources for a given game title"""
+
+    title, page_url, infobox = await find_game(ctx, "gd", title)
     game: Game = Game()
     game.release_windows = format_release_date(infobox.get("Released Windows"))
     game.release_linux = format_release_date(infobox.get("Released Linux"))
@@ -818,46 +810,33 @@ async def gamedetails_command(command: Command):
     if hltb is not None:
         game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb.main_story, hltb.main_extra, hltb.completionist
 
-    game.petdog_text = await fetch_canyoupetthedog([int(s) for s in steam_ids])
+    game.petdog_text = await fetch_canyoupetthedog(ctx, [int(s) for s in steam_ids])
     await fetch_proton(game, steam_ids)
-    await fetch_prices(game)
+    await fetch_prices(ctx.config, game)
     if game.steamid:
         game.steam_rating = await asyncio.to_thread(fetch_steam_rating, game.steamid)
 
-    await respond_card(command, build_game_message(game, title, page_url))
+    await respond_card(ctx, build_game_message(game, title, page_url))
 
 
-async def proton_command(command: Command):
-    """
-    Display the Linux release and ProtonDB rating of a given game title
-    :param command:
-    :return:
-    """
-    found = await find_game(command, "proton")
-    if found is None:
-        return
-    title, page_url, infobox = found
+@plugin.command(rooms=lambda config: config.room_list)
+async def proton(ctx: CommandContext, *title: str):
+    """`proton <game title>` - Displays the Linux release and ProtonDB rating of a given game title"""
+
+    title, page_url, infobox = await find_game(ctx, "proton", title)
     game: Game = Game()
     game.release_linux = format_release_date(infobox.get("Released Linux"))
     await fetch_proton(game, steam_app_ids(infobox))
-    await respond_card(command, build_proton_message(game, title, page_url))
+    await respond_card(ctx, build_proton_message(game, title, page_url))
 
 
-async def deal_command(command: Command):
-    """
-    Display the prices, best current deal and all-time low of a given game title
-    :param command:
-    :return:
-    """
-    found = await find_game(command, "deal")
-    if found is None:
-        return
-    title, page_url, infobox = found
+@plugin.command(rooms=lambda config: config.room_list)
+async def deal(ctx: CommandContext, *title: str):
+    """`deal <game title>` - Displays the prices, best current deal and all-time low of a given game title"""
+
+    title, page_url, infobox = await find_game(ctx, "deal", title)
     game: Game = Game()
     # the Steam app ID with the most ProtonDB reports, as for gd
     await fetch_proton(game, steam_app_ids(infobox))
-    await fetch_prices(game)
-    await respond_card(command, build_deal_message(game, title, page_url))
-
-
-setup()
+    await fetch_prices(ctx.config, game)
+    await respond_card(ctx, build_deal_message(game, title, page_url))

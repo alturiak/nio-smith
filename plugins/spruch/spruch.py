@@ -1,15 +1,14 @@
-from core.plugin import Plugin
 import random
-import os.path
+
+from smith_api import CommandContext, Plugin
+
+plugin = Plugin("spruch", category="General", description="Plugin to provide a simple, randomized !spruch")
 
 
-async def spruch(command):
-    with open(os.path.join(os.path.dirname(__file__), "spruchdb.txt")) as spruchdb:
-        sprueche = spruchdb.readlines()
+@plugin.command()
+async def spruch(ctx: CommandContext):
+    """famous quotes from even more famous people"""
 
-    message = random.choice(sprueche)
-    await plugin.respond_message(command, message, delay=200)
-
-
-plugin = Plugin("spruch", "General", "Plugin to provide a simple, randomized !spruch")
-plugin.add_command("spruch", spruch, "famous quotes from even more famous people")
+    with plugin.resource("spruchdb.txt").open() as spruchdb:
+        sprueche: list[str] = spruchdb.readlines()
+    await ctx.reply(random.choice(sprueche), notice=False, delay=200)

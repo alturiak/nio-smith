@@ -6,7 +6,7 @@ Clone the repository to a path of your choice, e.g. `nio-smith`:
 If you're looking for a more stable experience, it's recommended to check out the latest tag:
 ```
 mkdir nio-smith
-git clone --branch v0.0.13 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
+git clone --branch v0.0.14 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 
 If you really want the latest development commits, e.g. to submit PRs, check out HEAD:
@@ -51,6 +51,18 @@ cp sample.config.yaml config.yaml
 ```
 
 Edit the config file. The `matrix` section must be modified at least.
+
+### Recovery key
+
+With encryption enabled, the bot backs up its keys on the homeserver (`matrix.key_backup`), encrypted with a recovery
+key, which it creates on its first start, logs once and saves in its store as `recovery_key`:
+```
+core.keybackup [WARNING] Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
+```
+Keep a copy outside the store, e.g. in a password manager. Future versions of nio-smith, built on matrix-rust-sdk,
+restore the bot's keys from the backup with it, keeping its identity and encrypted history even if the store is lost;
+this version only backs them up. If the store is lost, set the recovery key as `matrix.recovery_key`, so that the bot
+keeps using its backup instead of replacing it.
 
 ## Running
 
@@ -110,7 +122,7 @@ next to their code themselves don't work with a read-only plugin folder.
 If you've checked out a tag in step 1, switch to the latest tag.
 ```
 git fetch
-git checkout v0.0.13
+git checkout v0.0.14
 ```
 
 If you've checked out HEAD, just do

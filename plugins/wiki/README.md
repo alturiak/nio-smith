@@ -7,7 +7,8 @@ Lookup keywords in various online encyclopedias.
 ### wiki
 Usage: `!wiki [LANG] <keyword>`  
 Lookup `keyword` on wikipedia in a given language. Defaults to `en`. Posts the article's title, linking to it, and the
-first three sentences of its summary.
+first three sentences of its summary. The article of that title is posted (ignoring case, following redirects), if
+there's none, the article wikipedia suggests for the keyword.
 
 Example: lookup "Retour vers le futur" on the French wikipedia  
 `!wiki fr Retour vers le futur`

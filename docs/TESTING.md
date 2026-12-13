@@ -209,8 +209,9 @@ The plugins' sample configurations are used as they are, except for:
       marker: "Kittygram"
   ```
 - `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
-  (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
-  without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there.
+  (`api_key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
+  without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there, and
+  renames songlinks' earlier item `API-key` to `api_key`.
 
 `sonarr` needs a server and a room id, so it isn't loaded, which the tests don't need.
 
@@ -256,7 +257,7 @@ bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `226/226 passed in <m:ss>`.
+1. All checks print `PASS`, and the summary says `228/228 passed in <m:ss>`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -338,14 +339,16 @@ core.pluginloader [INFO] Loaded plugin coingecko:
 core.pluginloader [INFO]   Commands: cgprice, cgdetails
 core.pluginloader [INFO] Loaded plugin dates:
 core.pluginloader [INFO]   Commands: date, date_add, date_del, date_edit, date_list, date_next, date_show
-core.pluginloader [INFO]   Timers:   dates.day_start (daily)
+core.pluginloader [INFO]   Hooks:    m.room.message
+core.pluginloader [INFO]   Timers:   dates.day_start (daily at 00:00), dates.check_reminders (every 0:00:30)
 core.pluginloader [INFO] Loaded plugin echo:
 core.pluginloader [INFO]   Commands: echo
 core.pluginloader [INFO] Loaded plugin federation_status:
 core.pluginloader [INFO]   Commands: federation, federation_update
-core.pluginloader [INFO]   Timers:   federation_status.update_federation_status (0:05:00)
+core.pluginloader [INFO]   Timers:   federation_status.check_federation (every 0:05:00)
 core.pluginloader [INFO] Loaded plugin friendly_frontends:
 core.pluginloader [INFO]   Commands: friendly_frontends
+core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
 core.pluginloader [INFO] Loaded plugin gamedetails:
 core.pluginloader [INFO]   Commands: gd, proton, deal
 core.pluginloader [INFO] Loaded plugin help:
@@ -359,34 +362,37 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin quote:
-core.pluginloader [INFO]   Commands: quote, quote_add, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
+core.pluginloader [INFO]   Commands: quote, quote_add, quote_list, quote_search, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
 core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
-core.pluginloader [INFO]   Timers:   rss.check_feeds (0:01:00)
+core.pluginloader [INFO]   Timers:   rss.check_all_feeds (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
 core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown
 core.pluginloader [INFO]   Timers:   sample.daily (daily at 04:00)
 core.pluginloader [INFO] Loaded plugin songlinks:
 core.pluginloader [INFO]   Commands: songlinks
+core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
 core.pluginloader [INFO] Loaded plugin spruch:
 core.pluginloader [INFO]   Commands: spruch
 core.pluginloader [INFO] Loaded plugin translate:
 core.pluginloader [INFO]   Commands: translate
+core.pluginloader [INFO]   Hooks:    m.room.message
 core.pluginloader [INFO] Loaded plugin uptimerobot:
 core.pluginloader [INFO]   Commands: uptime, uptime_list, uptime_add, uptime_remove, uptime_downtime
-core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (0:00:30)
+core.pluginloader [INFO]   Timers:   uptimerobot.check_dashboards (every 0:00:30)
 core.pluginloader [INFO] Loaded plugin wiki:
 core.pluginloader [INFO]   Commands: w, wd, wiki
 core.pluginloader [INFO] Loaded plugin wissen:
 core.pluginloader [INFO]   Commands: wissen
 core.pluginloader [INFO] Loaded plugin xkcd:
 core.pluginloader [INFO]   Commands: xkcd, xkcd_auto
-core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (1:00:00)
+core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (every 1:00:00)
 core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
+core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
 ```
 
 After the first sync, following `Logged in as`, the bot starts the plugins' timers (see
@@ -396,6 +402,19 @@ After the first sync, following `Logged in as`, the bot starts the plugins' time
 `cashup` and `coingecko` are deprecated and log a warning before their `Loaded plugin` line:
 `plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release`,
 `plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in a future release`.
+They still use the old plugin interface, which is deprecated as well, and log that too, `cashup` also the parts of
+matrix-nio it uses:
+
+```
+core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working first when the old plugin interface is removed.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working first when the old plugin interface is removed.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working first when the old plugin interface is removed.
+core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+```
+
+Without these lines, plugins of the old interface would stop working when it's removed without their admins having been
+warned.
 
 `sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
 first:
@@ -410,18 +429,19 @@ A plugin whose requirements aren't installed would be skipped with
 `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
 
 Before `Logged in as`, the bot logs that it drops a dynamic timer whose method the plugin doesn't define anymore:
-`core.plugin [WARNING] Dropping dynamic timer dates.removed_reminder_method of plugin dates: its method doesn't exist anymore`.
-`testenv.py start` adds this timer to the state of `dates` (`plugins/dates/dates_state.json`) each time, so that the bot
+`core.plugin [WARNING] Dropping dynamic timer coingecko.removed_method of plugin coingecko: its method doesn't exist anymore`.
+`testenv.py start` adds this timer to the state of `coingecko` (`plugins/coingecko/coingecko_state.json`), one of the
+plugins still using the old plugin interface, each time, so that the bot
 drops it at every start. Without this line, a timer of a removed method would be restored, and fail whenever it fires.
 
 `testenv.py start` also adds three entries in the data format of the dates plugin before version 2 to its data
 (`stored_dates` in `plugins/dates/dates.json`, jsonpickle objects of `plugins.dates.dates.StoreDate`), for the room
 `!legacy:localhost`, which doesn't exist, replacing what has been converted from them at the previous start: the dates
 `towel_day` (2030-05-25, without a time of day) and `elevenses` (2030-05-25 11:00), and the birthday of
-`@marty:localhost`, and deletes the backups saved when converting them at earlier starts. When the plugin first reads its
-data, at the start if its daily timer runs, at the latest with [`date_add`](#date_add), it saves a backup
-(`plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`),
-converts them and logs `plugins.dates.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
+`@marty:localhost`, and deletes the backups saved when converting them at earlier starts. The data is written as the old
+plugin interface wrote it, without a version. When the plugin starts, it reads it as version 1 of its data, saves a
+backup (`plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}`), converts them and logs
+`plugins.dates [INFO] dates: migrated 3 of 3 dates and birthdays to the storage format of version 2`.
 Without this line, or with fewer than 3 migrated, dates stored by earlier versions would be lost.
 
 Likewise, `testenv.py start` adds three quotes in the data format of the quote plugin before version 3 to its data
@@ -433,14 +453,26 @@ converting them at earlier starts:
 - 900003 added on irc in the format of version 1, as text without lines: `<@Arthur> Don't panic | * Ford grabs his towel`,
   without a room, with the channel `#hhgttg`, the user `zaphod` and the rank 5.
 
-When the plugin first reads its data, at the latest with [`quote_add`](#quote_add), it saves a backup
-(`plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`), converts them and logs:
+The data is written as the old plugin interface wrote it, without a version. When the plugin starts, it reads it as
+version 1 of its data, saves a backup (`plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}`), converts the quotes and
+logs:
 ```
-plugins.quote.quote [INFO] quote: migrated 3 quotes to the storage format of version 3, 2 without a room
-plugins.quote.quote [INFO] quote: moved 2 quotes without a room to the legacy_room !legacy-quotes:localhost
+plugins.quote [INFO] quote: migrated 3 quotes to the storage format of version 3, 2 without a room
+plugins.quote [INFO] quote: moved 2 quotes without a room to the legacy_room !legacy-quotes:localhost
 ```
 Without these lines, quotes stored by earlier versions would be lost. They keep their ids, so the quotes added by the tests
 get ids from 900004 on.
+
+`testenv.py start` also writes the state of the songlinks plugin as the old plugin interface did
+(`plugins/songlinks/songlinks_state.json`, jsonpickle objects of `core.plugin.PluginHook`), with songlinks turned on in
+the room `!songlinks:localhost`, which doesn't exist, as dynamic hooks of `songlinks_message` and `songlinks_edit`. When
+the plugin starts, it adds the room to the rooms songlinks are turned on in, in its data (`rooms` in
+`plugins/songlinks/songlinks.json`), and the bot logs:
+```
+core.smith_runtime [INFO] Plugin songlinks has taken over the dynamic registrations of the old plugin interface in plugins/songlinks/songlinks_state.json, it's kept as plugins/songlinks/songlinks_state.json.old.
+```
+Without this line, the rooms songlinks were turned on in would be lost when upgrading, or the old state would be
+replaced without being taken over, if `core.smith_runtime [WARNING] plugins/songlinks/songlinks_state.json is the state of the old plugin interface, which plugin songlinks doesn't use anymore.` is logged instead.
 
 ## Rooms
 
@@ -510,6 +542,46 @@ verifying the new session), and start the bot again:
   ```
 - With `replace_cross_signing_keys: true` and the Element session logged in, the keys are replaced too, after
   `core.crosssigning [WARNING] Replacing the cross-signing keys of @bot:localhost:8481, as replace_cross_signing_keys is set. ...`
+
+#### `bot's keys are in secret storage`
+
+After setting up cross-signing, the bot backs up its keys (`core/keybackup.py`, `matrix.key_backup`, on by default): it
+creates a recovery key, kept in `store/recovery_key`, secret storage in its account data and a key backup on hs1. The
+script reads them as the bot, logged in through the admin API (the device Synapse creates for it is deleted afterwards,
+as the bot replaces secret storage it can't read only if it's the account's only session), with the recovery key from
+the bot's store (`--bot-store`, default `store`), as a client restoring the bot would.
+
+- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+  ```
+  core.keybackup [WARNING] Created the recovery key of @bot:localhost:8481: {recovery key} - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
+  core.keybackup [INFO] Set up secret storage for @bot:localhost:8481 with the key {key id}
+  core.keybackup [INFO] Stored the bot's cross-signing keys in secret storage: master, self_signing, user_signing
+  core.keybackup [INFO] Created the key backup {version} of @bot:localhost:8481, all room keys of the bot are uploaded to it
+  ```
+  On later starts the bot logs nothing about its backup, as it's still valid.
+- Check: the recovery key matches the default secret storage key (`m.secret_storage.default_key`), which decrypts
+  `m.cross_signing.master`, `.self_signing` and `.user_signing`, the master key being the one alice sees for the bot,
+  and `m.megolm_backup.v1`, the private key of the current key backup, which is signed by the bot's master key.
+
+Secret storage or a backup the bot can't read needs restarts and changes to the bot's account data, so it isn't scripted.
+To check it manually, stop the bot and make another secret storage key the default, e.g. by letting Element set up
+recovery as the bot, or by writing `m.secret_storage.key.{id}` and `m.secret_storage.default_key` with the admin API's
+token of the bot, and start the bot again:
+- With another session of the bot logged in, it doesn't back up its keys:
+  ```
+  core.keybackup [ERROR] Not backing up the bot's keys: @bot:localhost:8481 already has a secret storage the bot can't read, e.g. set up by another client, and the account has other sessions: {device} ({name}). ...
+  ```
+  The check above fails then.
+- As the account's only session, or with `replace_cross_signing_keys: true`, it replaces them, keeping its recovery key:
+  ```
+  core.keybackup [WARNING] Replacing the secret storage of @bot:localhost:8481, which the bot can't read, as the bot is its only session.
+  core.keybackup [INFO] Set up secret storage for @bot:localhost:8481 with the key {key id}
+  core.keybackup [INFO] Stored the bot's cross-signing keys in secret storage: master, self_signing, user_signing
+  core.keybackup [WARNING] Replacing the key backup {version} of @bot:localhost:8481, which the bot can't read, as the bot is its only session.
+  core.keybackup [INFO] Created the key backup {version + 1} of @bot:localhost:8481, all room keys of the bot are uploaded to it
+  ```
+- With another recovery key set as `matrix.recovery_key`, it doesn't back up its keys:
+  `core.keybackup [ERROR] Not backing up the bot's keys: matrix.recovery_key doesn't match the secret storage of @bot:localhost:8481.`
 
 ### Invites
 
@@ -583,6 +655,13 @@ core.pluginloader [DEBUG] Running Command {command line without the prefix} with
 | `fuzzy matching`                          | alice   | main       | `!ehco fuzzy`                   | `Running Command ehco fuzzy with args ['fuzzy']`           | `fuzzy`          |
 
 Check: the reply's body contains the text. Replies over federation may take up to 25s.
+
+#### `room keys in key backup`
+
+The room key of alice's message `echo in encrypted room`, which the bot received with it.
+
+- Check: within 20s, the bot's key backup holds the room key of the session alice sent the message with, in main,
+  decrypted with the backup key from the bot's secret storage, its `sender_key` being alice's device's identity key.
 
 #### `bot's messages unreadable on a device that isn't cross-signed`
 
@@ -733,8 +812,9 @@ carol (power level 0) in main: `!quote_del x` (`quote_del` needs power level 50)
 bob (hs2, power level 50) in main: `!quote_del x`
 
 - Log: `core.pluginloader [DEBUG] Running Command quote_del x with args ['x']`
-- Reply: `m.notice` `Usage: quote_delete <id>` (`x` isn't a quote id), nothing is deleted.
-- Check: `Usage: quote_delete <id>` and not `Required power level`.
+- Reply: `m.notice` ``` `x` isn't a whole number (`<quote_id>`). ``` followed by the usage line ``Usage: `!quote_del <quote_id>` ``,
+  nothing is deleted.
+- Check: ``Usage: `!quote_del <quote_id>` `` and not `Required power level`, with the prefix the script has been given.
 
 ### Plugins
 
@@ -825,6 +905,13 @@ if the plugin logs more.
 - Reply to each: `m.text` `python is **not** useful` or `python is useful`, never `python is **** useful`.
 - Check: every reply matches `python is (\*\*not\*\* )?useful` exactly, and one is `python is useful`.
 
+#### `pick with the sender's name`
+
+`!pick nose`
+
+- Reply: `m.text` `Eeeew! alice, do that somewhere private!`, `%u` replaced with the sender's display name
+- Check: `^Eeeew! alice, do that somewhere private!$`
+
 #### `roll`
 
 `!roll 3d8`
@@ -839,6 +926,13 @@ if the plugin logs more.
 
 - Reply: `m.notice` `Malformed argument! Use 1d6, 3d10 etc.`
 - Check: `Malformed argument`
+
+#### `roll without dice`
+
+`!roll`
+
+- Reply: `m.notice` `` `<dice>` is missing. `` followed by the usage line ``Usage: `!roll <dice> [<comment> ...]` ``
+- Check: ``^`<dice>` is missing\.\s+Usage: `!roll <dice> \[<comment> \.\.\.\]`$``, with the prefix the script has been given
 
 #### `meter`
 
@@ -1611,6 +1705,59 @@ carol in main: `!quote_del 1`
 - Reply: `m.notice` `Quote {id} restored`
 - Check: the reply as above.
 
+#### `quote_list`
+
+`!quote_list`
+
+- Reply: `m.notice`, the ids of the quotes of main, `{n}` of [`quote_add`](#quote_add) and `{id}` of
+  [`quote_add in several lines`](#quote_add-in-several-lines), followed by a line about `quote_list <id>`:
+  ```
+  **Quotes of this room:** {n}, {id}
+  ```
+  Two ids in a row are listed as they are, three or more as a range (`1–5`).
+- Check: ``^\*\*Quotes of this room:\*\* {n}, {id}\s``
+
+#### `quote_list from an id`
+
+`!quote_list {n}`
+
+- Reply: `m.notice`, the quotes from `{n}` on with their first message or action, the annotation of `{id}` isn't shown:
+  ```
+  **Quotes from {n} on:**
+  {n}: <alice> hello there {time}
+  {id}: <Arthur> Don't panic
+  ```
+- Check: the reply as above, nothing after it.
+
+#### `quote_search`
+
+`!quote_search {time}`
+
+- Reply: `m.notice`, the quotes containing `{time}` with the line containing it, the annotation of `{id}` with its
+  markdown escaped, followed by ``` `!quote <id>` posts one of them. ```:
+  ```
+  **2 quotes match** {time}:
+  {n}: <alice> hello there {time}
+  {id}: \[see \[Heart of Gold\](https://example.org) <b>{time}</b>\]
+  ```
+- Check: ``^\*\*2 quotes match\*\* {time}:\s+{n}: <alice> hello there.*\s+{id}: \\\[see \\\[Heart of Gold.*`!quote <id>` posts``,
+  with the prefix the script has been given
+
+#### `quote with an unknown id`
+
+`!quote 99999999`
+
+- Reply: `m.notice` `Quote 99999999 not found, the nearest is {id}`: the highest id shown in main.
+- Check: the reply as above.
+
+#### `quote prev`, `quote next`, `quote next at the end`
+
+`!quote prev`, `!quote next`, `!quote next`. The quote posted last in main is `{id}`, by
+[`quote search with an apostrophe`](#quote-search-with-an-apostrophe).
+
+- Replies: `m.text`, quote `{n}`, then quote `{id}`, then `m.notice` `No quote after {id}`.
+- Check: ``^\*\*Quote {n}\*\*:``, ``^\*\*Quote {id}\*\*:``, `^No quote after {id}$`
+
 #### `bot reacts to a quote with its reactions`
 
 Twice: `!quote {n}`, then alice reacts to the posted quote with 👍.
@@ -1677,6 +1824,13 @@ alice in plain: `!quote {n}`
 - Reply: `m.text`, the quote of [`quote_add`](#quote_add) as in [`quote <search>`](#quote-search), without
   `Match 1 of 1`.
 - Check: `hello there`
+
+#### `quote_list shows shared quotes`
+
+alice in plain: `!quote_list`
+
+- Reply: `m.notice` ``**Shared by main {time} (`{main}`):** {n}, {id}``, plain has no quotes of its own.
+- Check: the reply as above.
 
 #### `shared quotes are changed in their room`
 
@@ -1749,16 +1903,25 @@ runs.
 
 #### `wiki`, `wd`
 
-`!wiki Matrix (protocol)`, then `!wd Python`
+`!wiki Matrix (protocol)`, then `!wd Zurück in die Zukunft`
 
 - Reply to each: `m.notice` `[{title}]({url}): {summary}`, the first three sentences of the article, which may change:
   ```
   [Matrix (protocol)](https://en.wikipedia.org/wiki/Matrix_(protocol)): Matrix (sometimes stylized as [matrix] or [m] for short) is an open standard and communication protocol for real-time communication. ...
   ```
   ```
-  [Python (Programmiersprache)](https://de.wikipedia.org/wiki/Python_(Programmiersprache)): Python ([ˈpʰaɪθn̩], [ˈpʰaɪθɑn], auf Deutsch auch [ˈpʰyːtɔn]) ist eine universell nutzbare, ...
+  [Zurück in die Zukunft](https://de.wikipedia.org/wiki/Zur%C3%BCck_in_die_Zukunft): Zurück in die Zukunft (im englischen Original Back to the Future) ist ...
   ```
 - Check: `en\.wikipedia\.org`, `de\.wikipedia\.org`, within 30s.
+
+#### `w with the exact title`
+
+`!w futurama`
+
+- Reply: `m.notice` `[Futurama](https://en.wikipedia.org/wiki/Futurama): Futurama is an American animated science fiction sitcom ...`,
+  the article of that title (ignoring case), which the wikipedia library's suggestion would change to "futural", finding
+  no article. The suggestion is only asked if there's no article of that title.
+- Check: `^\[Futurama\]\(https://en\.wikipedia\.org/wiki/Futurama\): `, within 30s.
 
 Wikipedia occasionally refuses requests, answering with an error page instead of JSON. The check fails then, run the
 tests again:
@@ -2163,7 +2326,7 @@ alice: `!sample_clear` again. The handler raises a `UserError`, which the bot po
 
 carol: `!sample_store Slimer`
 
-- Reply: `m.notice` `Required power level for command sample_store not met`
+- Reply: `m.notice` `Required power level for command sample_store Slimer not met`
 - Check: this reply
 
 #### `wrong argument answered with usage`
@@ -2305,8 +2468,9 @@ alice: `!sample_remove_command`, which removes itself and the watch
 
 alice: `!help sample`. Sending the removed command isn't checked: fuzzy matching would run `sample_add_command` for it.
 
-- Reply: `m.notice` listing the plugin's commands, without `sample_remove_command`
-- Check: `sample_schedule` is listed, `sample_remove_command` isn't
+- Reply: `m.notice` listing the plugin's commands, without `` `!sample_remove_command` `` (the description of
+  `sample_add_command` still mentions it)
+- Check: `` `!sample_schedule `` is listed, `` `!sample_remove_command` `` isn't
 
 #### `a notice per word`
 
@@ -2428,8 +2592,8 @@ alice in the replacement: `!quote {id}`
 alice in the replacement: `!quote_del x`. alice created the version 12 room and isn't listed in its power levels,
 `quote_del` needs power level 50.
 
-- Reply: `m.notice` `Usage: quote_delete <id>`
-- Check: `Usage: quote_delete <id>` and not `Required power level`.
+- Reply: `m.notice` ``` `x` isn't a whole number (`<quote_id>`). ``` followed by the usage line ``Usage: `!quote_del <quote_id>` ``
+- Check: ``Usage: `!quote_del <quote_id>` `` and not `Required power level`, with the prefix the script has been given.
 
 ### Managing the bot
 
