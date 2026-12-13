@@ -402,6 +402,19 @@ After the first sync, following `Logged in as`, the bot starts the plugins' time
 `cashup` and `coingecko` are deprecated and log a warning before their `Loaded plugin` line:
 `plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release`,
 `plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in a future release`.
+They still use the old plugin interface, which is deprecated as well, and log that too, `cashup` also the parts of
+matrix-nio it uses:
+
+```
+core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working first when the old plugin interface is removed.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working first when the old plugin interface is removed.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working first when the old plugin interface is removed.
+core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+```
+
+Without these lines, plugins of the old interface would stop working when it's removed without their admins having been
+warned.
 
 `sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
 first:

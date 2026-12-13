@@ -7,6 +7,15 @@ their release, then under "Past".
 Breaking changes on the `master` branch that haven't been released yet.
 
 ### Deprecations
+- The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, the helpers of `core.chat_functions`,
+  `core.membership`, `core.roommap` and `core.version` used by plugins, and everything from matrix-nio: `command.client`,
+  `command.room`, `command.event`, `plugin.get_client()`, the clients, rooms and events handed to hooks, timers, buttons
+  and room upgrade handlers, `from nio import ...`) is deprecated, replaced by `smith_api`. Plugins using it keep working
+  until it's removed in a later release, announced here, and are loaded with the warning
+  `Plugin {name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release.`,
+  and one warning for each part of matrix-nio they use, which stops working first. All bundled plugins except the
+  deprecated cashup, coingecko and sonarr use `smith_api`. To update a plugin of your own, see
+  [PLUGINS.md](PLUGINS.md#moving-from-the-old-interface).
 - Plugin songlinks: the item `API-key` in `plugins/songlinks/songlinks.yaml` is renamed to `api_key`. `API-key` is still
   read for now, with a warning to rename it.
 

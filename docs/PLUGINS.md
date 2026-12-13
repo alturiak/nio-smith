@@ -7,8 +7,10 @@ client is reachable from it, so plugins keep working when the bot moves from mat
 
 The [sample plugin](../plugins/sample/sample.py) shows most of the interface, and serves as a template.
 
-The old interface (`core.plugin.Plugin`, see [plugins/README.md](../plugins/README.md)) keeps working for now. It's
-going to be deprecated, see [Moving from the old interface](#moving-from-the-old-interface).
+The old interface (`core.plugin.Plugin`, see [plugins/README.md](../plugins/README.md)) is deprecated: it keeps working
+until it's removed in a later release, announced in [BREAKING.md](BREAKING.md). A plugin using it is loaded with a
+warning, and with one for each part of matrix-nio it uses, which stops working first. See
+[Moving from the old interface](#moving-from-the-old-interface).
 
 ## A first plugin
 

@@ -1,6 +1,7 @@
 # Plugins
 New plugins are written with the plugin interface `smith_api`, see [docs/PLUGINS.md](../docs/PLUGINS.md). The interface
-described below (`core.plugin.Plugin`) keeps working for now, and is going to be deprecated.
+described below (`core.plugin.Plugin`) is deprecated: it keeps working until it's removed in a later release, announced in
+[docs/BREAKING.md](../docs/BREAKING.md), and plugins using it are loaded with a warning.
 
 ## Included Plugins
 Note: automatic loading of plugins can be configured by allow- and denylist in the bot's configuration.  

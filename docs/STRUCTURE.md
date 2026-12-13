@@ -101,7 +101,7 @@ defined for when a error is found while the config file is being processed.
 
 The old plugin interface, as described in [plugins/README.md](../plugins/README.md): plugins import `Plugin` from
 `core/plugin.py`, it's implemented in `core/compat/plugin.py`. Its classes keep the module name `core.plugin`, by which
-jsonpickle refers to them in the plugins' state. New plugins use `smith_api` ([PLUGINS.md](PLUGINS.md)).
+jsonpickle refers to them in the plugins' state. It's deprecated, new plugins use `smith_api` ([PLUGINS.md](PLUGINS.md)).
 
 #### `core/files.py`
 
@@ -157,6 +157,12 @@ and keeps backups. Data stored by the old interface (jsonpickle) is read as vers
 The adapter between the plugin loader and plugins of the old interface (`LegacyPlugin`): runs their commands, hooks,
 buttons and timers with matrix-nio's objects, as they expect them. `PluginView` shows plugins of the new interface to
 those of the old one, e.g. to help, as they know plugins.
+
+#### `core/compat/deprecation.py`
+
+Logs that a plugin uses the deprecated old interface when the plugin loader loads it, and each part of matrix-nio it
+uses once (`from nio import ...`, `command.client`, hooks and timers, whose handlers get nio's objects), found in the
+plugin's source, as the compatibility layer itself hands nio's objects around.
 
 #### `core/compat/state.py`
 
