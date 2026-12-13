@@ -29,8 +29,10 @@ from smith_api.context import (
     UpgradeContext,
     Users,
 )
+from smith_api.config import item
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, PrivilegeError, UserError
+from smith_api.oldstate import OldCommand, OldHook, OldState, OldTimer
 from smith_api.plugin import API_VERSION, Plugin
 from smith_api.types import CommandSummary, Edit, Event, Member, NoticeSet, Message, PluginSummary, Profile, Reaction, Room, SentMessage, User
 
@@ -54,6 +56,10 @@ __all__ = [
     "Member",
     "Message",
     "NoticeSet",
+    "OldCommand",
+    "OldHook",
+    "OldState",
+    "OldTimer",
     "Plugin",
     "PluginSummary",
     "PrivilegeError",
@@ -68,4 +74,5 @@ __all__ = [
     "User",
     "UserError",
     "Users",
+    "item",
 ]

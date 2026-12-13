@@ -43,7 +43,7 @@ All handlers are coroutine functions (`async def`).
   new_room_id)` (moving everything to another room as after a room upgrade, without verifying that it is the
   replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
-  keeps it from being loaded
+  keeps it from being loaded. Version 2 added `@plugin.on_old_state` and `item(old_names=)`
 
 ## Declarations
 
@@ -55,6 +55,7 @@ All handlers are coroutine functions (`async def`).
 | `@plugin.handler` | a handler dynamic registrations refer to, see [Dynamic registrations](#dynamic-registrations) |
 | `@plugin.on_start`, `@plugin.on_stop` | when the bot starts and stops, e.g. to open and close a session with a service |
 | `@plugin.on_room_upgrade` | moving what the plugin keeps about a room to its replacement |
+| `@plugin.on_old_state` | taking over the dynamic registrations of the old interface, see [Moving from the old interface](#moving-from-the-old-interface) |
 | `@plugin.migration(from_version=)` | converting stored data to the next `data_version` |
 
 Options of declarations may be read from the plugin's configuration, as a function of it:
@@ -163,6 +164,19 @@ The items are read from `plugins/rss/rss.yaml` in the configuration folder. Miss
 wrong type keep the plugin from being loaded, with a message naming them; unknown items are logged as a warning. Room
 ids in the configuration are translated to their replacements after room upgrades. Ship a `rss.sample.yaml` with the
 plugin as a template.
+
+An item that has been renamed, e.g. from a name that isn't a Python identifier, is declared with `item()`, which takes
+what `dataclasses.field()` takes. Its earlier names are still read if it isn't given by its name, with a warning to
+rename it:
+
+```python
+from smith_api import item
+
+
+@dataclass
+class Config:
+    api_key: str = item(old_names=["API-key"])
+```
 
 ## Data
 
@@ -391,4 +405,23 @@ async def test_cake():
 | `command.plugin_loader.room_upgrader.request()`, `core.membership.leave`, `client.room_forget()`, `core.roommap.resolve` | `await ctx.request_room_upgrade(old, new)`, `await ctx.leave_room(room_id, forget=)` (`Plugin(..., privileged=True)`), `ctx.bot.resolve_room(room_id)` |
 
 Data stored by the old interface is read by a plugin rewritten for `smith_api` as version 1 of its data. The state of its
-dynamic registrations (`<name>_state.json`) isn't taken over: it's kept as `<name>_state.json.old`.
+dynamic registrations (`<name>_state.json`) isn't read by the bot: it's kept as `<name>_state.json.old`. A plugin takes
+over what it stands for, e.g. the rooms a feature was turned on in with dynamic hooks, with a handler declared with
+`@plugin.on_old_state`. It's run once, when the bot starts and finds the old state, before the start handlers, and gets
+an `OldState`; the old state is set aside afterwards. If the handler raises an exception, the plugin is unloaded and the
+old state is kept for the next start:
+
+```python
+@plugin.on_old_state
+async def enabled_rooms(ctx: Context, state: OldState):
+    await ctx.data.set("rooms", state.hook_rooms("m.room.message", "songlinks_message"))
+```
+
+- `state.hooks`: the dynamic hooks, `OldHook` with `event_type` (`m.room.message`, `m.reaction`, `m.replace`), `handler`
+  (the name of the function they called), `rooms`, `event_ids` and `context` (what `set_hook_context()` kept, by event id)
+- `state.commands`: the dynamic commands, `OldCommand` with `name`, `handler`, `help`, `power_level` and `rooms`
+- `state.timers`: the timers, `OldTimer` with `name`, `handler`, `frequency`, `last_run` and `dynamic`
+- `state.hook_rooms(event_type, handler)`: the rooms of the hooks of an event type calling a function
+
+Rooms are translated to their replacements after room upgrades. The functions aren't imported, as they may not exist
+anymore. `await bot.old_state(state)` runs the handlers in tests with `FakeBot`.

@@ -14,7 +14,7 @@ from smith_api.errors import DeclarationError
 from smith_api.types import Edit, Event, Message, Reaction
 
 # the version of the interface, see Plugin(api=)
-API_VERSION: int = 1
+API_VERSION: int = 2
 
 COMMAND_NAME = re.compile(r"^\w+$")
 
@@ -128,6 +128,7 @@ class Plugin:
         self.start_handlers: list[Callable] = []
         self.stop_handlers: list[Callable] = []
         self.room_upgrade_handlers: list[Callable] = []
+        self.old_state_handlers: list[Callable] = []
 
     def command(self, name: str | None = None, *, power_level: Configurable[int] = 0, rooms: Configurable[list[str] | None] = None) -> Callable:
         """
@@ -271,6 +272,23 @@ class Plugin:
 
         check_handler(handler, "Room upgrade handler")
         self.room_upgrade_handlers.append(handler)
+        return handler
+
+    def on_old_state(self, handler: Callable) -> Callable:
+        """
+        Declare a handler taking over the dynamic registrations the plugin left in `<name>_state.json` when it was written
+        for the old plugin interface, e.g. the rooms a feature was turned on in, by storing them in its data. It's run once,
+        when the bot starts and finds such a state, before the start handlers. It gets a Context and an OldState. The old
+        state is set aside as `<name>_state.json.old` afterwards; if the handler raises an exception, the plugin is unloaded
+        and the state is kept for the next start
+
+            @plugin.on_old_state
+            async def enabled_rooms(ctx: Context, state: OldState):
+                await ctx.data.set("rooms", state.hook_rooms("m.room.message", "songlinks_message"))
+        """
+
+        check_handler(handler, "Old state handler")
+        self.old_state_handlers.append(handler)
         return handler
 
     def handler(self, handler: Callable) -> Callable:

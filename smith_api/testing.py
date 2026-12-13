@@ -23,6 +23,7 @@ from smith_api.arguments import ArgumentError, parse, resolve_arguments
 from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext, UpgradeContext
 from smith_api.data import Data, DataStore
 from smith_api.errors import MatrixRequestError, UserError
+from smith_api.oldstate import OldState
 from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
 from smith_api.plugin import Plugin, resolve
 from smith_api.types import CommandSummary, Edit, Event, Message, PluginSummary, Profile, Reaction, SentMessage
@@ -470,6 +471,11 @@ class FakeBot:
     async def start(self) -> None:
         for handler in self.plugin.start_handlers:
             await handler(Context(self.host))
+
+    async def old_state(self, state: OldState) -> None:
+        """Run the plugin's handlers taking over the dynamic registrations of the old plugin interface"""
+        for handler in self.plugin.old_state_handlers:
+            await handler(Context(self.host), state)
 
     async def stop(self) -> None:
         for handler in self.plugin.stop_handlers:

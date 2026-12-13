@@ -158,6 +158,12 @@ The adapter between the plugin loader and plugins of the old interface (`LegacyP
 buttons and timers with matrix-nio's objects, as they expect them. `PluginView` shows plugins of the new interface to
 those of the old one, e.g. to help, as they know plugins.
 
+#### `core/compat/state.py`
+
+Reads the state of the old interface (`<name>_state.json`, jsonpickle) for plugins rewritten for `smith_api`, without
+importing the functions it refers to: their dynamic hooks, dynamic commands and timers, handed to their handlers declared
+with `@plugin.on_old_state` when the bot starts. The state is set aside as `<name>_state.json.old` afterwards.
+
 #### `core/powerlevels.py`
 
 Determines the power level of users. matrix-nio doesn't know yet that the creators of version 12 rooms have an infinite
@@ -224,7 +230,7 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,
   `daily(at=)`, `weekly(on=, at=)`, `handler` (for dynamic registrations), `migration`, `on_start`, `on_stop`,
-  `on_room_upgrade`; `resource()` for files shipped with the plugin
+  `on_room_upgrade`, `on_old_state`; `resource()` for files shipped with the plugin
 - `smith_api/context.py`: what handlers get: `CommandContext`, `EventContext`, `TimerContext`, `ButtonContext`, with
   `reply()`, `send()`, `watch()`, the room, the sender, the plugin's configuration, its data, its dynamic commands and
   its scheduled calls (`ctx.schedule`), its folder for other files (`ctx.files`), finding users (`ctx.users`), the
@@ -235,7 +241,9 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
   plugins and commands as help shows them
 - `smith_api/arguments.py`: arguments of commands, parsed from the handler's signature (users and rooms looked up), and
   their usage line
-- `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`
+- `smith_api/config.py`: typed configuration, a dataclass the plugin declares, read from `plugins/<name>/<name>.yaml`,
+  with `item(old_names=)` for renamed items
+- `smith_api/oldstate.py`: the dynamic registrations of the old interface (`OldState`), handed to `on_old_state` handlers
 - `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver, `PrivilegeError`
 - `smith_api/testing.py`: `FakeBot`, running a plugin's handlers without a homeserver, e.g. in unit tests
 

@@ -9,6 +9,31 @@ from smith_api.errors import ConfigError
 
 # items every plugin may have, read by the bot itself
 COMMON_ITEMS: set[str] = {"doc_url"}
+# the key in the metadata of a field listing the earlier names of its item, still read if the item isn't given by its name
+OLD_NAMES: str = "old_names"
+
+
+def item(*, old_names: tuple[str, ...] | list[str] = (), **kwargs: Any) -> Any:
+    """
+    A field of a configuration, like dataclasses.field(), for an item that has been renamed, e.g. from a name that isn't a
+    Python identifier. Its earlier names are still read if it isn't given by its name, with a warning to rename it
+
+        api_key: str = item(old_names=["API-key"])
+
+    :param old_names: the item's earlier names
+    :param kwargs: what dataclasses.field() takes, e.g. default
+    """
+
+    return dataclasses.field(metadata={**kwargs.pop("metadata", {}), OLD_NAMES: tuple(old_names)}, **kwargs)
+
+
+def given_name(field: dataclasses.Field, values: dict[str, Any]) -> str | None:
+    """
+    :return: the name the item of a field is given by in a configuration file: its name, or else one of its earlier names,
+             None if it isn't given
+    """
+
+    return next((name for name in (field.name, *field.metadata.get(OLD_NAMES, ())) if name in values), None)
 
 
 def matches(value: Any, hint: Any) -> bool:
@@ -62,11 +87,12 @@ def load(config_class: type, values: dict[str, Any] | None, source: str) -> Any:
     problems: list[str] = []
     arguments: dict[str, Any] = {}
     for name, field in fields.items():
-        if name in values:
-            value: Any = values[name]
+        given: str | None = given_name(field, values)
+        if given is not None:
+            value: Any = values[given]
             hint: Any = hints.get(name, Any)
             if not matches(value, hint):
-                problems.append(f"`{name}` has to be {getattr(hint, '__name__', hint)}, not {type(value).__name__}")
+                problems.append(f"`{given}` has to be {getattr(hint, '__name__', hint)}, not {type(value).__name__}")
                 continue
             if typing.get_origin(hint) in (set, tuple) or hint in (set, tuple):
                 value = (typing.get_origin(hint) or hint)(value)
@@ -85,5 +111,20 @@ def unknown_items(config_class: type, values: dict[str, Any] | None) -> list[str
 
     if not isinstance(values, dict) or config_class is None:
         return []
-    fields: set[str] = {field.name for field in dataclasses.fields(config_class)}
+    fields: set[str] = {name for field in dataclasses.fields(config_class) for name in (field.name, *field.metadata.get(OLD_NAMES, ()))}
     return sorted(str(name) for name in values if name not in fields and name not in COMMON_ITEMS)
+
+
+def renamed_items(config_class: type, values: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """
+    :return: the items in a configuration file given by an earlier name, as (earlier name, name), to be renamed
+    """
+
+    if not isinstance(values, dict) or config_class is None:
+        return []
+    renamed: list[tuple[str, str]] = []
+    for field in dataclasses.fields(config_class):
+        given: str | None = given_name(field, values)
+        if given is not None and given != field.name:
+            renamed.append((given, field.name))
+    return renamed
