@@ -6,7 +6,9 @@ their release, then under "Past".
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-None yet.
+### Deprecations
+- Plugin songlinks: the item `API-key` in `plugins/songlinks/songlinks.yaml` is renamed to `api_key`. `API-key` is still
+  read for now, with a warning to rename it.
 
 ## Recent
 ### v0.0.14 (2026-12-13)

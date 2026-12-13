@@ -92,6 +92,9 @@ LEGACY_DATES_ROOM = "!legacy:localhost"
 # the room of a quote in the quote plugin's data format before version 3, and its legacy_room for the quotes without a room
 LEGACY_QUOTES_ROOM = "!quotes:localhost"
 LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
+# the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it
+# takes over
+OLD_STATE_ROOM = "!songlinks:localhost"
 
 
 def log(message: str):
@@ -352,11 +355,14 @@ class Environment:
         configuration files from the samples.
         """
 
-        def configure(plugin: str, settings: dict, keep: bool = False):
-            # keep: don't replace settings which are configured already
+        def configure(plugin: str, settings: dict, keep: bool = False, renamed: dict[str, str] | None = None):
+            # keep: don't replace settings which are configured already, renamed: new names of items by their old ones
             config_path = os.path.join(self.dir, "plugins", plugin, f"{plugin}.yaml")
             with open(config_path) as f:
                 config: dict = yaml.safe_load(f) or {}
+            for old_name, new_name in (renamed or {}).items():
+                if old_name in config:
+                    config.setdefault(new_name, config.pop(old_name))
             config = {**settings, **config} if keep else {**config, **settings}
             with open(config_path, "w") as f:
                 yaml.safe_dump(config, f, sort_keys=False)
@@ -398,7 +404,7 @@ class Environment:
         )
         # only checked as far as possible without an account, real credentials entered by hand are kept
         configure("gamedetails", {"pcgw_username": DUMMY_CREDENTIAL, "pcgw_password": DUMMY_CREDENTIAL}, keep=True)
-        configure("songlinks", {"API-key": DUMMY_CREDENTIAL}, keep=True)
+        configure("songlinks", {"api_key": DUMMY_CREDENTIAL}, keep=True, renamed={"API-key": "api_key"})
         configure("youtube", {"api_key": DUMMY_CREDENTIAL}, keep=True)
 
     def sync_plugins(self):
@@ -711,6 +717,31 @@ class Environment:
         with open(path, "w") as f:
             json.dump(data, f)
 
+    def plant_old_songlinks_state(self):
+        """
+        Write the state of the songlinks plugin as the old plugin interface did, with songlinks turned on in OLD_STATE_ROOM as
+        dynamic hooks: the plugin takes them over when it starts, and the bot logs that (docs/TESTING.md, "Bot start")
+        """
+
+        def hook(event_type: str, method: str) -> dict:
+            return {
+                "py/object": "core.plugin.PluginHook",
+                "event_type": event_type,
+                "method": {"py/function": f"plugins.songlinks.songlinks.{method}"},
+                "room_id_list": [OLD_STATE_ROOM],
+                "event_ids": [],
+                "hook_type": "dynamic",
+            }
+
+        # dynamic commands, dynamic hooks, timers and buttons
+        state = {
+            "py/tuple": [{}, {"m.room.message": [hook("m.room.message", "songlinks_message")], "m.replace": [hook("m.replace", "songlinks_edit")]}, [], {}]
+        }
+        path = os.path.join(self.dir, "plugins", "songlinks", "songlinks_state.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(state, f)
+
     def plant_legacy_quotes(self):
         """
         Add quotes in the quote plugin's data format before version 3 (jsonpickle objects in quotes) to its data, replacing
@@ -766,6 +797,7 @@ class Environment:
         self.plant_stale_timer()
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
+        self.plant_old_songlinks_state()
         self.start_homeservers()
         self.start_bot()
         log(f"Running. Run the tests with: {self.test_command()}")

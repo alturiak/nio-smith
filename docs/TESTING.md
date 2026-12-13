@@ -209,8 +209,9 @@ The plugins' sample configurations are used as they are, except for:
       marker: "Kittygram"
   ```
 - `plugins/gamedetails/gamedetails.yaml` (`pcgw_username`, `pcgw_password`), `plugins/songlinks/songlinks.yaml`
-  (`API-key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
-  without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there.
+  (`api_key`) and `plugins/youtube/youtube.yaml` (`api_key`): `release-tests`, a dummy, as the plugins aren't loaded
+  without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there, and
+  renames songlinks' earlier item `API-key` to `api_key`.
 
 `sonarr` needs a server and a room id, so it isn't loaded, which the tests don't need.
 
@@ -442,6 +443,17 @@ plugins.quote [INFO] quote: moved 2 quotes without a room to the legacy_room !le
 ```
 Without these lines, quotes stored by earlier versions would be lost. They keep their ids, so the quotes added by the tests
 get ids from 900004 on.
+
+`testenv.py start` also writes the state of the songlinks plugin as the old plugin interface did
+(`plugins/songlinks/songlinks_state.json`, jsonpickle objects of `core.plugin.PluginHook`), with songlinks turned on in
+the room `!songlinks:localhost`, which doesn't exist, as dynamic hooks of `songlinks_message` and `songlinks_edit`. When
+the plugin starts, it adds the room to the rooms songlinks are turned on in, in its data (`rooms` in
+`plugins/songlinks/songlinks.json`), and the bot logs:
+```
+core.smith_runtime [INFO] Plugin songlinks has taken over the dynamic registrations of the old plugin interface in plugins/songlinks/songlinks_state.json, it's kept as plugins/songlinks/songlinks_state.json.old.
+```
+Without this line, the rooms songlinks were turned on in would be lost when upgrading, or the old state would be
+replaced without being taken over, if `core.smith_runtime [WARNING] plugins/songlinks/songlinks_state.json is the state of the old plugin interface, which plugin songlinks doesn't use anymore.` is logged instead.
 
 ## Rooms
 

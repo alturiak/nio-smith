@@ -27,11 +27,11 @@ patterns:
   soundcloud: '/\w+?/.+'
   anything: '.+'
 
-# Mandatory API-key
-# API-key:
+# Mandatory key of the musiclink.one API (earlier `API-key`)
+# api_key:
 
-# List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
-# allowed_rooms: []
+# List of room ids the command songlinks is offered in (if empty, all rooms)
+# room_list: []
 
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/songlinks/README.md"
