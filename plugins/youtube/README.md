@@ -39,7 +39,9 @@ This plugin requires configuration in `youtube.yaml`:
 - `api_key`: mandatory API-Key for youtube - see https://developers.google.com/youtube/v3/getting-started
 - `enable_dislikes`: optionally enable displaying dislikes (queries an additional API
   from https://returnyoutubedislike.com/)
-- `allowed_rooms`: List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
+- `room_list`: List of room ids the command `youtube` is offered in (if empty, all rooms)
+
+The rooms previews are enabled in are kept in `plugins/youtube/youtube.json` in the data folder.
 
 ## External Requirements
 

@@ -1,35 +1,61 @@
+import asyncio
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
-import asyncio
 import requests
-from nio import AsyncClient, RoomMessageText
+from humanize import intword, naturaldate, precisedelta
 from urlextract import URLExtract
-
-from core.bot_commands import Command
-from core.chat_functions import get_new_content, get_replaced_event_id
-from core.plugin import Plugin
-import logging
-import re
 from yarl import URL
-from datetime import datetime, timedelta
-from humanize import naturaldate, intword, precisedelta
 
-logger = logging.getLogger(__name__)
-plugin = Plugin(
-    "youtube",
-    "Lookup",
-    "Watches for youtube links and posts video title, description, thumbnail and other various details",
-)
+from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext
 
 # length of youtube's video ids
 VIDEO_ID_LENGTH: int = 11
 
+# how long edits of a message are followed after its previews have been posted, as the old plugin interface did
+EDITS_FOLLOWED: timedelta = timedelta(minutes=60)
 
-def setup():
-    plugin.add_config("api_key", is_required=True)
-    plugin.add_config("room_list", default_value=None, is_required=False)
-    plugin.add_config("enable_dislikes", default_value=True, is_required=True)
-    plugin.add_command("youtube", youtube_command, "Enable/disable automatic youtube link preview")
+
+@dataclass
+class Config:
+    """youtube.yaml"""
+
+    # the key of the YouTube Data API
+    api_key: str
+    # the rooms the command is offered in, all if empty
+    room_list: list[str] = field(default_factory=list)
+    # also show the dislikes estimated by returnyoutubedislike.com
+    enable_dislikes: bool = True
+
+
+plugin = Plugin(
+    "youtube",
+    category="Lookup",
+    description="Watches for youtube links and posts video title, description, thumbnail and other various details",
+    config=Config,
+)
+
+
+@plugin.on_old_state
+async def enabled_rooms(ctx: Context, state: OldState):
+    """Take over the rooms previews were turned on in, kept as dynamic hooks by the old plugin interface"""
+
+    rooms: list[str] = await ctx.data.get("rooms", [])
+    await ctx.data.set("rooms", list(dict.fromkeys(rooms + state.hook_rooms("m.room.message", "youtube_message"))))
+
+
+@plugin.on_room_upgrade
+async def move_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
+    rooms: list[str] = await ctx.data.get("rooms", [])
+    if old_room_id in rooms:
+        await ctx.data.set("rooms", list(dict.fromkeys(new_room_id if room == old_room_id else room for room in rooms)))
+    return []
+
+
+async def is_enabled(ctx: Context, room_id: str) -> bool:
+    return room_id in await ctx.data.get("rooms", [])
 
 
 def parse_duration(iso_duration):
@@ -66,24 +92,18 @@ def parse_duration(iso_duration):
     return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
-async def youtube_command(command: Command):
-    """
-    Turn automatic youtube previews on or off
-    :param command:
-    :return:
-    """
+@plugin.command(rooms=lambda config: config.room_list)
+async def youtube(ctx: CommandContext):
+    """Enable/disable automatic youtube link preview"""
 
-    if plugin.has_hook("m.room.message", youtube_message, room_id_list=[command.room.room_id]):
-        # disable youtube previews
-        plugin.del_hook("m.room.message", youtube_message, room_id_list=[command.room.room_id])
-        plugin.del_hook("m.replace", youtube_edit, room_id_list=[command.room.room_id])
-        await plugin.respond_notice(command, f"Automatic youtube previews disabled.")
-
+    rooms: list[str] = await ctx.data.get("rooms", [])
+    if ctx.room.id in rooms:
+        rooms.remove(ctx.room.id)
+        await ctx.data.set("rooms", rooms)
+        await ctx.reply("Automatic youtube previews disabled.")
     else:
-        # enable youtube previews
-        plugin.add_hook("m.room.message", youtube_message, room_id_list=[command.room.room_id], hook_type="dynamic")
-        plugin.add_hook("m.replace", youtube_edit, room_id_list=[command.room.room_id], hook_type="dynamic")
-        await plugin.respond_notice(command, f"Automatic youtube previews enabled.")
+        await ctx.data.set("rooms", rooms + [ctx.room.id])
+        await ctx.reply("Automatic youtube previews enabled.")
 
 
 def find_video_ids(body: str) -> list[str]:
@@ -120,8 +140,9 @@ def find_video_ids(body: str) -> list[str]:
     return list(dict.fromkeys(video_ids))
 
 
-async def video_message(video_id: str) -> str | None:
+async def video_message(ctx: Context, video_id: str) -> str | None:
     """
+    :param ctx:
     :param video_id: the id of a video
     :return: the details of the video, None if they couldn't be retrieved, e.g. because there's no video with this id
     """
@@ -134,21 +155,21 @@ async def video_message(video_id: str) -> str | None:
     try:
         youtube_response: requests.Response = await asyncio.to_thread(
             requests.get,
-            f'https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={plugin.read_config("api_key")}&fields={fields}&part={parts}',
+            f"https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={ctx.config.api_key}&fields={fields}&part={parts}",
             timeout=10,
         )
     except requests.exceptions.RequestException as err:
-        logger.warning(f"Connection to youtube-API failed: {err}")
+        ctx.log.warning(f"Connection to youtube-API failed: {err}")
         return None
 
     if youtube_response.status_code != 200:
-        logger.warning(f"Error in youtube API response: {youtube_response.status_code}")
+        ctx.log.warning(f"Error in youtube API response: {youtube_response.status_code}")
         return None
 
     response_json: dict[str, Any] = youtube_response.json()
     if not response_json.get("items"):
         # e.g. a typo in the link
-        logger.debug(f"No youtube video with id {video_id}")
+        ctx.log.debug(f"No youtube video with id {video_id}")
         return None
     video = response_json.get("items")[0]
     video_title: str = video.get("snippet").get("title")
@@ -171,7 +192,7 @@ async def video_message(video_id: str) -> str | None:
         youtube_likes: str = "❌"
 
     youtube_dislike_dislikes: int | None = None
-    if plugin.read_config("enable_dislikes"):
+    if ctx.config.enable_dislikes:
         try:
             youtube_dislike_response: requests.Response = await asyncio.to_thread(
                 requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10
@@ -179,9 +200,9 @@ async def video_message(video_id: str) -> str | None:
             if youtube_dislike_response.status_code == 200:
                 youtube_dislike_dislikes = youtube_dislike_response.json().get("dislikes")
             else:
-                logger.warning(f"Error in youtube-dislike API response: {youtube_dislike_response.status_code}")
+                ctx.log.warning(f"Error in youtube-dislike API response: {youtube_dislike_response.status_code}")
         except requests.exceptions.RequestException as err:
-            logger.warning(f"Connection to youtube-dislike-API failed: {err}")
+            ctx.log.warning(f"Connection to youtube-dislike-API failed: {err}")
 
     if video_thumbnail != "":
         link: str = f'<a href="{video_thumbnail}">-</a>'
@@ -205,39 +226,45 @@ async def video_message(video_id: str) -> str | None:
     return message
 
 
-async def youtube_message(client: AsyncClient, room_id: str, event: RoomMessageText):
+async def update_previews(ctx: EventContext, body: str, posted: dict[str, str] | None = None) -> dict[str, str]:
     """
-    Post the details of each video linked in a message
-    :param client:
-    :param room_id:
-    :param event:
-    :return:
-    """
-
-    # for rooms in which the previews have been enabled before edits were followed
-    plugin.add_hook("m.replace", youtube_edit, room_id_list=[room_id], hook_type="dynamic")
-
-    if notices := await plugin.update_notices(client, room_id, {}, find_video_ids(event.body), video_message):
-        # to edit the details along with the message
-        plugin.set_hook_context("m.replace", youtube_edit, event.event_id, notices)
-
-
-async def youtube_edit(client: AsyncClient, room_id: str, event: RoomMessageText, context: dict[str, str] | None):
-    """
-    Follow the edit of a message: the details of videos no longer linked are replaced with those of newly linked ones,
-    or redacted, further ones are posted
-    :param client:
-    :param room_id:
-    :param event: the edit
-    :param context: the details posted for the message so far, by video id
-    :return:
+    Bring the previews for a message in step with the videos it links: post those of new videos, replace or redact those
+    of videos no longer linked
+    :param ctx:
+    :param body: the message's current body
+    :param posted: the previews posted for it so far, event ids by video id
+    :return: the previews posted for it now, event ids by video id
     """
 
-    notices: dict[str, str] = await plugin.update_notices(
-        client, room_id, context or {}, find_video_ids(get_new_content(event).get("body") or ""), video_message
-    )
-    if notices != (context or {}):
-        plugin.set_hook_context("m.replace", youtube_edit, get_replaced_event_id(event), notices or None)
+    notices = ctx.notices(lambda video_id: video_message(ctx, video_id), posted=posted)
+    return await notices.update(find_video_ids(body))
 
 
-setup()
+@plugin.on(Message)
+async def youtube_message(ctx: EventContext[Message]):
+    """Post the details of each video linked in a message, and follow its edits"""
+
+    if await is_enabled(ctx, ctx.room.id) and (posted := await update_previews(ctx, ctx.event.body)):
+        ctx.watch(Edit, of=ctx.event, handler=youtube_edited, expires=EDITS_FOLLOWED, context=posted)
+
+
+@plugin.on(Edit)
+async def youtube_edit(ctx: EventContext[Edit]):
+    """Post previews for videos linked by editing the room's latest message, if it has none yet"""
+
+    if ctx.watching(Edit, handler=youtube_edited, of=ctx.event.replaces) or not await is_enabled(ctx, ctx.room.id):
+        return
+    if posted := await update_previews(ctx, ctx.event.body):
+        ctx.watch(Edit, of=ctx.event.replaces, handler=youtube_edited, expires=EDITS_FOLLOWED, context=posted)
+
+
+@plugin.handler
+async def youtube_edited(ctx: EventContext[Edit]):
+    """Follow the edit of a message with previews: those of videos no longer linked are replaced or redacted"""
+
+    if not await is_enabled(ctx, ctx.room.id):
+        return
+    if posted := await update_previews(ctx, ctx.event.body, ctx.context):
+        ctx.set_context(posted)
+    else:
+        ctx.unwatch(Edit, handler=youtube_edited, of=ctx.event.replaces)

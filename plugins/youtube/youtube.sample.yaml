@@ -6,8 +6,8 @@
 # enable dislikes (queries an additional API from https://returnyoutubedislike.com/)
 # enable_dislikes: True
 
-# List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
-# allowed_rooms: []
+# List of room ids the command youtube is offered in (if empty, all rooms)
+# room_list: []
 
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/youtube/README.md"
