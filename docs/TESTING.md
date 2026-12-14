@@ -2160,22 +2160,25 @@ The message is the room's most recent one.
   `🥷 127.0.0.1/down  DOWN  · 127.0.0.1/offline  DOWN  · 127.0.0.1/blocked  DOWN `
 - Check: these two events
 
-#### `translate invalid language`, `translate enabled`, `translate translates messages`, `translate disabled`
+#### `translate invalid language`, `translate enabled`, `translate translates messages`, `translate disabled`, `translate translates a message replied to`, `translate keeps translations disabled after a reply`
 
 alice in previews: `!translate de xx`, `!translate de en`, `Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?`,
-then `!translate`
+`!translate`, then `Wo ist mein Handtuch?`, `!translate` as a reply to it and `Keine Panik!`
 
 - Replies: `m.notice` each, `Invalid language specified.`,
   ```
   Unidirectional translations (['de']=>en) enabled.  
   **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
   ```
-  `Good morning, how are you today? Where is my towel?`, the wording may change, and `Translations disabled`
+  `Good morning, how are you today? Where is my towel?`, the wording may change, and `Translations disabled`; none to
+  `Wo ist mein Handtuch?`, `Where is my towel?` to the reply, none to `Keine Panik!`
 - Check: `^Invalid language specified\.$`, `^Unidirectional translations \(\['de'\]=>en\) enabled\.`,
-  `(?i)good morning.*towel` within 30s, both sentences being translated, `^Translations disabled$`
+  `(?i)good morning.*towel` within 30s, both sentences being translated, `^Translations disabled$`, `(?i)towel` within
+  30s without enabling translations, the message replied to being read from the encrypted room, no reply to
+  `Keine Panik!` within 6s
 
 This uses Google Translate. If it can't be reached, the bot answers the message with `Error in backend translation module.
-Translations disabled.`, and both following checks fail. Run the tests again.
+Translations disabled.`, and the checks of translations fail. Run the tests again.
 
 #### `youtube enabled`, `youtube disabled`, `songlinks enabled`, `songlinks disabled`
 

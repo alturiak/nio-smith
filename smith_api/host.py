@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from smith_api.data import Data
 
 if TYPE_CHECKING:
-    from smith_api.types import PluginSummary, Profile
+    from smith_api.types import Message, PluginSummary, Profile
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -195,6 +195,10 @@ class Host(ABC):
     @abstractmethod
     async def fetch_image(self, url: str) -> Any:
         """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or read"""
+
+    @abstractmethod
+    async def read_message(self, room_id: str, event_id: str) -> "Message | None":
+        """A text message or notice in a room, see Room.read_message()"""
 
     @abstractmethod
     async def resolve_alias(self, alias: str) -> str | None:

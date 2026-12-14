@@ -14,7 +14,7 @@ import itertools
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any
@@ -175,6 +175,20 @@ class FakeHost(Host):
     def room_user_ids(self, room_id: str) -> list[str]:
         return list(self.__bot.members.get(room_id, {})) + [self.__bot.user_id]
 
+    async def read_message(self, room_id: str, event_id: str) -> Message | None:
+        if (message := self.__bot.messages.get(event_id)) and message.room_id == room_id:
+            return message
+        if (sent := self.__bot._find(event_id)) and sent.room_id == room_id and not sent.redacted and sent.image is None:
+            source: dict[str, Any] = {
+                "event_id": event_id,
+                "room_id": room_id,
+                "sender": self.__bot.user_id,
+                "origin_server_ts": 0,
+                "content": {"msgtype": "m.notice" if sent.notice else "m.text", "body": sent.current},
+            }
+            return Message(id=event_id, room_id=room_id, sender=self.__bot.user_id, timestamp=0, source=source, body=sent.current)
+        return None
+
     async def resolve_alias(self, alias: str) -> str | None:
         return self.__bot.aliases.get(alias)
 
@@ -264,6 +278,8 @@ class FakeBot:
     :param power_levels: power levels of users, 0 if not given
     :param files: the plugin's folder for files it writes, a new temporary folder if not given
     :param sent: what the plugin has sent, in order
+    :param messages: the messages and commands sent to the plugin, by event id, as edited; with what the plugin sent, the
+        ones Room.read_message() finds
     """
 
     def __init__(
@@ -295,6 +311,7 @@ class FakeBot:
         self.rate_limited: bool = False
         self.files: Path = files or Path(tempfile.mkdtemp(prefix=f"{plugin.name}-"))
         self.sent: list[Sent] = []
+        self.messages: dict[str, Message] = {}
         # redacted events that weren't sent by the plugin, rooms left, room upgrades requested
         self.redacted: list[str] = []
         self.left: list[str] = []
@@ -345,17 +362,22 @@ class FakeBot:
     def __event(self, room_id: str, sender: str, content: dict[str, Any]) -> dict[str, Any]:
         return {"event_id": self._event_id(), "room_id": room_id, "sender": sender, "origin_server_ts": int(time.time() * 1000), "content": content}
 
-    async def command(self, text: str, *, room_id: str, sender: str) -> Message:
+    async def command(self, text: str, *, room_id: str, sender: str, reply_to: str | None = None) -> Message:
         """
         Send a command, e.g. `!rss_add https://example.org/feed`: runs its handler like the bot, answering wrong arguments
         with their usage line and users without the power level with a notice. Commands aren't run in rooms they aren't
         offered in
 
+        :param reply_to: the event id of a message the command replies to
         :return: the message containing the command
         """
 
-        source: dict[str, Any] = self.__event(room_id, sender, {"msgtype": "m.text", "body": text})
+        content: dict[str, Any] = {"msgtype": "m.text", "body": text}
+        if reply_to:
+            content["m.relates_to"] = {"m.in_reply_to": {"event_id": reply_to}}
+        source: dict[str, Any] = self.__event(room_id, sender, content)
         message = Message(id=source["event_id"], room_id=room_id, sender=sender, timestamp=source["origin_server_ts"], source=source, body=text)
+        self.messages[message.id] = message
         words: list[str] = text.removeprefix(self.command_prefix).split()
         if not text.startswith(self.command_prefix) or not words:
             raise ValueError(f"{text!r} isn't a command, it has to start with {self.command_prefix!r}")
@@ -394,14 +416,20 @@ class FakeBot:
         await self.__run(ctx, handler, *values)
         return message
 
-    async def message(self, body: str, *, room_id: str, sender: str, relates_to: str | None = None) -> Message:
-        """Send a message, handed to the plugin's handlers of messages and its watches; relates_to e.g. for a reply in a thread"""
+    async def message(self, body: str, *, room_id: str, sender: str, relates_to: str | None = None, reply_to: str | None = None) -> Message:
+        """
+        Send a message, handed to the plugin's handlers of messages and its watches; relates_to e.g. for a reply in a
+        thread, reply_to the event id of a message it replies to
+        """
 
         content: dict[str, Any] = {"msgtype": "m.text", "body": body}
         if relates_to:
             content["m.relates_to"] = {"rel_type": "m.thread", "event_id": relates_to}
+        if reply_to:
+            content.setdefault("m.relates_to", {})["m.in_reply_to"] = {"event_id": reply_to}
         source: dict[str, Any] = self.__event(room_id, sender, content)
         message = Message(id=source["event_id"], room_id=room_id, sender=sender, timestamp=source["origin_server_ts"], source=source, body=body)
+        self.messages[message.id] = message
         await self.__dispatch(message, relates_to)
         return message
 
@@ -440,6 +468,8 @@ class FakeBot:
             replaces=event_id,
             new_content=new_content,
         )
+        if (original := self.messages.get(event_id)) and original.sender == sender:
+            self.messages[event_id] = replace(original, body=body, source=original.source | {"content": original.content | {"body": body}})
         await self.__dispatch(edit, event_id)
         return edit
 

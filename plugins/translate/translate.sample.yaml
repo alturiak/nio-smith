@@ -3,7 +3,7 @@
 # List of room-id the plugin is allowed to work in (if empty, all rooms are allowed)
 # allowed_rooms: []
 
-# minimum power level to activate translation (default: 50)
+# minimum power level to enable and disable translations of the room, translating a single message needs none (default: 50)
 # min_power_level: 50
 
 # list of default source language(s) to translate messages from, if not specified when using !translate (default: ['any'])

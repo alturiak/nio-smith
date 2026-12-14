@@ -45,8 +45,8 @@ All handlers are coroutine functions (`async def`).
   new_room_id)` (moving everything to another room as after a room upgrade, without verifying that it is the
   replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
-  keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited` and
-  `msgtype=` for `send()` and `reply()`
+  keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited`,
+  `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`
 
 ## Declarations
 
@@ -94,7 +94,8 @@ async def links(ctx: EventContext[Message]):
         await ctx.reply("Here's a friendlier frontend: …")
 ```
 
-- `Message`: messages that don't contain commands, with `body` and `formatted_body`
+- `Message`: messages that don't contain commands, with `body`, `formatted_body` and `reply_to` (the event id of the
+  message it replies to, e.g. to read it with `ctx.room.read_message()`). A command's message is `ctx.event`
 - `Reaction`: reactions, with `key` and `relates_to` (the event reacted to)
 - `Edit`: edits of messages by their sender that don't contain commands, of the room's latest message, with `replaces`,
   `new_content`, `body` and `formatted_body`. Watch the edits of a specific message instead, see
@@ -128,7 +129,7 @@ Contexts of commands, events and buttons also have:
 
 | Member | What it offers |
 |---|---|
-| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `has_name` (a name or an address, clients name other rooms after their members), `invited` (the invited members), `await members()`, `await member(user_id)`, `await power_level(user_id)`, `message(event_id)` (a `SentMessage` to edit, redact or react to) |
+| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `has_name` (a name or an address, clients name other rooms after their members), `invited` (the invited members), `await members()`, `await member(user_id)`, `await power_level(user_id)`, `await read_message(event_id)` (a `Message` in the room, e.g. the one a command replies to: its current text with edits, notices too, `None` if the bot can't read it or doesn't trust the device it was sent from), `message(event_id)` (a `SentMessage` to edit, redact or react to) |
 | `ctx.sender` | `User` with `id`, `server`, `await display_name()`, `await link()` (a link with the display name, which mentions the user) |
 | `await ctx.reply(text, ...)` | sends to the room of the command or event, like `send()` |
 
@@ -358,7 +359,8 @@ async def test_cake():
 
 - `FakeBot(plugin, config=, data=, members=, power_levels=, user_id=, command_prefix=, timezone=, files=)`: `members`
   are the bot's rooms with their members' display names by user id, `data` the plugin's data to start with.
-- `await bot.command(text, room_id=, sender=)`, `await bot.message(body, room_id=, sender=, relates_to=)`,
+- `await bot.command(text, room_id=, sender=, reply_to=)`, `await bot.message(body, room_id=, sender=, relates_to=,
+  reply_to=)`,
   `await bot.react(event_id, key, room_id=, sender=)` (clicking buttons), `await bot.edit(event_id, body, room_id=,
   sender=)` run the handlers like the bot: commands, events and watches. A `UserError` is posted as a notice, wrong
   arguments and missing power levels are answered, commands aren't run in rooms they aren't offered in, other exceptions
@@ -368,7 +370,9 @@ async def test_cake():
 - `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`),
   `bot.texts(room_id)`: the current texts of those not redacted. `bot.watches`, `bot.buttons`, `bot.scheduled`,
   `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.room_names`, `bot.invited`, `bot.profiles`, `bot.aliases` and `bot.images` set what
-  room names, invited members, `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find.
+  room names, invited members, `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find. `bot.messages`: the
+  messages and commands sent to the plugin by event id, as edited, which `ctx.room.read_message()` finds besides what the
+  plugin sent.
 - Watches end when they expire, not after a number of messages, and fuzzy matching of names isn't available.
 
 ## Moving from the old interface
