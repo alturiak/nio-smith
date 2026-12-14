@@ -6,7 +6,8 @@ Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on th
 the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)), its
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
-matrix-nio, is done on `master` as well.
+matrix-nio, is done on `master` as well. Phase 5 follows on `master`, phases 6 to 8 on this branch, merged into `master`
+together (see [Phases](#phases)).
 
 ## Goals
 
@@ -631,12 +632,16 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 5. **Backend boundary:** everything in the core that talks to matrix-nio goes behind one interface (`core.backend.Backend`),
    implemented with matrix-nio: the callbacks convert events to `smith_api.types` there, every plugin's `Host` is built
    on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)). The old interface's internals
-   (`core/compat/plugin.py`) are rebuilt on `smith_api` here, with the compatibility module for its `client`.
+   (`core/compat/plugin.py`) are rebuilt on `smith_api` here, with the compatibility module for its `client`. Developed
+   on `master`, as it doesn't depend on Rust.
 6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
 7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
 8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
+
+   Phases 6 to 8 are developed on `rust-rewrite` and merged into `master` together, once the wheels are published and
+   the release tests pass against both backends, before the first release of phase 9.
 9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`. The versions follow semantic versioning
    (decided 2026-12-13, see "Versions" in `docs/BREAKING.md`): the first two are minor releases of 0.x, the one removing
@@ -694,3 +699,7 @@ Questions answered while planning (2026-12-11, #61):
 - The plugin interface is named `smith_api` (renamed from `smith`, 2026-12-11): `smith` is taken on PyPI, where a
   dependency of a plugin could bring a module of the same name, and was easily mistaken for the bot itself. `api` alone
   was too generic, next to the web APIs many plugins use.
+- Phase 5 is developed on `master`, phases 6 to 8 on `rust-rewrite`, merged into `master` together (2026-12-14). The
+  backend boundary doesn't depend on Rust, and on `master` later core changes don't have to be merged across it. The
+  Rust module only reaches `master` with the builds publishing its wheels and the tests running against both backends,
+  so installing the bot never needs a Rust toolchain.
