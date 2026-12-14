@@ -1,8 +1,7 @@
 from dataclasses import dataclass, field
-from re import sub
 from typing import Any
 
-from freetranslate.googletranslate import GoogleTranslate
+import aiohttp
 
 from smith_api import CommandContext, EventContext, Message, Plugin, UpgradeContext, UserError
 
@@ -13,7 +12,7 @@ class Config:
 
     # the rooms the command is offered in, all if empty
     allowed_rooms: list[str] = field(default_factory=list)
-    # the power level needed for the command
+    # the power level needed to enable and disable translations in a room, translating a single message needs none
     min_power_level: int = 50
     # the languages translated from, if the command doesn't name them
     default_source: list[str] = field(default_factory=lambda: ["any"])
@@ -24,6 +23,38 @@ class Config:
 
 
 plugin = Plugin("translate", category="General", description="Provide translations of all room-messages via Google Translate", config=Config)
+
+
+# Google Translate's endpoint for clients without an api key
+TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+TRANSLATE_TIMEOUT_SECONDS = 20
+# language codes Google Translate detects, which have another code in LANGUAGES
+ALIASES = {"iw": "he"}
+
+SYNTAX = "Syntax: `!translate [[bi] source_lang... dest_lang]`, or `!translate [dest_lang]` as a reply to a message"
+
+
+def canonical(language: str) -> str:
+    """A language code as compared, e.g. `zh-cn` for Google Translate's `zh-CN`, `he` for `iw`"""
+
+    return ALIASES.get(language.lower(), language.lower())
+
+
+async def google_translate(text: str, dest_lang: str) -> tuple[str, str]:
+    """
+    Translate a text with Google Translate, detecting its language
+    :return: the translation, and the language detected, as returned by Google Translate
+    """
+
+    params = {"client": "gtx", "dt": "t", "sl": "auto", "tl": dest_lang}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TRANSLATE_TIMEOUT_SECONDS)) as session:
+        # posted, as long texts don't fit into a url
+        async with session.post(TRANSLATE_URL, params=params, data={"q": text}) as response:
+            response.raise_for_status()
+            data: Any = await response.json(content_type=None)
+    # the translation comes in segments, one per sentence
+    translated: str = "".join(segment[0] for segment in data[0] if segment and segment[0])
+    return translated, str(data[2])
 
 
 @plugin.on_room_upgrade
@@ -164,13 +195,19 @@ LANGUAGES = {
 }
 
 
-@plugin.command(rooms=lambda config: config.allowed_rooms, power_level=lambda config: config.min_power_level)
+@plugin.command(rooms=lambda config: config.allowed_rooms)
 async def translate(ctx: CommandContext, *languages: str):
     """
-    `translate [[bi] source_lang... dest_lang]` - translate text from one or more source_lang to dest_lang
+    `translate [[bi] source_lang... dest_lang]` - translate all messages from one or more source_lang to dest_lang
 
-    Sent again, it disables translations.
+    Sent again, it disables translations. As a reply to a message, `translate [dest_lang]` translates only that message.
     """
+
+    if ctx.event.reply_to:
+        await translate_reply(ctx, ctx.event.reply_to, languages)
+        return
+    if await ctx.room.power_level(ctx.sender.id) < ctx.config.min_power_level:
+        raise UserError(f"Required power level for command {ctx.command} not met")
 
     rooms_db: dict[str, dict[str, Any]] = await ctx.data.get("rooms_db") or {}
     if ctx.room.id in rooms_db:
@@ -179,25 +216,29 @@ async def translate(ctx: CommandContext, *languages: str):
         await ctx.reply("Translations disabled")
         return
 
+    languages = tuple(language.lower() for language in languages)
     if len(languages) == 0:
-        source_langs: list[str] = list(ctx.config.default_source)
-        dest_lang: str = ctx.config.default_dest
+        source_langs: list[str] = [canonical(language) for language in ctx.config.default_source]
+        dest_lang: str = canonical(ctx.config.default_dest)
         bidirectional: bool = ctx.config.default_bidirectional
     elif languages[0] == "bi":
-        if len(languages) < 3:
-            raise UserError("Syntax: `!translate [[bi] source_lang... dest_lang]`")
+        if len(languages) != 3:
+            raise UserError(SYNTAX)
         bidirectional = True
         source_langs = [languages[1]]
         dest_lang = languages[2]
     else:
         if len(languages) < 2:
-            raise UserError("Syntax: `!translate [[bi] source_lang... dest_lang]`")
+            raise UserError(SYNTAX)
         bidirectional = False
         source_langs = list(languages[:-1])
         dest_lang = languages[-1]
 
-    if not (dest_lang in LANGUAGES.keys() and source_langs == ["any"] or all(elem in LANGUAGES.keys() for elem in source_langs)):
+    sources_valid: bool = (source_langs == ["any"] and not bidirectional) or all(language in LANGUAGES for language in source_langs)
+    if dest_lang not in LANGUAGES or not sources_valid:
         raise UserError("Invalid language specified.")
+    if bidirectional and (len(source_langs) != 1 or canonical(source_langs[0]) == canonical(dest_lang)):
+        raise UserError("Bidirectional translations need two different languages.")
     rooms_db[ctx.room.id] = {"source_langs": source_langs, "dest_lang": dest_lang, "bidirectional": bidirectional}
     await ctx.data.set("rooms_db", rooms_db)
     if bidirectional:
@@ -206,6 +247,30 @@ async def translate(ctx: CommandContext, *languages: str):
         message = f"Unidirectional translations ({str(source_langs)}=>{dest_lang}) enabled.  \n"
     message += "**ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again."
     await ctx.reply(message)
+
+
+async def translate_reply(ctx: CommandContext, event_id: str, languages: tuple[str, ...]):
+    """Translate the message a command replies to, to the language given, or the default one"""
+
+    if len(languages) > 1:
+        raise UserError(SYNTAX)
+    dest_lang: str = canonical(languages[0] if languages else ctx.config.default_dest)
+    if dest_lang not in LANGUAGES:
+        raise UserError("Invalid language specified.")
+    original: Message | None = await ctx.room.read_message(event_id)
+    if original is None or not original.body.strip():
+        raise UserError("Can't read the message replied to.")
+
+    try:
+        translated, detected = await google_translate(original.body, dest_lang)
+    except (aiohttp.ClientError, TimeoutError, ValueError, LookupError, TypeError) as err:
+        ctx.log.warning(f"Google Translate failed: {type(err).__name__}")
+        raise UserError("Error in backend translation module.")
+    if canonical(detected) == dest_lang:
+        raise UserError(f"The message is in {LANGUAGES[dest_lang].capitalize()} already.")
+    if not translated.strip() or translated.strip().casefold() == original.body.strip().casefold():
+        raise UserError("Nothing to translate in the message.")
+    await ctx.reply(translated)
 
 
 @plugin.on(Message)
@@ -218,27 +283,31 @@ async def translate_message(ctx: EventContext[Message]):
     if settings is None or (ctx.config.allowed_rooms and room_id not in ctx.config.allowed_rooms):
         return
 
-    # Remove special characters before translation
-    message = sub(r"[^A-z0-9\-\.\?!:\sÄäÜüÖö]+", "", ctx.event.body)
-    # Replace line breaks by spaces as freetrans doesn't seem to handle them
-    message = message.replace("\n", " ")
-    googletrans = GoogleTranslate()
+    message: str = ctx.event.body
+    if not message.strip():
+        return
+    source_langs: list[str] = [canonical(language) for language in settings["source_langs"]]
+    dest_lang: str = settings["dest_lang"]
 
     try:
-        ctx.log.debug(f"Detecting language for message: {message}")
-        message_source_lang: str = await googletrans.detect(message)
-    except Exception:
-        del rooms_db[room_id]
+        translated, detected = await google_translate(message, dest_lang)
+        detected = canonical(detected)
+        if settings["bidirectional"]:
+            if detected == canonical(dest_lang):
+                translated, _ = await google_translate(message, settings["source_langs"][0])
+            elif detected != source_langs[0]:
+                return
+        elif detected == canonical(dest_lang) or (source_langs != ["any"] and detected not in source_langs):
+            return
+    except (aiohttp.ClientError, TimeoutError, ValueError, LookupError, TypeError) as err:
+        ctx.log.warning(f"Google Translate failed: {type(err).__name__}")
+        rooms_db = await ctx.data.get("rooms_db") or {}
+        rooms_db.pop(room_id, None)
         await ctx.data.set("rooms_db", rooms_db)
         await ctx.reply("Error in backend translation module. Translations disabled.")
         return
 
-    if settings["bidirectional"]:
-        languages: list[str] = [settings["source_langs"][0], settings["dest_lang"]]
-        if message_source_lang in languages:
-            languages.remove(message_source_lang)
-            translated = (await googletrans.translate(message, languages[0])).translated_text
-            await ctx.reply(translated)
-    elif message_source_lang != settings["dest_lang"] and (settings["source_langs"] == ["any"] or message_source_lang in settings["source_langs"]):
-        translated = (await googletrans.translate(message, settings["dest_lang"])).translated_text
-        await ctx.reply(translated)
+    # nothing to translate, e.g. names or emoji
+    if not translated.strip() or translated.strip().casefold() == message.strip().casefold():
+        return
+    await ctx.reply(translated)

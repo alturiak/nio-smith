@@ -15,11 +15,15 @@ from typing import Any
 import requests
 from nio import (
     AsyncClient,
+    EncryptionError,
     JoinedMembersResponse,
     MatrixRoom,
     ProfileGetResponse,
+    MegolmEvent,
     ReactionEvent,
     RoomForgetResponse,
+    RoomGetEventResponse,
+    RoomMessageNotice,
     RoomMessageText,
     RoomResolveAliasResponse,
     RoomRedactResponse,
@@ -27,9 +31,11 @@ from nio import (
 )
 
 from core import fuzzy, membership, paths, roommap
+from core.devicetrust import DeviceTrust
 from core.version import VERSION
 from core.chat_functions import (
     expandable_body,
+    get_latest_content,
     get_new_content,
     get_replaced_event_id,
     redact_event,
@@ -46,6 +52,9 @@ from smith_api.host import Host, SendOptions
 from smith_api.types import Edit, Message, Profile, Reaction
 
 logger = logging.getLogger(__name__)
+
+# checks the devices messages were sent from, if insecure devices are excluded, set by main.py
+device_trust: DeviceTrust | None = None
 
 
 def request_error(message: str, response: object) -> MatrixRequestError:
@@ -196,6 +205,45 @@ class NioHost(Host):
         response = await self.__client.room_resolve_alias(alias)
         return response.room_id if isinstance(response, RoomResolveAliasResponse) else None
 
+    async def read_message(self, room_id: str, event_id: str) -> Message | None:
+        response = await self.__client.room_get_event(room_id, event_id)
+        if not isinstance(response, RoomGetEventResponse):
+            logger.warning(f"Could not get {event_id} in {room_id}: {response}")
+            return None
+        event = response.event
+        if isinstance(event, MegolmEvent):
+            event.room_id = room_id
+            try:
+                event = self.__client.decrypt_event(event)
+            except EncryptionError as err:
+                logger.warning(f"Could not decrypt {event_id} in {room_id}: {err}")
+                return None
+        if not isinstance(event, (RoomMessageText, RoomMessageNotice)) or get_replaced_event_id(event):
+            return None
+        room: MatrixRoom | None = self.__client.rooms.get(room_id)
+        if device_trust and (room is None or not await device_trust.sender_is_cross_signed(room, event)):
+            return None
+        content: dict[str, Any] = dict(await get_latest_content(self.__client, room_id, event))
+        body: Any = content.get("body")
+        if not isinstance(body, str):
+            return None
+        # an edit's new content doesn't repeat the relation to the message replied to
+        relation: Any = event.source.get("content", {}).get("m.relates_to")
+        if relation:
+            content["m.relates_to"] = relation
+        if isinstance(relation, dict) and relation.get("m.in_reply_to"):
+            body = strip_reply_fallback(body)
+        formatted: Any = content.get("formatted_body")
+        return Message(
+            id=event.event_id,
+            room_id=room_id,
+            sender=event.sender,
+            timestamp=event.server_timestamp,
+            source=dict(event.source) | {"content": content},
+            body=body,
+            formatted_body=formatted if isinstance(formatted, str) else None,
+        )
+
     async def members(self, room_id: str) -> dict[str, str]:
         response = await self.__client.joined_members(room_id)
         if not isinstance(response, JoinedMembersResponse):
@@ -230,6 +278,16 @@ class NioHost(Host):
     async def power_level(self, room_id: str, user_id: str) -> int:
         room: MatrixRoom | None = self.__client.rooms.get(room_id)
         return await get_user_level(self.__client, room, user_id) if room else 0
+
+
+def strip_reply_fallback(body: str) -> str:
+    """The body of a reply without the quote of the message it replies to, which older clients put in front of it"""
+
+    lines: list[str] = body.split("\n")
+    if not lines[0].startswith("> <"):
+        return body
+    quoted: int = next((i for i, line in enumerate(lines) if not line.startswith(">")), len(lines))
+    return "\n".join(lines[quoted:]).lstrip("\n")
 
 
 def message(room_id: str, event: RoomMessageText) -> Message:

@@ -65,7 +65,7 @@ PLUGIN_MODULES = {
     "rss": ["feedparser"],
     "songlinks": ["requests", "yarl", "urlextract"],
     "sonarr": ["requests", "humanize", "dateutil"],
-    "translate": ["freetranslate"],
+    "translate": ["aiohttp"],
     "wiki": ["wikipedia"],
     "xkcd": ["requests"],
     "youtube": ["requests", "yarl", "urlextract", "humanize"],

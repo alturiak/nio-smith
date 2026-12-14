@@ -24,7 +24,29 @@ version, deprecations and new features the minor version, and fixes alone the pa
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### Deprecations
+None yet.
+
+## Recent
+### v0.1.0 (2026-12-14)
+#### The bot backs up its keys
+With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver (`matrix.key_backup`,
+on by default), encrypted with a recovery key it creates on its first start, logs once and saves in its store as
+`recovery_key`. Keep a copy outside the store, e.g. in a password manager, see
+[SETUP.md](SETUP.md#recovery-key). The bot's existing secret storage or key backup it can't read is replaced under the
+same conditions as its cross-signing keys: if the bot is the account's only session or `replace_cross_signing_keys` is
+set. Set `matrix.key_backup: false` to turn the backup off.
+
+#### Plugins rewritten for smith_api take over their data and state
+Plugin federation_status converts the servers it has checked to plain JSON. Plugins songlinks, youtube and
+friendly_frontends take over the rooms they're turned on in, and xkcd its pending announcements, from
+`<name>_state.json` of the old plugin interface, which is set aside as `<name>_state.json.old`. Earlier versions can't
+read the converted data and don't find the rooms anymore: back up the plugins' data before upgrading to be able to go
+back.
+
+#### Plugin federation_status: requires cryptography 50.0.0 and dnspython 2.9.2
+The earlier versions have security advisories.
+
+#### Deprecations
 - The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, the helpers of `core.chat_functions`,
   `core.membership`, `core.roommap` and `core.version` used by plugins, and everything from matrix-nio: `command.client`,
   `command.room`, `command.event`, `plugin.get_client()`, the clients, rooms and events handed to hooks, timers, buttons
@@ -37,7 +59,6 @@ Breaking changes on the `master` branch that haven't been released yet.
 - Plugin songlinks: the item `API-key` in `plugins/songlinks/songlinks.yaml` is renamed to `api_key`. `API-key` is still
   read for now, with a warning to rename it.
 
-## Recent
 ### v0.0.14 (2026-12-13)
 #### A plugin folder given to main.py adds to the bundled plugins
 The bot always loads the plugins in `plugins` next to `main.py`. A folder given as the second argument

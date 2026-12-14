@@ -261,6 +261,15 @@ class Room:
         """The power level of a user in the room, taking the creators of version 12 rooms into account"""
         return await self.__host.power_level(self.id, user_id)
 
+    async def read_message(self, event_id: str) -> "Message | None":
+        """
+        A message in the room, e.g. the one a command replies to (Message.reply_to): its current text, taking edits into
+        account, without the quote of the message it replies to itself (a reply fallback). Notices are read too. None if
+        it isn't a text message, can't be fetched or decrypted, or, as with the messages the bot passes to plugins, was
+        sent from a device the bot doesn't trust
+        """
+        return await self.__host.read_message(self.id, event_id)
+
     def message(self, event_id: str, notice: bool = False) -> SentMessage:
         """A message in the room, to edit, redact or react to. `notice` keeps an edited notice a notice"""
         return SentMessage(self.__host, self.id, event_id, notice=notice)
@@ -309,6 +318,12 @@ class Message(Event):
 
     body: str
     formatted_body: str | None = None
+
+    @property
+    def reply_to(self) -> str | None:
+        """The event id of the message it replies to, None if it isn't a reply"""
+        reply: Any = (self.content.get("m.relates_to") or {}).get("m.in_reply_to")
+        return str(reply["event_id"]) if isinstance(reply, dict) and reply.get("event_id") else None
 
 
 @dataclass(frozen=True, kw_only=True)

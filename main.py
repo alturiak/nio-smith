@@ -34,7 +34,7 @@ from core.roomcache import RoomCache
 from core.roomupgrade import RoomUpgrader
 from aiohttp.client_exceptions import ServerDisconnectedError, ClientConnectionError, ClientConnectorError
 
-from core import paths
+from core import paths, smith_host
 from core.pluginloader import PLUGIN_DIRS_VARIABLE, PluginLoader, plugin_folders
 
 logger = logging.getLogger(__name__)
@@ -202,6 +202,7 @@ async def main():
         if config.exclude_insecure_devices:
             device_trust = DeviceTrust(client, cross_signing)
             callbacks.device_trust = device_trust
+            smith_host.device_trust = device_trust
             verifier.device_trust = device_trust
             client.add_response_callback(device_trust.on_sync, SyncResponse)
         backup = KeyBackup(client, cross_signing, config.store_filepath, recovery_key=config.recovery_key, replace=config.replace_cross_signing_keys)
