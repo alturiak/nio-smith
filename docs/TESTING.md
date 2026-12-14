@@ -2160,18 +2160,19 @@ The message is the room's most recent one.
   `🥷 127.0.0.1/down  DOWN  · 127.0.0.1/offline  DOWN  · 127.0.0.1/blocked  DOWN `
 - Check: these two events
 
-#### `translate enabled`, `translate translates messages`, `translate disabled`
+#### `translate invalid language`, `translate enabled`, `translate translates messages`, `translate disabled`
 
-alice in previews: `!translate de en`, `Guten Morgen, wie geht es dir heute?`, then `!translate`
+alice in previews: `!translate de xx`, `!translate de en`, `Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?`,
+then `!translate`
 
-- Replies: `m.notice` each
+- Replies: `m.notice` each, `Invalid language specified.`,
   ```
   Unidirectional translations (['de']=>en) enabled.  
   **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
   ```
-  `Good morning, how are you today?`, the wording may change, and `Translations disabled`
-- Check: `^Unidirectional translations \(\['de'\]=>en\) enabled\.`, `(?i)good morning` within 30s,
-  `^Translations disabled$`
+  `Good morning, how are you today? Where is my towel?`, the wording may change, and `Translations disabled`
+- Check: `^Invalid language specified\.$`, `^Unidirectional translations \(\['de'\]=>en\) enabled\.`,
+  `(?i)good morning.*towel` within 30s, both sentences being translated, `^Translations disabled$`
 
 This uses Google Translate. If it can't be reached, the bot answers the message with `Error in backend translation module.
 Translations disabled.`, and both following checks fail. Run the tests again.

@@ -1676,9 +1676,10 @@ async def run(args) -> bool:
         check("friendly_frontends posts links added by an edit", ok, text(events))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
+        await expect("translate invalid language", alice, previews, "translate de xx", r"^Invalid language specified\.$")
         await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
-        events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute?", wait=30)
-        check("translate translates messages", bool(re.search(r"(?i)good morning", text(events))), text(events))
+        events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?", wait=30)
+        check("translate translates messages", bool(re.search(r"(?i)good morning.*towel", text(events), re.S)), text(events))
         await expect("translate disabled", alice, previews, "translate", r"^Translations disabled$", wait=30)
 
         # these need accounts for more than that

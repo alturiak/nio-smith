@@ -1,8 +1,7 @@
 Plugin: translate
 ===
-Provide translations of all room-messages via Google Translate (using 
-[freetranslate](https://pypi.org/project/freetranslate/), may break randomly).  
-[freetranslate](https://pypi.org/project/freetranslate/) seems to require Python >= 3.9.
+Provide translations of all room-messages via Google Translate (through its endpoint for clients without an api key,
+which may stop working at any time).
 
 ## Commands
 
@@ -27,8 +26,10 @@ Example: Unidirectional translation from german and english to japanese:
 > Unidirectional translations (['de', 'en']=>ja) enabled.  
 > **ATTENTION**: *ALL* future messages in this room will be sent to Google Translate until disabled again.
 
-An unknown language code is answered with `Invalid language specified.`, `translate bi` without both languages with
-``Syntax: `!translate [[bi] source_lang... dest_lang]` ``.
+Language codes are case-insensitive. An unknown language code (or `any` with `bi`) is answered with
+`Invalid language specified.`, `translate bi` without exactly two languages with
+``Syntax: `!translate [[bi] source_lang... dest_lang]` ``, and with the same language twice with
+`Bidirectional translations need two different languages.`
 
 ## Automatic messages
 
@@ -36,11 +37,11 @@ An unknown language code is answered with `Invalid language specified.`, `transl
 While translations are active, each message in one of the source languages is answered with its translation, e.g. with
 `!translate bi de en`:
 
-`Wo ist mein Handtuch?`
-> Where is my towel?
+`Wo ist mein Handtuch? Keine Panik!`
+> Where is my towel? No panic!
 
-Special characters are removed before translating. If the translation service fails, the bot disables the translations
-and posts:
+Messages whose translation doesn't differ from them, e.g. names or emoji, aren't answered. If the translation service
+fails, the bot disables the translations and posts:
 > Error in backend translation module. Translations disabled.
 
 ## Configuration
@@ -55,4 +56,5 @@ if not specified when using `translate` (default: ['any'])
   False)  
 
 ## External Requirements
-- [freetranslate](https://pypi.org/project/freetranslate/0.2.0/) for language detection and the actual translation
+- [aiohttp](https://pypi.org/project/aiohttp/) for requests to Google Translate, which detects the language and
+  translates
