@@ -16,7 +16,7 @@ from smith_api import CommandContext, Context, EventContext, Plugin, Reaction, R
 class Config:
     """projects_new.yaml"""
 
-    # minutes between automatic pulls of the projects' repositories, 0 to pull only with project_pull
+    # minutes between automatic pulls of the projects' repositories, at least 1, 0 to pull only with project_pull
     check_interval: float = 60
     # power level of moderators, who can change a project's owner and remove projects and ideas
     moderator_level: int = 50
@@ -45,6 +45,9 @@ USER_AGENT: str = "nio-smith projects_new plugin (+https://code.pack.rocks/altur
 
 VOTE_REACTION: str = "👍"
 
+MAX_MESSAGE_LENGTH: int = 16000
+"""maximum length of a message's markdown, events are limited to 64KiB including the HTML version and encryption"""
+
 
 class RepoError(Exception):
     """A repository that couldn't be pulled, with the reason for the user"""
@@ -62,7 +65,8 @@ def new_store() -> dict:
                          "repo": url or "", "label": label filter of pulled issues or "", "next_idea": id of its next idea,
                          "ideas": {id: idea}, "pull": {"at", "error"} after the last pull}
              An idea: {"text", "issue": issue number or None, "by": user id, None if pulled from the repository, "at",
-                       "votes": [user ids], "repo_votes": thumbs-up of its issue on the repository}
+                       "votes": [user ids], "repo_votes": thumbs-up of its issue on the repository,
+                       "resolved": {"by", "at"}, only if it's resolved}
     """
 
     return {"next_id": 1, "projects": {}, "posted": []}
@@ -139,10 +143,27 @@ def votes_text(idea: dict) -> str:
 
 def sorted_ideas(project: dict) -> list[tuple[str, dict]]:
     """
-    :return: the ideas of a project, most votes first, older first if they have as many
+    :return: the unresolved ideas of a project, most votes first, older first if they have as many
     """
 
-    return sorted(project["ideas"].items(), key=lambda item: (-vote_count(item[1]), int(item[0])))
+    return sorted(((iid, idea) for iid, idea in project["ideas"].items() if not idea.get("resolved")), key=lambda item: (-vote_count(item[1]), int(item[0])))
+
+
+def plural(count: int, word: str) -> str:
+    return f"{count} {word}{'s' if count != 1 else ''}"
+
+
+def limited(head: str, parts: list[str], separator: str, tail: str = "") -> str:
+    """
+    :return: the head, as many of the parts as fit into a message and the tail, with a note on the parts left out
+    """
+
+    for shown in range(len(parts), -1, -1):
+        more: str = f"{separator}… {len(parts) - shown} more" if shown < len(parts) else ""
+        message: str = head + separator.join(parts[:shown]) + more + tail
+        if len(message) <= MAX_MESSAGE_LENGTH:
+            return message
+    return head[:MAX_MESSAGE_LENGTH]
 
 
 def issue_link(project: dict, issue: int | None) -> str:
@@ -297,7 +318,7 @@ async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]
     """
     Fetch the open issues of a repository, without pull requests
     :param label: only issues with this label, all if empty
-    :return: {number: {"title", "votes": thumbs-up reactions}}
+    :return: {number: {"title", "votes": thumbs-up reactions, None if they couldn't be read}}
     :raises RepoError: if they couldn't be fetched
     """
 
@@ -335,10 +356,15 @@ async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]
             semaphore = asyncio.Semaphore(PARALLEL_REQUESTS)
 
             async def reactions(number: int):
-                async with semaphore:
-                    listed = await get_json(session, f"{api}/issues/{number}/reactions", config.allow_private_addresses)
-                # one reaction per user and emoji
-                issues[number]["votes"] = sum(1 for reaction in listed or [] if isinstance(reaction, dict) and reaction.get("content") in ("+1", VOTE_REACTION))
+                try:
+                    async with semaphore:
+                        listed = await get_json(session, f"{api}/issues/{number}/reactions", config.allow_private_addresses)
+                except RepoError:
+                    # the issue keeps the votes of its last pull
+                    return
+                if isinstance(listed, list):
+                    # one reaction per user and emoji
+                    issues[number]["votes"] = sum(1 for reaction in listed if isinstance(reaction, dict) and reaction.get("content") in ("+1", VOTE_REACTION))
 
             await asyncio.gather(*(reactions(number) for number in issues))
     return issues
@@ -347,16 +373,16 @@ async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]
 def apply_issues(project: dict, issues: dict[int, dict]) -> tuple[int, int]:
     """
     Add new issues to a project as ideas, update the text of ideas pulled before and the repository votes of all ideas
-    with an issue
+    with an issue, unless they couldn't be read. Resolved ideas stay resolved.
     :return: the numbers of new and of changed ideas
     """
 
     by_issue: dict[int, dict] = {idea["issue"]: idea for idea in project["ideas"].values() if idea.get("issue") is not None}
     added, changed = 0, 0
     for number, issue in sorted(issues.items()):
-        votes: int = issue["votes"] or 0
         idea: dict | None = by_issue.get(number)
         if idea is None:
+            votes: int = issue["votes"] or 0
             project["ideas"][str(project["next_idea"])] = {"text": issue["title"], "issue": number, "by": None, "at": now(), "votes": [], "repo_votes": votes}
             project["next_idea"] += 1
             added += 1
@@ -365,7 +391,8 @@ def apply_issues(project: dict, issues: dict[int, dict]) -> tuple[int, int]:
         # ideas added by users keep their text, those pulled before follow the issue's title
         if idea["by"] is None and issue["title"]:
             idea["text"] = issue["title"]
-        idea["repo_votes"] = votes
+        if issue["votes"] is not None:
+            idea["repo_votes"] = issue["votes"]
         if (idea["text"], idea["repo_votes"]) != before:
             changed += 1
     return added, changed
@@ -400,14 +427,19 @@ async def pull_project(ctx: Context, pid: str, label: str | None = None) -> tupl
     return len(issues), added, changed
 
 
-@plugin.every(lambda config: timedelta(minutes=config.check_interval if config.check_interval > 0 else 60))
+@plugin.every(lambda config: timedelta(minutes=max(config.check_interval, 1) if config.check_interval > 0 else 60))
 async def pull_repositories(ctx: TimerContext):
-    """Pull the issues of all projects with a repository, silently: new ideas show up in idea_list"""
+    """Pull the issues of the projects with a repository shown in rooms the bot is in, silently: new ideas show up in idea_list"""
 
     if ctx.config.check_interval <= 0:
         return
     store: dict = await read_store(ctx)
-    for pid in [pid for pid, project in store["projects"].items() if project["repo"]]:
+    shown = [
+        pid
+        for pid, project in store["projects"].items()
+        if project["repo"] and any(ctx.bot.is_in_room(room) for room in [project["room"], *project["shared_with"]])
+    ]
+    for pid in shown:
         try:
             await pull_project(ctx, pid)
         except RepoError as err:
@@ -482,7 +514,7 @@ async def project_list(ctx: CommandContext):
         if (project.get("pull") or {}).get("error"):
             line += f"  \n  ⚠️ last pull failed: {escape(project['pull']['error'])}"
         lines.append(line)
-    await ctx.reply("**Projects of this room:**  \n" + "  \n".join(lines))
+    await ctx.reply(limited("**Projects of this room:**  \n", lines, "  \n"))
 
 
 @plugin.command("project_remove")
@@ -641,21 +673,25 @@ def idea_text(prefix: str, pid: str, project: dict, iid: str, idea: dict) -> str
     """
 
     issue: str = issue_link(project, idea.get("issue"))
-    return (
-        f"Idea `{iid}` of **{escape(project['name'])}**: {escape(idea['text'])}{' · ' + issue if issue else ''}  \n"
-        f"{votes_text(idea)} · react with {VOTE_REACTION} or send `{prefix}vote {pid} {iid}` to vote."
-    )
+    text: str = f"Idea `{iid}` of **{escape(project['name'])}**: {escape(idea['text'])}{' · ' + issue if issue else ''}  \n{votes_text(idea)}"
+    if idea.get("resolved"):
+        return f"{text} · resolved, `{prefix}idea_reopen {pid} {iid}` reopens it."
+    return f"{text} · react with {VOTE_REACTION} or send `{prefix}vote {pid} {iid}` to vote."
 
 
 async def post_idea(ctx: CommandContext, store: dict, pid: str, iid: str, intro: str = ""):
     """
-    Post an idea as a message whose reactions count as votes
+    Post an idea as a message whose reactions count as votes, with the bot's own thumbs-up to click on
     """
 
     project: dict = store["projects"][pid]
-    sent = await ctx.reply(intro + idea_text(ctx.bot.command_prefix, pid, project, iid, project["ideas"][iid]))
+    idea: dict = project["ideas"][iid]
+    sent = await ctx.reply(intro + idea_text(ctx.bot.command_prefix, pid, project, iid, idea))
+    if idea.get("resolved"):
+        return
     store["posted"] = [{"event_id": sent.id, "room": ctx.room.id, "project": pid, "idea": iid}] + store["posted"][: MAX_POSTED - 1]
     await store_store(ctx, store)
+    await sent.react(VOTE_REACTION)
 
 
 @plugin.command("idea_add")
@@ -695,7 +731,7 @@ async def idea_show(ctx: CommandContext, project: str, idea: str):
 
 @plugin.command("idea_list")
 async def idea_list(ctx: CommandContext, project: str | None = None):
-    """List the ideas of a project, most votes first, or of all projects of this room without one"""
+    """List the unresolved ideas of a project, most votes first, or of all projects of this room without one"""
 
     store: dict = await read_store(ctx)
     prefix: str = ctx.bot.command_prefix
@@ -709,20 +745,30 @@ async def idea_list(ctx: CommandContext, project: str | None = None):
                 ideas = sorted_ideas(found)
                 top: str = "".join(f"  \n  {iid}. {escape(idea['text'])} · {votes_text(idea)}" for iid, idea in ideas[:3])
                 more: str = f"  \n  … {len(ideas) - 3} more" if len(ideas) > 3 else ""
-                sections.append(f"**{escape(found['name'])}** (`{pid}`): {len(ideas)} idea{'s' if len(ideas) != 1 else ''}{top}{more}")
-            await ctx.reply("\n\n".join(sections) + f"\n\n`{prefix}idea_list <project>` lists all ideas of a project.")
+                resolved: int = len(found["ideas"]) - len(ideas)
+                count: str = plural(len(ideas), "idea") + (f", {resolved} resolved" if resolved else "")
+                sections.append(f"**{escape(found['name'])}** (`{pid}`): {count}{top}{more}")
+            await ctx.reply(limited("", sections, "\n\n", f"\n\n`{prefix}idea_list <project>` lists all ideas of a project."))
             return
         project = next(iter(projects))
     pid, found = find_project(store, ctx.room.id, project)
     ideas = sorted_ideas(found)
+    resolved: int = len(found["ideas"]) - len(ideas)
     if not ideas:
-        await ctx.reply(f"**{escape(found['name'])}** (`{pid}`) has no ideas yet. Add one with `{prefix}idea_add {pid} <idea>`.")
+        if resolved:
+            ideas_are: str = "The only idea" if resolved == 1 else f"All {resolved} ideas"
+            await ctx.reply(f"{ideas_are} of **{escape(found['name'])}** (`{pid}`) {'is' if resolved == 1 else 'are'} resolved.")
+        else:
+            await ctx.reply(f"**{escape(found['name'])}** (`{pid}`) has no ideas yet. Add one with `{prefix}idea_add {pid} <idea>`.")
         return
     lines: list[str] = []
     for iid, idea in ideas:
         issue: str = issue_link(found, idea.get("issue"))
         lines.append(f"- `{iid}` {escape(idea['text'])} · {votes_text(idea)}{' · ' + issue if issue else ''}")
-    await ctx.reply(f"**Ideas for {escape(found['name'])}** (`{pid}`):  \n" + "  \n".join(lines) + f"\n\n`{prefix}vote {pid} <idea>` votes for an idea.")
+    note: str = f"\n\n*{plural(resolved, 'resolved idea')} not shown*" if resolved else ""
+    await ctx.reply(
+        limited(f"**Ideas for {escape(found['name'])}** (`{pid}`):  \n", lines, "  \n", f"{note}\n\n`{prefix}vote {pid} <idea>` votes for an idea.")
+    )
 
 
 @plugin.command("idea_remove")
@@ -732,24 +778,69 @@ async def idea_remove(ctx: CommandContext, project: str, idea: str):
     store: dict = await read_store(ctx)
     pid, found = find_project(store, ctx.room.id, project)
     iid, removed = find_idea(found, idea)
-    allowed: bool = ctx.sender.id in (removed["by"], found["owner"]) or (found["room"] == ctx.room.id and await is_moderator(ctx))
-    if not allowed:
-        raise UserError(f"Only whoever added idea `{iid}`, the owner of {escape(found['name'])} or a moderator can remove it.")
+    await require_idea_manager(ctx, found, iid, removed, "remove it")
     del found["ideas"][iid]
     store["projects"][pid] = found
     store["posted"] = [posted for posted in store["posted"] if (posted["project"], posted["idea"]) != (pid, iid)]
     await store_store(ctx, store)
-    note: str = " It's pulled again while its issue is open." if removed.get("issue") is not None and found["repo"] and removed["by"] is None else ""
+    pulled: bool = removed.get("issue") is not None and bool(found["repo"]) and removed["by"] is None
+    note: str = f" It's pulled again while its issue is open, `{ctx.bot.command_prefix}idea_resolve` hides it instead." if pulled else ""
     await ctx.reply(f"Idea `{iid}` of **{escape(found['name'])}** removed.{note}")
+
+
+async def require_idea_manager(ctx: CommandContext, project: dict, iid: str, idea: dict, action: str):
+    """
+    :raises UserError: unless the sender added the idea, owns the project or is a moderator of the project's room
+    """
+
+    if ctx.sender.id in (idea["by"], project["owner"]) or (project["room"] == ctx.room.id and await is_moderator(ctx)):
+        return
+    raise UserError(f"Only whoever added idea `{iid}`, the owner of {escape(project['name'])} or a moderator can {action}.")
+
+
+@plugin.command("idea_resolve")
+async def idea_resolve(ctx: CommandContext, project: str, idea: str):
+    """
+    Resolve an idea, by whoever added it, the project's owner or a moderator
+
+    Resolved ideas are hidden from idea_list and can't be voted on, but keep their votes, also when they're pulled again.
+    """
+
+    store: dict = await read_store(ctx)
+    pid, found = find_project(store, ctx.room.id, project)
+    iid, resolved = find_idea(found, idea)
+    await require_idea_manager(ctx, found, iid, resolved, "resolve it")
+    if resolved.get("resolved"):
+        raise UserError(f"Idea `{iid}` of {escape(found['name'])} is resolved already.")
+    resolved["resolved"] = {"by": ctx.sender.id, "at": now()}
+    await store_store(ctx, store)
+    await ctx.reply(f"Idea `{iid}` of **{escape(found['name'])}** resolved: {escape(resolved['text'])}")
+
+
+@plugin.command("idea_reopen")
+async def idea_reopen(ctx: CommandContext, project: str, idea: str):
+    """Reopen a resolved idea, by whoever added it, the project's owner or a moderator"""
+
+    store: dict = await read_store(ctx)
+    pid, found = find_project(store, ctx.room.id, project)
+    iid, reopened = find_idea(found, idea)
+    await require_idea_manager(ctx, found, iid, reopened, "reopen it")
+    if not reopened.get("resolved"):
+        raise UserError(f"Idea `{iid}` of {escape(found['name'])} isn't resolved.")
+    del reopened["resolved"]
+    await store_store(ctx, store)
+    await ctx.reply(f"Idea `{iid}` of **{escape(found['name'])}** reopened: {escape(reopened['text'])}")
 
 
 @plugin.command("vote")
 async def vote(ctx: CommandContext, project: str, idea: str):
-    """Vote for an idea of a project, or take your vote back"""
+    """Vote for an unresolved idea of a project, or take your vote back"""
 
     store: dict = await read_store(ctx)
     pid, found = find_project(store, ctx.room.id, project)
     iid, voted = find_idea(found, idea)
+    if voted.get("resolved"):
+        raise UserError(f"Idea `{iid}` of {escape(found['name'])} is resolved, `{ctx.bot.command_prefix}idea_reopen {pid} {iid}` reopens it.")
     if ctx.sender.id in voted["votes"]:
         voted["votes"].remove(ctx.sender.id)
         action: str = "Vote taken back"
@@ -775,7 +866,7 @@ async def vote_by_reaction(ctx: EventContext[Reaction]):
     if project is None or posted["idea"] not in project["ideas"] or ctx.event.room_id not in [project["room"], *project["shared_with"]]:
         return
     idea: dict = project["ideas"][posted["idea"]]
-    if ctx.event.sender in idea["votes"]:
+    if idea.get("resolved") or ctx.event.sender in idea["votes"]:
         return
     idea["votes"].append(ctx.event.sender)
     await store_store(ctx, store)

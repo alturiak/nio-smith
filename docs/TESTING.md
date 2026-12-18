@@ -268,7 +268,7 @@ bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `207/207 passed in <m:ss>` (`228/228` with `--projects-plugin projects`).
+1. All checks print `PASS`, and the summary says `217/217 passed in <m:ss>` (`228/228` with `--projects-plugin projects`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -388,7 +388,7 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin projects_new:
-core.pluginloader [INFO]   Commands: project_add, project_list, project_remove, project_owner, project_repo, project_pull, project_share, project_unshare, idea_add, idea, idea_list, idea_remove, vote
+core.pluginloader [INFO]   Commands: project_add, project_list, project_remove, project_owner, project_repo, project_pull, project_share, project_unshare, idea_add, idea, idea_list, idea_remove, idea_resolve, idea_reopen, vote
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO]   Timers:   projects_new.pull_repositories (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin quote:
@@ -2221,6 +2221,12 @@ carol: `!idea_add {pa} Needs 1.21 gigawatts #42`
   id is kept for the reaction below
 - Check: ``^Added\. Idea `2` of ``
 
+#### `bot reacts to an idea's message with 👍`
+
+The bot reacts to the message of idea 2 with 👍, for others to click on; its own reaction isn't a vote.
+
+- Check: the bot's 👍 reaction to the message, within 15s
+
 #### `vote`, `vote again takes it back`, `vote for an unknown idea`
 
 carol: `!vote {pa} 1` twice, then `!vote {pa} 99`
@@ -2252,6 +2258,40 @@ bob reacts with 👍 to the message of idea 2
   `!vote {pa} <idea>` votes for an idea.
   ```
 - Check: the same, as a regular expression
+
+#### `idea_resolve by someone else`, `idea_resolve`, `idea_resolve of a resolved idea`
+
+Ideas are resolved by whoever added them, the project's owner or a moderator. carol: `!idea_resolve {pa} 2` (added by
+alice), then `!idea_resolve {pa} 1` (added by carol) twice
+
+- Replies: `m.notice` ``Only whoever added idea `2`, the owner of Flux Capacitor {time} or a moderator can resolve it.``,
+  ``Idea `1` of **Flux Capacitor {time}** resolved: Needs 1.21 gigawatts`` and
+  ``Idea `1` of Flux Capacitor {time} is resolved already.``
+- Checks: the same, as regular expressions
+
+#### `resolved ideas are hidden`
+
+`!idea_list {pa}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas for Flux Capacitor {time}** (`{pa}`):  
+  - `2` Plutonium from the Libyans · 1 vote
+
+  *1 resolved idea not shown*
+
+  `!vote {pa} <idea>` votes for an idea.
+  ```
+- Check: the list and the note, as a regular expression
+
+#### `vote for a resolved idea`, `idea_reopen`, `idea_reopen of an open idea`
+
+bob: `!vote {pa} 1`, then alice (the owner): `!idea_reopen {pa} 1` twice
+
+- Replies: `m.notice` ``Idea `1` of Flux Capacitor {time} is resolved, `!idea_reopen {pa} 1` reopens it.`` (within
+  6s, over the other server), ``Idea `1` of **Flux Capacitor {time}** reopened: Needs 1.21 gigawatts`` and
+  ``Idea `1` of Flux Capacitor {time} isn't resolved.``
+- Checks: the same, as regular expressions
 
 #### `project_list`
 
@@ -2371,6 +2411,14 @@ carol: `!vote {pb} 3`
 
 - Reply: `m.notice` ``Voted: idea `3` of **Heart {time}** (Don't panic) has 2 votes (1 here, 1 on the repo).``
 - Check: ``^Voted: idea `3` .* \(Don't panic\) has 2 votes \(1 here, 1 on the repo\)\.$``
+
+#### `idea_resolve of a pulled idea`
+
+`!idea_resolve {pb} 2`: issue 43 stays open, its idea stays resolved when the timer pulls it again (see
+[`resolved pulled ideas stay resolved`](#resolved-pulled-ideas-stay-resolved))
+
+- Reply: `m.notice` ``Idea `2` of **Heart {time}** resolved: Build a hyperdrive``
+- Check: the same, as a regular expression
 
 #### `idea`
 
@@ -3494,8 +3542,13 @@ alice in main: `!idea_list {pb}`
 
 - Reply: `m.notice`, with the ideas
   ``- `1` Find the Heart of Gold · 5 votes (0 here, 5 on the repo) · [#42](...)`` first and
-  ``- `4` Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [#45](...)``
-- Check: both, as a regular expression
+  ``- `4` Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [#45](...)``, and below them
+  `*1 resolved idea not shown*`
+- Check: both ideas, as a regular expression
+
+#### `resolved pulled ideas stay resolved`
+
+- Check: the reply above doesn't show idea 2, `Build a hyperdrive`, and notes `*1 resolved idea not shown*`
 
 #### `all of the bot's messages could be decrypted`
 

@@ -1862,6 +1862,13 @@ async def run(args) -> bool:
             # the project is found by the beginning of its name
             events = await expect("idea_add by the project's name", alice, main, "idea_add flux Plutonium from the Libyans", r"^Added\. Idea `2` of ")
             idea_message: str = next((e.event_id for e in events if "Plutonium" in text([e])), "")
+
+            async def idea_message_reacted() -> bool:
+                return bool(idea_message) and any(
+                    isinstance(e, ReactionEvent) and e.reacts_to == idea_message and e.key == "👍" and e.sender == bot for r, e in alice.received
+                )
+
+            check("bot reacts to an idea's message with 👍", await wait_for(idea_message_reacted, wait=15))
             await expect("vote", carol, main, f"vote {pid_a} 1", rf"^Voted: idea `1` of \*\*{re.escape(flux)}\*\* \(Needs 1\.21 gigawatts\) has 1 vote\.$")
             await expect("vote again takes it back", carol, main, f"vote {pid_a} 1", r"^Vote taken back: idea `1` .* has 0 votes\.$")
             await expect("vote for an unknown idea", carol, main, f"vote {pid_a} 99", rf"^{re.escape(flux)} has no idea `99`\.$")
@@ -1875,6 +1882,33 @@ async def run(args) -> bool:
                 f"idea_list {pid_a}",
                 rf"^\*\*Ideas for {re.escape(flux)}\*\* \(`{pid_a}`\):\s+- `2` Plutonium from the Libyans · 1 vote\s+- `1` Needs 1\.21 gigawatts · 0 votes · #42\s+`{re.escape(p)}vote {pid_a} <idea>`",
             )
+            # ideas are resolved and reopened by whoever added them, the project's owner or a moderator: carol added idea 1, alice idea 2
+            await expect(
+                "idea_resolve by someone else",
+                carol,
+                main,
+                f"idea_resolve {pid_a} 2",
+                rf"^Only whoever added idea `2`, the owner of {re.escape(flux)} or a moderator can resolve it\.$",
+            )
+            await expect("idea_resolve", carol, main, f"idea_resolve {pid_a} 1", rf"^Idea `1` of \*\*{re.escape(flux)}\*\* resolved: Needs 1\.21 gigawatts$")
+            await expect("idea_resolve of a resolved idea", carol, main, f"idea_resolve {pid_a} 1", rf"^Idea `1` of {re.escape(flux)} is resolved already\.$")
+            await expect(
+                "resolved ideas are hidden",
+                alice,
+                main,
+                f"idea_list {pid_a}",
+                rf"^\*\*Ideas for {re.escape(flux)}\*\* \(`{pid_a}`\):\s+- `2` Plutonium from the Libyans · 1 vote\s+\*1 resolved idea not shown\*",
+            )
+            await expect(
+                "vote for a resolved idea",
+                bob,
+                main,
+                f"vote {pid_a} 1",
+                rf"^Idea `1` of {re.escape(flux)} is resolved, `{re.escape(p)}idea_reopen {pid_a} 1` reopens it\.$",
+                wait=FEDERATION_WAIT,
+            )
+            await expect("idea_reopen", alice, main, f"idea_reopen {pid_a} 1", rf"^Idea `1` of \*\*{re.escape(flux)}\*\* reopened: Needs 1\.21 gigawatts$")
+            await expect("idea_reopen of an open idea", alice, main, f"idea_reopen {pid_a} 1", rf"^Idea `1` of {re.escape(flux)} isn't resolved\.$")
             await expect(
                 "project_list",
                 alice,
@@ -1971,6 +2005,14 @@ async def run(args) -> bool:
             )
             await expect(
                 "vote for a pulled idea", carol, main, f"vote {pid_towel} 3", r"^Voted: idea `3` .* \(Don't panic\) has 2 votes \(1 here, 1 on the repo\)\.$"
+            )
+            # issue 43 stays open, its idea stays resolved when the timer pulls it again
+            await expect(
+                "idea_resolve of a pulled idea",
+                alice,
+                main,
+                f"idea_resolve {pid_towel} 2",
+                rf"^Idea `2` of \*\*{re.escape(heart)}\*\* resolved: Build a hyperdrive$",
             )
             await expect(
                 "idea",
@@ -2502,13 +2544,15 @@ async def run(args) -> bool:
 
             ok = await wait_for(pulled, wait=150)
             check("projects_new pulls new issues silently", ok, text(events))
-            await expect(
+            events = await expect(
                 "pulled ideas' repository votes are updated by the timer",
                 alice,
                 main,
                 f"idea_list {pid_towel}",
                 rf"- `1` Find the Heart of Gold · 5 votes \(0 here, 5 on the repo\) · .*- `4` Mostly harmless {re.escape(stamp)} · 3 votes \(0 here, 3 on the repo\)",
             )
+            ok = "Build a hyperdrive" not in text(events) and "*1 resolved idea not shown*" in text(events)
+            check("resolved pulled ideas stay resolved", ok, text(events))
 
         late_projects_plugin = late_projects if args.projects_plugin == "projects" else late_projects_new
         await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects_plugin())

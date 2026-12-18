@@ -13,11 +13,14 @@ of them can be loaded. The sample configuration denies `projects_new`; to use it
 - Project ids are unique across rooms, idea ids per project. Commands take a project by its id, its name, or the
   beginning of its name if only one project shown in the room has a name beginning like that.
 - Everyone can vote for an idea, once: with `!vote`, or with a 👍 reaction to the message showing the idea (the answer
-  to `!idea_add` and `!idea`). The bot edits the message to show the new count.
+  to `!idea_add` and `!idea`), where the bot puts the first 👍 to click on. The bot edits the message to show the new
+  count.
+- Ideas that are done or dropped are resolved: hidden from `!idea_list`, closed for votes, but kept with their votes and
+  reopened when needed.
 - A project with a repository has its open issues as ideas, optionally only those with a label. The bot pulls them when
   the repository is set, with `!project_pull` and every hour: new issues become ideas, ideas pulled before follow their
   issue's title, and the issues' 👍 count as votes, shown separately ("5 votes (2 here, 3 on the repo)"). Pulled ideas
-  stay when their issue is closed.
+  stay when their issue is closed, and resolved ones stay resolved.
 - When a room is upgraded, its projects and the projects shared with it move to the new room.
 
 ## Commands
@@ -99,8 +102,9 @@ Show an idea with its votes, to vote on it with a reaction.
 
 ### idea_list
 Usage: `!idea_list [<project>]`  
-List the ideas of a project, most votes first. Without a project, the room's only project, or the three ideas with the
-most votes of each project shown in the room.
+List the unresolved ideas of a project, most votes first, noting how many are resolved. Without a project, the room's
+only project, or the three ideas with the most votes of each project shown in the room. Lists too long for a message
+are cut short (`… 12 more`).
 
 Example: `!idea_list heart`
 > **Ideas for Heart of Gold** (`2`):  
@@ -112,17 +116,29 @@ Example: `!idea_list heart`
 ### idea_remove
 Usage: `!idea_remove <project> <idea>`  
 Remove an idea, by whoever added it, the project's owner, or a moderator in the project's room. Pulled ideas are pulled
-again while their issue is open.
+again while their issue is open, resolve them instead.
+
+### idea_resolve
+Usage: `!idea_resolve <project> <idea>`  
+Resolve an idea, by whoever added it, the project's owner, or a moderator in the project's room: it's hidden from
+`!idea_list` and can't be voted on, but keeps its votes.
+
+> Idea `2` of **Flux Capacitor** resolved: Plutonium from the Libyans
+
+### idea_reopen
+Usage: `!idea_reopen <project> <idea>`  
+Reopen a resolved idea, by the same people.
 
 ### vote
 Usage: `!vote <project> <idea>`  
-Vote for an idea, or take your vote back.
+Vote for an unresolved idea, or take your vote back.
 
 > Voted: idea `3` of **Heart of Gold** (Don't panic) has 2 votes.
 
 ## Configuration
 `projects_new.yaml`, all items are optional:
-- `check_interval`: minutes between automatic pulls of the repositories, 0 to pull only with `project_pull` (default: 60)
+- `check_interval`: minutes between automatic pulls of the repositories, at least 1, 0 to pull only with `project_pull`
+  (default: 60). Only projects shown in rooms the bot is in are pulled.
 - `moderator_level`: power level of moderators, who change owners and remove any project or idea (default: 50)
 - `max_issues`: most open issues pulled per repository (default: 100)
 - `tokens`: access tokens by host name, for private repositories and GitHub's rate limits, e.g.
