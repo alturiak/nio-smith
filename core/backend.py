@@ -10,7 +10,6 @@ Failed requests raise `smith_api.errors.MatrixRequestError`, with the homeserver
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
 
 from smith_api.types import Message, Profile, Reaction
 
@@ -43,22 +42,19 @@ class RoomInfo:
 class EventSink(ABC):
     """
     What the backend hands events to, implemented by core.callbacks.Callbacks. Events of the bot itself are handed over
-    as well, events the bot doesn't trust (see `matrix.exclude_insecure_devices`) aren't.
-
-    :param origin: the client's own objects the event came with, for plugins of the old interface until they get nio-like
-                   objects from the compatibility layer, None if there are none
+    as well, messages and reactions the bot doesn't trust (see `matrix.exclude_insecure_devices`) aren't.
     """
 
     @abstractmethod
-    async def on_message(self, message: Message, origin: Any) -> None:
+    async def on_message(self, message: Message) -> None:
         """A text message (`m.room.message` with msgtype `m.text`), also an edit"""
 
     @abstractmethod
-    async def on_notice(self, notice: Message, origin: Any) -> None:
+    async def on_notice(self, notice: Message) -> None:
         """A notice (msgtype `m.notice`), also an edit"""
 
     @abstractmethod
-    async def on_reaction(self, reaction: Reaction, origin: Any) -> None:
+    async def on_reaction(self, reaction: Reaction) -> None:
         """A reaction"""
 
     @abstractmethod

@@ -19,7 +19,7 @@ import yaml
 from core import paths, roommap
 from core.compat.legacy import PluginView
 from core.compat.state import holds_dynamic_registrations, read_old_state
-from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
+from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
 from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
 from core.backend import Backend
@@ -344,7 +344,7 @@ class SmithPlugin(LoadedPlugin):
         except MatrixRequestError as err:
             logger.warning(f"Could not tell {ctx.sender.id} in {ctx.room.id}: {err}")
 
-    def command_call(self, name: str, line: str, message: Message, origin: Origin) -> Call:
+    def command_call(self, name: str, line: str, message: Message) -> Call:
         return Call(f"command {name}", functools.partial(self.__run_command, name, line.split()[1:], message))
 
     async def __run_command(self, name: str, args: list[str], message: Message) -> None:
@@ -382,7 +382,7 @@ class SmithPlugin(LoadedPlugin):
             return
         await self.__run(EventContext(self.host, event, self.host.watch_of(watch)), self.plugin.handlers[watch.handler], [], what)
 
-    def event_calls(self, event: Message | Reaction, origin: Origin) -> list[Call]:
+    def event_calls(self, event: Message | Reaction) -> list[Call]:
         calls: list[Call] = [
             Call(
                 f"{type(event).__name__} in {declaration.handler.__qualname__}",
@@ -398,7 +398,7 @@ class SmithPlugin(LoadedPlugin):
         ]
         return calls + [self.__watch_call(watch, event) for watch in self.registry.watches if watch.matches(event)]
 
-    def edit_calls(self, edit: Edit, origin: Origin, has_commands: bool) -> list[EditCall]:
+    def edit_calls(self, edit: Edit, has_commands: bool) -> list[EditCall]:
         calls: list[EditCall] = []
         for watch in self.registry.watches:
             if not watch.matches(edit):
@@ -432,7 +432,7 @@ class SmithPlugin(LoadedPlugin):
             return
         await self.__run(EventContext(self.host, edit), declaration.handler, [], f"Edit in {declaration.handler.__qualname__}")
 
-    def button_call(self, reaction: Reaction, origin: Origin) -> ButtonCall | None:
+    def button_call(self, reaction: Reaction) -> ButtonCall | None:
         button: ButtonRecord | None = self.registry.button(reaction.room_id, reaction.relates_to, reaction.key)
         if button is None or reaction.id == button.reaction_id:
             return None

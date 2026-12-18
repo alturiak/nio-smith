@@ -11,24 +11,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from nio import MatrixRoom
-
 from core.scheduler import Job
 
 # how old messages may be at most for handlers of edits to get their edits, unless they set another lifetime
 DEFAULT_REPLACE_LIFETIME: datetime.timedelta = datetime.timedelta(minutes=60)
 from smith_api.types import Edit, Message, Reaction
-
-
-@dataclass(frozen=True)
-class Origin:
-    """
-    The matrix-nio objects an event came with, for plugins of the old interface, which get them directly. Goes once the old
-    interface gets nio-like objects from the compatibility layer (phase 5 of docs/RUST_REWRITE.md on the rust-rewrite branch)
-    """
-
-    room: MatrixRoom
-    event: Any
 
 
 @dataclass(frozen=True)
@@ -135,7 +122,7 @@ class LoadedPlugin(ABC):
         """The types of events it handles, for the log: `m.room.message`, `m.reaction`, `m.replace` (edits)"""
 
     @abstractmethod
-    def command_call(self, name: str, line: str, message: Message, origin: Origin) -> Call:
+    def command_call(self, name: str, line: str, message: Message) -> Call:
         """
         :param name: one of its commands
         :param line: the command line as sent, without the prefix, the command possibly mistyped
@@ -143,11 +130,11 @@ class LoadedPlugin(ABC):
         """
 
     @abstractmethod
-    def event_calls(self, event: Message | Reaction, origin: Origin) -> list[Call]:
+    def event_calls(self, event: Message | Reaction) -> list[Call]:
         """Its handlers of an event: a message without commands or a reaction"""
 
     @abstractmethod
-    def edit_calls(self, edit: Edit, origin: Origin, has_commands: bool) -> list[EditCall]:
+    def edit_calls(self, edit: Edit, has_commands: bool) -> list[EditCall]:
         """
         Its handlers of an edit, by someone else than the bot
 
@@ -156,7 +143,7 @@ class LoadedPlugin(ABC):
         """
 
     @abstractmethod
-    def button_call(self, reaction: Reaction, origin: Origin) -> ButtonCall | None:
+    def button_call(self, reaction: Reaction) -> ButtonCall | None:
         """Its button clicked by a reaction, if it is one"""
 
     @abstractmethod

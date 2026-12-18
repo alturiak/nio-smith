@@ -1,7 +1,5 @@
 import asyncio
 import logging
-from typing import Any
-
 from core import events
 from core.backend import Backend, EventSink
 from core.pluginloader import PluginLoader
@@ -35,11 +33,11 @@ class Callbacks(EventSink):
         if self.plugin_loader.room_upgrader:
             await self.plugin_loader.room_upgrader.on_sync()
 
-    async def on_notice(self, notice: Message, origin: Any) -> None:
+    async def on_notice(self, notice: Message) -> None:
         """Notices are only counted for expiring hooks: commands and hooks are only run for messages"""
         self.plugin_loader.count_message(notice.room_id, notice.id, notice.sender, events.is_replacement(notice.source))
 
-    async def on_message(self, message: Message, origin: Any) -> None:
+    async def on_message(self, message: Message) -> None:
         # before running the hooks, so that a message doesn't count towards the expiration of hooks it adds itself
         is_edit: bool = events.is_replacement(message.source)
         self.plugin_loader.count_message(message.room_id, message.id, message.sender, is_edit)
@@ -50,7 +48,7 @@ class Callbacks(EventSink):
         # edits (MSC2676) are only passed to the hooks for them: they would run commands a second time
         if is_edit:
             has_commands: bool = bool(self.__command_lines(events.new_content(message.source).get("body") or ""))
-            self.plugin_loader.run_replace_hooks(events.edit(message.room_id, message.source), origin, has_commands)
+            self.plugin_loader.run_replace_hooks(events.edit(message.room_id, message.source), has_commands)
             return
 
         # check if the whole message contains a line with a command
@@ -63,11 +61,11 @@ class Callbacks(EventSink):
                 line = line[len(self.command_prefix) :]
                 line = line.lstrip()
                 if line != "":
-                    await self.plugin_loader.run_command(line, message, origin)
+                    await self.plugin_loader.run_command(line, message)
 
         else:
             # no commands found, pass the message to the hooks
-            await self.plugin_loader.run_hooks(message, origin)
+            await self.plugin_loader.run_hooks(message)
 
     def __command_lines(self, msg: str) -> list[str]:
         """
@@ -77,12 +75,12 @@ class Callbacks(EventSink):
 
         return [line for line in msg.split("\n\n") if line.startswith(self.command_prefix)]
 
-    async def on_reaction(self, reaction: Reaction, origin: Any) -> None:
+    async def on_reaction(self, reaction: Reaction) -> None:
         # Ignore reactions from ourselves
         if reaction.sender == self.backend.user_id:
             return
-        await self.plugin_loader.run_hooks(reaction, origin)
-        await self.plugin_loader.run_buttons(reaction, origin)
+        await self.plugin_loader.run_hooks(reaction)
+        await self.plugin_loader.run_buttons(reaction)
 
     async def on_invite(self, room_id: str, inviter: str, is_direct: bool) -> None:
         """

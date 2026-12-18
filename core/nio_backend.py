@@ -44,12 +44,11 @@ from nio.api import Api, RelationshipType
 
 from core import events, membership, niofixes
 from core.backend import Backend, EventSink, RoomInfo
-from core.chat_functions import redact_event, room_send
+from core.niosend import redact_event, room_send
 from core.crosssigning import CrossSigning
 from core.devicestore import DisplayNameStore
 from core.devicetrust import DeviceTrust
 from core.keybackup import KeyBackup
-from core.loadedplugin import Origin
 from core.powerlevels import get_user_level
 from core.roomcache import RoomCache
 from core.roomsummary import get_joined_member_count
@@ -300,18 +299,18 @@ class NioBackend(Backend):
     async def __on_message(self, room: MatrixRoom, event: RoomMessageText):
         self.__log_message(room, event)
         if await self.__trusted(room, event):
-            await self.__sink.on_message(events.message(room.room_id, event_source(event)), Origin(room, event))
+            await self.__sink.on_message(events.message(room.room_id, event_source(event)))
 
     async def __on_notice(self, room: MatrixRoom, event: RoomMessageNotice):
         # notices are only counted, not passed to plugins, so their devices aren't checked
         self.__log_message(room, event)
-        await self.__sink.on_notice(events.message(room.room_id, event_source(event)), Origin(room, event))
+        await self.__sink.on_notice(events.message(room.room_id, event_source(event)))
 
     async def __on_reaction(self, room: MatrixRoom, event: ReactionEvent):
         if not await self.__trusted(room, event):
             return
         if reaction := events.reaction(room.room_id, event_source(event)):
-            await self.__sink.on_reaction(reaction, Origin(room, event))
+            await self.__sink.on_reaction(reaction)
 
     async def __on_invite(self, room: MatrixRoom, event: InviteEvent):
         # an invite consists of several events with different senders, only the invitation of the bot itself matters

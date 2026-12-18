@@ -17,10 +17,11 @@ import smith_api
 from core import fuzzy, paths, roommap
 from core.backend import Backend
 from core.messages import send_text
+from core.compat import client as compat_client
 from core.compat.deprecation import warn_deprecated
 from core.compat.legacy import LegacyPlugin
 from core.config import Config
-from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
+from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
 from core.compat.plugin import Plugin
 from core.smith_data import DataLoadError
 from core.smith_runtime import SmithPlugin
@@ -144,6 +145,8 @@ class PluginLoader:
         if self.config.plugins_denylist:
             logger.info(f"Plugin denylist: {self.config.plugins_denylist}")
 
+        # plugins of the old interface may import from matrix-nio, which may not be installed
+        compat_client.install()
         folders: list[str] = self.__folders
         use_plugin_folders(folders)
         found: dict[str, str] = find_plugins(folders)
@@ -190,6 +193,16 @@ class PluginLoader:
             logger.warning(
                 f"Skipping plugin {name}, module {err.name} is missing. Its requirements are listed in {os.path.join(folder, name, 'requirements.txt')}."
             )
+        except ImportError as err:
+            standin: Any = sys.modules.get("nio")
+            if getattr(standin, "STANDIN", False) and err.name in ("nio", standin.__name__):
+                # e.g. `from nio import RoomMessagesResponse`
+                logger.error(
+                    f"Skipping plugin {name} in {folder}: it imports {getattr(err, 'name_from', None) or 'a name'} from matrix-nio, which isn't installed. "
+                    "The compatibility layer for plugins of the old interface doesn't offer it."
+                )
+            else:
+                logger.error(f"Error importing {name} from {folder} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
         except KeyError:
             logger.error(f"Error importing {name} due to missing configuration items. Skipping.")
         except smith_api.DeclarationError as err:
@@ -209,8 +222,7 @@ class PluginLoader:
         plugin: Any = getattr(module, "plugin", None)
         if isinstance(plugin, Plugin):
             warn_deprecated(plugin.name, os.path.join(folder, name))
-            # until the old interface is rebuilt on smith_api, it gets matrix-nio's client
-            return LegacyPlugin(plugin, getattr(self.__backend, "client", None), self.config, self)
+            return LegacyPlugin(plugin, self.__backend, self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:
                 return SmithPlugin(plugin, self.__backend, self.config.command_prefix, self.config.timezone)
@@ -484,12 +496,11 @@ class PluginLoader:
             self.__command_index = index
         return self.__command_index
 
-    async def run_command(self, line: str, message: Message, origin: Origin) -> int:
+    async def run_command(self, line: str, message: Message) -> int:
         """
         Start a command
         :param line: the command line, without the prefix
         :param message: the message containing it
-        :param origin: matrix-nio's room and event of the message
         :return:    0 if command was found and started
                     1 if command was not found (or not valid for room)
                     2 if command was found, but required power_level was not met
@@ -529,7 +540,7 @@ class PluginLoader:
         # check if the user's power_level matches the command's requirement
         # the user may be a creator of the room, which may require a request to the server to find out
         if await self.__backend.power_level(message.room_id, message.sender) >= command.power_level:
-            self.__start_task(self.__run_locked(plugin, plugin.command_call(run_command, line, message, origin)))
+            self.__start_task(self.__run_locked(plugin, plugin.command_call(run_command, line, message)))
             return 0
         try:
             await send_text(self.__backend, message.room_id, f"Required power level for command {line} not met")
@@ -556,19 +567,18 @@ class PluginLoader:
         for plugin in self.__plugins.values():
             plugin.count_message(room_id, event_id)
 
-    async def run_hooks(self, event: Message | Reaction, origin: Origin):
+    async def run_hooks(self, event: Message | Reaction):
         """
         Run the plugins' handlers of a message without commands or a reaction
         :param event: the event
-        :param origin: matrix-nio's room and event
         :return:
         """
 
         for plugin in self.__plugins.values():
-            for call in plugin.event_calls(event, origin):
+            for call in plugin.event_calls(event):
                 self.__start_task(self.__run_locked(plugin, call))
 
-    def run_replace_hooks(self, edit: Edit, origin: Origin, has_commands: bool):
+    def run_replace_hooks(self, edit: Edit, has_commands: bool):
         """
         Run the plugins' handlers of an edit, see the "m.replace"-hooks of Plugin.add_hook(). The edited message is requested
         first, to make sure that the edit is by its sender and to check its age, in the background, so that it doesn't delay
@@ -576,14 +586,11 @@ class PluginLoader:
         they haven't handled, if the edited message has been the most recent one in the room when the edit arrived, not
         counting the bot's own. Which one that is isn't known for messages from before the bot's start.
         :param edit: the edit, by someone else than the bot
-        :param origin: matrix-nio's room and event
         :param has_commands: whether the new content contains commands, which only hooks for specific event ids receive
         :return:
         """
 
-        calls: list[tuple[LoadedPlugin, EditCall]] = [
-            (plugin, call) for plugin in self.__plugins.values() for call in plugin.edit_calls(edit, origin, has_commands)
-        ]
+        calls: list[tuple[LoadedPlugin, EditCall]] = [(plugin, call) for plugin in self.__plugins.values() for call in plugin.edit_calls(edit, has_commands)]
         if edit.replaces and calls:
             # before any further messages arrive
             latest: bool = self.__latest_messages.get(edit.room_id) == edit.replaces
@@ -607,16 +614,15 @@ class PluginLoader:
             if age <= call.lifetime:
                 self.__start_task(self.__run_locked(plugin, Call(call.what, functools.partial(call.run, latest))))
 
-    async def run_buttons(self, reaction: Reaction, origin: Origin):
+    async def run_buttons(self, reaction: Reaction):
         """
         Run the method of the button clicked by a reaction, if the reaction is one, see Plugin.add_buttons()
         :param reaction: the reaction
-        :param origin: matrix-nio's room and event
         :return:
         """
 
         for plugin in self.__plugins.values():
-            if button := plugin.button_call(reaction, origin):
+            if button := plugin.button_call(reaction):
                 self.__start_task(self.__click_button(plugin, reaction, button))
 
     async def __click_button(self, plugin: LoadedPlugin, reaction: Reaction, button: ButtonCall):

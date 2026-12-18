@@ -19,12 +19,8 @@ contain sensitive details like an access token!
 
 #### `core/bot_commands.py`
 
-Where all the bot's commands used to be defined. They should be provided by plugins now.
-
-A `Command` object is created when a message comes in that's recognised as a
-command from a user directed at the bot (either through the specified command
-prefix (defined by the bot's config file), or through a private message
-directly to the bot. The `process` command calls the pluginloader to find a matching command.
+The command of the old plugin interface: a `Command` is created for each command a plugin of the old interface runs,
+with the command line, its arguments and the nio-like client, room and event of `core/compat/client.py`.
 
 #### `core/backend.py`
 
@@ -38,9 +34,13 @@ built on it, so the Rust module can replace matrix-nio behind it.
 
 The backend on matrix-nio (`NioBackend`): creates the client, restores its room state (`core/roomcache.py`), converts
 its events, sets up cross-signing, verification, key backup and excluding insecure devices, logs in and syncs, logging
-in again after connection errors. The other matrix-nio specific modules (`core/chat_functions.py` for sending,
-`core/membership.py`, `core/powerlevels.py`, `core/roomsummary.py`, `core/niofixes.py`, `core/devicestore.py`) are only
-used behind it, and by plugins of the old interface.
+in again after connection errors. The other matrix-nio specific modules (`core/niosend.py`, `core/membership.py`,
+`core/powerlevels.py`, `core/roomsummary.py`, `core/niofixes.py`, `core/devicestore.py`) are only used behind it.
+
+#### `core/niosend.py`
+
+Sending on matrix-nio, behind the nio backend: `room_send` tries again while the homeserver rate-limits events, sends
+reactions encrypted, and refuses to send unencrypted events to encrypted rooms. `redact_event` redacts events.
 
 #### `core/events.py`
 
@@ -74,9 +74,9 @@ under the same module name.
 
 #### `core/chat_functions.py`
 
-Sending on matrix-nio, used by `core/nio_backend.py` and by plugins of the old interface: `room_send` (retries,
-encrypted reactions, refusing to send unencrypted to encrypted rooms), `redact_event`, and the old helpers
-`send_text_to_room`, `send_replace` and `send_image`. The content they send is built by `core/messages.py`.
+The helpers for sending of the old plugin interface, deprecated with it: `send_text_to_room`, `send_replace`,
+`send_image`, `send_reaction`, `redact_event` and the like take the client plugins of the old interface get and send
+through the backend, returning nio-like responses. The content they send is built by `core/messages.py`.
 
 #### `core/config.py`
 
@@ -184,8 +184,23 @@ and keeps backups. Data stored by the old interface (jsonpickle) is read as vers
 #### `core/compat/legacy.py`
 
 The adapter between the plugin loader and plugins of the old interface (`LegacyPlugin`): runs their commands, hooks,
-buttons and timers with matrix-nio's objects, as they expect them. `PluginView` shows plugins of the new interface to
+buttons and timers with the nio-like client, rooms and events of `core/compat/client.py`. `PluginView` shows plugins of the new interface to
 those of the old one, e.g. to help, as they know plugins.
+
+#### `core/compat/client.py`
+
+What plugins of the old interface get instead of matrix-nio's objects, built on the backend: `CompatClient` instead of
+`AsyncClient` (rooms, profiles, members, sending, redacting, joining and leaving, returning nio-like responses),
+`CompatRoom` instead of `MatrixRoom`, and events as nio's classes, parsed from the events of `smith_api`. They're built
+from matrix-nio's classes if it's installed, otherwise from the stand-in, so `isinstance()` checks of plugins keep
+working. On matrix-nio, what isn't offered falls back to its own client and rooms, with a warning once per plugin and
+name, as it stops working with another client.
+
+#### `core/compat/nio_standin.py`
+
+A stand-in for matrix-nio, registered as `nio` before plugins are imported if matrix-nio isn't installed: the names
+plugins of the old interface import, with matrix-nio's constructors and attributes. A plugin importing a name it doesn't
+offer is skipped, the log names it.
 
 #### `core/compat/deprecation.py`
 

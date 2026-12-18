@@ -15,34 +15,23 @@ import time
 
 import requests
 import yaml
-from core import membership, paths, roommap
-from core.chat_functions import (
-    send_text_to_room,
-    send_reaction,
-    redact_event,
-    send_replace,
-    send_image,
-    expandable_body,
-)
+from core import messages, paths, roommap
+from core.messages import expandable_body
 from asyncio import sleep
 import logging
-from nio import (
-    AsyncClient,
-    JoinedMembersResponse,
-    RoomMember,
-    RoomSendResponse,
-    RoomSendError,
-    RoomRedactResponse,
-    MatrixRoom,
-)
 from core.files import preserve_damaged_file, write_file_atomically
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME
-from core.powerlevels import get_user_level
+from smith_api.errors import MatrixRequestError
 from core.timer import Timer
 from core import fuzzy
 import copy
 import jsonpickle
 from PIL import Image
+
+# the types of matrix-nio plugins get, from the compatibility layer (core/compat/client.py)
+AsyncClient = Any
+MatrixRoom = Any
+RoomMember = Any
 
 # the module plugins import it from, also the name of its log messages and of its classes in the plugins' state
 LEGACY_MODULE: str = "core.plugin"
@@ -686,29 +675,37 @@ class Plugin:
             if delay > 1000:
                 delay = 1000
 
-            await client.room_typing(room_id, timeout=delay)
+            await self.client.backend.typing(room_id, True, timeout=delay)
             await sleep(float(delay / 1000))
-            await client.room_typing(room_id, typing_state=False)
+            await self.client.backend.typing(room_id, False)
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        event_response: RoomSendResponse | RoomSendError = await send_text_to_room(
-            client,
-            room_id,
-            message,
-            notice=False,
-            markdown_convert=markdown_convert,
-            link_previews=link_previews,
-            mention_room=mention_room,
-            msgtype=msgtype,
-            mention_users=mention_users,
-        )
+        return await self.__send_text(room_id, message, False, markdown_convert, link_previews, mention_room, msgtype, mention_users)
 
-        if isinstance(event_response, RoomSendResponse):
-            return event_response.event_id
-        else:
+    async def __send_text(
+        self, room_id: str, message: str, notice: bool, markdown_convert: bool, link_previews: bool, mention_room: bool, msgtype: str, mention_users: bool
+    ) -> str | None:
+        """
+        Send a message or notice through the backend
+        :return: its event id, None if it couldn't be sent
+        """
+
+        try:
+            return await messages.send_text(
+                self.client.backend,
+                room_id,
+                message,
+                notice=notice,
+                markdown=markdown_convert,
+                link_previews=link_previews,
+                mention_room=mention_room,
+                msgtype=msgtype,
+                mention_users=mention_users,
+            )
+        except MatrixRequestError as err:
             # not the message itself, it may contain confidential data
-            logger.warning(f"Error sending a message to {room_id}: {event_response}")
+            logger.warning(f"Error sending a message to {room_id}: {err}")
             return None
 
     async def respond_message(
@@ -777,23 +774,7 @@ class Plugin:
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        event_response: RoomSendResponse | RoomSendError = await send_text_to_room(
-            client,
-            room_id,
-            message,
-            notice=True,
-            markdown_convert=markdown_convert,
-            link_previews=link_previews,
-            mention_room=mention_room,
-            mention_users=mention_users,
-        )
-
-        if isinstance(event_response, RoomSendResponse):
-            return event_response.event_id
-        else:
-            # not the message itself, it may contain confidential data
-            logger.warning(f"Error sending a message to {room_id}: {event_response}")
-            return None
+        return await self.__send_text(room_id, message, True, markdown_convert, link_previews, mention_room, "", mention_users)
 
     async def respond_notice(
         self,
@@ -837,7 +818,7 @@ class Plugin:
         :return: True if a message, edit, reaction or redaction has been rate-limited within the last minute
         """
 
-        return membership.is_ratelimited("send")
+        return self.client.backend.rate_limited
 
     async def replace_notice(
         self,
@@ -866,9 +847,21 @@ class Plugin:
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        return await send_replace(
-            client, room_id, event_id, message, message_type="m.notice", link_previews=link_previews, mention_room=mention_room, mention_users=mention_users
-        )
+        return await self.__edit_text(room_id, event_id, message, "m.notice", link_previews, mention_room, mention_users)
+
+    async def __edit_text(
+        self, room_id: str, event_id: str, message: str, message_type: str, link_previews: bool, mention_room: bool, mention_users: bool
+    ) -> str | None:
+        """
+        Edit a message of the bot through the backend, if its text changes
+        :return: the event id of the edit, None if the message hasn't been edited
+        """
+
+        try:
+            return await messages.edit_text(self.client.backend, room_id, event_id, message, message_type, link_previews, mention_room, mention_users)
+        except MatrixRequestError as err:
+            logger.warning(f"Could not edit {event_id} in {room_id}: {err}")
+            return None
 
     async def update_notices(
         self,
@@ -921,7 +914,10 @@ class Plugin:
         :return: the event_id of the reaction, or None if it couldn't be sent
         """
 
-        return await send_reaction(client, room_id, event_id, reaction)
+        try:
+            return await messages.send_reaction(self.client.backend, room_id, event_id, reaction)
+        except MatrixRequestError:
+            return None
 
     async def add_buttons(self, client: AsyncClient, room_id: str, event_id: str, buttons: dict[str, Callable], remove_clicks: bool = True) -> bool:
         """
@@ -1012,9 +1008,7 @@ class Plugin:
 
         if expanded_message:
             message = await self.__expandable_message_body(message, expanded_message)
-        return await send_replace(
-            client, room_id, event_id, message, message_type="m.text", link_previews=link_previews, mention_room=mention_room, mention_users=mention_users
-        )
+        return await self.__edit_text(room_id, event_id, message, "m.text", link_previews, mention_room, mention_users)
 
     async def redact_message(self, client: AsyncClient, room_id: str, event_id: str, reason: str = "") -> bool:
         """
@@ -1026,7 +1020,11 @@ class Plugin:
         :return: True if the event has been redacted, failures are logged
         """
 
-        return isinstance(await redact_event(client, room_id, event_id, reason), RoomRedactResponse)
+        try:
+            await self.client.backend.redact(room_id, event_id, reason)
+        except MatrixRequestError:
+            return False
+        return True
 
     async def send_image(
         self, client: AsyncClient, room_id: str, image: Image.Image, caption: str = "", markdown_convert: bool = True, link_previews: bool = True
@@ -1043,16 +1041,13 @@ class Plugin:
         """
 
         if image is not None:
-            event_response: RoomSendResponse | RoomSendError | None = await send_image(
-                client, room_id, image, caption=caption, markdown_convert=markdown_convert, link_previews=link_previews
-            )
-
-            if isinstance(event_response, RoomSendResponse):
-                return event_response.event_id
-            else:
+            try:
+                return await messages.send_image(self.client.backend, room_id, image, caption=caption, markdown=markdown_convert, link_previews=link_previews)
+            except MatrixRequestError as err:
+                logger.warning(f"Failed to send an image to {room_id}: {err}")
                 return None
         else:
-            logger.warning(f"send_image called without valid image")
+            logger.warning("send_image called without valid image")
             return None
 
     async def is_user_in_room(
@@ -1077,7 +1072,7 @@ class Plugin:
                     None otherwise
         """
 
-        room_members: JoinedMembersResponse = await client.joined_members(room_id)
+        room_members = await self.client.joined_members(room_id)
         room_member: RoomMember
 
         if strictness == "fuzzy" and not fuzzy.AVAILABLE:
@@ -1120,7 +1115,7 @@ class Plugin:
                     None otherwise
         """
 
-        room_members: JoinedMembersResponse = await client.joined_members(room_id)
+        room_members = await self.client.joined_members(room_id)
         room_member: RoomMember
 
         for room_member in room_members.members:
@@ -1139,7 +1134,7 @@ class Plugin:
         :return: the power level of the user
         """
 
-        return await get_user_level(client, room, user_id)
+        return await self.client.backend.power_level(room.room_id, user_id)
 
     async def link_user(
         self,
@@ -1418,7 +1413,7 @@ class Plugin:
         :return:
         """
 
-        room_list: dict[str, MatrixRoom] = client.rooms
+        room_list = self.client.rooms
         shared_rooms: list[str] = []
 
         room: MatrixRoom
@@ -1441,12 +1436,12 @@ class Plugin:
         connected_servers: list[str] = []
 
         if not room_id_list:
-            room_id_list = list(client.rooms.keys())
+            room_id_list = list(self.client.rooms.keys())
 
         room_id: str
         for room_id in room_id_list:
             user_id: str
-            for user_id in client.rooms[room_id].users:
+            for user_id in self.client.rooms[room_id].users:
                 server_name: str = user_id.split(":", 1)[1]
                 if server_name not in connected_servers:
                     connected_servers.append(server_name)
@@ -1465,12 +1460,12 @@ class Plugin:
 
         home_server_users: dict[str, list[str]] = {}
         if not room_id_list:
-            room_id_list = list(client.rooms.keys())
+            room_id_list = list(self.client.rooms.keys())
 
         room_id: str
         for room_id in room_id_list:
             user_id: str
-            for user_id in client.rooms[room_id].users:
+            for user_id in self.client.rooms[room_id].users:
                 user_server_name: str = user_id.split(":", 1)[1]
                 if user_server_name in home_servers:
                     if user_server_name in home_server_users.keys():
@@ -1483,7 +1478,8 @@ class Plugin:
 
     def _set_client(self, client) -> None:
         """
-        Set the bot's client instance
+        Set the client the plugin gets (core.compat.client.CompatClient), which its methods send through, whichever
+        client is passed to them
         :param client:
         :return:
         """

@@ -18,7 +18,7 @@ from nio.api import Api
 from nio.crypto import OlmDevice, Sas
 from urllib.parse import quote
 
-from core.chat_functions import room_send, send_text_to_room
+from core.niosend import room_send, send_text_to_room
 from core.crosssigning import CrossSigning, sha256_base64
 
 logger = logging.getLogger(__name__)
