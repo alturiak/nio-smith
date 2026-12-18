@@ -3,12 +3,9 @@ Project structure
 
 #### `main.py`
 
-Initialises the config file, the bot store, and nio's AsyncClient (which is
-used to retrieve and send events to a matrix homeserver). It also registering
-some callbacks on the AsyncClient to tell it to call some functions when
-certain events are received (such as an invite to a room, or a new message in a
-room the bot is in).
-It also performs login and syncs indefinitely. It runs the plugins through their lifecycle: `PluginLoader.load()`
+Reads the configuration, creates the backend chosen by `matrix.backend` (`core/backend.py`), the room upgrader and the
+plugin loader, and runs the backend with `core/callbacks.py` receiving its events: it logs in and syncs indefinitely.
+It runs the plugins through their lifecycle: `PluginLoader.load()`
 (find and import them), `start()` (data, state, start handlers), `start_scheduler()` after the first sync, and `stop()`
 on `SIGINT` or `SIGTERM`, which lets running handlers finish for a few seconds and runs the plugins' stop handlers before
 the client shuts down. A second signal stops the bot right away.
@@ -29,20 +26,40 @@ command from a user directed at the bot (either through the specified command
 prefix (defined by the bot's config file), or through a private message
 directly to the bot. The `process` command calls the pluginloader to find a matching command.
 
+#### `core/backend.py`
+
+What the core sees of the Matrix client (`Backend`): rooms as of the last sync (`RoomInfo`), power levels, sending,
+redacting, uploading, fetching events, edits, state, members and profiles, joining and leaving rooms, and running the
+sync loop. Failed requests raise `smith_api.errors.MatrixRequestError`. Events reach the core once, as the types of
+`smith_api`, through an `EventSink`. The plugin loader, the callbacks, room upgrades and the services of plugins are
+built on it, so the Rust module can replace matrix-nio behind it.
+
+#### `core/nio_backend.py`
+
+The backend on matrix-nio (`NioBackend`): creates the client, restores its room state (`core/roomcache.py`), converts
+its events, sets up cross-signing, verification, key backup and excluding insecure devices, logs in and syncs, logging
+in again after connection errors. The other matrix-nio specific modules (`core/chat_functions.py` for sending,
+`core/membership.py`, `core/powerlevels.py`, `core/roomsummary.py`, `core/niofixes.py`, `core/devicestore.py`) are only
+used behind it, and by plugins of the old interface.
+
+#### `core/events.py`
+
+Converts events as JSON to the types of `smith_api` (`Message`, `Reaction`, `Edit`), and tells edits apart, for every
+backend.
+
+#### `core/messages.py`
+
+The content of the bot's messages: Markdown converted to HTML, the plain-text body, mentions, link previews, edits
+that only change something if the text differs, images with their BlurHash. Sends them through the backend.
+
 #### `core/callbacks.py`
 
-Holds callback methods which get run when the bot get a certain type of event
-from the homserver during sync. The type and name of the method to be called
-are specified in `main.py`. Currently there are two defined methods, one that
-gets called when a message is sent in a room the bot is in, and another that
-runs when the bot receives an invite to the room.
+The `EventSink` receiving the events of the backend. Messages are checked for commands, which are run, otherwise they're
+passed to the plugins' handlers, like reactions; edits go to the handlers of edits. Notices are only counted for what
+expires after a number of messages. After each sync, the plugins' timers are started (after the first one) and the
+room upgrader looks for upgraded rooms.
 
-The message callback function, `message`, checks if the message was for the
-bot, and whether it was a command. If both of those are true, the bot will
-process that command. Messages, reactions and edits are converted to the types of `smith_api` before they're passed to
-the plugin loader.
-
-The invite callback function, `invite`, processes invites and decides whether to
+`on_invite` processes invites and decides whether to
 join the room. Invites by botmasters (or by anyone, if there are none), to direct
 chats and to the replacements of upgraded rooms are accepted, all others are
 rejected without joining. Whether a room is a direct chat is checked using its
@@ -57,10 +74,9 @@ under the same module name.
 
 #### `core/chat_functions.py`
 
-A separate file to hold helper methods related to messaging. Mostly just for
-organisational purposes. Currently holds `send_text_to_room`, a helper
-method for sending formatted messages to a room and `send_typing` which does the same including a brief typing
- notification (to make the bot seem almost like a real human being).
+Sending on matrix-nio, used by `core/nio_backend.py` and by plugins of the old interface: `room_send` (retries,
+encrypted reactions, refusing to send unencrypted to encrypted rooms), `redact_event`, and the old helpers
+`send_text_to_room`, `send_replace` and `send_image`. The content they send is built by `core/messages.py`.
 
 #### `core/config.py`
 
@@ -96,7 +112,7 @@ off. Restoring room keys from the backup is left to the Rust client of the plann
 
 Excludes devices that aren't cross-signed by their owner (MSC4153), unless `matrix.exclude_insecure_devices` is false:
 queries the users' cross-signing keys, which matrix-nio doesn't know, checks the signatures, makes matrix-nio skip these
-devices when sharing room keys and lets the callbacks ignore messages and reactions sent from them in encrypted rooms.
+devices when sharing room keys and lets the backend drop messages and reactions sent from them in encrypted rooms.
 Both nio patches rely on matrix-nio internals: check them before upgrading matrix-nio.
 
 #### `core/devicestore.py`
@@ -130,7 +146,7 @@ with `--plugin-dir` or `NIO_SMITH_PLUGIN_DIRS`. Each subfolder with a file of th
 of the same name in a later folder is skipped.
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
-It receives events as the types of `smith_api` (converted by `core/callbacks.py`), finds the commands, handlers, buttons
+It receives events as the types of `smith_api` (converted by the backend), finds the commands, handlers, buttons
 and timers of the plugins they're for and runs them as background tasks, so that a long-running one doesn't delay the
 processing of further events. Those of different plugins run concurrently, those of the same plugin one after another,
 unless it's declared with `concurrent=True` (`smith_api`). It keeps an index of the commands of all plugins, built again
@@ -200,8 +216,8 @@ If the file is missing, corrupt or from a different matrix-nio version, the bot 
 
 #### `core/smith_host.py`
 
-The services `smith_api` offers plugins, on matrix-nio (`NioHost`): sending, editing, redacting, reacting, names and
-power levels. Also converts matrix-nio's events to the types of `smith_api` (`Message`, `Reaction`, `Edit`).
+The services `smith_api` offers plugins, built on the backend (`BackendHost`): sending, editing, redacting, reacting,
+reading messages, names and power levels.
 
 #### `core/roommap.py`
 

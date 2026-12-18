@@ -3,11 +3,7 @@ import json
 import logging
 from collections.abc import Awaitable
 import os
-import re
 from asyncio import sleep
-from urllib.parse import unquote
-from io import StringIO
-from html.parser import HTMLParser
 
 import aiofiles.os
 from PIL import Image
@@ -35,6 +31,9 @@ import commonmark
 from core import blurhash
 from core.membership import with_retries
 
+# moved to core.messages, imported here for plugins of the old interface using them
+from core.messages import HTML_TAGS, NO_LINK_PREVIEWS, USER_LINK, MLStripper, expandable_body, mentions, strip_tags  # noqa: F401
+
 logger = logging.getLogger(__name__)
 
 # retries of an event as long as the homeserver rate-limits it. Events are sent one after another, so they don't compete
@@ -43,46 +42,6 @@ logger = logging.getLogger(__name__)
 SEND_RATELIMIT_RETRIES: int = 10
 # retries of an event after other errors
 SEND_ERROR_RETRIES: int = 3
-
-
-# tags removed from the plain-text body of messages, anything else in angle brackets is kept as text, e.g. placeholders like
-# `help <pluginname>` or nicks in quotes
-# fmt: off
-HTML_TAGS: set[str] = {
-    "a", "b", "blockquote", "br", "caption", "code", "del", "details", "div", "em", "font", "h1", "h2", "h3", "h4", "h5", "h6",
-    "hr", "i", "img", "li", "mx-reply", "ol", "p", "pre", "s", "span", "strike", "strong", "sub", "summary", "sup", "table",
-    "tbody", "td", "th", "thead", "tr", "u", "ul",
-}
-# fmt: on
-
-
-class MLStripper(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.text = StringIO()
-
-    def handle_data(self, d):
-        self.text.write(d)
-
-    def handle_starttag(self, tag, attrs):
-        if tag not in HTML_TAGS:
-            self.text.write(self.get_starttag_text())
-
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-
-    def handle_endtag(self, tag):
-        if tag not in HTML_TAGS:
-            self.text.write(f"</{tag}>")
-
-    def get_data(self):
-        return self.text.getvalue()
-
-
-def strip_tags(html):
-    s = MLStripper()
-    s.feed(html)
-    return s.get_data()
 
 
 def cannot_encrypt(client: AsyncClient, room_id: str) -> bool:
@@ -182,43 +141,6 @@ async def room_send(
     if isinstance(send_response, RoomSendError):
         logger.warning(f"Could not send {message_type} to {room_id}, giving up: {send_response}. The event is lost!")
     return send_response
-
-
-# an empty list of URLs to preview asks clients not to show any link previews (MSC4095, accepted, and its unstable prefix)
-NO_LINK_PREVIEWS: dict = {"m.url_previews": [], "com.beeper.linkpreviews": []}
-
-
-# links to users in the formatted body: matrix.to permalinks and matrix: URIs
-USER_LINK: re.Pattern = re.compile(r'href="(?:https://matrix\.to/#/(?:@|%40)|matrix:u/)([^"?/]+)')
-
-
-def mentions(formatted_body: str, room: bool = False, users: bool = True) -> dict:
-    """
-    The intentional mentions of a message (MSC3952, https://spec.matrix.org/latest/client-server-api/#user-and-room-mentions):
-    the users linked in it, as plugins link users they mention, e.g. with Plugin.link_user(). Clients only notify those,
-    without them they'd search the body for display names and "@room" instead.
-    :param formatted_body: the HTML of the message
-    :param room: whether the message mentions the whole room, e.g. with "@room"
-    :param users: whether the message mentions the users linked in it. Without, nobody is notified about the links.
-    :return: the content of m.mentions
-    """
-
-    user_ids: list[str] = sorted({f"@{unquote(match)}" for match in USER_LINK.findall(formatted_body or "")}) if users else []
-    result: dict = {"user_ids": user_ids} if user_ids else {}
-    if room:
-        result["room"] = True
-    return result
-
-
-def expandable_body(header: str, body: str) -> str:
-    """
-    HTML of a message of which only a part is shown until it's expanded
-    :param header: Markdown, always shown
-    :param body: Markdown, only shown after expanding the message (at least on Element Web)
-    :return: the HTML
-    """
-
-    return f"<details><summary>{commonmark.commonmark(header)}</summary><br>{commonmark.commonmark(body)}</details>"
 
 
 async def send_text_to_room(

@@ -13,20 +13,19 @@ from time import time
 from types import ModuleType
 from typing import Any
 
-from nio import AsyncClient, RoomGetEventResponse
-
 import smith_api
 from core import fuzzy, paths, roommap
-from core.chat_functions import redact_event, send_text_to_room
+from core.backend import Backend
+from core.messages import send_text
 from core.compat.deprecation import warn_deprecated
 from core.compat.legacy import LegacyPlugin
 from core.config import Config
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.compat.plugin import Plugin
-from core.powerlevels import get_user_level
 from core.smith_data import DataLoadError
 from core.smith_runtime import SmithPlugin
 from core.scheduler import Job, Scheduler
+from smith_api.errors import MatrixRequestError
 from smith_api.types import Edit, Message, Reaction
 
 logger = logging.getLogger(__name__)
@@ -101,17 +100,17 @@ def find_plugins(folders: list[str]) -> dict[str, str]:
 
 
 class PluginLoader:
-    def __init__(self, config: Config, client: AsyncClient, plugin_dirs: list[str] | None = None):
+    def __init__(self, config: Config, backend: Backend, plugin_dirs: list[str] | None = None):
         """
         Imports plugins and runs them: plugins of the new interface `smith_api` directly (core/smith_runtime.py), those of the old
         one through their adapter (core/compat/legacy.py)
         :param config (Config): Bot configuration parameters
-        :param client (AsyncClient): the bot's client instance
+        :param backend: the bot's Matrix client
         :param plugin_dirs: the folders plugins are searched in, in this order, see plugin_folders()
         """
 
         self.config: Config = config
-        self.__client: AsyncClient = client
+        self.__backend: Backend = backend
         # the most recent message or notice in each room, not counting the bot's own, see run_replace_hooks()
         self.__latest_messages: dict[str, str] = {}
         # set by main.py, see core/roomupgrade.py
@@ -210,10 +209,11 @@ class PluginLoader:
         plugin: Any = getattr(module, "plugin", None)
         if isinstance(plugin, Plugin):
             warn_deprecated(plugin.name, os.path.join(folder, name))
-            return LegacyPlugin(plugin, self.__client, self.config, self)
+            # until the old interface is rebuilt on smith_api, it gets matrix-nio's client
+            return LegacyPlugin(plugin, getattr(self.__backend, "client", None), self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:
-                return SmithPlugin(plugin, self.__client, self.config.command_prefix, self.config.timezone)
+                return SmithPlugin(plugin, self.__backend, self.config.command_prefix, self.config.timezone)
             except (smith_api.ConfigError, smith_api.DeclarationError) as err:
                 logger.error(f"Skipping plugin {plugin.name} in {folder}: {err}")
                 return None
@@ -527,21 +527,16 @@ class PluginLoader:
             return 2
 
         # check if the user's power_level matches the command's requirement
-        user_level: int = origin.room.power_levels.get_user_level(message.sender)
-        if user_level < command.power_level:
-            # the user may be a creator of the room, which may require a request to the server to find out
-            user_level = await get_user_level(self.__client, origin.room, message.sender)
-
-        if user_level >= command.power_level:
+        # the user may be a creator of the room, which may require a request to the server to find out
+        if await self.__backend.power_level(message.room_id, message.sender) >= command.power_level:
             self.__start_task(self.__run_locked(plugin, plugin.command_call(run_command, line, message, origin)))
             return 0
-        else:
-            await send_text_to_room(
-                self.__client,
-                message.room_id,
-                f"Required power level for command {line} not met",
-            )
-            return 2
+        try:
+            await send_text(self.__backend, message.room_id, f"Required power level for command {line} not met")
+        except MatrixRequestError:
+            # logged by the backend
+            pass
+        return 2
 
     def count_message(self, room_id: str, event_id: str, sender: str, is_edit: bool):
         """
@@ -556,7 +551,7 @@ class PluginLoader:
 
         if is_edit:
             return
-        if sender != self.__client.user_id:
+        if sender != self.__backend.user_id:
             self.__latest_messages[room_id] = event_id
         for plugin in self.__plugins.values():
             plugin.count_message(room_id, event_id)
@@ -599,15 +594,15 @@ class PluginLoader:
         Check the edit against the edited message, then start the handlers for which the message isn't too old
         """
 
-        response = await self.__client.room_get_event(edit.room_id, edit.replaces)
-        if not isinstance(response, RoomGetEventResponse):
-            logger.warning(f"Could not get {edit.replaces} in {edit.room_id} to check its edit {edit.id}: {response}")
-            return
         # sender and timestamp aren't encrypted, the original doesn't have to be decrypted
-        if response.event.sender != edit.sender:
+        original: dict | None = await self.__backend.get_event(edit.room_id, edit.replaces, decrypt=False)
+        if original is None:
+            logger.warning(f"Could not get {edit.replaces} in {edit.room_id} to check its edit {edit.id}")
+            return
+        if original.get("sender") != edit.sender:
             logger.info(f"Ignoring edit {edit.id} of {edit.replaces} in {edit.room_id}: {edit.sender} isn't the sender of the edited message")
             return
-        age: float = time() - response.event.server_timestamp / 1000
+        age: float = time() - original.get("origin_server_ts", 0) / 1000
         for plugin, call in calls:
             if age <= call.lifetime:
                 self.__start_task(self.__run_locked(plugin, Call(call.what, functools.partial(call.run, latest))))
@@ -632,12 +627,13 @@ class PluginLoader:
         await self.__run_locked(plugin, button)
         if not button.remove_clicks or time() - self.__no_redactions.get(reaction.room_id, 0) < NO_REDACTIONS_RETRY_SECONDS:
             return
-        # the homeserver decides whether the bot may redact the click: matrix-nio's copy of the room's power levels may
+        # the homeserver decides whether the bot may redact the click: the client's copy of the room's power levels may
         # be outdated
-        response = await redact_event(self.__client, reaction.room_id, reaction.id, log_forbidden=False)
-        if getattr(response, "status_code", None) == "M_FORBIDDEN":
-            self.__no_redactions[reaction.room_id] = time()
-            logger.info(
-                f"Not allowed to remove clicks on buttons in {reaction.room_id}, not trying again for {NO_REDACTIONS_RETRY_SECONDS // 60} minutes: "
-                f"{getattr(response, 'message', response)}"
-            )
+        try:
+            await self.__backend.redact(reaction.room_id, reaction.id, log_forbidden=False)
+        except MatrixRequestError as err:
+            if err.errcode == "M_FORBIDDEN":
+                self.__no_redactions[reaction.room_id] = time()
+                logger.info(
+                    f"Not allowed to remove clicks on buttons in {reaction.room_id}, not trying again for {NO_REDACTIONS_RETRY_SECONDS // 60} minutes: {err}"
+                )

@@ -310,8 +310,8 @@ sessions of encrypted rooms (`Sharing group session for room {room}`, `Creating 
 `logging.level: DEBUG`:
 
 ```
-core.callbacks [DEBUG] Message in {room} ({room name}) from {sender}: {body}
-core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
+core.nio_backend [DEBUG] Message in {room} ({room name}) from {sender}: {body}
+core.nio_backend [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
 ```
 
 The projects plugin's timer pulls the repositories of the projects of earlier runs every minute, served by the script
@@ -329,16 +329,16 @@ plugins.projects [INFO] couldn't pull the repository of project {n}: connection 
   remove the click on a button
 - `core.chat_functions [WARNING] Not sending {type} to {room}: the event is too large ({n} bytes of content). The event is lost!`:
   a message has been rejected by the homeserver as larger than it accepts, a plugin has to send less
-- `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
+- `[ERROR]` and `[CRITICAL]` lines after `core.nio_backend [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
   logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` with its traceback
 - `core.callbacks [ERROR] Error joining room {room}: {error}` and `core.membership [ERROR] Could not leave {room}: {error}`
-- `__main__ [ERROR] Error while connected to the homeserver, logging in again in 15s` with a traceback, and
-  `__main__ [WARNING] Unable to connect to homeserver, retrying in 15s...` while the homeservers are running: the bot
+- `core.nio_backend [ERROR] Error while connected to the homeserver, logging in again in 15s` with a traceback, and
+  `core.nio_backend [WARNING] Unable to connect to homeserver, retrying in 15s...` while the homeservers are running: the bot
   lost its connection, if it logs in again repeatedly the homeserver blocks its logins (`Failed to login: Too Many Requests`)
 
 ## Bot start
 
-`testenv.py start` waits for `__main__ [INFO] Logged in as @bot:localhost:8481`. Before that the bot logs which plugins
+`testenv.py start` waits for `core.nio_backend [INFO] Logged in as @bot:localhost:8481`. Before that the bot logs which plugins
 it loaded. The tests need these lines:
 
 ```
@@ -530,7 +530,7 @@ alice and bob query the bot's keys from their homeservers, as their clients woul
 aren't cross-signed by their owner ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)), not
 showing their messages in encrypted rooms.
 
-- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+- Log, on the first start in a new environment, before `core.nio_backend [INFO] Logged in as @bot:localhost:8481`:
   ```
   core.crosssigning [INFO] Uploaded new cross-signing keys, the master key is {key}
   core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key
@@ -559,7 +559,7 @@ verifying the new session), and start the bot again:
 Restoring the keys from secret storage needs restarts as well, so it isn't scripted either. To check it manually, stop
 the bot, delete `store/cross_signing.json` and start the bot again. Then once more, with `store/cross_signing.json` and
 `store/recovery_key` deleted, and the recovery key set as `matrix.recovery_key` (copy it before):
-- Log, both times, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+- Log, both times, before `core.nio_backend [INFO] Logged in as @bot:localhost:8481`:
   `core.crosssigning [INFO] Restored the bot's cross-signing keys from secret storage, the master key is {key}`, with
   the master key the bot had before, and nothing about replacing keys or the key backup.
 - The check above passes, with the same master key as before. Afterwards, put back
@@ -574,7 +574,7 @@ script reads them as the bot, logged in through the admin API (the device Synaps
 as the bot replaces secret storage it can't read only if it's the account's only session), with the recovery key from
 the bot's store (`--bot-store`, default `store`), as a client restoring the bot would.
 
-- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+- Log, on the first start in a new environment, before `core.nio_backend [INFO] Logged in as @bot:localhost:8481`:
   ```
   core.keybackup [WARNING] Created the recovery key of @bot:localhost:8481: {recovery key} - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
   core.keybackup [INFO] Set up secret storage for @bot:localhost:8481 with the key {key id}
@@ -605,6 +605,14 @@ token of the bot, and start the bot again:
   ```
 - With another recovery key set as `matrix.recovery_key`, it doesn't back up its keys:
   `core.keybackup [ERROR] Not backing up the bot's keys: matrix.recovery_key doesn't match the secret storage of @bot:localhost:8481.`
+
+#### `matrix.backend` (manual)
+
+Not scripted, as the bot doesn't start. With `matrix.backend: rust`, until the Rust client is available, the bot exits
+before loading plugins with `__main__ [CRITICAL] matrix.backend: the Rust client isn't available in this version yet, use `nio`.`
+With another value, e.g. `matrix.backend: libolm`, it exits with
+`core.errors.ConfigError: matrix.backend must be one of nio, rust, not libolm`. Without the option, and with
+`matrix.backend: nio`, it starts as described above.
 
 ### Invites
 

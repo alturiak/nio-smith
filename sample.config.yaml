@@ -16,6 +16,9 @@ matrix:
   user_password: ""
   # The URL of the homeserver to connect to
   homeserver_url: https://example.com
+  # The Matrix client the bot uses: `nio` (matrix-nio). `rust` is going to choose its successor, built on matrix-sdk,
+  # once it's available.
+  #backend: nio
   # The device ID that is **non pre-existing** device
   # If this device ID already exists, messages will be dropped silently in encrypted rooms
   device_id: ABCDEFGHIJ

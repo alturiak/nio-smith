@@ -1,7 +1,7 @@
 """
 Runs plugins written for the plugin interface `smith_api`: reads their configuration, creates the contexts of their
 handlers, parses the arguments of commands, and keeps the last runs of their timers and their dynamic registrations
-(core/smith_registry.py), offering their timers and scheduled calls to the scheduler (core/scheduler.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services on matrix-nio.
+(core/smith_registry.py), offering their timers and scheduled calls to the scheduler (core/scheduler.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services, built on the backend.
 """
 
 import datetime
@@ -15,7 +15,6 @@ from collections.abc import Callable
 from typing import Any
 
 import yaml
-from nio import AsyncClient
 
 from core import paths, roommap
 from core.compat.legacy import PluginView
@@ -23,7 +22,8 @@ from core.compat.state import holds_dynamic_registrations, read_old_state
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
 from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
-from core.smith_host import NioHost
+from core.backend import Backend
+from core.smith_host import BackendHost
 from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
 from core.smith_registry import ButtonRecord, CommandRecord, Registry, ScheduledRecord, WatchRecord, replaced
 from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
@@ -47,11 +47,11 @@ STATE_FORMAT: str = "smith_api"
 STATE_VERSION: int = 1
 
 
-class PluginHost(NioHost):
+class PluginHost(BackendHost):
     """The services of the bot for one plugin, with its dynamic registrations"""
 
-    def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
-        super().__init__(client, command_prefix, runtime.name, config, data, tz, runtime.plugin.privileged)
+    def __init__(self, runtime: "SmithPlugin", backend: Backend, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
+        super().__init__(backend, command_prefix, runtime.name, config, data, tz, runtime.plugin.privileged)
         self.__runtime: SmithPlugin = runtime
         self.__registry: Registry = runtime.registry
 
@@ -196,7 +196,7 @@ def help_of(handler: Callable) -> str:
 class SmithPlugin(LoadedPlugin):
     """A plugin written for smith_api, as the plugin loader sees it"""
 
-    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, tz: datetime.tzinfo = datetime.UTC):
+    def __init__(self, plugin: Plugin, backend: Backend, command_prefix: str, tz: datetime.tzinfo = datetime.UTC):
         """
         :param tz: the bot's time zone
         :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares, e.g. a time of
@@ -233,7 +233,7 @@ class SmithPlugin(LoadedPlugin):
         self.registry: Registry = Registry(plugin, self.__registrations_changed)
         # the loaded plugins as help shows them, set by the plugin loader
         self.plugin_summaries: Callable[[], list[PluginSummary]] = lambda: []
-        self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store), tz)
+        self.host: PluginHost = PluginHost(self, backend, command_prefix, self.config, Data(self.__store), tz)
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
         self.__commands: dict[str, tuple[CommandDeclaration, CommandInfo]] = {
