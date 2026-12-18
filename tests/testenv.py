@@ -380,6 +380,8 @@ class Environment:
         configure("quote", {"legacy_room": LEGACY_QUOTES_TARGET})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
+        # the tests serve a Forgejo API from localhost, and wait for its pulled issues for at most two minutes
+        configure("projects", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         # checked every 30 seconds, the shortest interval the plugin loader runs timers at, so the checks of outages and
         # recoveries wait less

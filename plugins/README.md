@@ -16,6 +16,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `meter`: Plugin to provide a simple, randomized meter ([README.md](meter/README.md))
 - `oracle`: predicts the inevitable future (german, sorry) ([README.md](oracle/README.md))
 - `pick`: Pick a random item from a given list of items. ([README.md](pick/README.md))
+- `projects`: Register projects, collect ideas for them and vote on the ideas, synced with a repository's issues ([README.md](projects/README.md))
 - `quote`: Store conversations as quotes to be displayed later. ([README.md](quote/README.md))
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
 - `rss`: Subscribe rooms to RSS and Atom feeds and post their new items. ([README.md](rss/README.md))

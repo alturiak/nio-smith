@@ -523,6 +523,57 @@ class FeedServer:
         return web.Response(text="<html><body>Not a feed</body></html>", content_type="text/html")
 
 
+class ForgejoServer:
+    """Serves the API of a Forgejo repository the projects plugin pulls issues from"""
+
+    def __init__(self):
+        # the issues of the repository: number, title, thumbs-up reactions and labels
+        self.issues: list[dict] = [
+            {"number": 42, "title": "Find the Heart of Gold", "votes": 2, "labels": ["good-first-issue"]},
+            {"number": 43, "title": "Build a hyperdrive", "votes": 0, "labels": ["good-first-issue"]},
+            {"number": 44, "title": "Don't panic", "votes": 1, "labels": ["later"]},
+        ]
+        self.runner: web.AppRunner | None = None
+        self.port: int = 0
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/api/v1/repos/alturiak/heart/issues", self.issues_list)
+        app.router.add_get("/api/v1/repos/alturiak/heart/issues/{number}/reactions", self.issue_reactions)
+        app.router.add_get("/api/v1/repos/alturiak/broken/issues", self.broken)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        self.port = site._server.sockets[0].getsockname()[1]
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    async def issues_list(self, request: web.Request) -> web.Response:
+        label: str = request.query.get("labels", "")
+        # like Forgejo's list, the issues don't carry their reactions, they're served per issue
+        issues = [
+            {"number": issue["number"], "title": issue["title"], "labels": [{"name": name} for name in issue["labels"]]}
+            for issue in self.issues
+            if not label or label in issue["labels"]
+        ]
+        return web.json_response(issues)
+
+    async def issue_reactions(self, request: web.Request) -> web.Response:
+        number: int = int(request.match_info["number"])
+        issue = next((issue for issue in self.issues if issue["number"] == number), None)
+        return web.json_response([{"content": "👍", "count": issue["votes"]}] if issue else [])
+
+    async def broken(self, request: web.Request) -> web.Response:
+        return web.json_response({"message": "Not Found"}, status=404)
+
+
 # port of the UptimeRobot API served by the script, testenv.py configures it as the uptimerobot plugin's base_url
 UPTIMEROBOT_PORT = 8490
 
@@ -903,6 +954,8 @@ async def run(args) -> bool:
     users = (alice, bob, carol, alice_unsigned)
     feed_server = FeedServer()
     await feed_server.start()
+    forgejo_server = ForgejoServer()
+    await forgejo_server.start()
     status_server = StatusPageServer(args.uptimerobot_port)
     await status_server.start()
     frontend_server = FrontendServer(args.frontends_port)
@@ -1537,6 +1590,156 @@ async def run(args) -> bool:
         await expect("quote_unshare", alice, main, f"quote_unshare {plain}", rf"^Quotes of this room are no longer shared with plain {re.escape(stamp)}")
         await expect("unshared quotes aren't shown", alice, plain, f"quote {first_qid}", r"^Error: no quotes stored$")
 
+        # --- projects: register projects, collect and vote on ideas, share them and pull a repository's issues
+        # project A has no repository, so the pull timer leaves it alone and the checks don't race with it
+        events = await expect(
+            "project_add",
+            alice,
+            main,
+            f"project_add Hyperdrive {stamp}",
+            rf"Project \*\*Hyperdrive {re.escape(stamp)}\*\* registered as `(\d+)`, you're its owner\.",
+        )
+        added = re.search(r"registered as `(\d+)`", text(events))
+        pid: str = added[1] if added else "0"
+        await expect(
+            "project_add without a name", alice, main, f"project_add {forgejo_server.url}/alturiak/heart", rf"^Usage: `{re.escape(p)}project_add <name>"
+        )
+        await expect(
+            "project_add with a url that isn't a repository",
+            alice,
+            main,
+            f"project_add Broken {stamp} {forgejo_server.url}/alturiak",
+            r"isn't a repository URL",
+        )
+        await expect("project_list", alice, main, "project_list", rf"`{pid}` \*\*Hyperdrive {re.escape(stamp)}\*\* · owner: [^·]+ · 0 ideas")
+        events = await expect(
+            "idea_add",
+            alice,
+            main,
+            f"idea_add {pid} Build a hyperdrive {stamp}",
+            rf"\*\*Idea (\d+) of Hyperdrive {re.escape(stamp)}:\*\* Build a hyperdrive {re.escape(stamp)}",
+        )
+        added = re.search(r"\*\*Idea (\d+) of", text(events))
+        iid: str = added[1] if added else "0"
+        posted_idea = next((e for e in events if isinstance(e, RoomMessageText) and f"Idea {iid} of" in (e.body or "")), None)
+        ok = posted_idea is not None and posted_idea.source["content"].get("m.mentions") == {}
+        check("idea posted as a message without mentions", ok, text(events))
+
+        async def idea_reacted() -> bool:
+            return posted_idea is not None and any(
+                isinstance(e, ReactionEvent) and e.reacts_to == posted_idea.event_id and e.key == "👍" for r, e in alice.received
+            )
+
+        check("bot reacts to a new idea with 👍", await wait_for(idea_reacted, wait=15))
+        # a trailing number is an issue id only with a repository, without one it stays part of the text
+        await expect(
+            "idea_add with a trailing number but no repository",
+            alice,
+            main,
+            f"idea_add {pid} Find the Heart of Gold {stamp} 42",
+            rf"Find the Heart of Gold {re.escape(stamp)} 42",
+        )
+        await expect("idea_add to an unknown project", alice, main, "idea_add 99999 Text", r"^Project `99999` not found")
+        await expect("idea_add without text", alice, main, f"idea_add {pid}", r"^Usage: ")
+        await expect(
+            "idea_list",
+            alice,
+            main,
+            f"idea_list {pid}",
+            rf"Ideas of Hyperdrive {re.escape(stamp)}.*{iid}\. Build a hyperdrive {re.escape(stamp)} · 0 votes.*Find the Heart of Gold {re.escape(stamp)} 42 · 0 votes",
+        )
+        await expect("vote", alice, main, f"vote {pid} {iid}", rf"^Voted for idea {iid}\. 1 vote$")
+        await expect("vote toggled off", alice, main, f"vote {pid} {iid}", rf"^Your vote for idea {iid} is removed\. 0 votes$")
+        await expect("vote by another user", bob, main, f"vote {pid} {iid}", rf"^Voted for idea {iid}\. 1 vote$", wait=FEDERATION_WAIT)
+        await expect("vote for an unknown idea", alice, main, f"vote {pid} 99999", rf"^Idea 99999 not found in project `{pid}`")
+        # reactions to the posted idea message count as votes, once per user, and not the bot's own
+        idea_event_id: str = posted_idea.event_id if posted_idea else ""
+        await carol.react(main, idea_event_id, "👍", wait=3)
+        await carol.react(main, idea_event_id, "🎉", wait=3)
+        await asyncio.sleep(2)
+        await expect("reaction votes are counted once per user", alice, main, f"idea_list {pid}", rf"{iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes")
+        await expect("project_share by a non-owner", bob, main, f"project_share {pid} {plain}", r"^Only the project's owner", wait=FEDERATION_WAIT)
+        await expect(
+            "project_share with a room the bot isn't in",
+            alice,
+            main,
+            f"project_share {pid} !doesnotexist:localhost",
+            r"^Error: I'm not in the room `!doesnotexist:localhost`, project not shared$",
+        )
+        await expect(
+            "project_share",
+            alice,
+            main,
+            f"project_share {pid} {plain}",
+            rf"^Project \*\*Hyperdrive {re.escape(stamp)}\*\* is now shared with plain {re.escape(stamp)}",
+        )
+
+        async def project_share_announced() -> bool:
+            return any(r == plain and "This room now shows the project" in text([e]) for r, e in alice.received)
+
+        check("project_share announces it in the other room", await wait_for(project_share_announced, wait=15))
+        await expect("project_share lists the shares", alice, main, f"project_share {pid}", rf"Project `{pid}` is shared with:.*plain {re.escape(stamp)}")
+        await expect("a shared project is shown", alice, plain, "project_list", rf"Hyperdrive {re.escape(stamp)}.*shared by main {re.escape(stamp)}")
+        await expect("ideas of a shared project are listed", alice, plain, f"idea_list {pid}", rf"Build a hyperdrive {re.escape(stamp)}")
+        await expect("a shared project is changed in its home room", alice, plain, f"idea_add {pid} Spam", r"can only be changed there")
+        await expect("voting in a shared room", alice, plain, f"vote {pid} {iid}", rf"^Voted for idea {iid}\. 3 votes$")
+        await expect(
+            "project_unshare",
+            alice,
+            main,
+            f"project_unshare {pid} {plain}",
+            rf"^Project \*\*Hyperdrive {re.escape(stamp)}\*\* is no longer shared with plain {re.escape(stamp)}",
+        )
+        await expect("an unshared project isn't shown", alice, plain, "project_list", r"^This room has no projects\.")
+        await expect("project_set_owner with too low power level", carol, main, f"project_set_owner {pid} bob", r"Required power level")
+        await expect(
+            "project_set_owner",
+            bob,
+            main,
+            f"project_set_owner {pid} bob",
+            rf"^The owner of project \*\*Hyperdrive {re.escape(stamp)}\*\* \(`{pid}`\) is now ",
+            wait=FEDERATION_WAIT,
+        )
+        await expect("project_share by the old owner", alice, main, f"project_share {pid} {plain}", r"^Only the project's owner")
+        await expect("project_set_owner back", bob, main, f"project_set_owner {pid} alice", r"^The owner of project", wait=FEDERATION_WAIT)
+
+        # project B has a repository: the pull timer can run at any time, so only end states and label-filtered pulls
+        # are checked, not the replies of pulls with the project's own label
+        forgejo_url = f"{forgejo_server.url}/alturiak/heart"
+        events = await expect(
+            "project_add with a repository",
+            alice,
+            main,
+            f"project_add Heart {stamp} {forgejo_url} good-first-issue",
+            rf"registered as `(\d+)`.*label `good-first-issue`",
+        )
+        added = re.search(r"registered as `(\d+)`", text(events))
+        pid_repo: str = added[1] if added else "0"
+        await expect("project_pull by a non-owner", bob, main, f"project_pull {pid_repo}", r"^Only the project's owner", wait=FEDERATION_WAIT)
+        await expect("project_pull without a repository", alice, main, f"project_pull {pid}", rf"^Project `{pid}` has no repository URL$")
+        await alice.ask(main, f"{p}project_pull {pid_repo}", wait=FEDERATION_WAIT)
+        await expect(
+            "project_pull with a label",
+            alice,
+            main,
+            f"project_pull {pid_repo} later",
+            rf"\*\*1 new idea of Heart {re.escape(stamp)}:\*\*.*Don't panic · 1 vote \(0 here, 1 on the repo\)",
+        )
+        await expect(
+            "pulled ideas show the repository's votes",
+            alice,
+            main,
+            f"idea_list {pid_repo}",
+            rf"Find the Heart of Gold · 2 votes \(0 here, 2 on the repo\).*Build a hyperdrive · 0 votes.*Don't panic · 1 vote \(0 here, 1 on the repo\)",
+        )
+        events = await expect(
+            "project_add with a broken repository", alice, main, f"project_add Broken {stamp} {forgejo_server.url}/alturiak/broken", r"registered as `(\d+)`"
+        )
+        added = re.search(r"registered as `(\d+)`", text(events))
+        pid_broken: str = added[1] if added else "0"
+        await expect("project_pull of a broken repository", alice, main, f"project_pull {pid_broken}", r"^Could not pull .*/alturiak/broken: HTTP status 404$")
+        await expect("project_list shows the pull error", alice, main, "project_list", rf"Broken {re.escape(stamp)}.*⚠️ HTTP status 404")
+
         # the servers are checked right away, instead of by the timer, which checks only those with outdated data
         hs1_name, hs2_name = re.escape(args.hs1_name), re.escape(args.hs2_name)
         federation_tester.asked.clear()
@@ -1842,6 +2045,10 @@ async def run(args) -> bool:
         events = await expect("quote_add before upgrade", alice, upgrade, f"quote_add <Doc> Great Scott! {stamp}", r"Quote (\d+) added")
         added = re.search(r"Quote (\d+) added", text(events))
         upgrade_qid: str = added[1] if added else "0"
+        events = await expect("project_add before upgrade", alice, upgrade, f"project_add Upgrade {stamp}", r"registered as `(\d+)`")
+        added = re.search(r"registered as `(\d+)`", text(events))
+        upgrade_pid: str = added[1] if added else "0"
+        await expect("idea_add before upgrade", alice, upgrade, f"idea_add {upgrade_pid} Great Scott! {stamp}", rf"Great Scott! {re.escape(stamp)}")
         try:
             replacement = await alice.upgrade_room(upgrade, "12")
         except RuntimeError as err:
@@ -1860,6 +2067,8 @@ async def run(args) -> bool:
             check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
             await expect("quotes moved to the replacement room", alice, replacement, f"quote {upgrade_qid}", rf"Great Scott! {re.escape(stamp)}")
+            await expect("projects moved to the replacement room", alice, replacement, "project_list", rf"Upgrade {re.escape(stamp)}")
+            await expect("ideas moved to the replacement room", alice, replacement, f"idea_list {upgrade_pid}", rf"Great Scott! {re.escape(stamp)}")
             events = await alice.ask(replacement, f"{p}quote_del x")
             ok = f"Usage: `{p}quote_del <quote_id>`" in text(events) and "Required power level" not in text(events)
             check("creator of a version 12 room has full power", ok, text(events))
@@ -1997,7 +2206,25 @@ async def run(args) -> bool:
             await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
             await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
 
-        await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot())
+        async def late_projects():
+            # a new issue and more thumbs-up on a known one, pulled and posted by the timer within its interval
+            forgejo_server.issues.append({"number": 45, "title": f"Mostly harmless {stamp}", "votes": 3, "labels": ["good-first-issue"]})
+            forgejo_server.issues[0]["votes"] = 5
+
+            async def idea_posted() -> bool:
+                return any(r == main and f"Mostly harmless {stamp}" in text([e]) for r, e in alice.received)
+
+            ok = await wait_for(idea_posted, wait=150)
+            check("projects posts new issues pulled by the timer", ok, " | ".join(text([e]) for r, e in alice.received if r == main))
+            await expect(
+                "pulled ideas' repository votes are updated by the timer",
+                alice,
+                main,
+                f"idea_list {pid_repo}",
+                rf"Find the Heart of Gold · 5 votes \(0 here, 5 on the repo\)",
+            )
+
+        await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects())
 
         # alice-unsigned doesn't get the room keys (MSC4153)
         undecryptable = [
@@ -2010,6 +2237,7 @@ async def run(args) -> bool:
         for user in users:
             await user.stop()
         await feed_server.stop()
+        await forgejo_server.stop()
         await status_server.stop()
         await frontend_server.stop()
         await federation_tester.stop()

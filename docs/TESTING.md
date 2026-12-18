@@ -186,6 +186,8 @@ The plugins' sample configurations are used as they are, except for:
   without a room planted by `testenv.py start` are moved to (see [Bot start](#bot-start)).
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
+- `plugins/projects/projects.yaml`: `check_interval: 1`, so that pulled issues are posted within a minute, and
+  `allow_private_addresses: true`, as the script serves a Forgejo API on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run), and
   `check_interval: 0.5`, the shortest interval the plugin allows, so that outages and recoveries are posted within 30
@@ -312,6 +314,14 @@ core.callbacks [DEBUG] Message in {room} ({room name}) from {sender}: {body}
 core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
 ```
 
+The projects plugin's timer pulls the broken repository of
+[`project_pull of a broken repository`](#project_pull-of-a-broken-repository) every minute and logs the failure on the
+first failed pull of a run:
+
+```
+plugins.projects [WARNING] Could not pull {forgejo}/alturiak/broken: HTTP status 404
+```
+
 ### Log lines that mean a failure
 
 - `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a
@@ -361,6 +371,10 @@ core.pluginloader [INFO] Loaded plugin oracle:
 core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
+core.pluginloader [INFO] Loaded plugin projects:
+core.pluginloader [INFO]   Commands: project_add, project_list, idea_add, idea_list, vote, project_share, project_unshare, project_set_owner, project_pull
+core.pluginloader [INFO]   Hooks:    m.reaction
+core.pluginloader [INFO]   Timers:   projects.pull_all (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin quote:
 core.pluginloader [INFO]   Commands: quote, quote_add, quote_list, quote_search, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
@@ -852,6 +866,7 @@ if the plugin logs more.
   `meter`: Plugin to provide a simple, randomized !meter  
   `oracle`: Plugin to provide a simple, randomized !oracle  
   `pick`: Plugin to provide a simple, randomized !pick  
+  `projects`: Register projects, collect ideas and vote on them  
   `quote`: Store (more or less) funny quotes and access them randomly or by search term  
   `roll`: Plugin to provide a simple, randomized !roll of dice  
   `rss`: Subscribe to RSS and Atom feeds and post their new items  
@@ -1863,6 +1878,227 @@ alice in plain: `!quote {n}`
 - Reply: `m.notice` `Error: no quotes stored`
 - Check: `^Error: no quotes stored$`
 
+#### `project_add`
+
+alice in main: `!project_add Hyperdrive {time}`
+
+- Reply: `m.notice`
+  ```
+  Project **Hyperdrive {time}** registered as {n}, you're its owner.
+  Add ideas with `!idea_add {n} <text>`.
+  ```
+- Check: `Project \*\*Hyperdrive {time}\*\* registered as `(\d+)`, you're its owner\.`, {n} is kept as the project's id
+
+alice in main: `!project_add {forgejo}/alturiak/heart`, without a name
+
+- Reply: `m.notice` ``Usage: `!project_add <name> [repo URL] [label]` ``
+- Check: `` ^Usage: `!project_add <name> ``
+
+alice in main: `!project_add Broken {time} {forgejo}/alturiak`, whose url isn't a repository's
+
+- Reply: `m.notice` `` `{forgejo}/alturiak` isn't a repository URL, use one like `https://github.com/owner/repo` ``
+- Check: `isn't a repository URL`
+
+Here and below, {forgejo} is the Forgejo API the script serves (`ForgejoServer` in the script), `http://127.0.0.1:{port}`.
+
+#### `project_list`
+
+alice in main: `!project_list`
+
+- Reply: `m.notice`
+  ```
+  **Projects shown in this room:**
+  - `{n}` **Hyperdrive {time}** · owner: alice · 0 ideas
+  ```
+- Check: `` `{n}` \*\*Hyperdrive {time}\*\* · owner: [^·]+ · 0 ideas ``
+
+#### `idea_add`
+
+alice in main: `!idea_add {n} Build a hyperdrive {time}`
+
+- Reply: `m.text`
+  ```
+  **Idea {m} of Hyperdrive {time}:** Build a hyperdrive {time}
+  *0 votes*
+  ```
+  without `m.mentions`, and the bot reacts to it with 👍
+- Checks: `\*\*Idea (\d+) of Hyperdrive {time}:\*\* Build a hyperdrive {time}`, `idea posted as a message without
+  mentions` (msgtype `m.text`, no mentions) and `bot reacts to a new idea with 👍`, {m} is kept as the idea's id
+
+alice in main: `!idea_add {n} Find the Heart of Gold {time} 42`. The project has no repository, so the trailing number
+stays part of the text
+
+- Check: `idea_add with a trailing number but no repository`, `Find the Heart of Gold {time} 42`
+
+alice in main: `!idea_add 99999 Text` and `!idea_add {n}`, without text
+
+- Replies: `m.notice` `` Project `99999` not found, see `project_list` for the projects of this room `` and the usage line
+- Checks: `idea_add to an unknown project` (`^Project `99999` not found`) and `idea_add without text` (`^Usage: `)
+
+#### `idea_list`
+
+alice in main: `!idea_list {n}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas of Hyperdrive {time}** (`{n}`):
+  {m}. Build a hyperdrive {time} · 0 votes
+  {m+1}. Find the Heart of Gold {time} 42 · 0 votes
+  ```
+- Check: `Ideas of Hyperdrive {time}.*{m}\. Build a hyperdrive {time} · 0 votes.*Find the Heart of Gold {time} 42 · 0 votes`
+
+#### `vote`
+
+alice in main: `!vote {n} {m}`, twice (the second toggles it off), bob (hs2): `!vote {n} {m}`, and alice:
+`!vote {n} 99999`
+
+- Replies: `m.notice` `Voted for idea {m}. 1 vote`, `Your vote for idea {m} is removed. 0 votes`,
+  `Voted for idea {m}. 1 vote` and `` Idea 99999 not found in project `{n}`, see `idea_list {n}` ``
+- Checks: `vote`, `vote toggled off`, `vote by another user` and `vote for an unknown idea`
+
+#### `reaction votes are counted once per user`
+
+carol reacts to the posted idea message with 👍 and with 🎉. Her two reactions count once; with bob's vote that makes
+2 votes. The bot's own 👍 doesn't count
+
+alice in main: `!idea_list {n}`
+
+- Check: `{m}\. Build a hyperdrive {time} · 2 votes`
+
+#### `project_share`
+
+bob in main: `!project_share {n} {plain}`, not being the owner
+
+- Reply: `m.notice` `Only the project's owner (alice) can share it`
+- Check: `project_share by a non-owner`, `^Only the project's owner`
+
+alice in main: `!project_share {n} !doesnotexist:localhost`
+
+- Reply: `m.notice` `` Error: I'm not in the room `!doesnotexist:localhost`, project not shared ``
+- Check: `project_share with a room the bot isn't in`
+
+alice in main: `!project_share {n} {plain}`
+
+- Reply: `m.notice`
+  `Project **Hyperdrive {time}** is now shared with plain {time} (`{plain}`): it's shown there, but can only be changed here.`
+- Check: `project_share`, `^Project \*\*Hyperdrive {time}\*\* is now shared with plain {time}`
+- Message in plain: `m.notice`
+  `This room now shows the project **Hyperdrive {time}** (`{n}`), shared by @alice:localhost:8481.`
+- Check: `project_share announces it in the other room`
+
+alice in main: `!project_share {n}`, without a room
+
+- Reply: `m.notice` `` Project `{n}` is shared with: `` followed by `- plain {time} (`{plain}`)`
+- Check: `project_share lists the shares`
+
+alice in plain: `!project_list`, `!idea_list {n}` and `!idea_add {n} Spam`
+
+- Replies: the project, marked `shared by main {time} (`{main}`)`, its ideas, and
+  `` Project `{n}` is shared by main {time} (`{main}`), it can only be changed there ``
+- Checks: `a shared project is shown`, `ideas of a shared project are listed` and
+  `a shared project is changed in its home room` (`can only be changed there`)
+
+alice in plain: `!vote {n} {m}`. Voting works in shared rooms: bob's and carol's votes and hers make 3
+
+- Reply: `m.notice` `Voted for idea {m}. 3 votes`
+- Check: `voting in a shared room`, `^Voted for idea {m}\. 3 votes$`
+
+alice in main: `!project_unshare {n} {plain}`, then alice in plain: `!project_list`
+
+- Replies: `m.notice`
+  `Project **Hyperdrive {time}** is no longer shared with plain {time} (`{plain}`)` and
+  `` This room has no projects. Register one with `!project_add <name>`. ``
+- Checks: `project_unshare` and `an unshared project isn't shown`
+
+#### `project_set_owner`
+
+carol (power level 0) in main: `!project_set_owner {n} bob`
+
+- Reply: `m.notice` `Required power level for command project_set_owner {n} bob not met`
+- Check: `project_set_owner with too low power level`, `Required power level`
+
+bob (power level 50) in main: `!project_set_owner {n} bob`, then alice: `!project_share {n} {plain}`, then bob:
+`!project_set_owner {n} alice`
+
+- Replies: `m.notice` `The owner of project **Hyperdrive {time}** (`{n}`) is now bob (`@bob:localhost:8482`).`,
+  `Only the project's owner (bob) can share it` and `The owner of project **Hyperdrive {time}** (`{n}`) is now alice (...).`
+- Checks: `project_set_owner`, `project_share by the old owner` and `project_set_owner back`
+
+#### `project_add with a repository`
+
+alice in main: `!project_add Heart {time} {forgejo}/alturiak/heart good-first-issue`
+
+- Reply: `m.notice`
+  ```
+  Project **Heart {time}** registered as {n}, you're its owner.
+  Its open issues are pulled from {forgejo}/alturiak/heart with the label `good-first-issue`, run `!project_pull {n}` to import them now.
+  Add ideas with `!idea_add {n} <text>`.
+  ```
+- Check: `registered as `(\d+)`` and ``label `good-first-issue` ``, {n} is kept as {pid}
+
+The served repository `alturiak/heart` has the issues 42 (`Find the Heart of Gold`, 2 👍, label `good-first-issue`),
+43 (`Build a hyperdrive`, no 👍, label `good-first-issue`) and 44 (`Don't panic`, 1 👍, label `later`). Like Forgejo's
+list, the issues don't carry their reactions, which are served per issue. `alturiak/broken` answers 404.
+
+#### `project_pull`
+
+bob in main: `!project_pull {pid}`, not being the owner
+
+- Reply: `m.notice` `Only the project's owner (alice) can pull its issues`
+- Check: `project_pull by a non-owner`, `^Only the project's owner`
+
+alice in main: `!project_pull {n}`, the project without a repository
+
+- Reply: `m.notice` `` Project `{n}` has no repository URL ``
+- Check: `project_pull without a repository`
+
+alice in main: `!project_pull {pid}`. Its reply depends on whether the timer was faster, so it isn't checked; the
+result is checked with `idea_list` below
+
+alice in main: `!project_pull {pid} later`, a label overriding the project's. Only issue 44 has that label, so exactly
+it becomes a new idea
+
+- Reply: `m.notice`
+  ```
+  **1 new idea of Heart {time}:**
+  {m}. Don't panic · 1 vote (0 here, 1 on the repo) · [issue 44]({forgejo}/alturiak/heart/issues/44)
+  ```
+- Check: `project_pull with a label`, `\*\*1 new idea of Heart {time}:\*\*.*Don't panic · 1 vote \(0 here, 1 on the repo\)`
+
+alice in main: `!idea_list {pid}`. The issues 42 and 43 were pulled by the command above or the timer, their 👍
+counting as votes
+
+- Reply: `m.notice`, the ideas `Find the Heart of Gold · 2 votes (0 here, 2 on the repo) · [issue 42](...)`,
+  `Build a hyperdrive · 0 votes · [issue 43](...)` and
+  `Don't panic · 1 vote (0 here, 1 on the repo) · [issue 44](...)`
+- Check: `pulled ideas show the repository's votes`
+
+#### `project_pull of a broken repository`
+
+alice in main: `!project_add Broken {time} {forgejo}/alturiak/broken`, then `!project_pull {n}`
+
+- Replies: `m.notice` `Project **Broken {time}** registered as {n}, ...` and
+  `Could not pull {forgejo}/alturiak/broken: HTTP status 404`
+- Checks: `project_add with a broken repository` and `project_pull of a broken repository`
+  (`^Could not pull .*/alturiak/broken: HTTP status 404$`)
+
+alice in main: `!project_list`
+
+- Reply: `m.notice`, the project `Broken {time}` followed by `⚠️ HTTP status 404`
+- Check: `project_list shows the pull error`
+
+#### `project_add before upgrade` and `idea_add before upgrade`
+
+alice in the room upgrade: `!project_add Upgrade {time}` and `!idea_add {n} Great Scott! {time}`
+
+- Checks: `registered as `(\d+)`` and `Great Scott! {time}`, the project's id is kept
+
+#### `projects moved to the replacement room` and `ideas moved to the replacement room`
+
+After the upgrade, alice in the replacement room: `!project_list` and `!idea_list {n}`
+
+- Checks: `Upgrade {time}` and `Great Scott! {time}`
+
 #### `federation lists both servers with their certificates`
 
 The bot checks the servers itself: their server names have a port, so it connects to `localhost` on that port, over
@@ -2664,8 +2900,8 @@ carol in main: `!bot_rooms_list`
 
 ### Timers and end of run
 
-The checks of this section wait for timers of different plugins, so the script runs four groups of them at the same time:
-the dates reminders, the rejection of carol's invite, rss and uptimerobot. Within a group, the checks run in the order
+The checks of this section wait for timers of different plugins, so the script runs five groups of them at the same time:
+the dates reminders, the rejection of carol's invite, rss, uptimerobot and the projects pull. Within a group, the checks run in the order
 listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
 The last check, `all of the bot's messages could be decrypted`, runs after all of them.
 
@@ -2914,6 +3150,26 @@ alice in status: `!uptime_list`
 
 - Reply: `m.notice`, the same as for [`uptime without status pages`](#uptime-without-status-pages).
 - Check: `^This room doesn't monitor any status pages\.`
+
+#### `projects posts new issues pulled by the timer`
+
+The script adds issue 45, `Mostly harmless {time}`, to the served repository and raises issue 42's 👍 to 5. The projects
+timer pulls them within its interval (`check_interval: 1`) and posts to main:
+
+- Message: `m.notice`
+  ```
+  **1 new idea of Heart {time}:**
+  {m}. Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [issue 45]({forgejo}/alturiak/heart/issues/45)
+  1 idea updated from the repository
+  ```
+- Check: `Mostly harmless {time}` in main, within 150s
+
+#### `pulled ideas' repository votes are updated by the timer`
+
+alice in main: `!idea_list {pid}`
+
+- Reply: `m.notice`, issue 42's idea `Find the Heart of Gold · 5 votes (0 here, 5 on the repo)`
+- Check: `Find the Heart of Gold · 5 votes \(0 here, 5 on the repo\)`
 
 #### `all of the bot's messages could be decrypted`
 

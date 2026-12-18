@@ -1,0 +1,18 @@
+# Sample configuration of the projects plugin. Rename to projects.yaml to use, all items are optional.
+
+# Minutes between automatic pulls of the repositories' issues (default: 60)
+# check_interval: 60
+
+# Power level required to change a project's owner (default: 50, moderators)
+# power_level: 50
+
+# Tokens for the APIs, optional: public repositories need none (default: empty)
+# github_token: ""
+# forgejo_token: ""
+
+# Allow repositories on loopback, private and other non-public addresses, e.g. in the bot's own network. Their content
+# would be posted to the rooms, so only enable this if everyone allowed to register projects may see it (default: false)
+# allow_private_addresses: false
+
+# Optional documentation url
+# doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/projects/README.md"
