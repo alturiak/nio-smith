@@ -430,18 +430,29 @@ async def idea_add_command(ctx: CommandContext, project: str, *words: str):
 
 @plugin.command("idea_list")
 async def idea_list_command(ctx: CommandContext, project: str):
-    """List the ideas of a project, with their votes: `idea_list <project>`"""
+    """List the ideas of a project, with their votes: `idea_list <project>`
+
+    Resolved ideas are hidden, their number is noted below the list.
+    """
 
     store: dict = await read_store(ctx)
     project_id, proj = find_project(store, ctx.room.id, project)
-    if not proj["ideas"]:
-        await ctx.reply(
-            f"Project **{escape(proj['name'])}** has no ideas. Add one with `{ctx.bot.command_prefix}idea_add {project_id} <text>`.", link_previews=False
-        )
+    ideas: dict[str, dict] = {idea_id: idea for idea_id, idea in proj["ideas"].items() if not idea.get("resolved")}
+    resolved: int = len(proj["ideas"]) - len(ideas)
+    if not ideas:
+        if resolved:
+            await ctx.reply(f"All {resolved} idea{'s' if resolved != 1 else ''} of project **{escape(proj['name'])}** are resolved.", link_previews=False)
+        else:
+            await ctx.reply(
+                f"Project **{escape(proj['name'])}** has no ideas. Add one with `{ctx.bot.command_prefix}idea_add {project_id} <text>`.",
+                link_previews=False,
+            )
         return
     lines: list[str] = [f"**Ideas of {escape(proj['name'])}** (`{project_id}`):  "]
-    for idea_id, idea in sorted(proj["ideas"].items(), key=lambda item: int(item[0])):
+    for idea_id, idea in sorted(ideas.items(), key=lambda item: int(item[0])):
         lines.append(idea_line(proj, idea_id, idea))
+    if resolved:
+        lines.append(f"*{resolved} resolved idea{'s' if resolved != 1 else ''} not shown*")
     await ctx.reply("\n".join(lines)[:MAX_MESSAGE_LENGTH], link_previews=False)
 
 
@@ -455,6 +466,8 @@ async def vote_command(ctx: CommandContext, project: str, idea: int):
     if idea_id not in proj["ideas"]:
         raise UserError(f"Idea {idea_id} not found in project `{project_id}`, see `idea_list {project_id}`")
     idea: dict = proj["ideas"][idea_id]
+    if idea.get("resolved"):
+        raise UserError(f"Idea {idea_id} is resolved")
     votes: list[str] = idea.setdefault("votes", [])
     if ctx.sender.id in votes:
         votes.remove(ctx.sender.id)
@@ -464,6 +477,44 @@ async def vote_command(ctx: CommandContext, project: str, idea: int):
         votes.append(ctx.sender.id)
         await store_store(ctx, store)
         await ctx.reply(f"Voted for idea {idea_id}. {votes_text(idea)}", link_previews=False)
+
+
+@plugin.command("idea_resolve")
+async def idea_resolve_command(ctx: CommandContext, project: str, idea: int):
+    """Resolve an idea: `idea_resolve <project> <idea>`
+
+    Resolved ideas are hidden from `idea_list` and can't be voted on, but keep their votes. Reopen them with
+    `idea_reopen`. Only possible in the project's home room.
+    """
+
+    store: dict = await read_store(ctx)
+    project_id, proj = home_project(store, ctx, project)
+    idea_id: str = str(idea)
+    if idea_id not in proj["ideas"]:
+        raise UserError(f"Idea {idea_id} not found in project `{project_id}`, see `idea_list {project_id}`")
+    idea: dict = proj["ideas"][idea_id]
+    if idea.get("resolved"):
+        raise UserError(f"Idea {idea_id} is resolved already")
+    idea["resolved"] = {"by": ctx.sender.id, "at": time.time()}
+    await store_store(ctx, store)
+    await ctx.reply(f"Idea {idea_id} resolved: {escape(idea['text'])}", link_previews=False)
+
+
+@plugin.command("idea_reopen")
+async def idea_reopen_command(ctx: CommandContext, project: str, idea: int):
+    """Reopen a resolved idea: `idea_reopen <project> <idea>`"""
+
+    store: dict = await read_store(ctx)
+    project_id, proj = home_project(store, ctx, project)
+    idea_id: str = str(idea)
+    if idea_id not in proj["ideas"]:
+        raise UserError(f"Idea {idea_id} not found in project `{project_id}`, see `idea_list {project_id}`")
+    idea: dict = proj["ideas"][idea_id]
+    if not idea.get("resolved"):
+        raise UserError(f"Idea {idea_id} isn't resolved")
+    del idea["resolved"]
+    await store_store(ctx, store)
+    await ctx.reply(f"Idea {idea_id} reopened: {escape(idea['text'])}", link_previews=False)
 
 
 @plugin.on(Reaction)
@@ -479,7 +530,7 @@ async def idea_reaction(ctx: EventContext[Reaction]):
     if not entry:
         return
     idea: dict | None = store["projects"].get(entry["project"], {}).get("ideas", {}).get(entry["idea"])
-    if not idea:
+    if not idea or idea.get("resolved"):
         return
     votes: list[str] = idea.setdefault("votes", [])
     if reaction.sender not in votes:

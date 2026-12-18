@@ -372,7 +372,7 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin projects:
-core.pluginloader [INFO]   Commands: project_add, project_list, idea_add, idea_list, vote, project_share, project_unshare, project_set_owner, project_pull
+core.pluginloader [INFO]   Commands: project_add, project_list, idea_add, idea_list, vote, idea_resolve, idea_reopen, project_share, project_unshare, project_set_owner, project_pull
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO]   Timers:   projects.pull_all (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin quote:
@@ -1965,6 +1965,21 @@ carol reacts to the posted idea message with 👍 and with 🎉. Her two reactio
 alice in main: `!idea_list {n}`
 
 - Check: `{m}\. Build a hyperdrive {time} · 2 votes`
+
+#### `idea_resolve` and `idea_reopen`
+
+alice in main: `!idea_resolve {n} {m}`, twice, then `!idea_list {n}`, `!vote {n} {m}`, `!idea_reopen {n} {m}`, twice,
+and `!idea_list {n}` again
+
+- Replies: `m.notice` `Idea {m} resolved: Build a hyperdrive {time}`, `Idea {m} is resolved already`, the list without
+  the idea and with `*1 resolved idea not shown*`, `Idea {m} is resolved`, `Idea {m} reopened: Build a hyperdrive
+  {time}`, `Idea {m} isn't resolved` and the list with the idea again, its 2 votes kept
+- Checks: `idea_resolve`, `idea_resolve of a resolved idea`, `resolved ideas are hidden`, `voting on a resolved idea`,
+  `idea_reopen`, `idea_reopen of an open idea` and `reopened ideas are listed again`
+
+Resolved ideas are hidden from `idea_list`, can't be voted on, by command or reaction, and keep their votes. Resolving
+and reopening works only in the project's home room. Pulls still update a resolved idea from its issue, without
+reopening it.
 
 #### `project_share`
 

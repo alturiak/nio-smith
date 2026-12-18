@@ -1660,6 +1660,13 @@ async def run(args) -> bool:
         await carol.react(main, idea_event_id, "🎉", wait=3)
         await asyncio.sleep(2)
         await expect("reaction votes are counted once per user", alice, main, f"idea_list {pid}", rf"{iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes")
+        await expect("idea_resolve", alice, main, f"idea_resolve {pid} {iid}", rf"^Idea {iid} resolved: Build a hyperdrive {re.escape(stamp)}$")
+        await expect("idea_resolve of a resolved idea", alice, main, f"idea_resolve {pid} {iid}", rf"^Idea {iid} is resolved already$")
+        await expect("resolved ideas are hidden", alice, main, f"idea_list {pid}", rf"\*1 resolved idea not shown\*")
+        await expect("voting on a resolved idea", alice, main, f"vote {pid} {iid}", rf"^Idea {iid} is resolved$")
+        await expect("idea_reopen", alice, main, f"idea_reopen {pid} {iid}", rf"^Idea {iid} reopened: Build a hyperdrive {re.escape(stamp)}$")
+        await expect("idea_reopen of an open idea", alice, main, f"idea_reopen {pid} {iid}", rf"^Idea {iid} isn't resolved$")
+        await expect("reopened ideas are listed again", alice, main, f"idea_list {pid}", rf"{iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes")
         await expect("project_share by a non-owner", bob, main, f"project_share {pid} {plain}", r"^Only the project's owner", wait=FEDERATION_WAIT)
         await expect(
             "project_share with a room the bot isn't in",

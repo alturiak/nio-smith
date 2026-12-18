@@ -45,6 +45,8 @@ Example: `!idea_add 1 Build a hyperdrive`
 List the ideas of a project, with their votes  
 Usage: `!idea_list <project>`  
 
+Resolved ideas are hidden, their number is noted below the list.
+
 ### vote
 Toggle your vote for an idea  
 Usage: `!vote <project> <idea>`  
@@ -52,6 +54,13 @@ Usage: `!vote <project> <idea>`
 One vote per user and idea. Reactions to a posted idea message count as votes too, once per user; the bot's own
 reactions don't count. Votes work in the rooms a project is shared with as well. `idea_list` shows the total, with
 the repository's votes counted out.
+
+### idea_resolve / idea_reopen
+Resolve an idea, or reopen a resolved one  
+Usage: `!idea_resolve <project> <idea>`, `!idea_reopen <project> <idea>`  
+
+Only possible in the project's home room. Resolved ideas are hidden from `idea_list` and can't be voted on, by command
+or reaction; their votes are kept, and they stay resolved when their issue is pulled again.
 
 ### project_share / project_unshare
 Share a project with another room, or stop sharing it  
