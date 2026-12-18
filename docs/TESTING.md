@@ -1923,7 +1923,8 @@ alice in main: `!idea_add {n} Build a hyperdrive {time}`
   ```
   without `m.mentions`, and the bot reacts to it with 👍
 - Checks: `\*\*Idea (\d+) of Hyperdrive {time}:\*\* Build a hyperdrive {time}`, `idea posted as a message without
-  mentions` (msgtype `m.text`, no mentions) and `bot reacts to a new idea with 👍`, {m} is kept as the idea's id
+  mentions` (msgtype `m.text`, no mentions), `bot reacts to a new idea with 👍` and `idea posted without link previews`
+  (the content has `"m.url_previews": []`, as all of the plugin's messages), {m} is kept as the idea's id
 
 alice in main: `!idea_add {n} Find the Heart of Gold {time} 42`. The project has no repository, so the trailing number
 stays part of the text

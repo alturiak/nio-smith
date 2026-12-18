@@ -1631,6 +1631,8 @@ async def run(args) -> bool:
             )
 
         check("bot reacts to a new idea with 👍", await wait_for(idea_reacted, wait=15))
+        ok = posted_idea is not None and posted_idea.source["content"].get("m.url_previews") == []
+        check("idea posted without link previews", ok, str(posted_idea.source["content"] if posted_idea else None))
         # a trailing number is an issue id only with a repository, without one it stays part of the text
         await expect(
             "idea_add with a trailing number but no repository",

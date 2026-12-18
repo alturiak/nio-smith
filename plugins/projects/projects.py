@@ -365,7 +365,7 @@ async def project_add_command(ctx: CommandContext, *args: str):
         message += f"\nIts open issues are pulled from {escape(repo_url)}" + (f" with the label `{escape(label)}`" if label else "")
         message += f", run `{ctx.bot.command_prefix}project_pull {project_id}` to import them now."
     message += f"\nAdd ideas with `{ctx.bot.command_prefix}idea_add {project_id} <text>`."
-    await ctx.reply(message)
+    await ctx.reply(message, link_previews=False)
 
 
 @plugin.command("project_list")
@@ -375,7 +375,7 @@ async def project_list_command(ctx: CommandContext):
     store: dict = await read_store(ctx)
     projects: dict[str, dict] = visible_projects(store, ctx.room.id)
     if not projects:
-        await ctx.reply(f"This room has no projects. Register one with `{ctx.bot.command_prefix}project_add <name>`.")
+        await ctx.reply(f"This room has no projects. Register one with `{ctx.bot.command_prefix}project_add <name>`.", link_previews=False)
         return
     lines: list[str] = ["**Projects shown in this room:**  "]
     for project_id, project in sorted(projects.items(), key=lambda item: int(item[0])):
@@ -422,7 +422,7 @@ async def idea_add_command(ctx: CommandContext, project: str, *words: str):
     proj["ideas"][idea_id] = idea
     await store_store(ctx, store)
 
-    sent = await ctx.reply(idea_text(proj, idea_id, idea), notice=False, mentions=False)
+    sent = await ctx.reply(idea_text(proj, idea_id, idea), notice=False, mentions=False, link_previews=False)
     await sent.react("👍")
     remember_posted(store, ctx.room.id, sent.id, project_id, idea_id)
     await store_store(ctx, store)
@@ -435,7 +435,9 @@ async def idea_list_command(ctx: CommandContext, project: str):
     store: dict = await read_store(ctx)
     project_id, proj = find_project(store, ctx.room.id, project)
     if not proj["ideas"]:
-        await ctx.reply(f"Project **{escape(proj['name'])}** has no ideas. Add one with `{ctx.bot.command_prefix}idea_add {project_id} <text>`.")
+        await ctx.reply(
+            f"Project **{escape(proj['name'])}** has no ideas. Add one with `{ctx.bot.command_prefix}idea_add {project_id} <text>`.", link_previews=False
+        )
         return
     lines: list[str] = [f"**Ideas of {escape(proj['name'])}** (`{project_id}`):  "]
     for idea_id, idea in sorted(proj["ideas"].items(), key=lambda item: int(item[0])):
@@ -457,11 +459,11 @@ async def vote_command(ctx: CommandContext, project: str, idea: int):
     if ctx.sender.id in votes:
         votes.remove(ctx.sender.id)
         await store_store(ctx, store)
-        await ctx.reply(f"Your vote for idea {idea_id} is removed. {votes_text(idea)}")
+        await ctx.reply(f"Your vote for idea {idea_id} is removed. {votes_text(idea)}", link_previews=False)
     else:
         votes.append(ctx.sender.id)
         await store_store(ctx, store)
-        await ctx.reply(f"Voted for idea {idea_id}. {votes_text(idea)}")
+        await ctx.reply(f"Voted for idea {idea_id}. {votes_text(idea)}", link_previews=False)
 
 
 @plugin.on(Reaction)
@@ -501,11 +503,14 @@ async def project_share_command(ctx: CommandContext, project: str, room: Room | 
     if room is None:
         shared_with: list[str] = proj.get("shared_with", [])
         if shared_with:
-            await ctx.reply(f"Project `{project_id}` is shared with:  \n" + "".join(f"- {room_name(ctx, room_id)}  \n" for room_id in shared_with))
+            await ctx.reply(
+                f"Project `{project_id}` is shared with:  \n" + "".join(f"- {room_name(ctx, room_id)}  \n" for room_id in shared_with), link_previews=False
+            )
         else:
             await ctx.reply(
                 f"Project `{project_id}` isn't shared with other rooms.  \nUsage: `{ctx.bot.command_prefix}project_share <project> <room>`, "
-                f"`{ctx.bot.command_prefix}project_unshare <project> <room>`"
+                f"`{ctx.bot.command_prefix}project_unshare <project> <room>`",
+                link_previews=False,
             )
         return
 
@@ -521,8 +526,16 @@ async def project_share_command(ctx: CommandContext, project: str, room: Room | 
 
     proj.setdefault("shared_with", []).append(other_id)
     await store_store(ctx, store)
-    await ctx.reply(f"Project **{escape(proj['name'])}** is now shared with {room_name(ctx, other_id)}: it's shown there, but can only be changed here.")
-    await ctx.send(other_id, f"This room now shows the project **{escape(proj['name'])}** (`{project_id}`), shared by {escape(ctx.sender.id)}.", mentions=False)
+    await ctx.reply(
+        f"Project **{escape(proj['name'])}** is now shared with {room_name(ctx, other_id)}: it's shown there, but can only be changed here.",
+        link_previews=False,
+    )
+    await ctx.send(
+        other_id,
+        f"This room now shows the project **{escape(proj['name'])}** (`{project_id}`), shared by {escape(ctx.sender.id)}.",
+        mentions=False,
+        link_previews=False,
+    )
 
 
 @plugin.command("project_unshare")
@@ -538,7 +551,7 @@ async def project_unshare_command(ctx: CommandContext, project: str, room: Room)
         raise UserError(f"Project `{project_id}` isn't shared with {room_name(ctx, other_id)}")
     proj["shared_with"].remove(other_id)
     await store_store(ctx, store)
-    await ctx.reply(f"Project **{escape(proj['name'])}** is no longer shared with {room_name(ctx, other_id)}")
+    await ctx.reply(f"Project **{escape(proj['name'])}** is no longer shared with {room_name(ctx, other_id)}", link_previews=False)
 
 
 @plugin.command("project_set_owner", power_level=lambda config: config.power_level)
@@ -549,7 +562,9 @@ async def project_set_owner_command(ctx: CommandContext, project: str, user: Use
     project_id, proj = home_project(store, ctx, project)
     proj["owner"] = user.id
     await store_store(ctx, store)
-    await ctx.reply(f"The owner of project **{escape(proj['name'])}** (`{project_id}`) is now {escape(await user_name(ctx, user.id))} (`{user.id}`).")
+    await ctx.reply(
+        f"The owner of project **{escape(proj['name'])}** (`{project_id}`) is now {escape(await user_name(ctx, user.id))} (`{user.id}`).", link_previews=False
+    )
 
 
 # --- pulling the issues of a repository
