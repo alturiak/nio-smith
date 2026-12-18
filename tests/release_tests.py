@@ -1688,7 +1688,24 @@ async def run(args) -> bool:
             "idea_list",
             rf"\*\*Projects shown in this room:\*\*.*\*\*Hyperdrive {re.escape(stamp)}\*\* \(`{pid}`\) · owner: [^·]+ · 2 ideas.*  {iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes.*  \d+\. Find the Heart of Gold {re.escape(stamp)} 42 · 0 votes",
         )
-        await expect("project_share by a non-owner", bob, main, f"project_share {pid} {plain}", r"^Only the project's owner", wait=FEDERATION_WAIT)
+        await expect("project_share by neither owner nor moderator", carol, main, f"project_share {pid} {plain}", r"or a moderator can share it$")
+        # bob is a moderator (power level 50) in main, but not the owner: he may share and unshare, too
+        await expect(
+            "project_share by a moderator",
+            bob,
+            main,
+            f"project_share {pid} {upgrade}",
+            rf"^Project \*\*Hyperdrive {re.escape(stamp)}\*\* is now shared with upgrade {re.escape(stamp)}",
+            wait=FEDERATION_WAIT,
+        )
+        await expect(
+            "project_unshare by a moderator",
+            bob,
+            main,
+            f"project_unshare {pid} {upgrade}",
+            rf"^Project \*\*Hyperdrive {re.escape(stamp)}\*\* is no longer shared with upgrade {re.escape(stamp)}",
+            wait=FEDERATION_WAIT,
+        )
         await expect(
             "project_share with a room the bot isn't in",
             alice,
@@ -1718,7 +1735,13 @@ async def run(args) -> bool:
             "idea_list",
             rf"Hyperdrive {re.escape(stamp)}.*shared by main {re.escape(stamp)}.*  {iid}\. Build a hyperdrive",
         )
-        await expect("a shared project is changed in its home room", alice, plain, f"idea_add {pid} Spam", r"can only be changed there")
+        await expect("ideas are added in shared rooms", alice, plain, f"idea_add {pid} Spam", rf"\*\*Idea \d+ of Hyperdrive {re.escape(stamp)}:\*\* Spam")
+        await expect(
+            "ideas are resolved in shared rooms", alice, plain, f"idea_resolve {pid} {iid}", rf"^Idea {iid} resolved: Build a hyperdrive {re.escape(stamp)}$"
+        )
+        await expect(
+            "ideas are reopened in shared rooms", alice, plain, f"idea_reopen {pid} {iid}", rf"^Idea {iid} reopened: Build a hyperdrive {re.escape(stamp)}$"
+        )
         await expect("voting in a shared room", alice, plain, f"vote {pid} {iid}", rf"^Voted for idea {iid}\. 3 votes$")
         await expect(
             "project_unshare",
@@ -1729,16 +1752,22 @@ async def run(args) -> bool:
         )
         await expect("an unshared project isn't shown", alice, plain, "project_list", r"^This room has no projects\.")
         await expect("idea_list without projects", alice, plain, "idea_list", r"^This room has no projects\.")
-        await expect("project_set_owner with too low power level", carol, main, f"project_set_owner {pid} bob", r"Required power level")
+        await expect("project_set_owner by neither owner nor moderator", carol, main, f"project_set_owner {pid} bob", r"or a moderator can change its owner$")
         await expect(
-            "project_set_owner",
+            "project_set_owner by a moderator",
             bob,
             main,
             f"project_set_owner {pid} bob",
             rf"^The owner of project \*\*Hyperdrive {re.escape(stamp)}\*\* \(`{pid}`\) is now ",
             wait=FEDERATION_WAIT,
         )
-        await expect("project_share by the old owner", alice, main, f"project_share {pid} {plain}", r"^Only the project's owner")
+        await expect(
+            "project_share by a moderator who is not the owner",
+            alice,
+            main,
+            f"project_share {pid} {plain}",
+            rf"^Project \*\*Hyperdrive {re.escape(stamp)}\*\* is now shared with plain {re.escape(stamp)}",
+        )
         await expect("project_set_owner back", bob, main, f"project_set_owner {pid} alice", r"^The owner of project", wait=FEDERATION_WAIT)
 
         # project B has a repository: the pull timer can run at any time, so only end states and label-filtered pulls
@@ -1753,9 +1782,9 @@ async def run(args) -> bool:
         )
         added = re.search(r"registered as `(\d+)`", text(events))
         pid_repo: str = added[1] if added else "0"
-        await expect("project_pull by a non-owner", bob, main, f"project_pull {pid_repo}", r"^Only the project's owner", wait=FEDERATION_WAIT)
+        await expect("project_pull by neither owner nor moderator", carol, main, f"project_pull {pid_repo}", r"or a moderator can pull its issues$")
         await expect("project_pull without a repository", alice, main, f"project_pull {pid}", rf"^Project `{pid}` has no repository URL$")
-        await alice.ask(main, f"{p}project_pull {pid_repo}", wait=FEDERATION_WAIT)
+        await bob.ask(main, f"{p}project_pull {pid_repo}", wait=FEDERATION_WAIT)  # a moderator may pull, the reply isn't checked
         await expect(
             "project_pull with a label",
             alice,

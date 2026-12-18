@@ -1997,16 +1997,24 @@ and `!idea_list {n}` again
 - Checks: `idea_resolve`, `idea_resolve of a resolved idea`, `resolved ideas are hidden`, `voting on a resolved idea`,
   `idea_reopen`, `idea_reopen of an open idea` and `reopened ideas are listed again`
 
-Resolved ideas are hidden from `idea_list`, can't be voted on, by command or reaction, and keep their votes. Resolving
-and reopening works only in the project's home room. Pulls still update a resolved idea from its issue, without
-reopening it.
+Resolved ideas are hidden from `idea_list`, can't be voted on, by command or reaction, and keep their votes. Pulls
+still update a resolved idea from its issue, without reopening it.
 
 #### `project_share`
 
-bob in main: `!project_share {n} {plain}`, not being the owner
+Projects work the same way in every room they are shown in, and the project's owner and the moderators of a room
+(power level 50, `power_level` in the plugin's configuration) have the same rights.
 
-- Reply: `m.notice` `Only the project's owner (alice) can share it`
-- Check: `project_share by a non-owner`, `^Only the project's owner`
+carol (power level 0) in main: `!project_share {n} {plain}`, being neither the owner nor a moderator
+
+- Reply: `m.notice` `Only the project's owner (alice) or a moderator can share it`
+- Check: `project_share by neither owner nor moderator`, `or a moderator can share it$`
+
+bob (power level 50, not the owner) in main: `!project_share {n} {upgrade}` and `!project_unshare {n} {upgrade}`
+
+- Replies: `m.notice` `Project **Hyperdrive {time}** is now shared with upgrade {time} (`{upgrade}`): it works there
+  the same way as here.` and `Project **Hyperdrive {time}** is no longer shared with upgrade {time} (`{upgrade}`)`
+- Checks: `project_share by a moderator` and `project_unshare by a moderator`
 
 alice in main: `!project_share {n} !doesnotexist:localhost`
 
@@ -2016,7 +2024,7 @@ alice in main: `!project_share {n} !doesnotexist:localhost`
 alice in main: `!project_share {n} {plain}`
 
 - Reply: `m.notice`
-  `Project **Hyperdrive {time}** is now shared with plain {time} (`{plain}`): it's shown there, but can only be changed here.`
+  `Project **Hyperdrive {time}** is now shared with plain {time} (`{plain}`): it works there the same way as here.`
 - Check: `project_share`, `^Project \*\*Hyperdrive {time}\*\* is now shared with plain {time}`
 - Message in plain: `m.notice`
   `This room now shows the project **Hyperdrive {time}** (`{n}`), shared by @alice:localhost:8481.`
@@ -2027,38 +2035,44 @@ alice in main: `!project_share {n}`, without a room
 - Reply: `m.notice` `` Project `{n}` is shared with: `` followed by `- plain {time} (`{plain}`)`
 - Check: `project_share lists the shares`
 
-alice in plain: `!project_list`, `!idea_list {n}` and `!idea_add {n} Spam`
+alice in plain: `!project_list`, `!idea_list {n}`, `!idea_list`, `!idea_add {n} Spam`, `!idea_resolve {n} {m}` and
+`!idea_reopen {n} {m}`. Shared rooms work the same way as the home room
 
-- Replies: the project, marked `shared by main {time} (`{main}`)`, its ideas, and
-  `` Project `{n}` is shared by main {time} (`{main}`), it can only be changed there ``
-- Checks: `a shared project is shown`, `ideas of a shared project are listed` and
-  `a shared project is changed in its home room` (`can only be changed there`)
+- Replies: the project, marked `shared by main {time} (`{main}`)`, its ideas, the all-project list, the new idea
+  `**Idea {m+2} of Hyperdrive {time}:** Spam`, `Idea {m} resolved: Build a hyperdrive {time}` and
+  `Idea {m} reopened: Build a hyperdrive {time}`
+- Checks: `a shared project is shown`, `ideas of a shared project are listed`, `idea_list without a project in a
+  shared room`, `ideas are added in shared rooms`, `ideas are resolved in shared rooms` and
+  `ideas are reopened in shared rooms`
 
 alice in plain: `!vote {n} {m}`. Voting works in shared rooms: bob's and carol's votes and hers make 3
 
 - Reply: `m.notice` `Voted for idea {m}. 3 votes`
 - Check: `voting in a shared room`, `^Voted for idea {m}\. 3 votes$`
 
-alice in main: `!project_unshare {n} {plain}`, then alice in plain: `!project_list`
+alice in main: `!project_unshare {n} {plain}`, then alice in plain: `!project_list` and `!idea_list`
 
 - Replies: `m.notice`
   `Project **Hyperdrive {time}** is no longer shared with plain {time} (`{plain}`)` and
   `` This room has no projects. Register one with `!project_add <name>`. ``
-- Checks: `project_unshare` and `an unshared project isn't shown`
+- Checks: `project_unshare`, `an unshared project isn't shown` and `idea_list without projects`
 
 #### `project_set_owner`
 
-carol (power level 0) in main: `!project_set_owner {n} bob`
+carol (power level 0) in main: `!project_set_owner {n} bob`, being neither the owner nor a moderator
 
-- Reply: `m.notice` `Required power level for command project_set_owner {n} bob not met`
-- Check: `project_set_owner with too low power level`, `Required power level`
+- Reply: `m.notice` `Only the project's owner (alice) or a moderator can change its owner`
+- Check: `project_set_owner by neither owner nor moderator`, `or a moderator can change its owner$`
 
-bob (power level 50) in main: `!project_set_owner {n} bob`, then alice: `!project_share {n} {plain}`, then bob:
-`!project_set_owner {n} alice`
+bob (power level 50, not the owner) in main: `!project_set_owner {n} bob`, then alice (power level 100, not the owner
+anymore): `!project_share {n} {plain}`, then bob (the owner): `!project_set_owner {n} alice`
 
 - Replies: `m.notice` `The owner of project **Hyperdrive {time}** (`{n}`) is now bob (`@bob:localhost:8482`).`,
-  `Only the project's owner (bob) can share it` and `The owner of project **Hyperdrive {time}** (`{n}`) is now alice (...).`
-- Checks: `project_set_owner`, `project_share by the old owner` and `project_set_owner back`
+  `Project **Hyperdrive {time}** is now shared with plain {time} (`{plain}`): it works there the same way as here.`
+  (alice is a moderator, though not the owner) and
+  `The owner of project **Hyperdrive {time}** (`{n}`) is now alice (...).`
+- Checks: `project_set_owner by a moderator`, `project_share by a moderator who is not the owner` and
+  `project_set_owner back`
 
 #### `project_add with a repository`
 
@@ -2078,18 +2092,19 @@ list, the issues don't carry their reactions, which are served per issue. `altur
 
 #### `project_pull`
 
-bob in main: `!project_pull {pid}`, not being the owner
+carol (power level 0) in main: `!project_pull {pid}`, being neither the owner nor a moderator
 
-- Reply: `m.notice` `Only the project's owner (alice) can pull its issues`
-- Check: `project_pull by a non-owner`, `^Only the project's owner`
+- Reply: `m.notice` `Only the project's owner (alice) or a moderator can pull its issues`
+- Check: `project_pull by neither owner nor moderator`, `or a moderator can pull its issues$`
 
 alice in main: `!project_pull {n}`, the project without a repository
 
 - Reply: `m.notice` `` Project `{n}` has no repository URL ``
 - Check: `project_pull without a repository`
 
-alice in main: `!project_pull {pid}`. Its reply depends on whether the timer was faster, so it isn't checked; the
-result is checked with `idea_list` below
+bob (power level 50, not the owner) in main: `!project_pull {pid}`. Its reply depends on whether the timer was
+faster, so it isn't checked; the result is checked with `idea_list` below. That alice can pull is checked with the
+label-filtered pull below
 
 alice in main: `!project_pull {pid} later`, a label overriding the project's. Only issue 44 has that label, so exactly
 it becomes a new idea

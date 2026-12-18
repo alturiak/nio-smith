@@ -24,7 +24,7 @@ class Config:
 
     # minutes between automatic pulls of the repositories' issues, at least one
     check_interval: float = 60
-    # the power level needed to change a project's owner
+    # the power level of moderators, who have the same rights as the project's owner
     power_level: int = 50
     # tokens for the APIs, optional: public repositories need none
     github_token: str = ""
@@ -238,16 +238,18 @@ def find_project(store: dict, room_id: str, given: str) -> tuple[str, dict]:
     return matches[0]
 
 
-def home_project(store: dict, ctx: CommandContext, given: str) -> tuple[str, dict]:
+async def require_manager(ctx: CommandContext, proj: dict, what: str) -> None:
     """
-    Find a project of the room the command is sent in, not one only shared with it
-    :raises UserError: if it's none, or shared by another room
+    Refuse senders who are neither the project's owner nor a moderator of the room
+    :param what: what they tried to do, e.g. "share it"
+    :raises UserError: if the sender may not manage the project
     """
 
-    project_id, project = find_project(store, ctx.room.id, given)
-    if project["home_room"] != ctx.room.id:
-        raise UserError(f"Project `{project_id}` is shared by {room_name(ctx, project['home_room'])}, it can only be changed there")
-    return project_id, project
+    if proj["owner"] == ctx.sender.id:
+        return
+    if await ctx.room.power_level(ctx.sender.id) >= ctx.config.power_level:
+        return
+    raise UserError(f"Only the project's owner ({escape(await user_name(ctx, proj['owner']))}) or a moderator can {what}")
 
 
 def remember_posted(store: dict, room_id: str, event_id: str, project_id: str, idea_id: str) -> None:
@@ -407,7 +409,7 @@ async def idea_add_command(ctx: CommandContext, project: str, *words: str):
     if not words:
         raise UserError(usage)
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
+    project_id, proj = find_project(store, ctx.room.id, project)
     issue_id: int | None = None
     if proj.get("repo_url") and len(words) > 1 and words[-1].isdigit():
         issue_id = int(words[-1])
@@ -523,11 +525,11 @@ async def idea_resolve_command(ctx: CommandContext, project: str, idea: int):
     """Resolve an idea: `idea_resolve <project> <idea>`
 
     Resolved ideas are hidden from `idea_list` and can't be voted on, but keep their votes. Reopen them with
-    `idea_reopen`. Only possible in the project's home room.
+    `idea_reopen`.
     """
 
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
+    project_id, proj = find_project(store, ctx.room.id, project)
     idea_id: str = str(idea)
     if idea_id not in proj["ideas"]:
         raise UserError(f"Idea {idea_id} not found in project `{project_id}`, see `idea_list {project_id}`")
@@ -544,7 +546,7 @@ async def idea_reopen_command(ctx: CommandContext, project: str, idea: int):
     """Reopen a resolved idea: `idea_reopen <project> <idea>`"""
 
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
+    project_id, proj = find_project(store, ctx.room.id, project)
     idea_id: str = str(idea)
     if idea_id not in proj["ideas"]:
         raise UserError(f"Idea {idea_id} not found in project `{project_id}`, see `idea_list {project_id}`")
@@ -582,14 +584,13 @@ async def project_share_command(ctx: CommandContext, project: str, room: Room | 
     """
     Share a project with another room, or list the rooms it's shared with: `project_share <project> [room]`
 
-    The other room shows the project and its ideas, but can't change them. Only the project's owner can share it, and
-    the sender and the bot need to be members of the other room.
+    The other room shows the project and works with it the same way as this room. The project's owner and moderators
+    of the room can share it, and the sender and the bot need to be members of the other room.
     """
 
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
-    if proj["owner"] != ctx.sender.id:
-        raise UserError(f"Only the project's owner ({escape(await user_name(ctx, proj['owner']))}) can share it")
+    project_id, proj = find_project(store, ctx.room.id, project)
+    await require_manager(ctx, proj, "share it")
     if room is None:
         shared_with: list[str] = proj.get("shared_with", [])
         if shared_with:
@@ -617,7 +618,7 @@ async def project_share_command(ctx: CommandContext, project: str, room: Room | 
     proj.setdefault("shared_with", []).append(other_id)
     await store_store(ctx, store)
     await ctx.reply(
-        f"Project **{escape(proj['name'])}** is now shared with {room_name(ctx, other_id)}: it's shown there, but can only be changed here.",
+        f"Project **{escape(proj['name'])}** is now shared with {room_name(ctx, other_id)}: it works there the same way as here.",
         link_previews=False,
     )
     await ctx.send(
@@ -633,9 +634,8 @@ async def project_unshare_command(ctx: CommandContext, project: str, room: Room)
     """Stop sharing a project with another room: `project_unshare <project> <room>`"""
 
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
-    if proj["owner"] != ctx.sender.id:
-        raise UserError(f"Only the project's owner ({escape(await user_name(ctx, proj['owner']))}) can change its shares")
+    project_id, proj = find_project(store, ctx.room.id, project)
+    await require_manager(ctx, proj, "change its shares")
     other_id: str = room.id
     if other_id not in proj.get("shared_with", []):
         raise UserError(f"Project `{project_id}` isn't shared with {room_name(ctx, other_id)}")
@@ -644,12 +644,16 @@ async def project_unshare_command(ctx: CommandContext, project: str, room: Room)
     await ctx.reply(f"Project **{escape(proj['name'])}** is no longer shared with {room_name(ctx, other_id)}", link_previews=False)
 
 
-@plugin.command("project_set_owner", power_level=lambda config: config.power_level)
+@plugin.command("project_set_owner")
 async def project_set_owner_command(ctx: CommandContext, project: str, user: User):
-    """Change a project's owner: `project_set_owner <project> <user>`"""
+    """Change a project's owner: `project_set_owner <project> <user>`
+
+    The project's owner and moderators of the room can change it.
+    """
 
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
+    project_id, proj = find_project(store, ctx.room.id, project)
+    await require_manager(ctx, proj, "change its owner")
     proj["owner"] = user.id
     await store_store(ctx, store)
     await ctx.reply(
@@ -718,13 +722,12 @@ async def project_pull_command(ctx: CommandContext, project: str, label: str = "
     Pull the open issues of a project's repository into its ideas: `project_pull <project> [label]`
 
     New issues become ideas, the texts and votes of known ideas are updated from their issues' thumbs-up reactions.
-    Only the project's owner can pull, and only in its home room.
+    The project's owner and moderators of the room can pull.
     """
 
     store: dict = await read_store(ctx)
-    project_id, proj = home_project(store, ctx, project)
-    if proj["owner"] != ctx.sender.id:
-        raise UserError(f"Only the project's owner ({escape(await user_name(ctx, proj['owner']))}) can pull its issues")
+    project_id, proj = find_project(store, ctx.room.id, project)
+    await require_manager(ctx, proj, "pull its issues")
     if not proj.get("repo_url"):
         raise UserError(f"Project `{project_id}` has no repository URL")
     try:

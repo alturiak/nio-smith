@@ -2,8 +2,9 @@ Plugin: projects
 ===
 Register projects, collect ideas for them and vote on the ideas.  
 A project belongs to the room it was registered in (its home room) and can be shared with other rooms
-(`project_share`), which show it and its ideas but can't change them. Project and idea ids are unique across rooms.
-When a room is upgraded, its projects, shares and posted idea messages move to the new room.
+(`project_share`). It works the same way in every room it is shown in: all commands can be used there, and the
+project's owner and the moderators of a room (power level 50) have the same rights everywhere. Project and idea ids
+are unique across rooms. When a room is upgraded, its projects, shares and posted idea messages move to the new room.
 
 A project can have the URL of a GitHub or Forgejo repository. Its open issues are pulled into the project's ideas,
 manually (`project_pull`) and automatically (every `check_interval` minutes), optionally filtered by a label. The
@@ -33,8 +34,7 @@ the error.
 Add an idea to a project  
 Usage: `!idea_add <project> <text> [issue id]`  
 
-Only possible in the project's home room. A trailing number is stored as the id of the repository issue the idea
-belongs to, if the project has a repository. The idea is posted to the room as a message, and the bot reacts to it
+A trailing number is stored as the id of the repository issue the idea belongs to, if the project has a repository. The idea is posted to the room as a message, and the bot reacts to it
 with 👍.
 
 Example: `!idea_add 1 Build a hyperdrive`
@@ -61,30 +61,32 @@ the repository's votes counted out.
 Resolve an idea, or reopen a resolved one  
 Usage: `!idea_resolve <project> <idea>`, `!idea_reopen <project> <idea>`  
 
-Only possible in the project's home room. Resolved ideas are hidden from `idea_list` and can't be voted on, by command
-or reaction; their votes are kept, and they stay resolved when their issue is pulled again.
+Resolved ideas are hidden from `idea_list` and can't be voted on, by command or reaction; their votes are kept, and
+they stay resolved when their issue is pulled again.
 
 ### project_share / project_unshare
 Share a project with another room, or stop sharing it  
 Usage: `!project_share <project> [<room>]`, `!project_unshare <project> <room>`  
 
-Only the project's owner can share it, and only in its home room. The sender and the bot need to be members of the
-other room, which is told about the share. Without a room, `project_share` lists the rooms the project is shared
-with. The other room shows the project and its ideas, but can only change them in the home room.
+The project's owner and the moderators of the room (power level 50) can share it. The sender and the bot need to be
+members of the other room, which is told about the share. Without a room, `project_share` lists the rooms the project
+is shared with. The other room works with the project the same way as the home room.
 
-### project_set_owner (Power Level: 50)
+### project_set_owner
 Change a project's owner  
 Usage: `!project_set_owner <project> <user>`  
+
+The project's owner and the moderators of the room (power level 50) can change it.
 
 ### project_pull
 Pull the open issues of a project's repository into its ideas  
 Usage: `!project_pull <project> [<label>]`  
 
-Only the project's owner can pull, and only in its home room. New issues become ideas, the texts and repository votes
-of known ideas are updated from their issues. The label overrides the project's own filter for this pull. New ideas
-are also pulled automatically every `check_interval` minutes and posted to the home room.
+The project's owner and the moderators of the room (power level 50) can pull. New issues become ideas, the texts and
+repository votes of known ideas are updated from their issues. The label overrides the project's own filter for this
+pull. New ideas are also pulled automatically every `check_interval` minutes and posted to the home room.
 
 ## Configuration
 See [projects.sample.yaml](projects.sample.yaml): `check_interval` (minutes between automatic pulls), `power_level`
-(for `project_set_owner`), `github_token` and `forgejo_token` (optional, public repositories need none) and
-`allow_private_addresses`.
+(the power level of moderators, who have the same rights as the project's owner), `github_token` and `forgejo_token`
+(optional, public repositories need none) and `allow_private_addresses`.

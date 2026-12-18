@@ -3,7 +3,7 @@
 # Minutes between automatic pulls of the repositories' issues (default: 60)
 # check_interval: 60
 
-# Power level required to change a project's owner (default: 50, moderators)
+# Power level of moderators, who have the same rights as the project's owner (default: 50, moderators)
 # power_level: 50
 
 # Tokens for the APIs, optional: public repositories need none (default: empty)
