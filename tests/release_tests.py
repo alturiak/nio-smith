@@ -1667,6 +1667,20 @@ async def run(args) -> bool:
         await expect("idea_reopen", alice, main, f"idea_reopen {pid} {iid}", rf"^Idea {iid} reopened: Build a hyperdrive {re.escape(stamp)}$")
         await expect("idea_reopen of an open idea", alice, main, f"idea_reopen {pid} {iid}", rf"^Idea {iid} isn't resolved$")
         await expect("reopened ideas are listed again", alice, main, f"idea_list {pid}", rf"{iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes")
+        # both ideas resolved: the all-project list shows no idea lines, just the headers
+        second_iid: str = str(int(iid) + 1)
+        await expect("idea_resolve of the second idea", alice, main, f"idea_resolve {pid} {second_iid}", rf"^Idea {second_iid} resolved:")
+        await expect(
+            "idea_list without unresolved ideas",
+            alice,
+            main,
+            "idea_list",
+            rf"\*\*Hyperdrive {re.escape(stamp)}\*\* \(`{pid}`\).*all 2 ideas resolved",
+        )
+        events = await alice.ask(main, f"{p}idea_list")
+        ok = "Build a hyperdrive" not in text(events) and "Find the Heart of Gold" not in text(events)
+        check("no idea lines without unresolved ideas", ok, text(events))
+        await expect("idea_reopen of the second idea", alice, main, f"idea_reopen {pid} {second_iid}", rf"^Idea {second_iid} reopened:")
         await expect(
             "idea_list without a project",
             alice,

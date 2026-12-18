@@ -46,7 +46,8 @@ List the ideas of a project, or of all projects shown in this room
 Usage: `!idea_list [<project>]`  
 
 Resolved ideas are hidden, their number is noted below the list. Without a project, all projects shown in this room
-are listed, with their ideas nested below them.
+are listed, each on its own paragraph, with their unresolved ideas nested below them; projects without unresolved
+ideas show only their header.
 
 ### vote
 Toggle your vote for an idea  

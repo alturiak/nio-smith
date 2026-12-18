@@ -429,36 +429,37 @@ async def idea_add_command(ctx: CommandContext, project: str, *words: str):
 
 
 async def list_all_projects(ctx: CommandContext, store: dict) -> None:
-    """List all projects shown in the room, with their open ideas nested below them"""
+    """List all projects shown in the room, each on its own paragraph, with their unresolved ideas nested below them"""
 
     projects: dict[str, dict] = visible_projects(store, ctx.room.id)
     if not projects:
         await ctx.reply(f"This room has no projects. Register one with `{ctx.bot.command_prefix}project_add <name>`.", link_previews=False)
         return
-    lines: list[str] = ["**Projects shown in this room:**  "]
+    lines: list[str] = ["**Projects shown in this room:**"]
     for project_id, proj in sorted(projects.items(), key=lambda item: int(item[0])):
         count: int = len(proj["ideas"])
         header: str = f"**{escape(proj['name'])}** (`{project_id}`) · owner: {escape(await user_name(ctx, proj['owner']))}"
-        header += f" · {count} idea{'s' if count != 1 else ''}"
+        if count:
+            header += f" · {count} idea{'s' if count != 1 else ''}"
         if proj.get("repo_url"):
             header += f" · [repository]({proj['repo_url']})"
         if proj["home_room"] != ctx.room.id:
             header += f" · shared by {room_name(ctx, proj['home_room'])}"
         elif proj.get("shared_with"):
             header += f" · shared with {', '.join(room_name(ctx, room_id) for room_id in proj['shared_with'])}"
+        ideas: dict[str, dict] = {idea_id: idea for idea_id, idea in proj["ideas"].items() if not idea.get("resolved")}
+        resolved: int = count - len(ideas)
+        if not ideas:
+            # no unresolved ideas: no idea lines, just a note in the header
+            header += f" · all {resolved} idea{'s' if resolved != 1 else ''} resolved" if resolved else " · no ideas"
+        lines.append("")
         lines.append(header)
         if proj.get("error"):
             lines.append(f"⚠️ {escape(proj['error'])}")
-        ideas: dict[str, dict] = {idea_id: idea for idea_id, idea in proj["ideas"].items() if not idea.get("resolved")}
-        resolved: int = count - len(ideas)
         for idea_id, idea in sorted(ideas.items(), key=lambda item: int(item[0])):
             lines.append(f"  {idea_line(proj, idea_id, idea)}")
-        if resolved and resolved == count:
-            lines.append(f"  *all {resolved} idea{'s' if resolved != 1 else ''} resolved*")
-        elif resolved:
+        if resolved and ideas:
             lines.append(f"  *{resolved} resolved idea{'s' if resolved != 1 else ''} not shown*")
-        elif not count:
-            lines.append("  *no ideas*")
     await ctx.reply("\n".join(lines)[:MAX_MESSAGE_LENGTH], link_previews=False)
 
 
@@ -467,7 +468,7 @@ async def idea_list_command(ctx: CommandContext, project: str | None = None):
     """List the ideas of a project, or of all projects shown in this room: `idea_list [<project>]`
 
     Resolved ideas are hidden, their number is noted below the list. Without a project, all projects shown in this
-    room are listed, with their ideas nested below them.
+    room are listed, each on its own paragraph, with their unresolved ideas nested below them.
     """
 
     store: dict = await read_store(ctx)

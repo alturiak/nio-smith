@@ -1948,22 +1948,25 @@ alice in main: `!idea_list {n}`
   ```
 - Check: `Ideas of Hyperdrive {time}.*{m}\. Build a hyperdrive {time} · 0 votes.*Find the Heart of Gold {time} 42 · 0 votes`
 
-Without a project, `!idea_list` lists all projects shown in the room, with their open ideas nested below them,
-indented by two spaces:
+Without a project, `!idea_list` lists all projects shown in the room, each on its own paragraph, with their
+unresolved ideas nested below them, indented by two spaces. A project without unresolved ideas shows no idea lines,
+just its header with `· no ideas` or `· all {n} ideas resolved`:
 
 alice in main: `!idea_list`
 
 - Reply: `m.notice`
   ```
   **Projects shown in this room:**
+
   **Hyperdrive {time}** (`{n}`) · owner: alice · 2 ideas
     {m}. Build a hyperdrive {time} · 2 votes
     {m+1}. Find the Heart of Gold {time} 42 · 0 votes
   ```
-- Checks: `idea_list without a project`, `idea_list without a project in a shared room` (alice in plain while the
-  project is shared, its header marked `shared by main {time} (`{main}`)`, the ideas nested below) and
-  `idea_list without projects` (alice in plain after the unshare: `This room has no projects. Register one with
-  `!project_add <name>`.`)
+- Checks: `idea_list without a project`, `idea_list without unresolved ideas` and `no idea lines without unresolved
+  ideas` (both ideas resolved: the header notes `all 2 ideas resolved`, no idea lines follow), `idea_list without a
+  project in a shared room` (alice in plain while the project is shared, its header marked
+  `shared by main {time} (`{main}`)`, the ideas nested below) and `idea_list without projects` (alice in plain after
+  the unshare: `This room has no projects. Register one with `!project_add <name>`.`)
 
 #### `vote`
 
