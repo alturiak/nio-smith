@@ -62,6 +62,7 @@ PLUGIN_MODULES = {
     "federation_status": ["aiohttp", "dns", "cryptography", "Crypto"],
     "friendly_frontends": ["yarl", "urlextract"],
     "gamedetails": ["requests", "howlongtobeatpy"],
+    "projects_new": ["aiohttp"],
     "rss": ["feedparser"],
     "songlinks": ["requests", "yarl", "urlextract"],
     "sonarr": ["requests", "humanize", "dateutil"],
@@ -168,6 +169,11 @@ class Environment:
     @property
     def bot_id(self) -> str:
         return f"@bot:{self.server_name(1)}"
+
+    @property
+    def projects_plugin(self) -> str:
+        # environments set up before the option load the projects plugin, until setup is run again
+        return self.settings.get("projects_plugin", "projects")
 
     # --- setup
 
@@ -345,8 +351,12 @@ class Environment:
         config["storage"].pop("database_filepath", None)
         # checked by the room upgrade tests, environments set up before it became the default have it disabled
         config.setdefault("room_upgrades", {})["leave_old_room"] = True
-        # the tests use the sample plugin, which checks the parts of smith_api other plugins don't use yet
-        config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name != "sample"]
+        # the tests use the sample plugin, which checks the parts of smith_api other plugins don't use yet. Of the projects
+        # plugins, which have the same commands, only the one chosen by --projects-plugin is loaded
+        loaded: str = self.projects_plugin
+        other: str = "projects" if loaded == "projects_new" else "projects_new"
+        denylist: list[str] = [name for name in config["plugins"].get("denylist") or [] if name not in ("sample", loaded, other)]
+        config["plugins"]["denylist"] = denylist + [other]
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
@@ -381,7 +391,7 @@ class Environment:
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve a Forgejo API from localhost, and wait for its pulled issues for at most two minutes
-        configure("projects", {"check_interval": 1, "allow_private_addresses": True})
+        configure(self.projects_plugin, {"check_interval": 1, "allow_private_addresses": True})
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         # checked every 30 seconds, the shortest interval the plugin loader runs timers at, so the checks of outages and
         # recoveries wait less
@@ -822,6 +832,7 @@ class Environment:
                 f"--bot {self.bot_id}",
                 f"--hs1 {self.client_url(1)} --hs1-name {self.server_name(1)}",
                 f"--hs2 {self.client_url(2)} --hs2-name {self.server_name(2)}",
+                f"--projects-plugin {self.projects_plugin}",
             ]
         )
 
@@ -836,6 +847,12 @@ def main():
     group.add_argument("--hs1-federation-port", type=int, default=8481, help="also part of hs1's server name (default: %(default)s)")
     group.add_argument("--hs2-client-port", type=int, default=8082, help="(default: %(default)s)")
     group.add_argument("--hs2-federation-port", type=int, default=8482, help="also part of hs2's server name (default: %(default)s)")
+    group.add_argument(
+        "--projects-plugin",
+        choices=["projects", "projects_new"],
+        default="projects_new",
+        help="the projects plugin the bot loads, the other one has the same commands (default: %(default)s)",
+    )
     args = parser.parse_args()
 
     if args.action == "setup":
@@ -850,6 +867,7 @@ def main():
             "hs1_federation_port": args.hs1_federation_port,
             "hs2_client_port": args.hs2_client_port,
             "hs2_federation_port": args.hs2_federation_port,
+            "projects_plugin": args.projects_plugin,
         }
         # the server names are part of all ids and can't be changed once the servers have been created
         for key in ("hs1_federation_port", "hs2_federation_port"):

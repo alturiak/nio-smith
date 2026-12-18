@@ -47,6 +47,11 @@ source, which needs a Rust toolchain.
 without touching the usual one. The Synapse version is pinned (`SYNAPSE_VERSION` in the script, or
 `--synapse-version`), as newer ones may change defaults the tests rely on: raise it after checking.
 
+`--projects-plugin` chooses which of the two projects plugins the bot loads, which have the same commands:
+`projects_new` (the default) or `projects`. The other one is denied in `config.yaml`, and `command` passes the choice on
+to `release_tests.py`, which runs the checks of the loaded one. Environments set up before the option load `projects`
+until `setup` is run again.
+
 When changing the setup, change both the script and the description below.
 
 ### Synapse setup
@@ -171,7 +176,9 @@ code change: it keeps test data and configuration, but updates the code.
 - `command_prefix: "!"`
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
-- `plugins.denylist: []`: the tests use the `sample` plugin, which the sample configuration doesn't load
+- `plugins.denylist: ["projects"]`: the tests use the `sample` plugin, which the sample configuration doesn't load, and
+  `projects_new` instead of `projects`, which has the same commands. With `--projects-plugin projects`:
+  `["projects_new"]`
 
 The plugins' sample configurations are used as they are, except for:
 - `plugins/dates/dates.yaml`: `reminder_time: "00:00"`, so that the reminders of dates added for today are posted right
@@ -186,8 +193,9 @@ The plugins' sample configurations are used as they are, except for:
   without a room planted by `testenv.py start` are moved to (see [Bot start](#bot-start)).
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
-- `plugins/projects/projects.yaml`: `check_interval: 1`, so that pulled issues are posted within a minute, and
-  `allow_private_addresses: true`, as the script serves a Forgejo API on `127.0.0.1`.
+- `plugins/projects_new/projects_new.yaml` (`plugins/projects/projects.yaml` with `--projects-plugin projects`):
+  `check_interval: 1`, so that issues are pulled within a minute, and `allow_private_addresses: true`, as the script
+  serves a Forgejo API on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run), and
   `check_interval: 0.5`, the shortest interval the plugin allows, so that outages and recoveries are posted within 30
@@ -250,7 +258,8 @@ the start and since the previous check, then `<passed>/<total> passed in <m:ss>`
 work done before them) and the failed checks, and exits with 1 if a check failed. Most of a run's time is spent waiting
 for timers and for the time checks of missing answers allow: 3s for an answer the bot would send right away, 6s over
 the other server, longer for answers it would only send after fetching something. Options
-(`--help`) allow other server names, ports and command prefixes.
+(`--help`) allow other server names, ports and command prefixes, and `--projects-plugin` (default `projects_new`) has to
+name the projects plugin the bot loads.
 
 The script matches replies by time, as the bot doesn't mark its answers as replies: a reply arriving late, after the
 next command, is counted for that one. A check of a reply waits until the reply matches, or its time is up, so messages
@@ -259,7 +268,7 @@ bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `228/228 passed in <m:ss>`.
+1. All checks print `PASS`, and the summary says `207/207 passed in <m:ss>` (`228/228` with `--projects-plugin projects`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -322,6 +331,13 @@ first failed pull of a run:
 plugins.projects [WARNING] Could not pull {forgejo}/alturiak/broken: HTTP status 404
 ```
 
+The projects_new plugin's timer pulls the repositories of the projects of earlier runs every minute, served by the
+script on other ports then, and logs that it couldn't:
+
+```
+plugins.projects_new [INFO] projects_new: couldn't pull the repository of project {n}: connection failed (ClientConnectorError)
+```
+
 ### Log lines that mean a failure
 
 - `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a
@@ -371,10 +387,10 @@ core.pluginloader [INFO] Loaded plugin oracle:
 core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
-core.pluginloader [INFO] Loaded plugin projects:
-core.pluginloader [INFO]   Commands: project_add, project_list, idea_add, idea_list, vote, idea_resolve, idea_reopen, project_share, project_unshare, project_set_owner, project_pull
+core.pluginloader [INFO] Loaded plugin projects_new:
+core.pluginloader [INFO]   Commands: project_add, project_list, project_remove, project_owner, project_repo, project_pull, project_share, project_unshare, idea_add, idea, idea_list, idea_remove, vote
 core.pluginloader [INFO]   Hooks:    m.reaction
-core.pluginloader [INFO]   Timers:   projects.pull_all (every 0:01:00)
+core.pluginloader [INFO]   Timers:   projects_new.pull_repositories (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin quote:
 core.pluginloader [INFO]   Commands: quote, quote_add, quote_list, quote_search, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
@@ -407,6 +423,15 @@ core.pluginloader [INFO]   Timers:   xkcd.xkcd_check (every 1:00:00)
 core.pluginloader [INFO] Loaded plugin youtube:
 core.pluginloader [INFO]   Commands: youtube
 core.pluginloader [INFO]   Hooks:    m.room.message, m.replace
+```
+
+With `--projects-plugin projects`, the lines of projects_new are instead:
+
+```
+core.pluginloader [INFO] Loaded plugin projects:
+core.pluginloader [INFO]   Commands: project_add, project_list, idea_add, idea_list, vote, idea_resolve, idea_reopen, project_share, project_unshare, project_set_owner, project_pull
+core.pluginloader [INFO]   Hooks:    m.reaction
+core.pluginloader [INFO]   Timers:   projects.pull_all (every 0:01:00)
 ```
 
 After the first sync, following `Logged in as`, the bot starts the plugins' timers (see
@@ -866,7 +891,7 @@ if the plugin logs more.
   `meter`: Plugin to provide a simple, randomized !meter  
   `oracle`: Plugin to provide a simple, randomized !oracle  
   `pick`: Plugin to provide a simple, randomized !pick  
-  `projects`: Register projects, collect ideas and vote on them  
+  `projects_new`: Register projects, collect ideas for them and vote on the ideas, synced with a repository's issues  
   `quote`: Store (more or less) funny quotes and access them randomly or by search term  
   `roll`: Plugin to provide a simple, randomized !roll of dice  
   `rss`: Subscribe to RSS and Atom feeds and post their new items  
@@ -883,6 +908,8 @@ if the plugin logs more.
   *nio-smith v0.0.12*
   ```
   The last line is the bot's version from `pyproject.toml`.
+  With `--projects-plugin projects`, `projects`: `Register projects, collect ideas and vote on them` instead of
+  `projects_new`.
 - Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v0.0.12\*$``, with the prefix
   the script has been given (`--prefix`) and the version in the repository's `pyproject.toml`
 
@@ -1880,6 +1907,9 @@ alice in plain: `!quote {n}`
 
 #### `project_add`
 
+The checks of the projects plugin follow, run with `--projects-plugin projects`, those of projects_new (the default)
+are listed after them, in [projects_new](#projects_new).
+
 alice in main: `!project_add Hyperdrive {time}`
 
 - Reply: `m.notice`
@@ -2133,6 +2163,243 @@ alice in main: `!project_list`
 
 - Reply: `m.notice`, the project `Broken {time}` followed by `⚠️ HTTP status 404`
 - Check: `project_list shows the pull error`
+
+#### projects_new
+
+The checks above are those of the projects plugin, run with `--projects-plugin projects`. With projects_new (the
+default), these run instead, all by alice in main unless noted. Project A has no repository, so the pull timer leaves it
+alone and the checks don't race with it. {pa} is project A's id, {pb} project B's, {pc} project C's.
+
+#### `project_list without projects`
+
+`!project_list`
+
+- Reply: `m.notice` ``This room has no projects. Register one with `!project_add <name> [<repository url> [<label>]]`.``
+- Check: `^This room has no projects\.`
+
+#### `project_add`
+
+`!project_add Flux Capacitor {time}`
+
+- Reply: `m.notice`
+  ```
+  Project **Flux Capacitor {time}** registered as `{pa}`, owned by alice.  
+  Add ideas with `!idea_add {pa} <idea>`.
+  ```
+- Check: ``^Project \*\*Flux Capacitor {time}\*\* registered as `(\d+)`, owned by alice\.``, {pa} is kept
+
+#### `project_add with a number as name`
+
+`!project_add 88`
+
+- Reply: `m.notice` ``Usage: `!project_add <name> [<repository url> [<label>]]`, the name can't be a number``
+- Check: ``^Usage: `!project_add <name>.*can't be a number$``
+
+#### `project_add of a project the room has`
+
+`!project_add flux capacitor {time}`
+
+- Reply: `m.notice` `This room has a project named flux capacitor {time} already.`
+- Check: the same, as a regular expression
+
+#### `idea_add`
+
+carol: `!idea_add {pa} Needs 1.21 gigawatts #42`
+
+- Reply: `m.notice`
+  ```
+  Added. Idea `1` of **Flux Capacitor {time}**: Needs 1.21 gigawatts · #42  
+  0 votes · react with 👍 or send `!vote {pa} 1` to vote.
+  ```
+- Check: the same, as a regular expression
+
+#### `idea_add by the project's name`
+
+`!idea_add flux Plutonium from the Libyans`, the project given by the beginning of its name
+
+- Reply: `m.notice`, as above, ``Added. Idea `2` of **Flux Capacitor {time}**: Plutonium from the Libyans``; its event
+  id is kept for the reaction below
+- Check: ``^Added\. Idea `2` of ``
+
+#### `vote`, `vote again takes it back`, `vote for an unknown idea`
+
+carol: `!vote {pa} 1` twice, then `!vote {pa} 99`
+
+- Replies: `m.notice`
+  ``Voted: idea `1` of **Flux Capacitor {time}** (Needs 1.21 gigawatts) has 1 vote.``,
+  ``Vote taken back: idea `1` of **Flux Capacitor {time}** (Needs 1.21 gigawatts) has 0 votes.`` and
+  `` Flux Capacitor {time} has no idea `99`. ``
+- Checks: the first and the last as regular expressions, ``^Vote taken back: idea `1` .* has 0 votes\.$``
+
+#### `reaction to an idea is a vote`
+
+bob reacts with 👍 to the message of idea 2
+
+- Edit of that message: ``Idea `2` of **Flux Capacitor {time}**: Plutonium from the Libyans`` and
+  ``1 vote · react with 👍 or send `!vote {pa} 2` to vote.``
+- Check: `1 vote ·` in an edit of the message, within 6s
+
+#### `idea_list`
+
+`!idea_list {pa}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas for Flux Capacitor {time}** (`{pa}`):  
+  - `2` Plutonium from the Libyans · 1 vote  
+  - `1` Needs 1.21 gigawatts · 0 votes · #42
+
+  `!vote {pa} <idea>` votes for an idea.
+  ```
+- Check: the same, as a regular expression
+
+#### `project_list`
+
+`!project_list`
+
+- Reply: `m.notice`
+  ```
+  **Projects of this room:**  
+  - `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice
+  ```
+- Check: the same, as a regular expression
+
+#### `project_share by someone else than the owner`
+
+bob: `!project_share {pa} {plain}`
+
+- Reply: `m.notice` `Only the owner of Flux Capacitor {time}, @alice:localhost:8481, can share it.`
+- Check: `^Only the owner of .*, can share it\.$`
+
+#### `project_share with a room the bot isn't in`
+
+`!project_share {pa} !doesnotexist:localhost`
+
+- Reply: `m.notice` ``I'm not in the room `!doesnotexist:localhost`, project not shared.``
+- Check: the same, as a regular expression
+
+#### `project_share`, `project_share announces it in the other room`, `project_share lists the shares`
+
+`!project_share {pa} {plain}`, then `!project_share {pa}`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with plain {time} (`{plain}`).``
+- In plain: `m.notice`
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`) of main {time} (`{main}`), shared by @alice:localhost:8481: `!idea_list {pa}` lists its ideas.``
+- Reply to the second: `m.notice`
+  ```
+  **Flux Capacitor {time}** is shared with:  
+  - plain {time} (`{plain}`)  
+  ```
+- Checks: the first reply, the message in plain within 15s, and `is shared with:\s+- plain {time}`
+
+#### `shared project is shown`, `ideas are added in a shared room`, `shared project is changed in its room`
+
+alice in plain: `!project_list`, `!idea_add {pa} Hoverboard` and `!project_remove {pa}`
+
+- Replies: `m.notice`
+  ``**Projects of this room:**`` with ``- `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice · shared by main {time} (`{main}`)``,
+  ``Added. Idea `3` of **Flux Capacitor {time}**: Hoverboard`` (as above) and
+  ``Flux Capacitor {time} is shared by main {time} (`{main}`), remove it there.``
+- Checks: the parts given, as regular expressions
+
+#### `project_unshare`, `an unshared project isn't shown`
+
+`!project_unshare {pa} {plain}`, then alice in plain: `!project_list`
+
+- Replies: `m.notice` ``**Flux Capacitor {time}** is no longer shared with plain {time} (`{plain}`).`` and the reply
+  of [`project_list without projects`](#project_list-without-projects)
+- Checks: `^\*\*Flux Capacitor {time}\*\* is no longer shared with plain` and `^This room has no projects\.`
+
+#### `project_owner by a non-moderator`, `project_owner`, `former owner can't share`
+
+carol: `!project_owner {pa} carol`, bob (power level 50 in main): `!project_owner {pa} carol`, alice:
+`!project_share {pa} {plain}`
+
+- Replies: `m.notice` `Only moderators (power level 50) can change the owner of a project.`,
+  `**Flux Capacitor {time}** is now owned by carol.` (within 6s, over the other server) and
+  `Only the owner of Flux Capacitor {time}, @carol:localhost:8481, can share it.`
+- Checks: the same, as regular expressions
+
+#### `idea_remove`, `project_remove by its owner`
+
+carol: `!idea_remove {pa} 1`, then `!project_remove {pa}`
+
+- Replies: `m.notice` ``Idea `1` of **Flux Capacitor {time}** removed.`` and
+  ``Project **Flux Capacitor {time}** (`{pa}`) removed, with its 2 ideas.``
+- Checks: the same, as regular expressions
+
+#### `project_add with a repository`
+
+`!project_add Heart {time} {forgejo}/alturiak/towel good-first-issue`. The script serves the issues of
+`alturiak/towel` as Forgejo does: the list with a pull request (99, not an idea), the reactions per issue, one per user,
+and a ❤️ which isn't a vote. Issues 42 (2 👍) and 43 (none) are labelled `good-first-issue`, 44 (1 👍) `later`.
+
+- Reply: `m.notice`
+  ```
+  Project **Heart {time}** registered as `{pb}`, owned by alice.  
+  Pulled 2 open issues labelled good-first-issue as ideas.  
+  Add ideas with `!idea_add {pb} <idea>`.
+  ```
+- Check: ``registered as `(\d+)`, owned by alice\.\s+Pulled 2 open issues labelled good-first-issue as ideas\.``, {pb}
+  is kept
+
+#### `pulled ideas with their repository votes`
+
+`!idea_list {pb}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas for Heart {time}** (`{pb}`):  
+  - `1` Find the Heart of Gold · 2 votes (0 here, 2 on the repo) · [#42]({forgejo}/alturiak/towel/issues/42)  
+  - `2` Build a hyperdrive · 0 votes · [#43]({forgejo}/alturiak/towel/issues/43)
+
+  `!vote {pb} <idea>` votes for an idea.
+  ```
+- Check: the two ideas, as a regular expression
+
+#### `project_pull by someone else than the owner`, `project_pull with another label`
+
+bob: `!project_pull {pb}`, then alice: `!project_pull {pb} later`
+
+- Replies: `m.notice` `Only the owner of Heart {time}, @alice:localhost:8481, can pull its issues.` and
+  `Pulled 1 open issue of **Heart {time}**: 1 new idea, 0 updated.`
+- Checks: `^Only the owner of .*, can pull its issues\.$` and the second, as a regular expression
+
+#### `vote for a pulled idea`
+
+carol: `!vote {pb} 3`
+
+- Reply: `m.notice` ``Voted: idea `3` of **Heart {time}** (Don't panic) has 2 votes (1 here, 1 on the repo).``
+- Check: ``^Voted: idea `3` .* \(Don't panic\) has 2 votes \(1 here, 1 on the repo\)\.$``
+
+#### `idea`
+
+`!idea heart 1`
+
+- Reply: `m.notice`
+  ```
+  Idea `1` of **Heart {time}**: Find the Heart of Gold · [#42]({forgejo}/alturiak/towel/issues/42)  
+  2 votes (0 here, 2 on the repo) · react with 👍 or send `!vote {pb} 1` to vote.
+  ```
+- Check: the first line and the votes, as a regular expression
+
+#### `project_add with a broken repository`, `project_list shows the failed pull`, `project_pull of a broken repository`, `project_remove`
+
+`!project_add Broken {time} {forgejo}/alturiak/broken`, whose API answers 404, `!project_list`, `!project_pull {pc}` and
+`!project_remove {pc}`
+
+- Replies: `m.notice`
+  ```
+  Project **Broken {time}** registered as `{pc}`, owned by alice.  
+  ⚠️ Couldn't pull the issues of {forgejo}/alturiak/broken: repository not found  
+  Add ideas with `!idea_add {pc} <idea>`.
+  ```
+  the projects with `- `{pc}` **Broken {time}** · 0 ideas · owner alice · [repository]({forgejo}/alturiak/broken)` and
+  below it `  ⚠️ last pull failed: repository not found`,
+  `Couldn't pull the issues of **Broken {time}**: repository not found` and
+  ``Project **Broken {time}** (`{pc}`) removed, with its 0 ideas.``
+- Checks: `⚠️ Couldn't pull the issues of .*/alturiak/broken: repository not found`,
+  `Broken {time}.*\s+⚠️ last pull failed: repository not found` and the last two, as regular expressions
 
 #### `project_add before upgrade` and `idea_add before upgrade`
 
@@ -3212,6 +3479,23 @@ alice in main: `!idea_list {pid}`
 
 - Reply: `m.notice`, issue 42's idea `Find the Heart of Gold · 5 votes (0 here, 5 on the repo)`
 - Check: `Find the Heart of Gold · 5 votes \(0 here, 5 on the repo\)`
+
+#### `projects_new pulls new issues silently`
+
+With projects_new, instead of the two checks above: the script adds issue 45, `Mostly harmless {time}`, labelled
+`good-first-issue`, and raises issue 42's 👍 to 5. The timer pulls them within its interval (`check_interval: 1`),
+without posting anything; the script polls `!idea_list {pb}` until the new idea shows up:
+
+- Check: `Mostly harmless {time}` in the replies, within 150s
+
+#### `pulled ideas' repository votes are updated by the timer` (projects_new)
+
+alice in main: `!idea_list {pb}`
+
+- Reply: `m.notice`, with the ideas
+  ``- `1` Find the Heart of Gold · 5 votes (0 here, 5 on the repo) · [#42](...)`` first and
+  ``- `4` Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [#45](...)``
+- Check: both, as a regular expression
 
 #### `all of the bot's messages could be decrypted`
 
