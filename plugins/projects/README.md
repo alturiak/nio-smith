@@ -84,7 +84,8 @@ Usage: `!project_pull <project> [<label>]`
 
 The project's owner and the moderators of the room (power level 50) can pull. New issues become ideas, the texts and
 repository votes of known ideas are updated from their issues. The label overrides the project's own filter for this
-pull. New ideas are also pulled automatically every `check_interval` minutes and posted to the home room.
+pull. The reply only counts the new and updated ideas; the ideas themselves are listed with `idea_list`. Pulls also
+happen automatically every `check_interval` minutes, silently.
 
 ## Configuration
 See [projects.sample.yaml](projects.sample.yaml): `check_interval` (minutes between automatic pulls), `power_level`

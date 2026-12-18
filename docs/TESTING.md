@@ -2107,14 +2107,10 @@ faster, so it isn't checked; the result is checked with `idea_list` below. That 
 label-filtered pull below
 
 alice in main: `!project_pull {pid} later`, a label overriding the project's. Only issue 44 has that label, so exactly
-it becomes a new idea
+it becomes a new idea. Pulls are silent: the reply only counts what was pulled, and the timer posts nothing
 
-- Reply: `m.notice`
-  ```
-  **1 new idea of Heart {time}:**
-  {m}. Don't panic · 1 vote (0 here, 1 on the repo) · [issue 44]({forgejo}/alturiak/heart/issues/44)
-  ```
-- Check: `project_pull with a label`, `\*\*1 new idea of Heart {time}:\*\*.*Don't panic · 1 vote \(0 here, 1 on the repo\)`
+- Reply: `m.notice` `Pulled Heart {time}: 1 new idea.`
+- Check: `project_pull with a label`, `^Pulled Heart {time}: 1 new idea\.$`
 
 alice in main: `!idea_list {pid}`. The issues 42 and 43 were pulled by the command above or the timer, their 👍
 counting as votes
@@ -3202,18 +3198,13 @@ alice in status: `!uptime_list`
 - Reply: `m.notice`, the same as for [`uptime without status pages`](#uptime-without-status-pages).
 - Check: `^This room doesn't monitor any status pages\.`
 
-#### `projects posts new issues pulled by the timer`
+#### `projects pulls new issues silently`
 
 The script adds issue 45, `Mostly harmless {time}`, to the served repository and raises issue 42's 👍 to 5. The projects
-timer pulls them within its interval (`check_interval: 1`) and posts to main:
+timer pulls them within its interval (`check_interval: 1`), without posting anything; the script polls
+`!idea_list {pid}` until the new idea shows up:
 
-- Message: `m.notice`
-  ```
-  **1 new idea of Heart {time}:**
-  {m}. Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [issue 45]({forgejo}/alturiak/heart/issues/45)
-  1 idea updated from the repository
-  ```
-- Check: `Mostly harmless {time}` in main, within 150s
+- Check: `projects pulls new issues silently`, `Mostly harmless {time}` in the replies, within 150s
 
 #### `pulled ideas' repository votes are updated by the timer`
 

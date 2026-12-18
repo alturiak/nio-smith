@@ -221,6 +221,13 @@ def visible_projects(store: dict, room_id: str) -> dict[str, dict]:
     }
 
 
+def active_rooms(ctx: Context, proj: dict) -> list[str]:
+    """:return: the rooms the project is shown in and the bot is in: its home room and the rooms it's shared with"""
+
+    rooms: list[str] = [proj["home_room"], *proj.get("shared_with", [])]
+    return [room_id for room_id in dict.fromkeys(rooms) if ctx.bot.is_in_room(room_id)]
+
+
 def find_project(store: dict, room_id: str, given: str) -> tuple[str, dict]:
     """
     Find a project shown in a room, by its id or its name (ignoring case)
@@ -702,18 +709,15 @@ async def pull_project(ctx: Context, store: dict, project: dict, label: str = ""
     return new_ids, updated
 
 
-def pull_message(project: dict, new_ids: list[str], updated: int) -> str:
-    """:return: the message about a pull: the new ideas and the number of updated ones"""
+def pull_summary(project: dict, new_ids: list[str], updated: int) -> str:
+    """:return: the counts of a pull, as the reply of project_pull"""
 
-    lines: list[str] = []
+    parts: list[str] = []
     if new_ids:
-        lines.append(f"**{len(new_ids)} new idea{'s' if len(new_ids) != 1 else ''} of {escape(project['name'])}:**  ")
-        lines += [idea_line(project, idea_id, project["ideas"][idea_id]) for idea_id in new_ids]
+        parts.append(f"{len(new_ids)} new idea{'s' if len(new_ids) != 1 else ''}")
     if updated:
-        lines.append(f"{updated} idea{'s' if updated != 1 else ''} updated from the repository")
-    if not lines:
-        lines.append(f"No new issues of {escape(project['name'])}")
-    return "  \n".join(lines)
+        parts.append(f"{updated} updated")
+    return f"Pulled {escape(project['name'])}: {', '.join(parts) if parts else 'no new ideas'}."
 
 
 @plugin.command("project_pull")
@@ -722,7 +726,8 @@ async def project_pull_command(ctx: CommandContext, project: str, label: str = "
     Pull the open issues of a project's repository into its ideas: `project_pull <project> [label]`
 
     New issues become ideas, the texts and votes of known ideas are updated from their issues' thumbs-up reactions.
-    The project's owner and moderators of the room can pull.
+    The project's owner and moderators of the room can pull. The reply counts the new and updated ideas; see
+    `idea_list` for the ideas themselves. Pulls also happen automatically and silently.
     """
 
     store: dict = await read_store(ctx)
@@ -738,20 +743,20 @@ async def project_pull_command(ctx: CommandContext, project: str, label: str = "
         raise UserError(f"Could not pull {escape(proj['repo_url'])}: {escape(str(err))}") from err
     proj["error"] = None
     await store_store(ctx, store)
-    await ctx.reply(pull_message(proj, new_ids, updated)[:MAX_MESSAGE_LENGTH], link_previews=False)
+    await ctx.reply(pull_summary(proj, new_ids, updated), link_previews=False)
 
 
 @plugin.every(lambda config: timedelta(minutes=max(float(config.check_interval), 1)))
 async def pull_all(ctx: TimerContext):
-    """Pull the issues of all projects with a repository and post their new ideas to the projects' home rooms"""
+    """Pull the issues of all projects with a repository, silently: new issues become ideas, known ideas are updated"""
 
     store: dict = await read_store(ctx)
     changed: bool = False
-    for project_id, project in store["projects"].items():
-        if not project.get("repo_url") or not ctx.bot.is_in_room(project["home_room"]):
+    for project in store["projects"].values():
+        if not project.get("repo_url") or not active_rooms(ctx, project):
             continue
         try:
-            new_ids, updated = await pull_project(ctx, store, project)
+            await pull_project(ctx, store, project)
         except RepoError as err:
             if project.get("error") != str(err):
                 ctx.log.warning(f"Could not pull {project['repo_url']}: {err}")
@@ -760,11 +765,6 @@ async def pull_all(ctx: TimerContext):
             continue
         project["error"] = None
         changed = True
-        if new_ids or updated:
-            try:
-                await ctx.send(project["home_room"], pull_message(project, new_ids, updated)[:MAX_MESSAGE_LENGTH], link_previews=False)
-            except MatrixRequestError as err:
-                ctx.log.warning(f"Could not post the new ideas of project {project_id} to {project['home_room']}: {err}")
     if changed:
         await store_store(ctx, store)
 

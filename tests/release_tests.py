@@ -1785,13 +1785,7 @@ async def run(args) -> bool:
         await expect("project_pull by neither owner nor moderator", carol, main, f"project_pull {pid_repo}", r"or a moderator can pull its issues$")
         await expect("project_pull without a repository", alice, main, f"project_pull {pid}", rf"^Project `{pid}` has no repository URL$")
         await bob.ask(main, f"{p}project_pull {pid_repo}", wait=FEDERATION_WAIT)  # a moderator may pull, the reply isn't checked
-        await expect(
-            "project_pull with a label",
-            alice,
-            main,
-            f"project_pull {pid_repo} later",
-            rf"\*\*1 new idea of Heart {re.escape(stamp)}:\*\*.*Don't panic · 1 vote \(0 here, 1 on the repo\)",
-        )
+        await expect("project_pull with a label", alice, main, f"project_pull {pid_repo} later", rf"^Pulled Heart {re.escape(stamp)}: 1 new idea\.$")
         await expect(
             "pulled ideas show the repository's votes",
             alice,
@@ -2274,15 +2268,18 @@ async def run(args) -> bool:
             await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
 
         async def late_projects():
-            # a new issue and more thumbs-up on a known one, pulled and posted by the timer within its interval
+            # a new issue and more thumbs-up on a known one, pulled silently by the timer within its interval
             forgejo_server.issues.append({"number": 45, "title": f"Mostly harmless {stamp}", "votes": 3, "labels": ["good-first-issue"]})
             forgejo_server.issues[0]["votes"] = 5
+            events: list = []
 
-            async def idea_posted() -> bool:
-                return any(r == main and f"Mostly harmless {stamp}" in text([e]) for r, e in alice.received)
+            async def pulled() -> bool:
+                nonlocal events
+                events = await alice.ask(main, f"{p}idea_list {pid_repo}", wait=5)
+                return bool(re.search(rf"Mostly harmless {re.escape(stamp)}", text(events)))
 
-            ok = await wait_for(idea_posted, wait=150)
-            check("projects posts new issues pulled by the timer", ok, " | ".join(text([e]) for r, e in alice.received if r == main))
+            ok = await wait_for(pulled, wait=150)
+            check("projects pulls new issues silently", ok, text(events))
             await expect(
                 "pulled ideas' repository votes are updated by the timer",
                 alice,
