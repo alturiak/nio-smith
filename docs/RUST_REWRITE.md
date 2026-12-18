@@ -6,8 +6,8 @@ Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on th
 the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)), its
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
-matrix-nio, is done on `master` as well. Phase 5 follows on `master`, phases 6 to 8 on this branch, merged into `master`
-together (see [Phases](#phases)).
+matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 follow on this branch, merged
+into `master` together (see [Phases](#phases)).
 
 ## Goals
 
@@ -385,13 +385,13 @@ All of `smith_api` in the tables above is implemented on matrix-nio, plus `smith
 is on `ctx.bot` and isn't privileged; `User.link()` is a coroutine (it needs the display name); `mention()` isn't there,
 `link()` mentions.
 
-**Next:** phase 5, the backend boundary, with the internals of `core/compat/plugin.py` rebuilt on `smith_api`; phase 4
-(key backup) is optional, see [Phases](#phases).
+**Done (phase 5):** the backend boundary below, see [Phases](#phases). **Next:** phase 6, the Rust module, implementing
+`core.backend.Backend`.
 
 **Two boundaries:**
 
 - `smith_api.host.Host`: what plugins see, one instance per plugin, carrying the plugin's name, configuration and data.
-- `core.backend.Backend` (phase 5): what the core sees of the Matrix client, one instance for the bot, implemented with
+- `core.backend.Backend` (phase 5, done): what the core sees of the Matrix client, one instance for the bot, implemented with
   matrix-nio and later with the Rust module. Every `Host` is built on it, as are the plugin loader, callbacks, room
   upgrades and membership. Besides sending, editing, redacting and reacting, the loader itself needs: fetching an event
   (checking that an edit is by the edited message's sender, and its age), redacting the click on a button with the
@@ -633,7 +633,23 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    implemented with matrix-nio: the callbacks convert events to `smith_api.types` there, every plugin's `Host` is built
    on it, and so are the plugin loader's own calls (see [Plugin loader](#plugin-loader)). The old interface's internals
    (`core/compat/plugin.py`) are rebuilt on `smith_api` here, with the compatibility module for its `client`. Developed
-   on `master`, as it doesn't depend on Rust.
+   on `master`, as it doesn't depend on Rust. **Done** (9478e61, b38e848):
+   - `core/backend.py`: `Backend` (rooms as `RoomInfo` as of the last sync, power levels, sending, redacting, typing,
+     uploading, events, edits as an async iterator, state, members, profiles, aliases, room summaries, joining, leaving,
+     forgetting, `run()`) and `EventSink` (`on_message`, `on_notice`, `on_reaction`, `on_invite`, `on_sync`), implemented
+     by `core/callbacks.py`. Failed requests raise `MatrixRequestError` with `status` and `errcode`.
+   - `core/nio_backend.py`: matrix-nio behind it, with everything `main.py` did (client, room cache, cross-signing,
+     verification, device trust, key backup, login loop); `core/niosend.py` holds its sending. Events are converted once
+     (`core/events.py`), messages from untrusted devices are dropped there. Message content is built backend-independently
+     (`core/messages.py`).
+   - `matrix.backend: nio|rust`, `rust` exits as not available yet.
+   - Decided (2026-12-19): the old interface keeps its adapter (`LegacyPlugin`) instead of registering as smith_api
+     declarations; its internals send through the backend, and plugins get `CompatClient`, `CompatRoom` and events parsed
+     from the `smith_api` events (`core/compat/client.py`). They're built from matrix-nio's classes if it's installed,
+     otherwise from the stand-in registered as `nio` (`core/compat/nio_standin.py`), so `isinstance()` checks keep working.
+     Going beyond the plan, on matrix-nio what the compatibility layer doesn't offer falls back to nio's own client and
+     rooms, with a warning once per plugin and name, so old plugins don't lose anything before the switch.
+   - Outside `core/nio_backend.py` and the modules behind it, the core imports without matrix-nio installed.
 6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
 7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
