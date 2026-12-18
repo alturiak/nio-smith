@@ -1667,6 +1667,13 @@ async def run(args) -> bool:
         await expect("idea_reopen", alice, main, f"idea_reopen {pid} {iid}", rf"^Idea {iid} reopened: Build a hyperdrive {re.escape(stamp)}$")
         await expect("idea_reopen of an open idea", alice, main, f"idea_reopen {pid} {iid}", rf"^Idea {iid} isn't resolved$")
         await expect("reopened ideas are listed again", alice, main, f"idea_list {pid}", rf"{iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes")
+        await expect(
+            "idea_list without a project",
+            alice,
+            main,
+            "idea_list",
+            rf"\*\*Projects shown in this room:\*\*.*\*\*Hyperdrive {re.escape(stamp)}\*\* \(`{pid}`\) · owner: [^·]+ · 2 ideas.*  {iid}\. Build a hyperdrive {re.escape(stamp)} · 2 votes.*  \d+\. Find the Heart of Gold {re.escape(stamp)} 42 · 0 votes",
+        )
         await expect("project_share by a non-owner", bob, main, f"project_share {pid} {plain}", r"^Only the project's owner", wait=FEDERATION_WAIT)
         await expect(
             "project_share with a room the bot isn't in",
@@ -1690,6 +1697,13 @@ async def run(args) -> bool:
         await expect("project_share lists the shares", alice, main, f"project_share {pid}", rf"Project `{pid}` is shared with:.*plain {re.escape(stamp)}")
         await expect("a shared project is shown", alice, plain, "project_list", rf"Hyperdrive {re.escape(stamp)}.*shared by main {re.escape(stamp)}")
         await expect("ideas of a shared project are listed", alice, plain, f"idea_list {pid}", rf"Build a hyperdrive {re.escape(stamp)}")
+        await expect(
+            "idea_list without a project in a shared room",
+            alice,
+            plain,
+            "idea_list",
+            rf"Hyperdrive {re.escape(stamp)}.*shared by main {re.escape(stamp)}.*  {iid}\. Build a hyperdrive",
+        )
         await expect("a shared project is changed in its home room", alice, plain, f"idea_add {pid} Spam", r"can only be changed there")
         await expect("voting in a shared room", alice, plain, f"vote {pid} {iid}", rf"^Voted for idea {iid}\. 3 votes$")
         await expect(
@@ -1700,6 +1714,7 @@ async def run(args) -> bool:
             rf"^Project \*\*Hyperdrive {re.escape(stamp)}\*\* is no longer shared with plain {re.escape(stamp)}",
         )
         await expect("an unshared project isn't shown", alice, plain, "project_list", r"^This room has no projects\.")
+        await expect("idea_list without projects", alice, plain, "idea_list", r"^This room has no projects\.")
         await expect("project_set_owner with too low power level", carol, main, f"project_set_owner {pid} bob", r"Required power level")
         await expect(
             "project_set_owner",

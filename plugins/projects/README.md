@@ -42,10 +42,11 @@ Example: `!idea_add 1 Build a hyperdrive`
 > *0 votes*
 
 ### idea_list
-List the ideas of a project, with their votes  
-Usage: `!idea_list <project>`  
+List the ideas of a project, or of all projects shown in this room  
+Usage: `!idea_list [<project>]`  
 
-Resolved ideas are hidden, their number is noted below the list.
+Resolved ideas are hidden, their number is noted below the list. Without a project, all projects shown in this room
+are listed, with their ideas nested below them.
 
 ### vote
 Toggle your vote for an idea  
