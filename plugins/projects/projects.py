@@ -66,7 +66,8 @@ def new_store() -> dict:
     :return: {"next_id": id of the next project, unique across rooms,
               "projects": {id: project},
               "posted": [{"event_id", "room", "project", "idea"}, newest first]: idea messages whose reactions count as votes}
-             A project: {"name", "room": its home room, "shared_with": [room ids], "owner": user id, "created": {"by", "at"},
+             A project: {"name", "rooms": [ids of the rooms showing it, which all work with it the same way],
+                         "owner": user id, "created": {"by", "at"},
                          "repo": url or "", "label": label filter of pulled issues or "", "next_idea": id of its next idea,
                          "ideas": {id: idea}, "pull": {"at", "error"} after the last pull}
              An idea: {"text", "issue": issue number or None, "by": user id, None if pulled from the repository, "at",
@@ -111,8 +112,7 @@ def migrate_store(old: dict, bot_id: str) -> dict:
         added = project.get("added") or {}
         store["projects"][pid] = {
             "name": project.get("name") or pid,
-            "room": project["home_room"],
-            "shared_with": [room for room in project.get("shared_with") or [] if room != project["home_room"]],
+            "rooms": list(dict.fromkeys([project["home_room"], *(project.get("shared_with") or [])])),
             "owner": project.get("owner") or added.get("by"),
             "created": {"by": added.get("by"), "at": timestamp(added.get("at"))},
             "repo": project.get("repo_url") or "",
@@ -127,10 +127,26 @@ def migrate_store(old: dict, bot_id: str) -> dict:
     return store
 
 
+def merge_rooms(store: dict) -> bool:
+    """
+    Merge the home room and the shares of projects stored before projects had no home room anymore into their rooms
+    :return: whether any project was changed
+    """
+
+    changed: bool = False
+    for project in store["projects"].values():
+        if "room" in project:
+            project["rooms"] = list(dict.fromkeys([project.pop("room"), *project.pop("shared_with", [])]))
+            changed = True
+    return changed
+
+
 async def read_store(ctx: Context) -> dict:
     store: dict | None = await ctx.data.get("store")
     if store and "next_id" not in store:
         store = migrate_store(store, ctx.bot.user_id)
+        await store_store(ctx, store)
+    elif store and merge_rooms(store):
         await store_store(ctx, store)
     return store or new_store()
 
@@ -154,10 +170,10 @@ def escape(text: str) -> str:
 
 def visible_projects(store: dict, room_id: str) -> dict[str, dict]:
     """
-    :return: the projects shown in a room, its own and those shared with it, by id
+    :return: the projects shown in a room, by id
     """
 
-    return {pid: project for pid, project in store["projects"].items() if project["room"] == room_id or room_id in project["shared_with"]}
+    return {pid: project for pid, project in store["projects"].items() if room_id in project["rooms"]}
 
 
 def find_project(store: dict, room_id: str, reference: str) -> tuple[str, dict]:
@@ -241,11 +257,10 @@ def resolve_rooms(store: dict, resolve) -> bool:
 
     changed: bool = False
     for project in store["projects"].values():
-        room: str = resolve(project["room"])
-        # a project isn't shared with its own room, e.g. if it was shared with the room that replaced its home room
-        shared: list[str] = [other for other in dict.fromkeys(resolve(other) for other in project["shared_with"]) if other != room]
-        if room != project["room"] or shared != project["shared_with"]:
-            project["room"], project["shared_with"] = room, shared
+        # once each, e.g. if it was shown in a room and in the room replacing it
+        rooms: list[str] = list(dict.fromkeys(resolve(room) for room in project["rooms"]))
+        if rooms != project["rooms"]:
+            project["rooms"] = rooms
             changed = True
     return changed
 
@@ -261,7 +276,7 @@ async def move_projects(ctx: Context):
 
 @plugin.on_room_upgrade
 async def move_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> list[str]:
-    """Move the projects of an upgraded room and its shares to its replacement"""
+    """Move the projects of an upgraded room to its replacement"""
 
     store: dict = await read_store(ctx)
     resolve_rooms(store, lambda room_id: new_room_id if room_id == old_room_id else room_id)
@@ -293,13 +308,7 @@ async def user_name(ctx: CommandContext, user_id: str) -> str:
     return escape(member.display_name if member and member.display_name else user_id)
 
 
-def require_home(ctx: CommandContext, project: dict, action: str):
-    if project["room"] != ctx.room.id:
-        raise UserError(f"{escape(project['name'])} is shared by {room_name(ctx, project['room'])}, {action} there.")
-
-
 def require_owner(ctx: CommandContext, project: dict, action: str):
-    require_home(ctx, project, action)
     if ctx.sender.id != project["owner"]:
         raise UserError(f"Only the owner of {escape(project['name'])}, {escape(project['owner'])}, can {action}.")
 
@@ -493,11 +502,7 @@ async def pull_repositories(ctx: TimerContext):
     if ctx.config.check_interval <= 0:
         return
     store: dict = await read_store(ctx)
-    shown = [
-        pid
-        for pid, project in store["projects"].items()
-        if project["repo"] and any(ctx.bot.is_in_room(room) for room in [project["room"], *project["shared_with"]])
-    ]
+    shown = [pid for pid, project in store["projects"].items() if project["repo"] and any(ctx.bot.is_in_room(room) for room in project["rooms"])]
     for pid in shown:
         try:
             await pull_project(ctx, pid)
@@ -533,8 +538,7 @@ async def project_add(ctx: CommandContext, *name_and_repository: str):
     store["next_id"] += 1
     store["projects"][pid] = {
         "name": name,
-        "room": ctx.room.id,
-        "shared_with": [],
+        "rooms": [ctx.room.id],
         "owner": ctx.sender.id,
         "created": {"by": ctx.sender.id, "at": now()},
         "repo": repo,
@@ -556,7 +560,7 @@ async def project_add(ctx: CommandContext, *name_and_repository: str):
 
 @plugin.command("project_list")
 async def project_list(ctx: CommandContext):
-    """List the projects of this room and those shared with it"""
+    """List the projects shown in this room"""
 
     store: dict = await read_store(ctx)
     projects: dict[str, dict] = visible_projects(store, ctx.room.id)
@@ -568,8 +572,8 @@ async def project_list(ctx: CommandContext):
         line: str = f"- `{pid}` **{escape(project['name'])}** · {count} idea{'s' if count != 1 else ''} · owner {await user_name(ctx, project['owner'])}"
         if project["repo"]:
             line += f" · [repository]({project['repo']})" + (f" (label {escape(project['label'])})" if project["label"] else "")
-        if project["room"] != ctx.room.id:
-            line += f" · shared by {room_name(ctx, project['room'])}"
+        if others := [room for room in project["rooms"] if room != ctx.room.id]:
+            line += f" · also in {', '.join(room_name(ctx, room) for room in others)}"
         if (project.get("pull") or {}).get("error"):
             line += f"  \n  ⚠️ last pull failed: {escape(project['pull']['error'])}"
         lines.append(line)
@@ -578,17 +582,16 @@ async def project_list(ctx: CommandContext):
 
 @plugin.command("project_remove")
 async def project_remove(ctx: CommandContext, project: str):
-    """Remove a project with its ideas, by its owner or a moderator"""
+    """Remove a project with its ideas from all rooms showing it, by its owner or a moderator"""
 
     store: dict = await read_store(ctx)
     pid, found = find_project(store, ctx.room.id, project)
-    require_home(ctx, found, "remove it")
     if ctx.sender.id != found["owner"] and not await is_moderator(ctx):
         raise UserError(f"Only the owner of {escape(found['name'])} or a moderator can remove it.")
     del store["projects"][pid]
     store["posted"] = [posted for posted in store["posted"] if posted["project"] != pid]
     await store_store(ctx, store)
-    await ctx.reply(f"Project **{escape(found['name'])}** (`{pid}`) removed, with its {len(found['ideas'])} ideas.")
+    await ctx.reply(f"Project **{escape(found['name'])}** (`{pid}`) removed, with its {plural(len(found['ideas']), 'idea')}.")
 
 
 @plugin.command("project_owner")
@@ -602,7 +605,6 @@ async def project_owner(ctx: CommandContext, project: str, owner: User | None = 
     if owner is None:
         await ctx.reply(f"**{escape(found['name'])}** is owned by {await user_name(ctx, found['owner'])}.")
         return
-    require_home(ctx, found, "change its owner")
     if not await is_moderator(ctx):
         raise UserError(f"Only moderators (power level {ctx.config.moderator_level}) can change the owner of a project.")
     if not await ctx.room.member(owner.id):
@@ -667,8 +669,8 @@ async def project_pull(ctx: CommandContext, project: str, label: str | None = No
 @plugin.command("project_share")
 async def project_share(ctx: CommandContext, project: str, room: Room | None = None):
     """
-    Share a project with another room, which shows it and can add and vote on ideas, or list the rooms it's shared with
-    (owner only)
+    Share a project with another room, which works with it the same way as the rooms showing it already, or list the
+    rooms showing it (owner only)
 
     You and the bot need to be members of the other room.
     """
@@ -676,32 +678,30 @@ async def project_share(ctx: CommandContext, project: str, room: Room | None = N
     store: dict = await read_store(ctx)
     pid, found = find_project(store, ctx.room.id, project)
     if room is None:
-        if found["shared_with"]:
-            shares: str = "".join(f"- {room_name(ctx, other)}  \n" for other in found["shared_with"])
-            await ctx.reply(f"**{escape(found['name'])}** is shared with:  \n{shares}")
+        if len(found["rooms"]) > 1:
+            rooms: str = "".join(f"- {room_name(ctx, other)}  \n" for other in found["rooms"])
+            await ctx.reply(f"**{escape(found['name'])}** is shown in:  \n{rooms}")
         else:
-            await ctx.reply(f"**{escape(found['name'])}** isn't shared with other rooms.")
+            await ctx.reply(f"**{escape(found['name'])}** is only shown in this room.")
         return
     require_owner(ctx, found, "share it")
     other_id: str = room.id
-    if other_id == ctx.room.id:
-        raise UserError("A project can't be shared with its own room.")
+    if other_id in found["rooms"]:
+        raise UserError(f"**{escape(found['name'])}** is shown in {room_name(ctx, other_id)} already.")
     other: Room | None = bot_room(ctx, other_id)
     if other is None:
         raise UserError(f"I'm not in the room `{escape(other_id)}`, project not shared.")
     if not await other.member(ctx.sender.id):
         raise UserError(f"You're not in the room `{escape(other_id)}`, project not shared.")
-    if other_id in found["shared_with"]:
-        raise UserError(f"**{escape(found['name'])}** is shared with {room_name(ctx, other_id)} already.")
     if any(p["name"].lower() == found["name"].lower() for p in visible_projects(store, other_id).values()):
         raise UserError(f"{room_name(ctx, other_id)} has a project named {escape(found['name'])} already.")
-    found["shared_with"].append(other_id)
+    found["rooms"].append(other_id)
     store["projects"][pid] = found
     await store_store(ctx, store)
     await ctx.reply(f"**{escape(found['name'])}** is now shared with {room_name(ctx, other_id)}.")
     await ctx.send(
         other_id,
-        f"This room now shows the project **{escape(found['name'])}** (`{pid}`) of {room_name(ctx, ctx.room.id)}, shared by {escape(ctx.sender.id)}: "
+        f"This room now shows the project **{escape(found['name'])}** (`{pid}`), shared by {escape(ctx.sender.id)} from {room_name(ctx, ctx.room.id)}: "
         f"`{ctx.bot.command_prefix}idea_list {pid}` lists its ideas.",
         mentions=False,
     )
@@ -709,18 +709,32 @@ async def project_share(ctx: CommandContext, project: str, room: Room | None = N
 
 @plugin.command("project_unshare")
 async def project_unshare(ctx: CommandContext, project: str, room: Room):
-    """Stop sharing a project with another room (owner only)"""
+    """
+    Stop showing a project in a room, any room showing it, also this one, unless it's the last (owner only)
+
+    The room is told, unless it's this one.
+    """
 
     store: dict = await read_store(ctx)
     pid, found = find_project(store, ctx.room.id, project)
     require_owner(ctx, found, "unshare it")
-    if room.id not in found["shared_with"]:
-        raise UserError(f"**{escape(found['name'])}** isn't shared with {room_name(ctx, room.id)}.")
-    found["shared_with"].remove(room.id)
+    if room.id not in found["rooms"]:
+        raise UserError(f"**{escape(found['name'])}** isn't shown in {room_name(ctx, room.id)}.")
+    if found["rooms"] == [room.id]:
+        raise UserError(
+            f"{room_name(ctx, room.id)} is the only room showing {escape(found['name'])}, `{ctx.bot.command_prefix}project_remove {pid}` removes it."
+        )
+    found["rooms"].remove(room.id)
     store["projects"][pid] = found
     store["posted"] = [posted for posted in store["posted"] if not (posted["project"] == pid and posted["room"] == room.id)]
     await store_store(ctx, store)
-    await ctx.reply(f"**{escape(found['name'])}** is no longer shared with {room_name(ctx, room.id)}.")
+    await ctx.reply(f"**{escape(found['name'])}** is no longer shown in {room_name(ctx, room.id)}.")
+    if room.id != ctx.room.id and ctx.bot.is_in_room(room.id):
+        await ctx.send(
+            room.id,
+            f"This room no longer shows the project **{escape(found['name'])}** (`{pid}`), unshared by {escape(ctx.sender.id)} from {room_name(ctx, ctx.room.id)}.",
+            mentions=False,
+        )
 
 
 # --- ideas
@@ -849,10 +863,10 @@ async def idea_remove(ctx: CommandContext, project: str, idea: str):
 
 async def require_idea_manager(ctx: CommandContext, project: dict, iid: str, idea: dict, action: str):
     """
-    :raises UserError: unless the sender added the idea, owns the project or is a moderator of the project's room
+    :raises UserError: unless the sender added the idea, owns the project or is a moderator of the room the command is sent in
     """
 
-    if ctx.sender.id in (idea["by"], project["owner"]) or (project["room"] == ctx.room.id and await is_moderator(ctx)):
+    if ctx.sender.id in (idea["by"], project["owner"]) or await is_moderator(ctx):
         return
     raise UserError(f"Only whoever added idea `{iid}`, the owner of {escape(project['name'])} or a moderator can {action}.")
 
@@ -922,7 +936,7 @@ async def vote_by_reaction(ctx: EventContext[Reaction]):
     if posted is None or posted["room"] != ctx.event.room_id:
         return
     project: dict | None = store["projects"].get(posted["project"])
-    if project is None or posted["idea"] not in project["ideas"] or ctx.event.room_id not in [project["room"], *project["shared_with"]]:
+    if project is None or posted["idea"] not in project["ideas"] or ctx.event.room_id not in project["rooms"]:
         return
     idea: dict = project["ideas"][posted["idea"]]
     if idea.get("resolved") or ctx.event.sender in idea["votes"]:

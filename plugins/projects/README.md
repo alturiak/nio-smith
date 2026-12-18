@@ -3,9 +3,11 @@ Plugin: projects
 Register projects, collect ideas for them and vote on the ideas, optionally synced with the open issues of a GitHub or
 Forgejo repository.
 
-- Projects belong to the room they're registered in. Their owner, by default whoever registered them, can share them
-  with other rooms, which show them and can add and vote on ideas, but only change them in their own room. Moderators
-  (power level 50) can make another member the owner.
+- Projects are shown in the room they're registered in, and in the rooms they're shared with. All these rooms work with
+  a project the same way: every command can be used in each of them, and moderators (power level 50) of each of them
+  have the same rights. The project's owner, by default whoever registered it, shares it with more rooms and unshares
+  it from any of them, also from the one it was registered in, as long as one room is left. Moderators can make another
+  member the owner.
 - Project ids are unique across rooms, idea ids per project. Commands take a project by its id, its name, or the
   beginning of its name if only one project shown in the room has a name beginning like that.
 - Everyone can vote for an idea, once: with `!vote`, or with a 👍 reaction to the message showing the idea (the answer
@@ -17,7 +19,7 @@ Forgejo repository.
   the repository is set, with `!project_pull` and every hour: new issues become ideas, ideas pulled before follow their
   issue's title, and the issues' 👍 count as votes, shown separately ("5 votes (2 here, 3 on the repo)"). Pulled ideas
   stay when their issue is closed, and resolved ones stay resolved.
-- When a room is upgraded, its projects and the projects shared with it move to the new room.
+- When a room is upgraded, its projects move to the new room.
 
 ## Commands
 
@@ -41,21 +43,21 @@ shown in the room.
 
 ### project_list
 Usage: `!project_list`  
-List the projects of this room and those shared with it.
+List the projects shown in this room, with the other rooms showing them.
 
 > **Projects of this room:**  
 > - `1` **Flux Capacitor** · 2 ideas · owner Marty  
 > - `2` **Heart of Gold** · 3 ideas · owner Zaphod · [repository](https://code.example.org/zaphod/heart) (label good-first-issue)  
 >   ⚠️ last pull failed: HTTP status 503  
-> - `3` **Black Mesa** · 1 idea · owner Gordon · shared by Lambda (`!lambda:example.org`)
+> - `3` **Black Mesa** · 1 idea · owner Gordon · also in Lambda (`!lambda:example.org`)
 
 ### project_remove
 Usage: `!project_remove <project>`  
-Remove a project with its ideas, by its owner or a moderator, in the project's room.
+Remove a project with its ideas from all rooms showing it, by its owner or a moderator.
 
 ### project_owner
 Usage: `!project_owner <project> [<owner>]`  
-Show the owner of a project, or make another member of this room its owner (moderators, in the project's room).
+Show the owner of a project, or make another member of this room its owner (moderators).
 
 Example: `!project_owner flux doc`
 > **Flux Capacitor** is now owned by Doc.
@@ -74,15 +76,19 @@ only).
 
 ### project_share
 Usage: `!project_share <project> [<room>]`  
-Share a project with another room, or list the rooms it's shared with (owner only, in the project's room). The owner
-and the bot have to be members of the other room, where the bot announces the share.
+Share a project with another room, or list the rooms showing it (owner only). The owner and the bot have to be members
+of the other room, where the bot announces the share.
 
 Example: `!project_share flux #hill-valley:example.org`
 > **Flux Capacitor** is now shared with Hill Valley (`!hillvalley:example.org`).
 
 ### project_unshare
 Usage: `!project_unshare <project> <room>`  
-Stop sharing a project with another room (owner only).
+Stop showing a project in a room, any room showing it including this one, unless it's the last one (owner only). The
+bot tells the other room.
+
+Example: `!project_unshare flux #lambda:example.org`
+> **Flux Capacitor** is no longer shown in Lambda (`!lambda:example.org`).
 
 ### idea_add
 Usage: `!idea_add <project> [<idea> ...]`  
@@ -111,12 +117,12 @@ Example: `!idea_list heart`
 
 ### idea_remove
 Usage: `!idea_remove <project> <idea>`  
-Remove an idea, by whoever added it, the project's owner, or a moderator in the project's room. Pulled ideas are pulled
+Remove an idea, by whoever added it, the project's owner, or a moderator. Pulled ideas are pulled
 again while their issue is open, resolve them instead.
 
 ### idea_resolve
 Usage: `!idea_resolve <project> <idea>`  
-Resolve an idea, by whoever added it, the project's owner, or a moderator in the project's room: it's hidden from
+Resolve an idea, by whoever added it, the project's owner, or a moderator: it's hidden from
 `!idea_list` and can't be voted on, but keeps its votes.
 
 > Idea `2` of **Flux Capacitor** resolved: Plutonium from the Libyans

@@ -1689,17 +1689,59 @@ async def run(args) -> bool:
             rf"^\*\*{re.escape(flux)}\*\* is now shared with plain {re.escape(stamp)} \(`{re.escape(plain)}`\)\.$",
         )
 
-        async def project_share_announced() -> bool:
-            return any(r == plain and f"This room now shows the project **{flux}** (`{pid_a}`) of main {stamp}" in text([e]) for r, e in alice.received)
+        def posted_in(room: str, message: str):
+            # whether the bot has posted a message containing the text to the room
+            async def posted() -> bool:
+                return any(r == room and message in text([e]) for r, e in alice.received)
 
-        check("project_share announces it in the other room", await wait_for(project_share_announced, wait=15))
-        await expect("project_share lists the shares", alice, main, f"project_share {pid_a}", rf"is shared with:\s+- plain {re.escape(stamp)}")
-        await expect("shared project is shown", alice, plain, "project_list", rf"`{pid_a}` \*\*{re.escape(flux)}\*\* .* · shared by main {re.escape(stamp)}")
+            return posted
+
+        shared_from_main: str = f"This room now shows the project **{flux}** (`{pid_a}`), shared by {alice.user_id} from main {stamp}"
+        check("project_share announces it in the other room", await wait_for(posted_in(plain, shared_from_main), wait=15))
+        await expect(
+            "project_share lists the rooms", alice, main, f"project_share {pid_a}", rf"is shown in:\s+- main {re.escape(stamp)}.*\s+- plain {re.escape(stamp)}"
+        )
+        await expect("shared project is shown", alice, plain, "project_list", rf"`{pid_a}` \*\*{re.escape(flux)}\*\* .* · also in main {re.escape(stamp)}")
         await expect(
             "ideas are added in a shared room", alice, plain, f"idea_add {pid_a} Hoverboard", rf"^Added\. Idea `3` of \*\*{re.escape(flux)}\*\*: Hoverboard"
         )
-        await expect("shared project is changed in its room", alice, plain, f"project_remove {pid_a}", r"^.* is shared by main .*, remove it there\.$")
-        await expect("project_unshare", alice, main, f"project_unshare {pid_a} {plain}", rf"^\*\*{re.escape(flux)}\*\* is no longer shared with plain")
+        # all rooms showing a project work with it the same way: plain unshares it from main, where it was registered, and
+        # shares it with main again
+        await expect(
+            "project_unshare of the room it was registered in",
+            alice,
+            plain,
+            f"project_unshare {pid_a} {main}",
+            rf"^\*\*{re.escape(flux)}\*\* is no longer shown in main {re.escape(stamp)} \(`{re.escape(main)}`\)\.$",
+        )
+        unshared_from_plain: str = f"This room no longer shows the project **{flux}** (`{pid_a}`), unshared by {alice.user_id} from plain {stamp}"
+        check("project_unshare tells the other room", await wait_for(posted_in(main, unshared_from_plain), wait=15))
+        await expect("an unshared project isn't shown in the room it was registered in", alice, main, "project_list", r"^This room has no projects\.")
+        await expect(
+            "project_unshare of the last room",
+            alice,
+            plain,
+            f"project_unshare {pid_a} {plain}",
+            rf"^plain {re.escape(stamp)} \(`{re.escape(plain)}`\) is the only room showing {re.escape(flux)}, `{re.escape(p)}project_remove {pid_a}` removes it\.$",
+        )
+        await expect(
+            "project_share from a room it was shared with",
+            alice,
+            plain,
+            f"project_share {pid_a} {main}",
+            rf"^\*\*{re.escape(flux)}\*\* is now shared with main",
+        )
+        shared_from_plain: str = f"This room now shows the project **{flux}** (`{pid_a}`), shared by {alice.user_id} from plain {stamp}"
+        check("project_share from a room it was shared with announces it", await wait_for(posted_in(main, shared_from_plain), wait=15))
+        await expect(
+            "project_unshare",
+            alice,
+            main,
+            f"project_unshare {pid_a} {plain}",
+            rf"^\*\*{re.escape(flux)}\*\* is no longer shown in plain {re.escape(stamp)} \(`{re.escape(plain)}`\)\.$",
+        )
+        unshared_from_main: str = f"This room no longer shows the project **{flux}** (`{pid_a}`), unshared by {alice.user_id} from main {stamp}"
+        check("project_unshare tells the room", await wait_for(posted_in(plain, unshared_from_main), wait=15))
         await expect("an unshared project isn't shown", alice, plain, "project_list", r"^This room has no projects\.")
         # the owner is changed by moderators: bob has power level 50 in main, carol none
         await expect(

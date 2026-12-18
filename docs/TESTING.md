@@ -259,7 +259,7 @@ bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `217/217 passed in <m:ss>`.
+1. All checks print `PASS`, and the summary says `223/223 passed in <m:ss>`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -2028,37 +2028,66 @@ bob: `!project_share {pa} {plain}`
 - Reply: `m.notice` ``I'm not in the room `!doesnotexist:localhost`, project not shared.``
 - Check: the same, as a regular expression
 
-#### `project_share`, `project_share announces it in the other room`, `project_share lists the shares`
+#### `project_share`, `project_share announces it in the other room`, `project_share lists the rooms`
 
 `!project_share {pa} {plain}`, then `!project_share {pa}`
 
 - Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with plain {time} (`{plain}`).``
 - In plain: `m.notice`
-  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`) of main {time} (`{main}`), shared by @alice:localhost:8481: `!idea_list {pa}` lists its ideas.``
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from main {time} (`{main}`): `!idea_list {pa}` lists its ideas.``
 - Reply to the second: `m.notice`
   ```
-  **Flux Capacitor {time}** is shared with:  
+  **Flux Capacitor {time}** is shown in:  
+  - main {time} (`{main}`)  
   - plain {time} (`{plain}`)  
   ```
-- Checks: the first reply, the message in plain within 15s, and `is shared with:\s+- plain {time}`
+- Checks: the first reply, the message in plain within 15s, and `is shown in:\s+- main {time}.*\s+- plain {time}`
 
-#### `shared project is shown`, `ideas are added in a shared room`, `shared project is changed in its room`
+#### `shared project is shown`, `ideas are added in a shared room`
 
-alice in plain: `!project_list`, `!idea_add {pa} Hoverboard` and `!project_remove {pa}`
+alice in plain: `!project_list` and `!idea_add {pa} Hoverboard`
 
 - Replies: `m.notice`
-  ``**Projects of this room:**`` with ``- `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice · shared by main {time} (`{main}`)``,
-  ``Added. Idea `3` of **Flux Capacitor {time}**: Hoverboard`` (as above) and
-  ``Flux Capacitor {time} is shared by main {time} (`{main}`), remove it there.``
+  ``**Projects of this room:**`` with ``- `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice · also in main {time} (`{main}`)``
+  and ``Added. Idea `3` of **Flux Capacitor {time}**: Hoverboard`` (as above)
 - Checks: the parts given, as regular expressions
 
-#### `project_unshare`, `an unshared project isn't shown`
+#### `project_unshare of the room it was registered in`, `project_unshare tells the other room`, `an unshared project isn't shown in the room it was registered in`
+
+All rooms showing a project work with it the same way, there's no room it belongs to. alice in plain:
+`!project_unshare {pa} {main}`, then alice in main: `!project_list`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is no longer shown in main {time} (`{main}`).``
+- In main: `m.notice`
+  ``This room no longer shows the project **Flux Capacitor {time}** (`{pa}`), unshared by @alice:localhost:8481 from plain {time} (`{plain}`).``
+- Reply to `!project_list`: the reply of [`project_list without projects`](#project_list-without-projects)
+- Checks: the first reply, as a regular expression, the message in main within 15s, and `^This room has no projects\.`
+
+#### `project_unshare of the last room`
+
+alice in plain: `!project_unshare {pa} {plain}`, the only room showing the project now
+
+- Reply: `m.notice` ``plain {time} (`{plain}`) is the only room showing Flux Capacitor {time}, `!project_remove {pa}` removes it.``
+- Check: the same, as a regular expression
+
+#### `project_share from a room it was shared with`, `project_share from a room it was shared with announces it`
+
+alice in plain: `!project_share {pa} {main}`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with main {time} (`{main}`).``
+- In main: `m.notice`
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from plain {time} (`{plain}`): `!idea_list {pa}` lists its ideas.``
+- Checks: `^\*\*Flux Capacitor {time}\*\* is now shared with main` and the message in main within 15s
+
+#### `project_unshare`, `project_unshare tells the room`, `an unshared project isn't shown`
 
 `!project_unshare {pa} {plain}`, then alice in plain: `!project_list`
 
-- Replies: `m.notice` ``**Flux Capacitor {time}** is no longer shared with plain {time} (`{plain}`).`` and the reply
-  of [`project_list without projects`](#project_list-without-projects)
-- Checks: `^\*\*Flux Capacitor {time}\*\* is no longer shared with plain` and `^This room has no projects\.`
+- Reply: `m.notice` ``**Flux Capacitor {time}** is no longer shown in plain {time} (`{plain}`).``
+- In plain: `m.notice`
+  ``This room no longer shows the project **Flux Capacitor {time}** (`{pa}`), unshared by @alice:localhost:8481 from main {time} (`{main}`).``
+- Reply to `!project_list`: the reply of [`project_list without projects`](#project_list-without-projects)
+- Checks: the first reply, as a regular expression, the message in plain within 15s, and `^This room has no projects\.`
 
 #### `project_owner by a non-moderator`, `project_owner`, `former owner can't share`
 
