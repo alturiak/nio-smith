@@ -91,6 +91,5 @@ plugins:
   # if empty, all plugins found will be loaded
   allowlist: []
   # An optional list of plugins that must not be loaded
-  # sample is an example for plugin developers, its commands aren't meant for use in rooms. projects_new is an alternative
-  # to projects with the same commands: deny projects instead to use it, only one of them can be loaded
-  denylist: ["sample", "projects_new"]
+  # sample is an example for plugin developers, its commands aren't meant for use in rooms
+  denylist: ["sample"]
