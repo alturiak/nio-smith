@@ -2256,7 +2256,21 @@ async def run(args) -> bool:
                 rf"\*\*\[Checked item 1 {re.escape(stamp)}\]\(.*\)\*\*  \nThe first checked item{date} ‖ Checked 1 feed: 2 new items\.$",
                 count=2,
             )
+            await expect("rss_titles", alice, feeds, "rss_titles 1", r"^New items of Test feed are posted with their titles only\.$")
+            feed_server.items.insert(0, (f"Title item {stamp}", "<p>The title item</p>", time.time() + 2))
+            title_line = rf"\*\*\[Test feed\]\(.*\)\*\*: \[Title item {re.escape(stamp)}\]\(.*\) · \*[\d: -]+\*"
+            await expect("rss_check posts titles only", alice, feeds, "rss_check", rf"^{title_line} ‖ Checked 1 feed: 1 new item\.$", count=2)
+            await expect("rss_list with titles only", alice, feeds, "rss_list", rf"^\*\*Feeds of this room\*\*.*: {re.escape(feed_url)} \(titles only\)$")
+            await expect("rss_titles off", alice, feeds, "rss_titles 1 off", r"^New items of Test feed are posted with previews\.$")
             await expect("rss_remove", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
+            await expect(
+                "rss_add with titles only",
+                alice,
+                feeds,
+                f"rss_add --titles {feed_url} Test feed",
+                rf"^Subscribed to \*\*\[Test feed\]\(.*\)\*\* \(\d+ items\)\. New items will be posted here\.\n\nThe most recent item:\n\n{title_line}$",
+            )
+            await expect("rss_remove of the feed with titles only", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
             await expect("rss_list without feeds", alice, feeds, "rss_list", r"^This room isn't subscribed to any feeds\.")
 
         async def late_uptimerobot():

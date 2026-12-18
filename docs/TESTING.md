@@ -380,7 +380,7 @@ core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
 core.pluginloader [INFO] Loaded plugin rss:
-core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
+core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_titles, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_all_feeds (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
 core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown
@@ -3132,7 +3132,70 @@ alice in feeds: `!rss_check`
   ```
 - Check: both replies, in this order.
 
+#### `rss_titles`
+
+alice in feeds: `!rss_titles 1`
+
+- Reply: `m.notice` `New items of Test feed are posted with their titles only.`
+- Check: `^New items of Test feed are posted with their titles only\.$`
+
+#### `rss_check posts titles only`
+
+The script adds the item `Title item {time}`, published two seconds from now, at the top of the feed.
+
+alice in feeds: `!rss_check`
+
+- Replies: the new item in one line, `m.notice`, then the result, `m.notice`:
+  ```
+  **[Test feed](<http://127.0.0.1:{port}/>)**: [Title item {time}](<http://127.0.0.1:{port}/item/Title%20item%20{time}>) · *{date}*
+  ```
+  ```
+  Checked 1 feed: 1 new item.
+  ```
+- Check: both replies, in this order, the first matching
+  ``\*\*\[Test feed\]\(.*\)\*\*: \[Title item {time}\]\(.*\) · \*[\d: -]+\*``.
+
+#### `rss_list with titles only`
+
+alice in feeds: `!rss_list`
+
+- Reply: `m.notice`, the feed marked `(titles only)`:
+  ```
+  **Feeds of this room** (checked every minute)  
+  1. [Test feed](<http://127.0.0.1:{port}/>): http://127.0.0.1:{port}/feed.xml (titles only)
+  ```
+- Check: `^\*\*Feeds of this room\*\*.*: {feed_url} \(titles only\)$`
+
+#### `rss_titles off`
+
+alice in feeds: `!rss_titles 1 off`
+
+- Reply: `m.notice` `New items of Test feed are posted with previews.`
+- Check: `^New items of Test feed are posted with previews\.$`
+
 #### `rss_remove`
+
+alice in feeds: `!rss_remove 1`
+
+- Reply: `m.notice` `Unsubscribed from Test feed.`
+- Check: `^Unsubscribed from Test feed\.$`
+
+#### `rss_add with titles only`
+
+alice in feeds: `!rss_add --titles {feed_url} Test feed`
+
+- Reply: `m.notice`, with the feed's most recent item in one line:
+  ```
+  Subscribed to **[Test feed](<http://127.0.0.1:{port}/>)** (8 items). New items will be posted here.
+
+  The most recent item:
+
+  **[Test feed](<http://127.0.0.1:{port}/>)**: [Title item {time}](<http://127.0.0.1:{port}/item/Title%20item%20{time}>) · *{date}*
+  ```
+- Check: `^Subscribed to \*\*\[Test feed\]\(.*\)\*\* \(\d+ items\)\. New items will be posted here\.\n\nThe most recent item:\n\n`, followed by
+  the line of [`rss_check posts titles only`](#rss_check-posts-titles-only).
+
+#### `rss_remove of the feed with titles only`
 
 alice in feeds: `!rss_remove 1`
 
@@ -3143,7 +3206,7 @@ alice in feeds: `!rss_remove 1`
 
 alice in feeds: `!rss_list`
 
-- Reply: `m.notice` ``This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.``
+- Reply: `m.notice` ``This room isn't subscribed to any feeds. Add one with `rss_add [--titles] <url> [label]`.``
 - Check: `^This room isn't subscribed to any feeds\.`
 
 #### `uptimerobot posts outages`
