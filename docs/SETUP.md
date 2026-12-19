@@ -151,3 +151,20 @@ In case of changed requirements, repeat "Install Python dependencies". If you've
 build it again.
 
 Proceed with "Running" as usual.
+
+### Upgrade paths
+The bot and its plugins convert their data and state when a new version first reads them, but conversions from very old
+formats are dropped after a while. Coming from an older release, run each release listed on your way at least once,
+starting the bot until it has logged in, before moving on to the next one:
+
+- **From v0.0.1:** run [v0.0.2](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.2), then
+  [v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11). v0.0.2 converts the plugins' pickle files
+  (`plugins/<name>.pkl`) to json, v0.0.11 moves them to `plugins/<name>/`. Later releases read neither.
+- **From v0.0.2 to v0.0.10:** run [v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11), the last
+  release converting plugin data from before v0.0.3 (`plugins/<name>/<name>.pkl`, `plugins/<name>.json`) to
+  `plugins/<name>/<name>.json` (see [BREAKING.md](BREAKING.md#plugin-data-from-before-v003)).
+- **From v0.0.11 or later:** upgrade directly. The current release converts everything since, e.g. the data of dates and
+  quote (v0.0.14) and the plugins' state of the old plugin interface (v0.1.0).
+
+Back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder) before upgrading: earlier versions
+can't read converted data, see [BREAKING.md](BREAKING.md) for what each release changes.

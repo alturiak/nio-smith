@@ -115,6 +115,11 @@
 - After tagging the release commit, build the wheel of `smith_matrix` from the tag on parzival with
   `tools/release.py wheel`, create the release on code.pack.rocks as a draft, attach the wheel with
   `tools/release.py upload v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.
+- `docs/SETUP.md` ("Upgrade paths") lists, by the release someone comes from, which releases they have to run at least
+  once to have their data converted. Keep it up to date with each release: when a release drops the conversion of an
+  old format of the bot's or a bundled plugin's data, state or store (e.g. matrix-nio's store with matrix-nio's
+  removal), add the last release still converting it, for everyone coming from a release before the format was
+  replaced, and name what it converts.
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
   - "Unreleased": breaking changes on `master` without a release yet, one `### <title>` each. Add an entry in the same
     commit as the breaking change. Titles of entries only concerning plugins are prefixed like commit subjects
