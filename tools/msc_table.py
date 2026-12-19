@@ -6,7 +6,8 @@ The accepted MSCs are fetched from GitHub (merged pull requests labelled "propos
 their classification is kept below. To add newly accepted MSCs, run the script: those not reviewed yet are listed and shown
 with relevance "?" in the table. Classify them in CLASSIFICATION (relevance, support, note; leaving them out means "only
 concerns homeservers etc."), add supported ones to IMPLEMENTED_IN, the commits implementing them in nio-smith to COMMITS,
-add them to REVIEWED, and run it again.
+how the Rust client supports them to RUST (unless as on matrix-nio, implemented in nio-smith alone), add them to
+REVIEWED, and run it again. Patches to matrix-rust-sdk (rust/vendor/) are listed in SDK_PATCHES.
 
     python3 tools/msc_table.py           # write docs/MSCs.md
     python3 tools/msc_table.py --check   # only list MSCs not reviewed yet, exit with 1 if there are any
@@ -46,7 +47,7 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     2630: (H, Y, ""),
     3783: (H, Y, "`hkdf-hmac-sha256.v2`"),
     3122: (H, Y, "verifications started without a request are refused"),
-    4153: (H, Y, "on by default, `matrix.exclude_insecure_devices`"),
+    4153: (H, Y, "on by default, `matrix.exclude_insecure_devices`; reactions sent unencrypted are accepted, `matrix.accept_unencrypted_reactions`"),
     4147: (H, Y, "added to matrix-nio's Olm machine"),
     1719: (H, Y, "matrix-nio"),
     3700: (H, P, "matrix-nio still sends the sender key and needs it to decrypt"),
@@ -56,12 +57,12 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     1946: (
         M,
         P,
-        "secret storage of the bot's cross-signing keys and backup key, `core/keybackup.py`; the bot restores its cross-signing keys from it; no secret sharing",
+        "secret storage of the bot's cross-signing keys and backup key, from which the bot restores them with its recovery key; matrix-nio: `core/keybackup.py`, no secret sharing",
     ),
     2472: (M, X, ""),
     2874: (M, X, ""),
-    2526: (M, X, "the bot replaces key backups it can't read, but doesn't delete them"),
-    4287: (L, X, "the bot backs up its keys unless `matrix.key_backup` is false, without reading or setting the preference"),
+    2526: (M, X, "matrix-nio: the bot replaces key backups it can't read, but doesn't delete them"),
+    4287: (L, X, "the bot backs up its keys unless `matrix.key_backup` is false; matrix-nio neither reads nor sets the preference"),
     4268: (L, X, "the bot can't read messages from before it joined"),
     1544: (L, X, "emoji only"),
     # messages and relations
@@ -179,6 +180,65 @@ IMPLEMENTATION_NOTES: dict[int, str] = {
     4304: "matrix-nio doesn't know the power levels of room creators yet, `core/powerlevels.py`",
     4041: "matrix-nio reads `retry_after_ms`, nio-smith the header, `core/membership.py`",
 }
+# the Rust client (`matrix.backend: rust`) on matrix-rust-sdk: MSC: (support, implemented in, note). MSCs not listed are
+# supported as on matrix-nio, where nio-smith implements them alike or they aren't supported at all, see rust_support()
+SDK, SDK_NS = "matrix-rust-sdk", "matrix-rust-sdk + nio-smith"
+RUST: dict[int, tuple[str, str, str]] = {
+    # encryption and verification
+    1756: (Y, SDK_NS, "matrix-rust-sdk creates and uploads them, nio-smith takes over matrix-nio's when switching"),
+    1717: (Y, SDK, ""),
+    2241: (Y, SDK_NS, ""),
+    2366: (Y, SDK, ""),
+    2630: (Y, SDK, ""),
+    3783: (Y, SDK, ""),
+    3122: (Y, SDK, ""),
+    3267: (Y, SDK, ""),
+    4153: (Y, SDK_NS, "matrix-rust-sdk shares room keys only with cross-signed devices (`IdentityBasedStrategy`), nio-smith ignores events from others"),
+    4147: (Y, SDK, ""),
+    1719: (Y, SDK, ""),
+    3700: (P, SDK, "matrix-rust-sdk still sends the sender key, but doesn't need it to decrypt"),
+    4381: (Y, SDK, ""),
+    2732: (Y, SDK, ""),
+    2399: (Y, SDK, "on the Rust client, the reason is logged with messages the bot can't decrypt"),
+    1946: (Y, SDK, ""),
+    2472: (Y, SDK, ""),
+    2874: (Y, SDK, ""),
+    2526: (Y, SDK, "on the Rust client, replacing secret storage deletes the old key backup"),
+    4287: (P, SDK, "matrix-rust-sdk sets the unstable `m.org.matrix.custom.backup_disabled` when the backup is turned on, the bot doesn't read it"),
+    # messages and relations
+    2674: (Y, SDK_NS, ""),
+    2677: (Y, SDK_NS, "matrix-rust-sdk sends reactions unencrypted, patched to encrypt them in encrypted rooms (see above)"),
+    4041: (Y, SDK_NS, "matrix-rust-sdk reads `Retry-After` and `retry_after_ms`, nio-smith's own requests too"),
+    # room versions and room handling
+    4289: (Y, SDK, ""),
+    4291: (Y, SDK_NS, ""),
+    4304: (Y, SDK, ""),
+    4126: (Y, SDK, ""),
+    4127: (Y, SDK, ""),
+    3916: (Y, SDK, ""),
+    # Matrix 2.0: authentication and sync
+    3861: (X, "", "matrix-rust-sdk supports it, the bot doesn't use it yet"),
+    4341: (X, "", "matrix-rust-sdk supports it, the bot doesn't use it yet"),
+    2918: (X, "", "matrix-rust-sdk supports them, the bot doesn't request them"),
+    4186: (X, "", "matrix-rust-sdk supports it, the bot uses `/sync`"),
+}
+# commits implementing the MSCs on the Rust client
+RUST_COMMITS: dict[int, list[str]] = {
+    2677: ["6fcdb40"],
+    4153: ["4fb10a3", "bc13b2f"],
+}
+
+# patches to matrix-rust-sdk (rust/vendor/), shown in their own section: (what it changes, MSCs, commits)
+SDK_PATCHES: list[tuple[str, list[int], list[str]]] = [
+    (
+        "Encrypt reactions (`m.reaction`) in encrypted rooms, as Element does: matrix-rust-sdk sends them unencrypted. Clients "
+        "excluding devices that aren't cross-signed, like the bot itself, would ignore them otherwise, e.g. its clicks on buttons "
+        "(`rust/vendor/matrix-sdk.patch`, checked with every new release of matrix-sdk, see [rust/vendor/README.md](../rust/vendor/README.md))",
+        [2677, 4153],
+        ["6fcdb40"],
+    ),
+]
+
 # commits implementing the MSCs in nio-smith
 COMMITS: dict[int, list[str]] = {
     1717: ["a3f5933"],
@@ -189,7 +249,7 @@ COMMITS: dict[int, list[str]] = {
     3122: ["a3f5933"],
     3267: ["a3f5933"],
     1756: ["a3f5933", "48111b0"],
-    4153: ["bb4b324", "87d0f37"],
+    4153: ["bb4b324", "87d0f37", "bc13b2f"],
     4147: ["bb4b324"],
     1946: ["4c66126"],
     2530: ["c93f55f", "8bc7974"],
@@ -511,16 +571,25 @@ versions, superseded by MSC4239. Generated by `tools/msc_table.py`, which also l
   - none: only concerns homeservers, federation, identity servers, application services, calls, widgets or the spec
     process, nothing for a bot to implement
   - ?: not reviewed yet
-- **Supported**: ✔ yes, ◐ partly, ❌ no, – nothing to support. Support through matrix-nio counts.
-- **Implemented in**, for supported MSCs: matrix-nio, nio-smith where matrix-nio doesn't cover them, or both
+- **matrix-nio** and **Rust client**: whether the bot supports the MSC on matrix-nio, its default client, and on the
+  Rust client on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`), which will
+  replace it: ✔ yes, ◐ partly, ❌ no, – nothing to support. For supported MSCs, where they're implemented: in the SDK
+  (matrix-nio or matrix-rust-sdk), in nio-smith where the SDK doesn't cover them, or in both.
 
-Sorted by relevance, then by support, then by number.
+Sorted by relevance, then by support on either client, then by number.
 
 ## Implemented in nio-smith
 
-matrix-nio doesn't cover these MSCs, or not completely, so nio-smith implements them itself. Some of them rely on
-matrix-nio's internals (see [STRUCTURE.md](STRUCTURE.md)), which have to be checked before upgrading matrix-nio. The
-commits implementing them follow each MSC.
+The SDKs don't cover these MSCs, or not completely, so nio-smith implements them itself, on both clients unless noted.
+Some of them rely on matrix-nio's internals (see [STRUCTURE.md](STRUCTURE.md)), which have to be checked before
+upgrading matrix-nio. The commits implementing them follow each MSC.
+
+"""
+PATCHES_INTRODUCTION: str = """
+
+## Patches to matrix-rust-sdk
+
+The Rust client builds on a patched matrix-rust-sdk, for what it doesn't offer otherwise. The commits follow each patch.
 
 """
 
@@ -547,12 +616,38 @@ def title_of(proposal: dict) -> str:
     return (title[0].upper() + title[1:]).replace("|", "\\|")
 
 
-def commit_links(number: int) -> str:
+def commit_links(commits: list[str]) -> str:
     links: list[str] = []
-    for commit in COMMITS.get(number, []):
+    for commit in commits:
         full: str = subprocess.run(["git", "-C", REPOSITORY, "rev-parse", commit], capture_output=True, text=True, check=True).stdout.strip()
         links.append(f"[{commit}]({COMMIT_URL.format(commit=full)})")
     return ", ".join(links)
+
+
+def nio_of(number: int) -> tuple[str, str]:
+    """:return: the support of an MSC on matrix-nio and where it's implemented"""
+
+    support: str = CLASSIFICATION.get(number, (N, D, ""))[1]
+    return support, IMPLEMENTED_IN.get(number, "") if support in (Y, P) else ""
+
+
+def rust_support_of(number: int, support: str, implemented_in: str) -> tuple[str, str, str]:
+    """
+    :return: the support of an MSC on the Rust client, where it's implemented and a note: as listed in RUST, otherwise as
+        on matrix-nio if nio-smith implements it alone or it isn't supported
+    """
+
+    if number in RUST:
+        return RUST[number]
+    if support in (Y, P) and implemented_in != NS:
+        sys.exit(f"MSC{number} is supported on matrix-nio through {implemented_in}, but RUST doesn't say how on the Rust client")
+    return support, implemented_in, ""
+
+
+def cell(support: str, implemented_in: str) -> str:
+    """:return: a support column: the support, followed by where it's implemented"""
+
+    return f"{support} {'matrix-nio + nio-smith' if implemented_in == BOTH else implemented_in}".strip()
 
 
 def main():
@@ -582,26 +677,40 @@ def main():
         implemented_in: str = IMPLEMENTED_IN.get(number, "") if support in (Y, P) else ""
         if support in (Y, P) and not implemented_in:
             sys.exit(f"MSC{number} is supported, but IMPLEMENTED_IN doesn't say where")
-        note = "; ".join(part for part in (note, IMPLEMENTATION_NOTES.get(number, "")) if part and part != implemented_in)
-        rows.append((RELEVANCE_ORDER[relevance], SUPPORT_ORDER[support], number, title_of(proposal), relevance, support, implemented_in, note))
+        rust_support, rust_in, rust_note = rust_support_of(number, support, implemented_in)
+        notes: list[str] = [note, IMPLEMENTATION_NOTES.get(number, ""), rust_note]
+        note = "; ".join(part for part in notes if part and part not in (implemented_in, rust_in))
+        best: int = min(SUPPORT_ORDER[support], SUPPORT_ORDER[rust_support])
+        rows.append((RELEVANCE_ORDER[relevance], best, number, title_of(proposal), relevance, cell(support, implemented_in), cell(rust_support, rust_in), note))
     rows.sort()
 
     local: list[str] = []
-    for row in sorted((row for row in rows if row[6] in (NS, BOTH)), key=lambda row: row[2]):
-        number, title, implemented_in = row[2], row[3], row[6]
-        entry: str = f"- [MSC{number}]({PROPOSAL_URL.format(number=number)}): {title}" + (" (with matrix-nio)" if implemented_in == BOTH else "")
-        local.append(entry + (f": {commit_links(number)}" if number in COMMITS else ""))
+    for number in sorted(set(IMPLEMENTED_IN) | set(RUST)):
+        nio_local: bool = IMPLEMENTED_IN.get(number) in (NS, BOTH) and CLASSIFICATION[number][1] in (Y, P)
+        rust_local: bool = rust_support_of(number, *nio_of(number))[1] in (NS, SDK_NS)
+        if not nio_local and not rust_local:
+            continue
+        title: str = next(row[3] for row in rows if row[2] == number)
+        clients: str = "" if nio_local and rust_local else (" (on matrix-nio)" if nio_local else " (on the Rust client)")
+        commits: list[str] = (COMMITS.get(number, []) if nio_local else []) + (RUST_COMMITS.get(number, []) if rust_local else [])
+        entry: str = f"- [MSC{number}]({PROPOSAL_URL.format(number=number)}): {title}{clients}"
+        local.append(entry + (f": {commit_links(list(dict.fromkeys(commits)))}" if commits else ""))
+
+    patches: list[str] = []
+    for text, numbers, commits in SDK_PATCHES:
+        msc_links: str = ", ".join(f"[MSC{number}]({PROPOSAL_URL.format(number=number)})" for number in numbers)
+        patches.append(f"- {text}. {msc_links}: {commit_links(commits)}")
 
     table: list[str] = [
-        "| MSC | Title | Relevant for a bot | Supported | Implemented in | Notes |",
-        "|-----|-------|--------------------|-----------|----------------|-------|",
+        "| MSC | Title | Relevant for a bot | matrix-nio | Rust client | Notes |",
+        "|-----|-------|--------------------|------------|-------------|-------|",
     ]
-    for _, _, number, title, relevance, support, implemented_in, note in rows:
-        table.append(f"| [MSC{number}]({PROPOSAL_URL.format(number=number)}) | {title} | {relevance} | {support} | {implemented_in} | {note} |")
+    for _, _, number, title, relevance, nio_cell, rust_cell, note in rows:
+        table.append(f"| [MSC{number}]({PROPOSAL_URL.format(number=number)}) | {title} | {relevance} | {nio_cell} | {rust_cell} | {note} |")
 
     with open(OUTPUT, "w") as output:
         output.write(INTRODUCTION.format(date=datetime.date.today().isoformat()))
-        output.write("\n".join(local) + "\n\n## All accepted MSCs\n\n" + "\n".join(table) + "\n")
+        output.write("\n".join(local) + PATCHES_INTRODUCTION + "\n".join(patches) + "\n\n## All accepted MSCs\n\n" + "\n".join(table) + "\n")
     print(f"{OUTPUT}: {len(rows)} MSCs, {len(unreviewed)} not reviewed yet")
 
 
