@@ -108,6 +108,9 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 - [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys and secret storage
 - [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification and the key backup (installed with `matrix-nio[e2e]`)
 - [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
+- optional: `smith_matrix`, the Rust client on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
+  (`matrix.backend: rust`), installed from the release on Linux x86_64, built from source elsewhere (see
+  [SETUP.md](docs/SETUP.md#the-rust-client))
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
 - optional: [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's

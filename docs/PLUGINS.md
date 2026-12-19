@@ -46,7 +46,8 @@ All handlers are coroutine functions (`async def`).
   replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
   keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited`,
-  `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`, version 3 `ctx.bot.find_room()` and `ctx.bot.build`
+  `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`, version 3 `ctx.bot.find_room()`
+  and `ctx.bot.build`
 
 ## Declarations
 
