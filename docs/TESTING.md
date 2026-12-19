@@ -332,8 +332,8 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `359/359 passed in <m:ss>`, with `--migrate` `363/363`, with the key
-   backup off one less (`358/358`, `362/362`).
+1. All checks print `PASS`, and the summary says `376/376 passed in <m:ss>`, with `--migrate` `380/380`, with the key
+   backup off one less (`375/375`, `379/379`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -421,7 +421,7 @@ core.pluginloader [INFO]   Commands: cashup-register, cashup-add-expense, cashup
 core.pluginloader [INFO] Loaded plugin coingecko:
 core.pluginloader [INFO]   Commands: cgprice, cgdetails
 core.pluginloader [INFO] Loaded plugin dates:
-core.pluginloader [INFO]   Commands: date, date_add, date_del, date_edit, date_list, date_next, date_show
+core.pluginloader [INFO]   Commands: date, dates, date_edit, date_del, date_add, date_list, date_next, date_show
 core.pluginloader [INFO]   Hooks:    m.room.message
 core.pluginloader [INFO]   Timers:   dates.day_start (daily at 00:00), dates.check_reminders (every 0:00:30)
 core.pluginloader [INFO] Loaded plugin echo:
@@ -1226,9 +1226,10 @@ uses the sender's display name, `alice`.
   ```
 - Check: `4\.00`
 
-#### `date_add`
+#### `date adds a date`
 
-`!date_add towel_day 2030-05-25 "Don't forget your towel"`, a date without a time of day
+`!date towel_day 2030-05-25 Don't forget your towel`, a date without a time of day, without quotes: the words after the
+name that read as a date are the date, the rest the description.
 
 - Reply: `m.notice` `Date towel_day added for Sa., 25.05.2030 (in {n} years).` and reaction ✅.
 - Check: `Date towel_day added.*<reaction ✅>`
@@ -1239,64 +1240,82 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
 
 - Check: the bot's ✅ reactions alice received in main so far were all encrypted.
 
-#### `date_list`
+#### `dates`
 
-`!date_list`
+`!dates`
 
-- Reply: `m.text`, a header, one line per date and a summary. Dates are shown with their emoji, name, date with its
-  weekday (without a time if they have none), how long until them and their description, separated by ` · `. In the formatted version the
-  header and the names are bold, the summary in italics, dates within the next 24 hours bold and past ones grey.
+- Reply: `m.text`, a header, one numbered line per date and a summary. Dates are shown with their emoji, name, date with
+  its weekday (without a time if they have none), how long until them and their description, separated by ` · `. In the
+  formatted version the header and the names are bold, the summary in italics, dates within the next 24 hours bold and
+  past ones grey.
   ```
   Dates of this room
-  📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel
+  1. 📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel
   1 date
   ```
-- Check: `^Dates of this room\n📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel\n1 date$`
+- Check: `^Dates of this room\n1\. 📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel\n1 date$`
 
-#### `date_show`, `date_next`
+#### `date <name>`, `date`, `date <beginning of a name>`
 
-`!date_show towel_day`, then `!date_next`
+`!date towel_day`, then `!date`, then `!date TOW`: the date by its name, the next date and birthday, and the date by the
+beginning of its name in another case, as no other date begins like that.
 
 - Reply to each: `m.text` `📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel`, the line of
-  [`date_list`](#date_list). There's no birthday in main, so `date_next` shows the date only.
+  [`dates`](#dates). There's no birthday in main, so `!date` shows the date only.
 - Check: `^📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel$`
 
-#### `date_add --yearly`
+#### `date_list (deprecated)`, `date_show (deprecated)`, `date_next (deprecated)`
 
-`!date_add hobbit_day "{month day}" "Happy birthday, Bilbo and Frodo!" --yearly`, `{month day}` 100 days from now
-without a year, e.g. `March 18`. The recurring dates added in main can't be today, so that the bot doesn't post their
-reminders in main while answering the following commands.
+`!date_list`, `!date_show towel_day` and `!date_next`, which still work like `!dates`, `!date <name>` and `!date`.
+
+- Reply: as to [`dates`](#dates) and [`date <name>`](#date-name-date-date-beginning-of-a-name).
+- Check: as there.
+
+#### `date of an unknown name`
+
+`!date gozer`
+
+- Reply: `m.notice` ``No date `gozer` in this room, `!dates` lists them.`` and reaction ❌.
+- Check: ``^No date `gozer` in this room, `!dates` lists them\. ‖ <reaction ❌>$``, with the prefix the script has been
+  given.
+
+#### `date --yearly`
+
+`!date hobbit_day {month day} Happy birthday, Bilbo and Frodo! --yearly`, `{month day}` 100 days from now without a year,
+e.g. `March 18`. The recurring dates added in main can't be today, so that the bot doesn't post their reminders in main
+while answering the following commands.
 
 - Reply: `m.notice` `Yearly date hobbit_day added for {shown} (in 3 months).`, `{shown}` the date without the year as the
   plugin shows it, with its weekday, e.g. `Do., 18.03.`, and reaction ✅.
 - Check: `^Yearly date hobbit_day added for {shown} \(in 3 months\)\. ‖ <reaction ✅>$`
 
-#### `date_add --weekly`
+#### `date --weekly`
 
-`!date_add standup "tomorrow 09:00" "Have you tried turning it off and on again?" --weekly`
+`!date standup tomorrow 09:00 Have you tried turning it off and on again? --weekly`
 
 - Reply: `m.notice` `Weekly date standup added for tomorrow 09:00 (in {n} h).`, without the distance from 24 hours on, and
   reaction ✅.
 - Check: `^Weekly date standup added for tomorrow 09:00( \(in \d+ h\))?\. ‖ <reaction ✅>$`
 
-#### `date_list with recurring dates`
+#### `dates with recurring dates`
 
-`!date_list`
+`!dates`
 
 - Reply: `m.text`, the recurring dates after the date, by their next occurrence, with 🔁 and how they recur, the yearly
   one without the year:
   ```
   Dates of this room
-  📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel
-  🔁 standup · tomorrow 09:00 · in {n} h · weekly · Have you tried turning it off and on again?
-  🔁 hobbit_day · {shown} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!
+  1. 📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel
+  2. 🔁 standup · tomorrow 09:00 · in {n} h · weekly · Have you tried turning it off and on again?
+  3. 🔁 hobbit_day · {shown} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!
   1 date · 2 recurring dates
   ```
-- Check: `^Dates of this room\n📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel\n🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?\n🔁 hobbit_day · {shown} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!\n1 date · 2 recurring dates$`
+- Check: `^Dates of this room\n1\. 📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel\n2\. 🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?\n3\. 🔁 hobbit_day · {shown} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!\n1 date · 2 recurring dates$`
 
-#### `date_add —monthly`
+#### `date_add (deprecated) —monthly`
 
-`!date_add payday 2024-01-31 —monthly`, with a dash as phones replace `--` with, a monthly date on the 31st
+`!date_add payday 2024-01-31 —monthly`, with the deprecated command, which still works like `!date`, and a dash as phones
+replace `--` with, a monthly date on the 31st
 
 - Reply: `m.notice` `Monthly date payday added for {day} (in {n} days).`, `{day}` the next 31st of a month, the last day of
   shorter months, as e.g. `Sa., 31.01.2027`, `today` or `tomorrow` (then without the distance), and reaction ✅.
@@ -1310,9 +1329,9 @@ reminders in main while answering the following commands.
 - Reply: reaction ✅.
 - Check: `<reaction ✅>`
 
-#### `date_add of February 29 --yearly`
+#### `date of February 29 --yearly`
 
-`!date_add leap_day 2024-02-29 --yearly`. In years without February 29 it occurs on February 28 (`leap_day`).
+`!date leap_day 2024-02-29 --yearly`. In years without February 29 it occurs on February 28 (`leap_day`).
 
 - Reply: `m.notice` `Yearly date leap_day added for {day} (in {n} months, {n}th anniversary).`, `{day}` the next
   February 29 in leap years, February 28 in other years, as e.g. `So., 28.02.`, `today` or `tomorrow`, and reaction ✅.
@@ -1333,12 +1352,21 @@ level 50 (`power_level`).
 - Reply: `m.notice` `Changing towel_day, added by alice, requires power level 50.` and reaction ❌.
 - Check: `^Changing towel_day, added by alice, requires power level 50\. ‖ <reaction ❌>$`
 
-#### `date_add by a user without power level`
+#### `date by a user without power level`
 
-carol in main: `!date_add fire_drill tomorrow "0118 999 881 999 119 725 3"`
+carol in main: `!date fire_drill tomorrow 0118 999 881 999 119 725 3`. The numbers after the date belong to the
+description: dateparser would read `tomorrow 0118 999` as tomorrow too, and a number of one or two digits only belongs to
+a date after the name of a month.
 
 - Reply: `m.notice` `Date fire_drill added for tomorrow.`, a date without a time of day, and reaction ✅.
-- Check: `Date fire_drill added`
+- Check: `^Date fire_drill added for tomorrow\. ‖ <reaction ✅>$`
+
+#### `date with numbers after the date`
+
+carol in main: `!date fire_drill`
+
+- Reply: `m.text` `📅 fire_drill · tomorrow · 0118 999 881 999 119 725 3`, bold in the formatted version.
+- Check: `^📅 fire_drill · tomorrow · 0118 999 881 999 119 725 3$`
 
 #### `date_del of an own date without power level`
 
@@ -1354,16 +1382,17 @@ carol in main: `!date_del fire_drill`
 - Reply: `m.notice` `Date towel_day changed to So., 25.05.2031 (in {n} years).` and reaction ✅.
 - Check: `^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$`
 
-#### `date_edit of the description`
+#### `date_edit replying to its confirmation`
 
-`!date_edit towel_day - "So long, and thanks for all the fish"`, `-` keeping the date
+`!date_edit - So long, and thanks for all the fish`, replying to the answer to `date_edit of the date`: the date is the
+one the message shows, `-` keeps its date.
 
 - Reply: `m.notice` `Date towel_day changed to So., 25.05.2031 (in {n} years).` and reaction ✅.
 - Check: `^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$`
 
-#### `date_show after date_edit`
+#### `date after date_edit`
 
-`!date_show towel_day`
+`!date towel_day`
 
 - Reply: `m.text` `📅 towel_day · So., 25.05.2031 · in {n} years · So long, and thanks for all the fish`
 - Check: `^📅 towel_day · So\., 25\.05\.2031 · in \d+ years · So long, and thanks for all the fish$`
@@ -1376,41 +1405,55 @@ carol in main: `!date_del fire_drill`
   `Do., 18.03.2027`, and reaction ✅.
 - Check: `^Date hobbit_day changed to {date} \(in 3 months\)\. ‖ <reaction ✅>$`
 
-#### `date_add of a numeric date, day first`
+#### `date of a numeric date, day first`
 
-`!date_add day_first "10.01.{year} 19:30"`, `{year}` five years from now. Numeric dates are read day first
-(`date_order: DMY`): January 10, which month first would be October 1.
+`!date day_first 10.01.{year} 19:30 RABIMMEL!`, `{year}` five years from now. Numeric dates are read day first
+(`date_order: DMY`): January 10, which month first would be October 1, with the time after it.
 
 - Reply: `m.notice` `Date day_first added for {date}, 19:30 (in {n} years).`, `{date}` January 10 with its weekday, e.g.
   `Do., 10.01.2031`, and reaction ✅.
 - Check: `^Date day_first added for {date}, 19:30 \(in \d+ years\)\. ‖ <reaction ✅>$`
 
-#### `date_del day_first`
+#### `dates before date_del by number`
 
-`!date_del day_first`
+`!dates`
+
+- Reply: the list, with day_first among the dates.
+- Check: `^Dates of this room\n.*\d+\. 📅 day_first · `, its number taken from the list.
+
+#### `date_del by its number, replying to the list`
+
+`!date_del {number}`, replying to the list, `{number}` day_first's.
 
 - Reply: reaction ✅.
-- Check: `<reaction ✅>`
+- Check: `^<reaction ✅>$`
 
-#### `date_add of a numeric date without a year`
+#### `date of a deleted number`
 
-`!date_add no_year {day}.{month}.`, 100 days from now without leading zeros or a year, e.g. `18.3.`: the next one to
+`!date {number}` without replying: the number refers to the room's latest list, whose date has been deleted.
+
+- Reply: `m.notice` `Number {number} of the list of dates has been deleted.` and reaction ❌.
+- Check: `^Number {number} of the list of dates has been deleted\. ‖ <reaction ❌>$`
+
+#### `date of a numeric date without a year`
+
+`!date no_year {day}.{month}.`, 100 days from now without leading zeros or a year, e.g. `18.3.`: the next one to
 come.
 
 - Reply: `m.notice` `Date no_year added for {date} (in 3 months).`, `{date}` with its weekday and year, e.g.
   `Do., 18.03.2027`, and reaction ✅.
 - Check: `^Date no_year added for {date} \(in 3 months\)\. ‖ <reaction ✅>$`
 
-#### `date_del no_year`
+#### `date_del replying to its confirmation`
 
-`!date_del no_year`
+`!date_del`, without a name, replying to the answer to `date of a numeric date without a year`.
 
 - Reply: reaction ✅.
-- Check: `<reaction ✅>`
+- Check: `^<reaction ✅>$`
 
-#### `date_add with German words`
+#### `date with German words`
 
-`!date_add feierabend "morgen 19 Uhr" "Have you tried turning it off and on again?"`: `19 Uhr` is read as 19:00.
+`!date feierabend morgen 19 Uhr Have you tried turning it off and on again?`: `19 Uhr` is read as 19:00.
 
 - Reply: `m.notice` `Date feierabend added for tomorrow 19:00 (in {n} h).`, without the distance from 24 hours on, and
   reaction ✅.
@@ -1423,10 +1466,10 @@ come.
 - Reply: reaction ✅.
 - Check: `<reaction ✅>`
 
-#### `date_add of a time that has passed`
+#### `date of a time that has passed`
 
-`!date_add missed "heute 00:00"`: today at midnight, which has passed (unless the script runs in the first minute of the
-day). The date is kept, but its reminders aren't posted, also not right away.
+`!date missed heute 00:00`: today at midnight, which has passed (unless the script runs in the first minute of the day).
+The date is kept, but its reminders aren't posted, also not right away.
 
 - Reply: `m.notice` `Date missed added for today 00:00 ({n} h ago). It's in the past, there won't be a reminder.` and
   reaction ✅, without a reminder.
@@ -1439,9 +1482,9 @@ day). The date is kept, but its reminders aren't posted, also not right away.
 - Reply: reaction ✅, still without a reminder.
 - Check: `^<reaction ✅>$`
 
-#### `date_add of a date that can't be read`
+#### `date of a date that can't be read`
 
-`!date_add new_year Silvester`
+`!date new_year Silvester`
 
 - Reply: `m.notice` with examples of dates in the configured order (`date_order: DMY`) and reaction ❌:
   ``Couldn't read `Silvester` as a date. Dates look like `10.01.2027 19:30`, `10.1.`, `morgen 19 Uhr`, `in 3 days` or `next friday 8pm`.``
@@ -1449,32 +1492,32 @@ day). The date is kept, but its reminders aren't posted, also not right away.
 
 #### `dates are room-specific`
 
-`!date_list` in plain
+`!dates` in plain
 
 - Reply: reaction ❌ (no dates stored for plain).
 - Check: no `towel_day` within 8s.
 
-#### `date_add relative`
+#### `date relative`
 
-`!date_add soon "in 1 minute" Reminder test` in reminders
+`!date soon in 1 minute Reminder test` in reminders
 
 - Reply: `m.notice` `Date soon added for today {HH:MM} (in 1 min).`, a minute from now, and reaction ✅.
 - Check: `Date soon added`
 
 The date is today, so the bot starts posting its reminders, checked [at the end](#date-reminder-posted-for-a-date-today).
 
-#### `date_add birthday`
+#### `date birthday`
 
-`!date_add alice 1985-{today}` in reminders, `{today}` as `MM-DD`. alice is a member of the room, so it's her birthday.
+`!date alice 1985-{today}` in reminders, `{today}` as `MM-DD`. alice is a member of the room, so it's her birthday.
 
 - Reply: `m.notice` `Birthday of alice added for today (turns {n}).`, `{n}` her age today, and reaction ✅.
 - Check: `Birthday of alice added for today \(turns \d+\)\..*<reaction ✅>`
 
 The birthday is today: the bot announces it, checked [at the end](#birthday-announced-mentioning-the-room).
 
-#### `date_next with the next birthday`
+#### `date with the next birthday`
 
-`!date_next` in reminders
+`!date` in reminders
 
 - Reply: `m.text`, the date `soon`, which is still upcoming, and alice's birthday, which is today, both bold in the
   formatted version as they're within the next 24 hours. The birthday shows alice's display name, not a link, which would
@@ -1486,27 +1529,27 @@ The birthday is today: the bot announces it, checked [at the end](#birthday-anno
 - Check: `(^| ‖ )📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+( ‖ |$)`, as one of
   the replies: the reminders and the birthday may be posted before or after it.
 
-#### `date_add without a time of day`
+#### `date without a time of day`
 
-`!date_add second_breakfast {today} "Don't you know about second breakfast?"` in reminders, `{today}` as `YYYY-MM-DD`
+`!date second_breakfast {today} Don't you know about second breakfast?` in reminders, `{today}` as `YYYY-MM-DD`
 
 - Reply: `m.notice` `Date second_breakfast added for today.` and reaction ✅.
 - Check: `Date second_breakfast added for today\..*<reaction ✅>`, its reminder might come in between.
 
 Its reminder is checked [at the end](#date-reminder-posted-for-a-date-without-a-time-of-day).
 
-#### `date_add --yearly of today`
+#### `date --yearly of today`
 
-`!date_add elevenses "{month} {day}" --yearly` in reminders, today as e.g. `December 8`
+`!date elevenses {month} {day} --yearly` in reminders, today as e.g. `December 8`
 
 - Reply: `m.notice` `Yearly date elevenses added for today.` and reaction ✅.
 - Check: `Yearly date elevenses added for today\..*<reaction ✅>`, its reminder might come in between.
 
 Its reminder is checked [at the end](#date-reminder-posted-for-a-yearly-date).
 
-#### `date_add birthday of another member`
+#### `date birthday of another member`
 
-alice in birthdays: `!date_add carol 1985-{today}`, `{today}` as `MM-DD`, after the bot has joined
+alice in birthdays: `!date carol 1985-{today}`, `{today}` as `MM-DD`, after the bot has joined
 
 - Reply: `m.notice` `Birthday of carol added for today (turns {n}).` and reaction ✅.
 - Check: `Birthday of carol added for today \(turns \d+\)\..*<reaction ✅>`
@@ -1518,11 +1561,11 @@ The bot posts reminders about every 30 seconds, the script waits for the announc
 - Message: `m.text` `🎉 @room, it's carol's {n}th birthday! 🎉  `, `{n}` as ordinal, `carol` linked to her.
 - Check: `^🎉 @room, it's carol's \d+(st|nd|rd|th) birthday! 🎉` in birthdays
 
-#### `date_add while the bot posts reminders`
+#### `date while the bot posts reminders`
 
 alice in birthdays, right after the announcement, while the bot may still be reacting to it before storing that it has
 been posted:
-`!date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"`
+`!date panucci_pizza in 3 days Pizza delivery for I. C. Wiener`
 
 - Reply: `m.notice` `Date panucci_pizza added for {date} (in 3 days).`, a date without a time of day, and reaction ✅.
 - Check: `Date panucci_pizza added`
@@ -1531,7 +1574,7 @@ That the date is kept is checked [at the end](#date-added-while-the-bot-posted-r
 
 #### `birthday added again on its day`
 
-alice in birthdays, still while the bot waits: `!date_add carol 1985-{today}`
+alice in birthdays, still while the bot waits: `!date carol 1985-{today}`
 
 - Reply: `m.notice` `Birthday of carol changed from {today}.1985 to today (turns {n}).`, `{today}` as `DD.MM`, and reaction
   ✅.
@@ -3216,9 +3259,9 @@ alice: `!sample_schedule 5` (`ctx.schedule.after()`)
 
 ### Room upgrade
 
-#### `date_add before upgrade`
+#### `date before upgrade`
 
-alice in upgrade (version 11): `!date_add upgrade_test 2031-01-01`
+alice in upgrade (version 11): `!date upgrade_test 2031-01-01`
 
 - Reply: `m.notice` `Date upgrade_test added for 2031-01-01 (in {n} years).` and reaction ✅.
 - Check: `Date upgrade_test added`
@@ -3274,7 +3317,7 @@ After posting the moved settings, the bot leaves upgrade (`room_upgrades.leave_o
 
 #### `dates moved to the replacement room`
 
-alice in the replacement: `!date_list`
+alice in the replacement: `!dates`
 
 - Reply: `m.text`
   ```
@@ -3367,7 +3410,7 @@ The last check, `all of the bot's messages could be decrypted`, runs after all o
 
 #### `date reminder posted for a date today`
 
-Posted in reminders by the timer started by [`date_add relative`](#date_add-relative), within seconds of adding the date,
+Posted in reminders by the timer started by [`date relative`](#date-relative), within seconds of adding the date,
 while the bot is still busy answering the following commands:
 
 - Message: `m.text` `⏰ soon is today · {HH:MM} · Reminder test`, `soon` bold in the formatted version
@@ -3375,7 +3418,7 @@ while the bot is still busy answering the following commands:
 
 #### `date reminder posted for a date without a time of day`
 
-Posted in reminders right after [adding the date](#date_add-without-a-time-of-day). Dates without a time of day only get
+Posted in reminders right after [adding the date](#date-without-a-time-of-day). Dates without a time of day only get
 this reminder, no 🔔 one.
 
 - Message: `m.text` `⏰ second_breakfast is today · Don't you know about second breakfast?`
@@ -3383,7 +3426,7 @@ this reminder, no 🔔 one.
 
 #### `date reminder posted for a yearly date`
 
-Posted in reminders right after [adding the yearly date](#date_add---yearly-of-today).
+Posted in reminders right after [adding the yearly date](#date---yearly-of-today).
 
 - Message: `m.text` `⏰ elevenses is today`
 - Check: `^⏰ elevenses is today$` in reminders
@@ -3415,7 +3458,7 @@ alice in reminders: `Great Scott!`. As it's her birthday, the bot answers with a
 
 #### `date added while the bot posted reminders is kept`
 
-alice in birthdays: `!date_list`
+alice in birthdays: `!dates`
 
 - Reply: `m.text`, the list with carol's birthday and the date `panucci_pizza`, which has been added while the bot posted
   the announcement. Storing that it has been posted doesn't overwrite the date.

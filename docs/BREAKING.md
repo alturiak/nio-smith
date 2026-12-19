@@ -12,6 +12,10 @@ Breaking changes on the `master` branch that haven't been released yet.
 1 or 10:01. Set `date_order: MDY` in `dates.yaml` to read them month first. Dates are shown as `Sa., 25.05.2030`
 instead of `2030-05-25`, yearly ones as `Mi., 22.09.` instead of `September 22`.
 
+### Deprecations
+- Plugin dates: `!date_add`, `!date_list`, `!date_next` and `!date_show` are replaced by `!date <name> <date>`,
+  `!dates`, `!date` and `!date <name>`, and will be removed in a later release.
+
 ## Recent
 ### v0.1.1 (2026-12-19)
 No breaking changes.

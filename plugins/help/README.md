@@ -27,13 +27,10 @@ Example: display all commands of the plugin `dates` and their help texts, with t
 `!help dates`
 > **Plugin dates**
 >
-> `!date`: Display the next upcoming date and birthday, or a specific date  
-> `!date_add`: Add a date or birthday, optionally recurring yearly, monthly or weekly  
-> `!date_del`: Delete a date or birthday  
-> `!date_edit`: Change a date or birthday  
-> `!date_list`: Display a list of all dates and birthdays  
-> `!date_next`: Display the next upcoming date and birthday  
-> `!date_show`: Display a specific date or birthday
+> `!date`: Display the next date and birthday or a date, or add a date or birthday: `date <name> <date> [description]`  
+> `!date_del`: Delete a date or birthday, by its name or number, or replying to a message showing it  
+> `!date_edit`: Change the date, description or recurrence of a date, or the date of a birthday  
+> `!dates`: List the dates and birthdays of this room, numbered for the other commands
 
 Plugins with a `doc_url` link to their documentation after their name (`**Plugin dates** ([Documentation](…))`). If some
 of the plugin's commands are restricted to other rooms, the list ends with

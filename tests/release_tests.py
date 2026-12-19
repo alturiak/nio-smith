@@ -1213,14 +1213,38 @@ async def run(args) -> bool:
         await expect("cashup-p", alice, main, "cashup-p", r"alice.*bob|bob.*alice")
         await expect("cashup settles evenly", alice, main, "cashup", r"4\.00")
 
-        await expect("date_add", alice, main, 'date_add towel_day 2030-05-25 "Don\'t forget your towel"', r"Date towel_day added.*<reaction ✅>", count=2)
+        async def expect_reply(name: str, user: User, room: str, command: str, event_id: str, pattern: str, wait: float = 15) -> list:
+            # a command replying to a message
+            content: dict = {"msgtype": "m.text", "body": f"{p}{command}", "m.relates_to": {"m.in_reply_to": {"event_id": event_id}}}
+            events = await user.ask(room, "", content=content, wait=wait, until=lambda events: bool(re.search(pattern, text(events), re.S)))
+            check(name, bool(re.search(pattern, text(events), re.S)), text(events))
+            return events
+
+        def sent_with(events: list, part: str) -> str:
+            # the event id of the bot's message containing the text
+            return next((e.event_id for e in events if not isinstance(e, ReactionEvent) and part in text([e])), "")
+
+        # --- dates: added without quotes, found by name, beginning, number or reply
+        await expect("date adds a date", alice, main, "date towel_day 2030-05-25 Don't forget your towel", r"Date towel_day added.*<reaction ✅>", count=2)
         reactions = [e for r, e in alice.received if r == main and isinstance(e, ReactionEvent) and e.sender == bot and e.key == "✅"]
         ok = bool(reactions) and all(getattr(e, "decrypted", False) for e in reactions)
         check("bot's reactions encrypted in encrypted room", ok, f"{sum(getattr(e, 'decrypted', False) for e in reactions)}/{len(reactions)} encrypted")
         towel_day = r"📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel"
-        await expect("date_list", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n1 date$")
-        await expect("date_show", alice, main, "date_show towel_day", rf"^{towel_day}$")
-        await expect("date_next", alice, main, "date_next", rf"^{towel_day}$")
+        await expect("dates", alice, main, "dates", rf"^Dates of this room\n1\. {towel_day}\n1 date$")
+        await expect("date <name>", alice, main, "date towel_day", rf"^{towel_day}$")
+        await expect("date", alice, main, "date", rf"^{towel_day}$")
+        await expect("date <beginning of a name>", alice, main, "date TOW", rf"^{towel_day}$")
+        await expect("date_list (deprecated)", alice, main, "date_list", rf"^Dates of this room\n1\. {towel_day}\n1 date$")
+        await expect("date_show (deprecated)", alice, main, "date_show towel_day", rf"^{towel_day}$")
+        await expect("date_next (deprecated)", alice, main, "date_next", rf"^{towel_day}$")
+        await expect(
+            "date of an unknown name",
+            alice,
+            main,
+            "date gozer",
+            rf"^No date `gozer` in this room, `{re.escape(p)}dates` lists them\. ‖ <reaction ❌>$",
+            count=2,
+        )
         # recurring dates which can't be today, so that no reminder is posted in main while the bot answers
         today = datetime.date.today()
         in_100_days = today + datetime.timedelta(days=100)
@@ -1232,29 +1256,29 @@ async def run(args) -> bool:
             return re.escape(f"{weekday}, {day:%d.%m.%Y}" if year else f"{weekday}, {day:%d.%m.}")
 
         await expect(
-            "date_add --yearly",
+            "date --yearly",
             alice,
             main,
-            f'date_add hobbit_day "{month_day}" "Happy birthday, Bilbo and Frodo!" --yearly',
+            f"date hobbit_day {month_day} Happy birthday, Bilbo and Frodo! --yearly",
             rf"^Yearly date hobbit_day added for {shown_date(in_100_days, False)} \(in 3 months\)\. ‖ <reaction ✅>$",
             count=2,
         )
         await expect(
-            "date_add --weekly",
+            "date --weekly",
             alice,
             main,
-            'date_add standup "tomorrow 09:00" "Have you tried turning it off and on again?" --weekly',
+            "date standup tomorrow 09:00 Have you tried turning it off and on again? --weekly",
             r"^Weekly date standup added for tomorrow 09:00( \(in \d+ h\))?\. ‖ <reaction ✅>$",
             count=2,
         )
         standup = r"🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?"
         hobbit_day = rf"🔁 hobbit_day · {shown_date(in_100_days, False)} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!"
         await expect(
-            "date_list with recurring dates",
+            "dates with recurring dates",
             alice,
             main,
-            "date_list",
-            rf"^Dates of this room\n{towel_day}\n{standup}\n{hobbit_day}\n1 date · 2 recurring dates$",
+            "dates",
+            rf"^Dates of this room\n1\. {towel_day}\n2\. {standup}\n3\. {hobbit_day}\n1 date · 2 recurring dates$",
         )
 
         def day_text(day: datetime.date, yearly: bool) -> str:
@@ -1267,7 +1291,7 @@ async def run(args) -> bool:
         while (payday := datetime.date(year, month, min(31, calendar.monthrange(year, month)[1]))) < today:
             year, month = (year + 1, 1) if month == 12 else (year, month + 1)
         await expect(
-            "date_add —monthly",
+            "date_add (deprecated) —monthly",
             alice,
             main,
             "date_add payday 2024-01-31 —monthly",
@@ -1280,10 +1304,10 @@ async def run(args) -> bool:
         while (leap_day := datetime.date(year, 2, 29 if calendar.isleap(year) else 28)) < today:
             year += 1
         await expect(
-            "date_add of February 29 --yearly",
+            "date of February 29 --yearly",
             alice,
             main,
-            "date_add leap_day 2024-02-29 --yearly",
+            "date leap_day 2024-02-29 --yearly",
             rf"^Yearly date leap_day added for {day_text(leap_day, True)}( \(.*\))?\..*<reaction ✅>",
             count=2,
         )
@@ -1296,16 +1320,18 @@ async def run(args) -> bool:
             r"^Changing towel_day, added by alice, requires power level 50\. ‖ <reaction ❌>$",
             count=2,
         )
+        # numbers after the date belong to the description: dateparser would read "tomorrow 0118" as tomorrow
         await expect(
-            "date_add by a user without power level",
+            "date by a user without power level",
             carol,
             main,
-            'date_add fire_drill tomorrow "0118 999 881 999 119 725 3"',
-            r"Date fire_drill added",
+            "date fire_drill tomorrow 0118 999 881 999 119 725 3",
+            r"^Date fire_drill added for tomorrow\. ‖ <reaction ✅>$",
             count=2,
         )
+        await expect("date with numbers after the date", carol, main, "date fire_drill", r"^📅 fire_drill · tomorrow · 0118 999 881 999 119 725 3$")
         await expect("date_del of an own date without power level", carol, main, "date_del fire_drill", r"^<reaction ✅>$")
-        await expect(
+        events = await expect(
             "date_edit of the date",
             alice,
             main,
@@ -1313,19 +1339,19 @@ async def run(args) -> bool:
             r"^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$",
             count=2,
         )
-        await expect(
-            "date_edit of the description",
+        await expect_reply(
+            "date_edit replying to its confirmation",
             alice,
             main,
-            'date_edit towel_day - "So long, and thanks for all the fish"',
+            "date_edit - So long, and thanks for all the fish",
+            sent_with(events, "changed to"),
             r"^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$",
-            count=2,
         )
         await expect(
-            "date_show after date_edit",
+            "date after date_edit",
             alice,
             main,
-            "date_show towel_day",
+            "date towel_day",
             r"^📅 towel_day · So\., 25\.05\.2031 · in \d+ years · So long, and thanks for all the fish$",
         )
         await expect(
@@ -1339,83 +1365,90 @@ async def run(args) -> bool:
         # numeric dates are read day first (date_order: DMY): 10.01. is January 10, which month first would be October 1
         day_first = datetime.date(today.year + 5, 1, 10)
         await expect(
-            "date_add of a numeric date, day first",
+            "date of a numeric date, day first",
             alice,
             main,
-            f'date_add day_first "{day_first:%d.%m.%Y} 19:30"',
+            f"date day_first {day_first:%d.%m.%Y} 19:30 RABIMMEL!",
             rf"^Date day_first added for {shown_date(day_first)}, 19:30 \(in \d+ years\)\. ‖ <reaction ✅>$",
             count=2,
         )
-        await expect("date_del day_first", alice, main, "date_del day_first", r"<reaction ✅>")
+        events = await expect("dates before date_del by number", alice, main, "dates", r"^Dates of this room\n.*\d+\. 📅 day_first · ")
+        number = (re.search(r"(\d+)\. 📅 day_first · ", text(events)) or [None, "0"])[1]
+        await expect_reply(
+            "date_del by its number, replying to the list", alice, main, f"date_del {number}", sent_with(events, "Dates of this room"), r"^<reaction ✅>$"
+        )
         await expect(
-            "date_add of a numeric date without a year",
+            "date of a deleted number", alice, main, f"date {number}", rf"^Number {number} of the list of dates has been deleted\. ‖ <reaction ❌>$", count=2
+        )
+        events = await expect(
+            "date of a numeric date without a year",
             alice,
             main,
-            f"date_add no_year {in_100_days.day}.{in_100_days.month}.",
+            f"date no_year {in_100_days.day}.{in_100_days.month}.",
             rf"^Date no_year added for {shown_date(in_100_days)} \(in 3 months\)\. ‖ <reaction ✅>$",
             count=2,
         )
-        await expect("date_del no_year", alice, main, "date_del no_year", r"<reaction ✅>")
+        await expect_reply("date_del replying to its confirmation", alice, main, "date_del", sent_with(events, "no_year added"), r"^<reaction ✅>$")
         await expect(
-            "date_add with German words",
+            "date with German words",
             alice,
             main,
-            'date_add feierabend "morgen 19 Uhr" "Have you tried turning it off and on again?"',
+            "date feierabend morgen 19 Uhr Have you tried turning it off and on again?",
             r"^Date feierabend added for tomorrow 19:00( \(in \d+ h\))?\. ‖ <reaction ✅>$",
             count=2,
         )
         await expect("date_del feierabend", alice, main, "date_del feierabend", r"<reaction ✅>")
         # a time of today that has passed: kept, but not reminded of, also not right away
         await expect(
-            "date_add of a time that has passed",
+            "date of a time that has passed",
             alice,
             main,
-            'date_add missed "heute 00:00"',
+            "date missed heute 00:00",
             r"^Date missed added for today 00:00 \(\d+ (min|h) ago\)\. It's in the past, there won't be a reminder\. ‖ <reaction ✅>$",
             count=2,
         )
         await expect("date_del missed", alice, main, "date_del missed", r"^<reaction ✅>$")
         await expect(
-            "date_add of a date that can't be read",
+            "date of a date that can't be read",
             alice,
             main,
-            "date_add new_year Silvester",
+            "date new_year Silvester",
             r"^Couldn't read `Silvester` as a date\. Dates look like `10\.01\.2027 19:30`, `10\.1\.`, `morgen 19 Uhr`, .* ‖ <reaction ❌>$",
             count=2,
         )
-        events = await alice.ask(plain, f"{p}date_list", wait=8)
+        events = await alice.ask(plain, f"{p}dates", wait=8)
         check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
-        await expect("date_add relative", alice, reminders, 'date_add soon "in 1 minute" Reminder test', r"Date soon added", count=2)
+        await expect("date relative", alice, reminders, "date soon in 1 minute Reminder test", r"Date soon added", count=2)
         await expect(
-            "date_add birthday",
+            "date birthday",
             alice,
             reminders,
-            f"date_add alice 1985-{time.strftime('%m-%d')}",
+            f"date alice 1985-{time.strftime('%m-%d')}",
             r"Birthday of alice added for today \(turns \d+\)\..*<reaction ✅>",
             count=2,
         )
         await expect(
-            "date_next with the next birthday",
+            "date with the next birthday",
             alice,
             reminders,
-            "date_next",
+            "date",
             # the reminders and the birthday may be posted before or after the reply
             r"(^| ‖ )📅 soon · today \d\d:\d\d · (in \d min|now) · Reminder test\n🎂 alice · today · turns \d+( ‖ |$)",
         )
         await expect(
-            "date_add without a time of day",
+            "date without a time of day",
             alice,
             reminders,
-            f'date_add second_breakfast {time.strftime("%Y-%m-%d")} "Don\'t you know about second breakfast?"',
+            f"date second_breakfast {time.strftime('%Y-%m-%d')} Don't you know about second breakfast?",
             r"Date second_breakfast added for today\..*<reaction ✅>",
             count=2,
         )
         await expect(
-            "date_add --yearly of today",
+            "date --yearly of today",
             alice,
             reminders,
-            f'date_add elevenses "{calendar.month_name[today.month]} {today.day}" --yearly',
+            f"date elevenses {calendar.month_name[today.month]} {today.day} --yearly",
             r"Yearly date elevenses added for today\..*<reaction ✅>",
             count=2,
         )
@@ -1423,10 +1456,10 @@ async def run(args) -> bool:
         # --- what celebrates a birthday person, and changes while the bot posts reminders
         await wait_for(lambda: alice.is_member(birthdays, bot, "join"), wait=MEMBERSHIP_WAIT)
         await expect(
-            "date_add birthday of another member",
+            "date birthday of another member",
             alice,
             birthdays,
-            f"date_add carol 1985-{today:%m-%d}",
+            f"date carol 1985-{today:%m-%d}",
             r"Birthday of carol added for today \(turns \d+\)\..*<reaction ✅>",
             count=2,
         )
@@ -1440,10 +1473,10 @@ async def run(args) -> bool:
         check("birthday announced with the age", ok, " | ".join(text([e]) for r, e in alice.received if r == birthdays))
         # right after the announcement, while the bot waits 15 seconds before storing that it's been posted
         await expect(
-            "date_add while the bot posts reminders",
+            "date while the bot posts reminders",
             alice,
             birthdays,
-            'date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"',
+            "date panucci_pizza in 3 days Pizza delivery for I. C. Wiener",
             r"Date panucci_pizza added",
             count=2,
         )
@@ -1451,7 +1484,7 @@ async def run(args) -> bool:
             "birthday added again on its day",
             alice,
             birthdays,
-            f"date_add carol 1985-{today:%m-%d}",
+            f"date carol 1985-{today:%m-%d}",
             r"Birthday of carol changed from \d\d\.\d\d\.1985 to today \(turns \d+\)\..*<reaction ✅>",
             count=2,
         )
@@ -1717,17 +1750,6 @@ async def run(args) -> bool:
         # project A has no repository, so the pull timer leaves it alone and the checks don't race with it
         flux: str = f"Flux Capacitor {stamp}"
         fx: str = re.escape(flux)
-
-        async def expect_reply(name: str, user: User, room: str, command: str, event_id: str, pattern: str, wait: float = 15) -> list:
-            # a command replying to a message
-            content: dict = {"msgtype": "m.text", "body": f"{p}{command}", "m.relates_to": {"m.in_reply_to": {"event_id": event_id}}}
-            events = await user.ask(room, "", content=content, wait=wait, until=lambda events: bool(re.search(pattern, text(events), re.S)))
-            check(name, bool(re.search(pattern, text(events), re.S)), text(events))
-            return events
-
-        def sent_with(events: list, part: str) -> str:
-            # the event id of the bot's message containing the text
-            return next((e.event_id for e in events if not isinstance(e, ReactionEvent) and part in text([e])), "")
 
         def reacted_by_bot(event_id: str, keys: list[str]):
             async def reacted() -> bool:
@@ -2381,7 +2403,7 @@ async def run(args) -> bool:
 
         # --- room upgrade from version 11 to 12, the bot follows and takes the room's dates along
         replacement: str | None = None
-        await expect("date_add before upgrade", alice, upgrade, "date_add upgrade_test 2031-01-01", r"Date upgrade_test added", count=2)
+        await expect("date before upgrade", alice, upgrade, "date upgrade_test 2031-01-01", r"Date upgrade_test added", count=2)
         events = await expect("quote_add before upgrade", alice, upgrade, f"quote_add <Doc> Great Scott! {stamp}", r"Quote (\d+) added")
         added = re.search(r"Quote (\d+) added", text(events))
         upgrade_qid: str = added[1] if added else "0"
@@ -2405,7 +2427,7 @@ async def run(args) -> bool:
 
             check("bot posts the moved settings", await wait_for(moved_notice, wait=30))
             check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
-            await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
+            await expect("dates moved to the replacement room", alice, replacement, "dates", r"upgrade_test")
             await expect("quotes moved to the replacement room", alice, replacement, f"quote {upgrade_qid}", rf"Great Scott! {re.escape(stamp)}")
             await expect("projects moved to the replacement room", alice, replacement, "projects", rf"Upgrade {re.escape(stamp)}")
             await expect("ideas moved to the replacement room", alice, replacement, f"ideas {upgrade_pid}", rf"Great Scott! {re.escape(stamp)}")
@@ -2475,7 +2497,7 @@ async def run(args) -> bool:
             events = await alice.ask(reminders, "Great Scott!")
             sent = effects_sent(events)
             check("birthday person celebrated with a chat effect", len(sent) == 1 and CHAT_EFFECTS.get(sent[0][0]) == sent[0][1], f"{sent} {text(events)}")
-            await expect("date added while the bot posted reminders is kept", alice, birthdays, "date_list", r"📅 panucci_pizza · ")
+            await expect("date added while the bot posted reminders is kept", alice, birthdays, "dates", r"📅 panucci_pizza · ")
             announcements = announced(birthdays, "carol")
             check("birthday added again isn't announced again", len(announcements) == 1, text(announcements))
 

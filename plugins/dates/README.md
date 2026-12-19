@@ -37,61 +37,85 @@ within the next 24 hours are bold, past dates grey.
 
 ## Commands
 
+- `!date <name> <date> [description]` adds a date without quotes: the words after the name that read as a date are the
+  date, the rest is the description (`!date standup monday 09:00 Have you tried turning it off and on again?`). A
+  number of one or two digits right after the date belongs to the description (`!date party Freitag 2 Kisten Bier`),
+  unless it follows the name of a month (`September 22`). Quotes are needed for names with spaces, and for dates followed
+  by words the date would take: `!date "launch day" "in 3 days" 42 rockets`.
+- Commands about a date (`!date <name>`, `!date_edit`, `!date_del`) find it:
+  - by replying to a message showing it, e.g. the confirmation of `!date` or the answer to `!date <name>`, without the
+    name: replying `!date_edit 11.01.2027 19:30` corrects a date that has been read differently than meant
+  - by its number in `!dates`, replying to the list (`!date_del 2`) or in the room's latest list without replying
+  - by its name, in any case, or the beginning of it if only one date begins like that (`!date tow`)
+  - birthdays by the display name or user id of the birthday person
+
 ### date
-Usage: `!date [name or username]`  
-Display the next upcoming date and birthday, or a specific date, like `date_next` and `date_show`
+Usage: `!date [<name> [<date> [description]]] [--yearly|--monthly|--weekly]`  
+Without arguments, display the next upcoming date or recurring date, and the next birthday, which may be today. With a
+name or number, display that date or birthday. With a date after the name, add a date or birthday.
 
 Example: `!date`
-> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel  
+> 📅 **second_breakfast · tomorrow**  
 > 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
 
-### date_add
-Usage: `!date_add <name or username> <date in most common formats> [description] [--yearly|--monthly|--weekly]`  
-Add a date or birthday - dates consisting of multiple words must be enclosed in quotes.  
+The birthday person is named, not linked, so that asking doesn't notify them. A recurring date whose time has passed
+today is shown with its next occurrence. Without upcoming dates, the bot answers `No upcoming dates for this room.`,
+followed by the next birthday if there is one, without any dates at all ``No dates stored. Try `!date <name> <date>`.``
 
-Example: `!date_add second_breakfast tomorrow`  
+Example: `!date towel_day`, or `!date tow`
+> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
+
+Example: a birthday  
+`!date marty`
+> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
+
+An unknown name is answered with ``No date `unknown` in this room, `!dates` lists them.`` and ❌, a beginning several
+names share with the first five of them.
+
+Example: `!date second_breakfast tomorrow`  
 Add a date called "second_breakfast" for the next day, without a time of day.
 > Date second_breakfast added for tomorrow.
 
 The bot also reacts to the command with ✅.
 
-Example: `!date_add flux_capacitor "in 88 days" "Great Scott!"`  
-Add a date called "flux_capacitor" 88 days in the future, without a time of day.
+Example: `!date flux_capacitor in 88 days Great Scott!`  
+Add a date called "flux_capacitor" 88 days in the future, without a time of day, with the description "Great Scott!".
 
-Example: `!date_add elevenses "morgen 11 Uhr"`  
+Example: `!date elevenses morgen 11 Uhr`  
 Add a date called "elevenses" for tomorrow at 11:00.
 > Date elevenses added for tomorrow 11:00 (in 21 h).
 
-Example: `!date_add towel_day 25.05.2030 "Don't forget your towel"`  
+Example: `!date towel_day 25.05.2030 Don't forget your towel`  
 Add a date called "towel_day" for May 25, 2030, without a time of day.
 > Date towel_day added for Sa., 25.05.2030 (in 3 years).
 
-Example: `!date_add start_of_unixtime "01.01.1970 00:00:00" The dawn of time`
-Add a date called "start_of_unixtime" for January 1, 1970 at 00:00:00 with the description "The dawn of time"
+Example: `!date start_of_unixtime 01.01.1970 00:00:00 The dawn of time`  
+Add a date called "start_of_unixtime" for January 1, 1970 at 00:00:00 with the description "The dawn of time".
+> Date start_of_unixtime added for Do., 01.01.1970, 00:00 (57 years ago). It's in the past, there won't be a reminder.
 
-Example: `!date_add hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!" --yearly`  
+Example: `!date hobbit_day 22.9. Happy birthday, Bilbo and Frodo! --yearly`  
 Add a date recurring every year, with `--monthly` every month, with `--weekly` every week. The option can be anywhere
 after the name, also with a dash (`—yearly`), as phones often replace `--`.
 > Yearly date hobbit_day added for Mi., 22.09. (in 9 months).
 
-Example: `!date_add back_to_the_future_day "1985-10-26 01:21" "Doc meets Marty at Twin Pines Mall" --yearly`  
+Example: `!date back_to_the_future_day 1985-10-26 01:21 Doc meets Marty at Twin Pines Mall --yearly`  
 A yearly date with a year shows its anniversary, with a time of day it's reminded of at that time each year.
 > Yearly date back_to_the_future_day added for Di., 26.10., 01:21 (in 10 months, 42nd anniversary).
 
-Example: `!date_add standup "monday 09:00" "Have you tried turning it off and on again?" --weekly`
+Example: `!date standup monday 09:00 Have you tried turning it off and on again? --weekly`
 > Weekly date standup added for Mo., 14.12.2026, 09:00 (in 5 days).
 
-Example: `!date_add marty 12.06.1968`  
+Example: `!date marty 12.06.1968`  
 If the name is the display name of a user of the room, a birthday is stored instead. Its year is kept if it's given,
-which a birthday doesn't need (`!date_add marty 12.6.`). Birthdays recur yearly, `--monthly` and `--weekly` are
-refused for them.
+which a birthday doesn't need (`!date marty 12.6.`). Birthdays recur yearly, `--monthly` and `--weekly` are refused
+for them, and have no description.
 > Birthday of marty added for Sa., 12.06. (in 6 months, turns 59).
 
 If one was stored before, it's replaced:
 > Birthday of marty changed from 11.06.1968 to Sa., 12.06. (in 6 months, turns 59).
 
 Example: a name that is stored already  
-`!date_add towel_day 25.05.2031`
+`!date towel_day 25.05.2031`
 > Error: date towel_day already exists:  
 > 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
 
@@ -99,78 +123,57 @@ A date that can't be read is answered with examples of dates in the configured o
 > Couldn't read `Silvester` as a date. Dates look like `10.01.2027 19:30`, `10.1.`, `morgen 19 Uhr`, `in 3 days` or
 > `next friday 8pm`.
 
-Missing arguments or several options are answered with the usage and the examples above.
+Several options are answered with the usage and the examples above.
 
 See [dateparser](https://pypi.org/project/dateparser/) for more information on accepted date formats.
 
-### date_del
-Usage: `!date_del <name or username>`  
-Delete a date or birthday, the birthday given by the display name or user id of the birthday person
+### dates
+Usage: `!dates`  
+Display a list of all dates and birthdays of the current room, numbered for the other commands: dates by their time,
+followed by recurring dates and birthdays by their next occurrence
 
-Example: `!date_del towel_day`  
-The bot reacts to the command with ✅, or with ❌ if there's no such date.
+Example: `!dates`
+> **Dates of this room**  
+> 1. 📅 **second_breakfast · tomorrow**  
+> 2. 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel  
+> 3. 🔁 **standup** · Mo., 14.12.2026, 09:00 · in 5 days · weekly · Have you tried turning it off and on again?  
+> 4. 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59  
+> 5. 🔁 **hobbit_day** · Mi., 22.09. · in 9 months · yearly · Happy birthday, Bilbo and Frodo!  
+> *2 dates · 2 recurring dates · 1 birthday*
 
-Everyone can delete the dates they have added and their own birthday, entries added by others need power level 50
-(`power_level`). Otherwise, the bot answers e.g. `Changing towel_day, added by arthur, requires power level 50.` and ❌.
+The bot reacts with ❌ if there are no dates for the room.
 
 ### date_edit
-Usage: `!date_edit <name or username> <date or -> [description] [--yearly|--monthly|--weekly|--once]`  
-Change the date, description or recurrence of a date, or the date of a birthday. `-` keeps the date, a missing
-description the description, `""` removes it, a missing option the recurrence. `--once` makes a recurring date a single
-one. Who may change an entry is the same as for `date_del`.
+Usage: `!date_edit [<name or number>] <date or -> [description] [--yearly|--monthly|--weekly|--once]`  
+Change the date, description or recurrence of a date, or the date of a birthday, the name left out replying to a
+message showing it. `-` keeps the date, a missing description the description, `""` removes it, a missing option the
+recurrence. `--once` makes a recurring date a single one. Who may change an entry is the same as for `date_del`.
 
 Example: `!date_edit towel_day 25.05.2031`
 > Date towel_day changed to So., 25.05.2031 (in 4 years).
 
-Example: `!date_edit towel_day - "So long, and thanks for all the fish" --yearly`
+Example: replying to that answer: `!date_edit - So long, and thanks for all the fish --yearly`
 > Yearly date towel_day changed to So., 25.05. (in 4 years).
 
 Example: `!date_edit marty 11.06.1968`
 > Birthday of marty changed to Fr., 11.06. (in 6 months, turns 59).
 
-An unknown name is answered with `Error: date unknown not found.`, a description or option for a birthday with
-``Birthdays recur yearly and have no description. Usage: `date_edit <username> <date>` ``.
+A date that can't be found is answered as by `!date <name>`, a description or option for a birthday with
+``Birthdays recur yearly and have no description. Usage: `!date_edit <username> <date>` ``.
 
-### date_list
-Usage: `!date_list`  
-Display a list of all dates and birthdays of the current room: dates by their time, followed by recurring dates and
-birthdays by their next occurrence
+### date_del
+Usage: `!date_del [<name or number>]`  
+Delete a date or birthday, the name left out replying to a message showing it
 
-Example: `!date_list`
-> **Dates of this room**  
-> 📅 **second_breakfast · tomorrow**  
-> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel  
-> 🔁 **standup** · Mo., 14.12.2026, 09:00 · in 5 days · weekly · Have you tried turning it off and on again?  
-> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59  
-> 🔁 **hobbit_day** · Mi., 22.09. · in 9 months · yearly · Happy birthday, Bilbo and Frodo!  
-> *2 dates · 2 recurring dates · 1 birthday*
+Example: `!date_del towel_day`, or replying `!date_del 2` to the list  
+The bot reacts to the command with ✅. A date that can't be found is answered as by `!date <name>`.
 
-The bot reacts with ❌ if there are no dates for the room.
+Everyone can delete the dates they have added and their own birthday, entries added by others need power level 50
+(`power_level`). Otherwise, the bot answers e.g. `Changing towel_day, added by arthur, requires power level 50.` and ❌.
 
-### date_next
-Usage: `!date_next`  
-Display the next upcoming date or recurring date for the current room, and the next birthday, which may be today
-
-Example: `!date_next`
-> 📅 **second_breakfast · tomorrow**  
-> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
-
-The birthday person is named, not linked, so that asking doesn't notify them. A recurring date whose time has passed
-today is shown with its next occurrence. Without upcoming dates, the bot answers `No upcoming dates for this room.`,
-followed by the next birthday if there is one, without any dates at all ``No dates stored. Try `date_add`.``
-
-### date_show
-Usage: `!date_show <name or username>`  
-Display a specific date or birthday, the birthday given by the display name or user id of the birthday person
-
-Example: `!date_show towel_day`
-> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
-
-Example: a birthday  
-`!date_show marty`
-> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
-
-An unknown name is answered with `Error: date unknown not found.`
+### date_add, date_list, date_next, date_show
+Deprecated, they'll be removed in a later release: `!date_add` works like `!date <name> <date>`, `!date_list` like
+`!dates`, `!date_next` like `!date` and `!date_show` like `!date <name>`.
 
 ## Automatic messages
 
@@ -217,7 +220,8 @@ who has the room open. Other clients, including Element X, show the emoji.
 
 ## Storage
 The entries are stored per room in `plugins/dates/dates.json`, as plain JSON (`dates`), the reminders posted for today's
-entries separately (`reminded`):
+entries separately (`reminded`), and the bot's last 200 messages showing entries, which commands can reply to and whose
+numbers they can refer to (`posted`, newest first):
 ```json
 {
   "dates": {
@@ -238,7 +242,10 @@ entries separately (`reminded`):
   },
   "reminded": {
     "!room:example.org": {"dates": {"elevenses": {"occurrence": "2030-05-25T11:00:00+02:00", "stage": "day"}}}
-  }
+  },
+  "posted": [
+    {"event_id": "$list", "room": "!room:example.org", "entries": [["dates", "towel_day"], ["birthdays", "@marty:example.org"]], "numbered": true}
+  ]
 }
 ```
 Dates are stored as `YYYY-MM-DD` without a time of day, with one as ISO 8601 with their UTC offset, yearly dates and

@@ -6,13 +6,12 @@ from dataclasses import dataclass, field
 from urllib.parse import quote
 
 import datetime
-from shlex import split
 import logging
 from typing import Any
 
 from dateparser.date import DateDataParser
 
-from smith_api import CommandContext, Context, EventContext, MatrixRequestError, Message, OldState, Plugin, Room, TimerContext, UpgradeContext
+from smith_api import CommandContext, Context, EventContext, MatrixRequestError, Message, OldState, Plugin, Room, TimerContext, UpgradeContext, UserError
 
 # the plugin's logger, as ctx.log, for the functions without a context
 logger = logging.getLogger("plugins.dates")
@@ -81,8 +80,38 @@ STORAGE_VERSION: int = 2
 NO_YEAR: int = 2000
 # how dates can recur
 REPEATS: list[str] = ["yearly", "monthly", "weekly"]
-# options of date_add and date_edit: how a date recurs, "once" for a single date. Phones often replace -- with a dash
+# options of date and date_edit: how a date recurs, "once" for a single date. Phones often replace -- with a dash
 OPTION: re.Pattern = re.compile(r"^(?:--|—|–)(yearly|monthly|weekly|once)$")
+# a word of a command, or text in double quotes, also as phones and German keyboards write them
+WORD: re.Pattern = re.compile(r'"([^"]*)"|“([^”]*)”|„([^“”]*)[“”]|(\S+)')
+# the most words read as a date: "nächsten Freitag um 19:30 Uhr"
+MAX_DATE_WORDS: int = 6
+# names of months in English and German, and their abbreviations: the words a day of the month may follow ("September 22")
+MONTH_WORDS: set[str] = {
+    name
+    for month in (
+        "january january jan januar jän",
+        "february february feb februar",
+        "march march mar märz mär maerz",
+        "april april apr",
+        "may may mai",
+        "june june jun juni",
+        "july july jul juli",
+        "august august aug",
+        "september september sep sept",
+        "october october oct oktober okt",
+        "november november nov",
+        "december december dec dezember dez",
+    )
+    for name in month.split()
+}
+# words after a time that belong to it without changing it
+TIME_WORDS: set[str] = {"uhr", "h", "o'clock", "oclock"}
+# the most messages showing entries remembered, which commands can reply to
+MAX_POSTED: int = 200
+# the usage of adding and changing entries
+ADD_USAGE: str = "date <name or username> <date> [description] [--yearly|--monthly|--weekly]"
+EDIT_USAGE: str = "date_edit [<name or number>] <date or -> [description] [--yearly|--monthly|--weekly|--once]"
 # where yearly entries on February 29 occur in other years, by the value of the configuration item leap_day
 LEAP_DAY_OPTIONS: dict[str, tuple[int, int] | None] = {"february_28": (2, 28), "march_1": (3, 1), "leap_years_only": None}
 
@@ -543,15 +572,6 @@ def entry_date(text: str, birthday: bool, repeat: str | None) -> tuple[datetime.
     return parsed, True
 
 
-def take_options(args: list[str]) -> tuple[list[str], list[str]]:
-    """
-    :return: the arguments without the options (--yearly, --monthly, --weekly, --once), and the options without their dashes
-    """
-
-    options: list[str] = [match.group(1) for arg in args if (match := OPTION.match(arg))]
-    return [arg for arg in args if not OPTION.match(arg)], options
-
-
 def color(text: str, hex_color: str) -> str:
     return f'<font color="{hex_color}" data-mx-color="{hex_color}">{text}</font>'
 
@@ -776,20 +796,6 @@ def room_entries(rooms: dict[str, dict[str, dict[str, dict]]], room_id: str | No
     ]
 
 
-async def find_entry(ctx: CommandContext, name: str) -> Entry | None:
-    """
-    :return: the entry of the room a command has been sent to: the birthday of a member given by display name or user id, or
-             the date of the given name
-    """
-
-    member = await ctx.users.find(ctx.room.id, name)
-    room: dict[str, dict[str, dict]] = (await read_rooms(ctx)).get(ctx.room.id, {})
-    for kind, key in (("birthdays", member.id if member else None), ("dates", name), ("birthdays", name)):
-        if key in room.get(kind, {}):
-            return Entry.from_dict(ctx.room.id, kind, key, room[kind][key])
-    return None
-
-
 async def may_change(ctx: CommandContext, entry: Entry) -> bool:
     """
     Check whether the sender of a command may change or delete an entry: the user who added it, the birthday person and
@@ -923,50 +929,223 @@ async def skip_past_reminders(ctx: Context, entry: Entry):
         await set_reminded(ctx, entry, "now")
 
 
+@dataclass
+class Word:
+    """A word of a command, or text in quotes"""
+
+    text: str
+    quoted: bool = False
+
+
+def words_of(args: tuple[str, ...] | list[str]) -> list[Word]:
+    """
+    :return: the words of a command's arguments, text in quotes ("…", “…”, „…“) as one, e.g. a name or a date with spaces.
+             Single quotes are apostrophes, as in "Don't".
+    """
+
+    words: list[Word] = []
+    for match in WORD.finditer(" ".join(args)):
+        quoted: str | None = next((group for group in match.groups()[:3] if group is not None), None)
+        words.append(Word(quoted, True) if quoted is not None else Word(match[4].strip('"“”„')))
+    return [word for word in words if word.text or word.quoted]
+
+
+def take_word_options(words: list[Word]) -> tuple[list[Word], list[str]]:
+    """
+    :return: the words without the options (--yearly, --monthly, --weekly, --once), and the options without their dashes
+    """
+
+    options: list[str] = [match.group(1) for word in words if not word.quoted and (match := OPTION.match(word.text))]
+    return [word for word in words if word.quoted or not OPTION.match(word.text)], options
+
+
+def read_date(words: list[Word], birthday: bool, repeat: str | None) -> tuple[tuple[datetime.date | datetime.datetime, bool], int] | None:
+    """
+    Read the date at the start of words, so that it needn't be quoted: the most words that still change the date read, at
+    most MAX_DATE_WORDS. Words that don't change it belong to the description: "tomorrow 0118 999" is tomorrow, as
+    dateparser ignores the numbers, "10.01.2027 19:30" is read with the time. A date doesn't end with a number of one or
+    two digits, unless it follows the name of a month.
+    :return: the date and whether its year is known (see entry_date()), and the number of words it takes. None if the
+             words don't start with a date
+    """
+
+    if not words:
+        return None
+    if words[0].quoted:
+        quoted: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(words[0].text, birthday, repeat)
+        return (quoted, 1) if quoted else None
+    best: tuple[tuple[datetime.date | datetime.datetime, bool], int] | None = None
+    for count in range(1, min(len(words), MAX_DATE_WORDS) + 1):
+        last: str = words[count - 1].text.lower()
+        if words[count - 1].quoted:
+            break
+        # a number of the description: dateparser would read "Freitag 2" as the 2nd and "morgen 19 Uhr 5" as tomorrow,
+        # but a day of the month follows its name
+        if re.fullmatch(r"\d{1,2}", last) and (count == 1 or words[count - 2].text.lower().rstrip(".") not in MONTH_WORDS):
+            continue
+        parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(" ".join(word.text for word in words[:count]), birthday, repeat)
+        # words that belong to the date without changing it: "Uhr" after a time, the day after a month on the same day
+        # ("December 19" on December 19), the year after a day or month that is the next one anyway ("Jan 10 2027")
+        after_month: bool = count > 1 and words[count - 2].text.lower().rstrip(".") in MONTH_WORDS
+        belongs: bool = (
+            last in TIME_WORDS
+            or (after_month and re.fullmatch(r"\d{1,2}", last) is not None)
+            or (
+                count > 1
+                and re.fullmatch(r"\d{4}", last) is not None
+                and (re.fullmatch(r"\d{1,2}\.?", words[count - 2].text) is not None or words[count - 2].text.lower().rstrip(".") in MONTH_WORDS)
+            )
+        )
+        if parsed is not None and (best is None or parsed != best[0] or belongs):
+            best = (parsed, count)
+    return best
+
+
+def code(text: str) -> str:
+    """:return: text as inline code in Markdown"""
+    return f"`{text.replace('`', '')}`"
+
+
+async def remember_posted(ctx: CommandContext, sent: Any, entries: list[Entry], numbered: bool = False):
+    """
+    Remember a message showing entries, so that commands can reply to it
+    :param sent: the message
+    :param numbered: whether it's a list whose numbers commands can refer to
+    """
+
+    posted: list[dict] = await ctx.data.get("posted") or []
+    message: dict = {"event_id": sent.id, "room": ctx.room.id, "entries": [[entry.kind, entry.key] for entry in entries], "numbered": numbered}
+    await ctx.data.set("posted", [message] + posted[: MAX_POSTED - 1])
+
+
+async def replied_message(ctx: CommandContext) -> tuple[dict | None, list[Entry]]:
+    """
+    :return: the message showing entries a command replies to, None if it doesn't reply to one, and the entries it shows
+             that still exist
+    """
+
+    if not ctx.event.reply_to:
+        return None, []
+    posted: list[dict] = await ctx.data.get("posted") or []
+    message: dict | None = next((item for item in posted if item["room"] == ctx.room.id and item["event_id"] == ctx.event.reply_to), None)
+    if message is None:
+        return None, []
+    room: dict[str, dict[str, dict]] = (await read_rooms(ctx)).get(ctx.room.id, {})
+    shown: list[Entry] = [Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) for kind, key in message["entries"] if key in room.get(kind, {})]
+    return message, shown
+
+
+async def find_entry(ctx: CommandContext, reference: str | None) -> Entry:
+    """
+    Find the entry of the room a command is about: the one shown by the message it replies to without a reference;
+    otherwise the birthday of a member given by display name or user id, the date of the name (also in another case),
+    the entry at a number of the list replied to or of the room's latest list, or the one whose name begins with the
+    reference, among those of the message replied to first
+    :raises UserError: if there's no such entry, or several
+    """
+
+    prefix: str = ctx.bot.command_prefix
+    replied, shown = await replied_message(ctx)
+    if not reference:
+        if len(shown) == 1:
+            return shown[0]
+        if shown:
+            raise UserError("Which one? Add its name" + (" or number." if replied and replied["numbered"] else "."))
+        raise UserError(f"Which date? Give its name, or reply to a message showing it. `{prefix}dates` lists them.")
+
+    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
+    room: dict[str, dict[str, dict]] = rooms.get(ctx.room.id, {})
+
+    def stored(kind: str, key: str | None) -> Entry | None:
+        return Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) if key in room.get(kind, {}) else None
+
+    member = await ctx.users.find(ctx.room.id, reference)
+    for kind, key in (("birthdays", member.id if member else None), ("dates", reference), ("birthdays", reference)):
+        if found := stored(kind, key):
+            return found
+    entries: list[Entry] = room_entries(rooms, ctx.room.id)
+    if found := next((entry for entry in entries if not entry.birthday and entry.key.lower() == reference.lower()), None):
+        return found
+
+    if reference.isdigit():
+        # the number of an entry in the list replied to, or in the room's latest list
+        posted: list[dict] = await ctx.data.get("posted") or []
+        listed: dict | None = replied or next((item for item in posted if item["room"] == ctx.room.id and item["numbered"]), None)
+        if listed is None or not listed["numbered"]:
+            raise UserError(f"There's no list of dates to take number {reference} from, `{prefix}dates` lists them.")
+        position: int = int(reference) - 1
+        if not 0 <= position < len(listed["entries"]):
+            raise UserError(f"The list of dates has no number {reference}.")
+        if found := stored(*listed["entries"][position]):
+            return found
+        raise UserError(f"Number {reference} of the list of dates has been deleted.")
+
+    names: dict[str, str] = await display_names(ctx.room)
+    matching: list[Entry] = []
+    for candidates in (shown, entries):
+        matching = [entry for entry in candidates if entry_name(entry, names).lower().startswith(reference.lower())]
+        if matching:
+            break
+    if len(matching) == 1:
+        return matching[0]
+    if matching:
+        listed_names: str = ", ".join(code(entry_name(entry, names)) for entry in sorted(matching, key=Entry.sort_key)[:5])
+        raise UserError(f"Several dates begin with {code(reference)}: {listed_names}{' …' if len(matching) > 5 else ''}.")
+    raise UserError(f"No date {code(reference)} in this room, `{prefix}dates` lists them.")
+
+
+async def target(ctx: CommandContext, reference: str | None) -> Entry | None:
+    """:return: the entry a command is about (see find_entry()), None after answering why there's none"""
+
+    try:
+        return await find_entry(ctx, reference)
+    except UserError as err:
+        await ctx.reply(str(err))
+        await react(ctx, "❌")
+        return None
+
+
+async def reply_invalid_date(ctx: CommandContext, text: str):
+    """Answer a command with a date that can't be read, with examples of dates in the configured order"""
+
+    await ctx.reply(f"Couldn't read {code(text)} as a date. Dates look like {DATE_EXAMPLES[date_order()]}.")
+    await react(ctx, "❌")
+
+
+def past_note(entry: Entry) -> str:
+    """:return: a note for confirmations of a single date that has passed, which is kept but not reminded of"""
+    return " It's in the past, there won't be a reminder." if entry.is_past() else ""
+
+
+async def skip_past_reminders(ctx: Context, entry: Entry):
+    """Keep the reminders of a date added or changed to a time of today that has passed from being posted"""
+
+    if entry.is_past() and entry.is_today():
+        await set_reminded(ctx, entry, "now")
+
+
 async def reply_usage_message(ctx: CommandContext):
     """
     Reply with a detailed usage message
     """
 
     await ctx.reply(
-        "Usage: `date_add <name or username> <date in most common formats> [description] [--yearly|--monthly|--weekly]`  \n"
-        "Example: `date_add second_breakfast tomorrow`  \n"
-        'Example: `date_add flux_capacitor "in 88 days" "Great Scott!"`  \n'
-        'Example: `date_add towel_day 2030-05-25 "Don\'t forget your towel"`  \n'
-        'Example: `date_add start_of_unixtime "01.01.1970 00:00:00" The dawn of time`  \n'
-        'Example: `date_add hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!" --yearly`  \n'
-        "Dates consisting of multiple words must be enclosed in quotes.",
+        f"Usage: `{ADD_USAGE}`  \n"
+        "Example: `date second_breakfast tomorrow`  \n"
+        "Example: `date flux_capacitor in 88 days Great Scott!`  \n"
+        "Example: `date towel_day 25.05.2030 Don't forget your towel`  \n"
+        "Example: `date elevenses morgen 11 Uhr`  \n"
+        "Example: `date hobbit_day 22.9. Happy birthday, Bilbo and Frodo! --yearly`  \n"
+        'Names with spaces are enclosed in quotes, as are dates followed by a description the date would take words of: `date launch "in 3 days" 42 rockets`.',
     )
 
 
-@plugin.command()
-async def date(ctx: CommandContext, *args: str):
-    """Display the next upcoming date and birthday, or a specific date"""
+async def add_entry(ctx: CommandContext, words: list[Word]):
+    """Add a date or birthday: a name, a date and a description, and an option how it recurs"""
 
-    if len(args) == 0:
-        await date_next(ctx)
-    elif len(args) == 1:
-        await date_show(ctx, *args)
-    else:
-        await ctx.reply("Usage: `date [name or username]`")
-
-
-@plugin.command()
-async def date_add(ctx: CommandContext, *command_args: str):
-    """Add a date or birthday, optionally recurring yearly, monthly or weekly"""
-
-    if len(command_args) < 2:
-        await reply_usage_message(ctx)
-        return
-
-    name: str = command_args[0]
+    name: str = words[0].text
     room_id: str = ctx.room.id
-    # split remaining args by quoted substrings
-    try:
-        args, options = take_options(split(" ".join(command_args[1:])))
-    except ValueError:
-        await reply_usage_message(ctx)
-        return
+    args, options = take_word_options(words[1:])
     if not args or len(options) > 1:
         await reply_usage_message(ctx)
         return
@@ -978,22 +1157,24 @@ async def date_add(ctx: CommandContext, *command_args: str):
         await react(ctx, "❌")
         return
 
-    parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(args[0], member is not None, "yearly" if member else repeat)
-    if parsed is None:
-        await reply_invalid_date(ctx, args[0])
+    read: tuple[tuple[datetime.date | datetime.datetime, bool], int] | None = read_date(args, member is not None, "yearly" if member else repeat)
+    if read is None:
+        await reply_invalid_date(ctx, " ".join(word.text for word in args[:MAX_DATE_WORDS]))
         return
+    (day, year_known), count = read
 
     if member:
-        entry: Entry = Entry(room_id, member.id, parsed[0], kind="birthdays", repeat="yearly", year_known=parsed[1])
+        entry: Entry = Entry(room_id, member.id, day, kind="birthdays", repeat="yearly", year_known=year_known)
     else:
-        entry = Entry(room_id, name, parsed[0], repeat=repeat, year_known=parsed[1], description=" ".join(args[1:]))
+        entry = Entry(room_id, name, day, repeat=repeat, year_known=year_known, description=" ".join(word.text for word in args[count:]))
     entry.added_by, entry.added = ctx.event.sender, now()
 
     existing: Entry | None = next(
         (stored for stored in room_entries(await read_rooms(ctx), room_id) if (stored.kind, stored.key) == (entry.kind, entry.key)), None
     )
     if existing and not entry.birthday:
-        await ctx.reply(f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown=False)
+        sent = await ctx.reply(f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown=False)
+        await remember_posted(ctx, sent, [existing])
         return
     await store_entry(ctx, entry)
 
@@ -1007,96 +1188,65 @@ async def date_add(ctx: CommandContext, *command_args: str):
         kind: str = f"{entry.repeat.capitalize()} date" if entry.repeat else "Date"
         message = f"{kind} {entry.key} added for {summary(entry, {})}.{past_note(entry)}"
     await skip_past_reminders(ctx, entry)
-    await ctx.reply(message)
+    sent = await ctx.reply(message)
+    await remember_posted(ctx, sent, [entry])
     await react(ctx, "✅")
     # a date of today is reminded of right away
     await post_reminders(ctx)
 
 
-@plugin.command()
-async def date_del(ctx: CommandContext, *args: str):
-    """Delete a date or birthday"""
+async def show_entry(ctx: CommandContext, reference: str):
+    """Show an entry by its name, number or the beginning of its name"""
 
-    if len(args) != 1:
-        await ctx.reply("Usage: `date_del <name or username>`")
-        return
+    entry: Entry | None = await target(ctx, reference)
+    if entry:
+        sent = await ctx.reply(date_line(entry, await display_names(ctx.room)), notice=False, markdown=False)
+        await remember_posted(ctx, sent, [entry])
 
-    entry: Entry | None = await find_entry(ctx, args[0])
-    if entry is None:
-        await react(ctx, "❌")
-        return
-    if not await may_change(ctx, entry):
-        return
+
+async def show_next(ctx: CommandContext):
+    """Show the next upcoming date and the next birthday"""
 
     rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
-    rooms.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None)
-    await store_rooms(ctx, rooms)
-    # a date added again under the same name gets its reminders again
-    reminded: dict = await ctx.data.get("reminded") or {}
-    if reminded.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None):
-        await ctx.data.set("reminded", reminded)
-    await react(ctx, "✅")
+    if not rooms:
+        await ctx.reply(f"No dates stored. Try `{ctx.bot.command_prefix}date <name> <date>`.")
+        return
+
+    entries: list[Entry] = room_entries(rooms, ctx.room.id)
+    upcoming: list[Entry] = [entry for entry in entries if not entry.birthday and not entry.is_past()]
+    next_date: Entry | None = min(upcoming, key=Entry.sort_key, default=None)
+    next_birthday: Entry | None = min((entry for entry in entries if entry.birthday), key=Entry.sort_key, default=None)
+
+    if next_date is None and next_birthday is None:
+        await ctx.reply("No upcoming dates for this room.")
+        return
+    names: dict[str, str] = await display_names(ctx.room) if next_birthday else {}
+    lines: list[str] = [date_line(next_date, names) if next_date else color("No upcoming dates for this room.", GREY_COLOR)]
+    if next_birthday:
+        lines.append(date_line(next_birthday, names))
+    sent = await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
+    await remember_posted(ctx, sent, [entry for entry in (next_date, next_birthday) if entry])
 
 
 @plugin.command()
-async def date_edit(ctx: CommandContext, *command_args: str):
-    """Change a date or birthday"""
+async def date(ctx: CommandContext, *args: str):
+    """Display the next date and birthday or a date, or add a date or birthday: `date <name> <date> [description]`"""
 
-    usage: str = "Usage: `date_edit <name or username> <date or -> [description] [--yearly|--monthly|--weekly|--once]`"
-    try:
-        args, options = take_options(split(" ".join(command_args[1:])))
-    except ValueError:
-        args, options = [], ["invalid"]
-    if not command_args or len(options) > 1 or not (args or options):
-        await ctx.reply(usage)
-        return
-
-    entry: Entry | None = await find_entry(ctx, command_args[0])
-    if entry is None:
-        await ctx.reply(f"Error: date {html.escape(command_args[0])} not found.")
-        return
-    if entry.birthday and (options or len(args) > 1):
-        await ctx.reply("Birthdays recur yearly and have no description. Usage: `date_edit <username> <date>`")
-        return
-    if not await may_change(ctx, entry):
-        return
-
-    # the next occurrence as the entry recurs so far, for a yearly date without a year that doesn't recur yearly anymore
-    upcoming: datetime.date | datetime.datetime = entry.upcoming()
-    if options:
-        entry.repeat = None if options[0] == "once" else options[0]
-    if args and args[0] != "-":
-        parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(args[0], entry.birthday, entry.repeat)
-        if parsed is None:
-            await reply_invalid_date(ctx, args[0])
-            return
-        entry.date, entry.year_known = parsed
-    elif not entry.year_known and entry.repeat != "yearly":
-        # a yearly date without a year that doesn't recur yearly anymore starts with its next occurrence
-        entry.date, entry.year_known = upcoming, True
-    if len(args) > 1:
-        entry.description = " ".join(args[1:])
-
-    await store_entry(ctx, entry)
-    names: dict[str, str] = await display_names(ctx.room) if entry.birthday else {}
-    kind: str = (
-        f"Birthday of {entry_name(entry, names)}"
-        if entry.birthday
-        else f"{entry.repeat.capitalize()} date {entry.key}" if entry.repeat else f"Date {entry.key}"
-    )
-    await skip_past_reminders(ctx, entry)
-    await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}")
-    await react(ctx, "✅")
-    # a date changed to today is reminded of right away
-    await post_reminders(ctx)
+    words: list[Word] = words_of(args)
+    if not words:
+        await show_next(ctx)
+    elif len(words) == 1:
+        await show_entry(ctx, words[0].text)
+    else:
+        await add_entry(ctx, words)
 
 
 @plugin.command()
-async def date_list(ctx: CommandContext, *args: str):
-    """Display a list of all dates and birthdays"""
+async def dates(ctx: CommandContext, *args: str):
+    """List the dates and birthdays of this room, numbered for the other commands"""
 
     if len(args) > 0:
-        await ctx.reply("Usage: `date_list`")
+        await ctx.reply("Usage: `dates`")
         return
 
     entries: list[Entry] = room_entries(await read_rooms(ctx), ctx.room.id)
@@ -1114,52 +1264,150 @@ async def date_list(ctx: CommandContext, *args: str):
     )
     totals: list[str] = [plural(len(kind), unit) for kind, unit in counts if kind]
     names: dict[str, str] = await display_names(ctx.room) if counts[2][0] else {}
-    lines: list[str] = ["<b>Dates of this room</b>"] + [date_line(entry, names) for entry in single + recurring] + [f"<i>{' · '.join(totals)}</i>"]
-    await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
+    listed: list[Entry] = single + recurring
+    lines: list[str] = ["<b>Dates of this room</b>"]
+    lines += [f"{number}. {date_line(entry, names)}" for number, entry in enumerate(listed, 1)]
+    lines.append(f"<i>{' · '.join(totals)}</i>")
+    sent = await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
+    await remember_posted(ctx, sent, listed, numbered=True)
+
+
+@plugin.command()
+async def date_edit(ctx: CommandContext, *args: str):
+    """Change the date, description or recurrence of a date, or the date of a birthday"""
+
+    usage: str = f"Usage: `{EDIT_USAGE}`, without the name replying to a message showing the date"
+    words, options = take_word_options(words_of(args))
+    if len(options) > 1 or not (words or options):
+        await ctx.reply(usage)
+        return
+
+    # the entry of the message replied to, unless the first word names another one
+    replied, shown = await replied_message(ctx)
+    entry: Entry | None = shown[0] if len(shown) == 1 else None
+    if entry is not None and words and not words[0].quoted:
+        names: dict[str, str] = await display_names(ctx.room) if entry.birthday else {}
+        if words[0].text.lower() in (entry.key.lower(), entry_name(entry, names).lower()):
+            words = words[1:]
+    if entry is None:
+        if not words:
+            await ctx.reply(usage)
+            return
+        entry = await target(ctx, words[0].text)
+        if entry is None:
+            return
+        words = words[1:]
+    if not (words or options):
+        await ctx.reply(usage)
+        return
+    if entry.birthday and options:
+        await ctx.reply(f"Birthdays recur yearly and have no description. Usage: `{ctx.bot.command_prefix}date_edit <username> <date>`")
+        return
+    if not await may_change(ctx, entry):
+        return
+
+    # the next occurrence as the entry recurs so far, for a yearly date without a year that doesn't recur yearly anymore
+    upcoming: datetime.date | datetime.datetime = entry.upcoming()
+    if options:
+        entry.repeat = None if options[0] == "once" else options[0]
+    description: list[Word] = []
+    if words and words[0].text == "-" and not words[0].quoted:
+        description = words[1:]
+        if not entry.year_known and entry.repeat != "yearly":
+            # a yearly date without a year that doesn't recur yearly anymore starts with its next occurrence
+            entry.date, entry.year_known = upcoming, True
+    elif words:
+        read: tuple[tuple[datetime.date | datetime.datetime, bool], int] | None = read_date(words, entry.birthday, entry.repeat)
+        if read is None:
+            await reply_invalid_date(ctx, " ".join(word.text for word in words[:MAX_DATE_WORDS]))
+            return
+        (entry.date, entry.year_known), count = read
+        description = words[read[1] :]
+    elif not entry.year_known and entry.repeat != "yearly":
+        entry.date, entry.year_known = upcoming, True
+    if description and entry.birthday:
+        await ctx.reply(f"Birthdays recur yearly and have no description. Usage: `{ctx.bot.command_prefix}date_edit <username> <date>`")
+        return
+    if description:
+        entry.description = " ".join(word.text for word in description)
+
+    await store_entry(ctx, entry)
+    names = await display_names(ctx.room) if entry.birthday else {}
+    kind: str = (
+        f"Birthday of {entry_name(entry, names)}"
+        if entry.birthday
+        else f"{entry.repeat.capitalize()} date {entry.key}" if entry.repeat else f"Date {entry.key}"
+    )
+    await skip_past_reminders(ctx, entry)
+    sent = await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}")
+    await remember_posted(ctx, sent, [entry])
+    await react(ctx, "✅")
+    # a date changed to today is reminded of right away
+    await post_reminders(ctx)
+
+
+@plugin.command()
+async def date_del(ctx: CommandContext, *args: str):
+    """Delete a date or birthday, by its name or number, or replying to a message showing it"""
+
+    words: list[Word] = words_of(args)
+    if len(words) > 1:
+        await ctx.reply(f"Usage: `{ctx.bot.command_prefix}date_del [<name or number>]`, without the name replying to a message showing the date")
+        return
+
+    entry: Entry | None = await target(ctx, words[0].text if words else None)
+    if entry is None:
+        return
+    if not await may_change(ctx, entry):
+        return
+
+    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
+    rooms.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None)
+    await store_rooms(ctx, rooms)
+    # a date added again under the same name gets its reminders again
+    reminded: dict = await ctx.data.get("reminded") or {}
+    if reminded.get(entry.room, {}).get(entry.kind, {}).pop(entry.key, None):
+        await ctx.data.set("reminded", reminded)
+    await react(ctx, "✅")
+
+
+@plugin.command()
+async def date_add(ctx: CommandContext, *args: str):
+    """Deprecated, use `date <name> <date> [description]`"""
+
+    words: list[Word] = words_of(args)
+    if len(words) < 2:
+        await reply_usage_message(ctx)
+        return
+    await add_entry(ctx, words)
+
+
+@plugin.command()
+async def date_list(ctx: CommandContext, *args: str):
+    """Deprecated, use `dates`"""
+
+    await dates(ctx, *args)
 
 
 @plugin.command()
 async def date_next(ctx: CommandContext, *args: str):
-    """Display the next upcoming date and birthday"""
+    """Deprecated, use `date`"""
 
     if len(args) > 0:
-        await ctx.reply("Usage: `date_next`")
+        await ctx.reply("Usage: `date`")
         return
-
-    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
-    if not rooms:
-        await ctx.reply("No dates stored. Try `date_add`.")
-        return
-
-    entries: list[Entry] = room_entries(rooms, ctx.room.id)
-    upcoming: list[Entry] = [entry for entry in entries if not entry.birthday and not entry.is_past()]
-    next_date: Entry | None = min(upcoming, key=Entry.sort_key, default=None)
-    next_birthday: Entry | None = min((entry for entry in entries if entry.birthday), key=Entry.sort_key, default=None)
-
-    if next_date is None and next_birthday is None:
-        await ctx.reply("No upcoming dates for this room.")
-        return
-    names: dict[str, str] = await display_names(ctx.room) if next_birthday else {}
-    lines: list[str] = [date_line(next_date, names) if next_date else color("No upcoming dates for this room.", GREY_COLOR)]
-    if next_birthday:
-        lines.append(date_line(next_birthday, names))
-    await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
+    await show_next(ctx)
 
 
 @plugin.command()
 async def date_show(ctx: CommandContext, *args: str):
-    """Display a specific date or birthday"""
+    """Deprecated, use `date <name>`"""
 
-    if len(args) != 1:
-        await ctx.reply("Usage: `date_show <name or username>`")
-        await react(ctx, "❌")
+    words: list[Word] = words_of(args)
+    if len(words) != 1:
+        await ctx.reply("Usage: `date <name>`")
         return
-
-    entry: Entry | None = await find_entry(ctx, args[0])
-    if entry:
-        await ctx.reply(date_line(entry, await display_names(ctx.room)), notice=False, markdown=False)
-    else:
-        await ctx.reply(f"Error: date {args[0]} not found.")
+    await show_entry(ctx, words[0].text)
 
 
 @plugin.daily("00:00")
