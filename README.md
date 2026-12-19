@@ -70,7 +70,8 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 ### Running the bot
 - ✔ lightweight: one `config.yaml` and a store directory, no database, web interface or container needed
 - ✔ survives temporary homeserver outages, e.g. during restarts
-- ✔ follows Debian stable: never needs a newer Python or newer system libraries than Debian stable ships
+- ✔ follows Debian stable: never needs a newer Python or newer system libraries than Debian stable ships, and keeps
+  running on the previous one for six months after a new release
 - ✔ tested before each release against two federated homeservers, with a public list of all accepted MSCs and how far
   the bot supports them ([docs/MSCs.md](docs/MSCs.md))
 - ❌ user management
@@ -90,9 +91,10 @@ in case that doesn't fit your expectations: release v0.0.10 is the last one with
 
 The baseline for everything the bot needs from the operating system, like the Python version and system libraries, is
 [Debian stable](https://www.debian.org/releases/stable/) (currently Debian 13 "trixie"): it never requires anything
-newer than Debian stable ships. When a new Debian stable is released, these minimums are raised as far as it allows.
-Python packages installed with `pip install -r requirements.txt` aren't affected and may be newer than Debian's own
-packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
+newer than Debian stable ships. Older systems, like Debian oldstable, aren't supported. When a new Debian stable is
+released, the previous one stays supported for six more months, then these minimums are raised as far as the new one
+allows. Python packages installed with `pip install -r requirements.txt` aren't affected and may be newer than
+Debian's own packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
 
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
 - [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) 0.26.x with end-to-end-encryption enabled
