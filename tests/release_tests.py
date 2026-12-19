@@ -1161,7 +1161,8 @@ async def run(args) -> bool:
             alice,
             main,
             "help",
-            rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}{re.escape(' ' + BUILD if BUILD else '')}\*$",
+            rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}{re.escape(' ' + BUILD if BUILD else '')}"
+            rf" on {'matrix-rust-sdk' if args.migrate or backend == 'rust' else 'matrix-nio'}\*$",
         )
         await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo \[<words> \.\.\.\]`: ")
         await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")

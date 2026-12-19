@@ -153,6 +153,11 @@ class Host(ABC):
 
     @property
     @abstractmethod
+    def backend(self) -> str:
+        """The bot's Matrix client, as `matrix.backend` selects it: `nio` (matrix-nio) or `rust` (matrix-rust-sdk)"""
+
+    @property
+    @abstractmethod
     def rate_limited(self) -> bool:
         """Whether the homeserver has rate-limited the bot's messages within the last minute"""
 

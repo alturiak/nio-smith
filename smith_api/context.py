@@ -260,6 +260,11 @@ class Bot:
         return self.__host.build
 
     @property
+    def backend(self) -> str:
+        """The bot's Matrix client, as `matrix.backend` selects it: `nio` (matrix-nio) or `rust` (matrix-rust-sdk)"""
+        return self.__host.backend
+
+    @property
     def rate_limited(self) -> bool:
         """
         Whether the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional

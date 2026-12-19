@@ -73,6 +73,9 @@ class EventSink(ABC):
 class Backend(ABC):
     """The Matrix client of the bot"""
 
+    # the client's name, as matrix.backend selects it: nio or rust
+    name: str
+
     @property
     @abstractmethod
     def user_id(self) -> str:

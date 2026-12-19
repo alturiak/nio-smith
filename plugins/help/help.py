@@ -2,6 +2,9 @@ from smith_api import CommandContext, CommandSummary, Plugin, PluginSummary
 
 plugin = Plugin("help", category="General", description="Provide helpful help")
 
+# the Matrix clients of ctx.bot.backend, by the names users know them by
+CLIENTS: dict[str, str] = {"nio": "matrix-nio", "rust": "matrix-rust-sdk"}
+
 
 def build_sorted_text_output(headline: str, content: list[tuple[str, str, int | None]], prefix: str = "") -> str:
     """
@@ -37,7 +40,9 @@ async def help(ctx: CommandContext, plugin_name: str | None = None):
         # print loaded plugins
         plugin_texts: list[tuple[str, str, int | None]] = [(summary.name, summary.description, 0) for summary in plugins.values()]
         headline: str = f"**Available Plugins in this room**  \nuse `{prefix}help <pluginname>` to get detailed help"
-        help_text: str = build_sorted_text_output(headline, plugin_texts) + f"\n*nio-smith v{ctx.bot.version}{' ' + ctx.bot.build if ctx.bot.build else ''}*"
+        build: str = f" {ctx.bot.build}" if ctx.bot.build else ""
+        client: str = CLIENTS.get(ctx.bot.backend, ctx.bot.backend)
+        help_text: str = build_sorted_text_output(headline, plugin_texts) + f"\n*nio-smith v{ctx.bot.version}{build} on {client}*"
 
     else:
         # print plugin-specific commands

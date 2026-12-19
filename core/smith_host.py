@@ -115,6 +115,10 @@ class BackendHost(Host):
         return BUILD
 
     @property
+    def backend(self) -> str:
+        return self.__backend.name
+
+    @property
     def rate_limited(self) -> bool:
         return self.__backend.rate_limited
 

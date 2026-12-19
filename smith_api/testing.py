@@ -112,6 +112,10 @@ class FakeHost(Host):
         return ""
 
     @property
+    def backend(self) -> str:
+        return "nio"
+
+    @property
     def rate_limited(self) -> bool:
         return self.__bot.rate_limited
 

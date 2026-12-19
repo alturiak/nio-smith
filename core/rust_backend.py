@@ -97,6 +97,8 @@ async def call(request: Awaitable[T]) -> T:
 class RustBackend(Backend):
     """The Matrix client of the bot on the Rust module"""
 
+    name: str = "rust"
+
     def __init__(self, config: Any):
         """
         :param config: the bot's configuration (core.config.Config)

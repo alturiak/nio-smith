@@ -1031,14 +1031,15 @@ if the plugin logs more.
   `xkcd`: Fetch an xkcd-comic and post it to the room  
   `youtube`: Watches for youtube links and posts video title, description, thumbnail and other various details  
   
-  *nio-smith v0.0.12 +5 (6b03953)*
+  *nio-smith v0.0.12 +5 (6b03953) on matrix-rust-sdk*
   ```
   The last line is the bot's version from `pyproject.toml`, followed by the number of commits since the version's tag and
   the latest commit, as `git describe --tags --long --dirty --match v<version>` tells (`(6b03953, modified)` with
-  uncommitted changes, only the commit without a tag for the version, nothing on the tag itself).
-- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v0.0.12 \+5 \(6b03953\)\*$``,
-  with the prefix the script has been given (`--prefix`), and the version and commits of the repository the script runs
-  from, which the bot runs from too
+  uncommitted changes, only the commit without a tag for the version, nothing on the tag itself), then the Matrix client
+  the bot runs on, matrix-nio or matrix-rust-sdk (`matrix.backend`).
+- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v0.0.12 \+5 \(6b03953\) on matrix-rust-sdk\*$``,
+  with the prefix the script has been given (`--prefix`), the version and commits of the repository the script runs
+  from, which the bot runs from too, and the client of the bot's configuration (matrix-rust-sdk with `--migrate`)
 
 #### `help <plugin>`
 

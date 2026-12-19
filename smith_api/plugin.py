@@ -14,7 +14,7 @@ from smith_api.errors import DeclarationError
 from smith_api.types import Edit, Event, Message, Reaction
 
 # the version of the interface, see Plugin(api=)
-API_VERSION: int = 3
+API_VERSION: int = 4
 
 COMMAND_NAME = re.compile(r"^\w+$")
 

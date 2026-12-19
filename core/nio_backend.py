@@ -81,6 +81,8 @@ def event_source(event: Any) -> dict:
 class NioBackend(Backend):
     """The Matrix client of the bot on matrix-nio"""
 
+    name: str = "nio"
+
     def __init__(self, config: Any):
         """
         Creates the client and restores the room state of the last run, before the plugins are loaded
