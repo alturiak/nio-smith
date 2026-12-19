@@ -1,12 +1,13 @@
 Rewriting the core in Rust
 ===
 
-Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch. The spike
+Plan for replacing matrix-nio with the official Matrix Rust SDK, developed on the `rust-rewrite` branch, which was
+merged into `master` and removed on 2026-12-19. The spike
 (phase 1) is done, see [Spike results](#spike-results). Phases 2 and 3 are done on `master`: the package `smith_api`, run by
 the plugin loader directly, with the old interface running through an adapter (see [Plugin loader](#plugin-loader)), its
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
-matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 follow on this branch, merged
+matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
 phase 8, the tests, are done.
 
