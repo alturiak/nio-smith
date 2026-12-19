@@ -412,6 +412,7 @@ class Context:
         mentions: bool = True,
         delay: int = 0,
         msgtype: str = "",
+        ref: Any = None,
     ) -> SentMessage:
         """
         Send a message or notice to a room
@@ -427,6 +428,9 @@ class Context:
         :param delay: milliseconds to show the bot as typing before a message (not a notice) is sent, at most 1000
         :param msgtype: another msgtype of a message (not a notice) than `m.text`, e.g. a chat effect like `nic.custom.confetti`,
                         which Element shows to everyone who has the room open, if the text is its emoji
+        :param ref: JSON values the plugin reads back from the message with Room.ref_of() or Room.read_message(), e.g. the
+                    item it shows, for commands replying to it or reactions to it. Kept in the message itself (readable by
+                    the room's members), only for this plugin, and only taken from messages of the bot
         :return: the sent message, e.g. to edit it later
         :raises MatrixRequestError: if it couldn't be sent
         """
@@ -440,6 +444,7 @@ class Context:
             mentions=mentions,
             delay=delay,
             msgtype=msgtype,
+            ref=normalised("ref of a message", ref),
         )
         event_id: str = await self._host.send(room_id, text, options)
         return SentMessage(self._host, room_id, event_id, notice=notice)
@@ -533,6 +538,7 @@ class RoomContext(Context):
         mentions: bool = True,
         delay: int = 0,
         msgtype: str = "",
+        ref: Any = None,
     ) -> SentMessage:
         """Send a message or notice to the room of the command or event, see send()"""
 
@@ -547,6 +553,7 @@ class RoomContext(Context):
             mentions=mentions,
             delay=delay,
             msgtype=msgtype,
+            ref=ref,
         )
 
 

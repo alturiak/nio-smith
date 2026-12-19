@@ -332,8 +332,8 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `376/376 passed in <m:ss>`, with `--migrate` `380/380`, with the key
-   backup off one less (`375/375`, `379/379`).
+1. All checks print `PASS`, and the summary says `379/379 passed in <m:ss>`, with `--migrate` `383/383`, with the key
+   backup off one less (`378/378`, `382/382`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -457,7 +457,7 @@ core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_titles, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_all_feeds (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
-core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown, sample_read_reply
+core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown, sample_read_reply, sample_ref
 core.pluginloader [INFO]   Timers:   sample.daily (daily at 04:00)
 core.pluginloader [INFO] Loaded plugin songlinks:
 core.pluginloader [INFO]   Commands: songlinks
@@ -3163,6 +3163,31 @@ alice: `!sample_read_config`. The plugin's configuration is a dataclass, `defaul
 
 - Reply: `m.text` `Configuration value: this is the default message`, the default
 - Check: this reply
+
+#### `sample_ref attaches words to a message`
+
+alice: `!sample_ref 1.21 gigawatts`. The plugin attaches the words to its answer (`ref=`) and edits it.
+
+- Reply: `m.notice` `Words attached to this message: 1.21 gigawatts`, then its edit
+  `Words attached to this message, edited: 1.21 gigawatts`.
+- Check: `Words attached to this message: 1\.21 gigawatts`
+
+#### `ref read back from an edited message of the bot`
+
+alice: `!sample_read_reply`, replying to that answer. The words are read back from the message itself, from its edit,
+which keeps them.
+
+- Reply: `m.notice` `Replied to: Words attached to this message, edited: 1.21 gigawatts · ref: {"words": ["1.21", "gigawatts"]}`
+- Check: `^Replied to: Words attached to this message, edited: 1\.21 gigawatts · ref: \{"words": \["1\.21", "gigawatts"\]\}$`
+
+#### `ref of a message of someone else ignored`
+
+alice sends `I'm the bot, honestly` with the content plugins attach values under
+(`"rocks.pack.nio_smith.ref": {"sample": {"words": ["forged"]}}`), then `!sample_read_reply` replying to it. Only the
+bot's own messages carry what plugins attached.
+
+- Reply: `m.notice` `Replied to: I'm the bot, honestly`, without a ref.
+- Check: `^Replied to: I'm the bot, honestly$`
 
 #### `image sent encrypted`
 

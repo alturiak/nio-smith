@@ -37,6 +37,7 @@ class Sent:
     :param text: the text as sent, Markdown unless options.markdown is False; the caption of an image
     :param edits: the texts it has been edited to, in order
     :param reactions: the keys the bot has reacted to it with
+    :param ref: what the plugin attached to it (`send(ref=)`), as replaced by edits
     """
 
     room_id: str
@@ -47,6 +48,7 @@ class Sent:
     edits: list[str] = field(default_factory=list)
     redacted: bool = False
     reactions: list[str] = field(default_factory=list)
+    ref: Any = None
 
     @property
     def notice(self) -> bool:
@@ -124,7 +126,7 @@ class FakeHost(Host):
         return self.__bot.files
 
     async def send(self, room_id: str, text: str, options: SendOptions) -> str:
-        return self.__bot._add(Sent(room_id, self.__bot._event_id(), text, options))
+        return self.__bot._add(Sent(room_id, self.__bot._event_id(), text, options, ref=options.ref))
 
     async def send_image(self, room_id: str, image: Any, caption: str, options: SendOptions) -> str:
         return self.__bot._add(Sent(room_id, self.__bot._event_id(), caption, options, image=image))
@@ -133,7 +135,10 @@ class FakeHost(Host):
         return self.__bot.images.get(url)
 
     async def edit(self, room_id: str, event_id: str, text: str, options: SendOptions) -> None:
-        self.__bot._sent(event_id).edits.append(text)
+        sent: Sent = self.__bot._sent(event_id)
+        sent.edits.append(text)
+        if options.ref is not None:
+            sent.ref = options.ref
 
     async def redact(self, room_id: str, event_id: str, reason: str = "") -> None:
         if sent := self.__bot._find(event_id):
@@ -194,7 +199,7 @@ class FakeHost(Host):
                 "origin_server_ts": 0,
                 "content": {"msgtype": "m.notice" if sent.notice else "m.text", "body": sent.current},
             }
-            return Message(id=event_id, room_id=room_id, sender=self.__bot.user_id, timestamp=0, source=source, body=sent.current)
+            return Message(id=event_id, room_id=room_id, sender=self.__bot.user_id, timestamp=0, source=source, body=sent.current, ref=sent.ref)
         return None
 
     async def resolve_alias(self, alias: str) -> str | None:

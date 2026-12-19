@@ -29,6 +29,8 @@ class SendOptions:
     :param mentions: whether the users linked in the message are mentioned, notifying them
     :param delay: milliseconds to show the bot as typing before a message (not a notice) is sent, at most 1000
     :param msgtype: another msgtype of a message (not a notice) than `m.text`, e.g. a chat effect like `nic.custom.confetti`
+    :param ref: JSON values the plugin reads back from the message (Message.ref), e.g. what it shows; for edits None keeps
+                the message's
     """
 
     notice: bool = True
@@ -39,6 +41,7 @@ class SendOptions:
     mentions: bool = True
     delay: int = 0
     msgtype: str = ""
+    ref: Any = None
 
 
 @dataclass(frozen=True, kw_only=True)

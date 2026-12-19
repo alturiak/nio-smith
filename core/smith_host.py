@@ -72,11 +72,16 @@ class BackendHost(Host):
                 mention_room=options.mention_room,
                 mention_users=options.mentions,
                 msgtype="" if options.notice else options.msgtype,
+                ref=self.__ref(options),
             )
         except MatrixRequestError as err:
             # not the message itself, it may contain confidential data
             logger.warning(f"Error sending a message to {room_id}: {err}")
             raise
+
+    def __ref(self, options: SendOptions) -> dict | None:
+        """:return: what the plugin attaches to a message, under its name, None if it attaches nothing"""
+        return {self.plugin_name: options.ref} if options.ref is not None else None
 
     async def edit(self, room_id: str, event_id: str, text: str, options: SendOptions) -> None:
         if options.expanded:
@@ -91,6 +96,7 @@ class BackendHost(Host):
                 link_previews=options.link_previews,
                 mention_room=options.mention_room,
                 mention_users=options.mentions,
+                ref=self.__ref(options),
             )
         except MatrixRequestError as err:
             # edits are best effort, like updates of notices
@@ -183,6 +189,8 @@ class BackendHost(Host):
         if isinstance(relation, dict) and relation.get("m.in_reply_to"):
             body = strip_reply_fallback(body)
         formatted: Any = content.get("formatted_body")
+        # what the plugin attached, only from the bot's own messages: anyone else could put anything there
+        refs: Any = content.get(messages.REF_KEY) if source["sender"] == self.__backend.user_id else None
         return Message(
             id=source["event_id"],
             room_id=room_id,
@@ -191,6 +199,7 @@ class BackendHost(Host):
             source=source | {"content": content},
             body=body,
             formatted_body=formatted if isinstance(formatted, str) else None,
+            ref=refs.get(self.plugin_name) if isinstance(refs, dict) else None,
         )
 
     async def members(self, room_id: str) -> dict[str, str]:

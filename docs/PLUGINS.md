@@ -47,7 +47,8 @@ All handlers are coroutine functions (`async def`).
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
   keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited`,
   `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`, version 3 `ctx.bot.find_room()`
-  and `ctx.bot.build`, version 4 `ctx.bot.backend`
+  and `ctx.bot.build`, version 4 `ctx.bot.backend`,
+  `ref=` for `send()`, `reply()` and `SentMessage.edit()`, `Message.ref` and `Room.ref_of()`
 
 ## Declarations
 
@@ -118,7 +119,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
-| `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=, msgtype=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
+| `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=, msgtype=, ref=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
 | `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
 | `await ctx.fetch_image(url)` | an image from a URL, `None` if it couldn't be fetched or isn't one |
 | `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
@@ -130,17 +131,36 @@ Contexts of commands, events and buttons also have:
 
 | Member | What it offers |
 |---|---|
-| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `has_name` (a name or an address, clients name other rooms after their members), `invited` (the invited members), `await members()`, `await member(user_id)`, `await power_level(user_id)`, `await read_message(event_id)` (a `Message` in the room, e.g. the one a command replies to: its current text with edits, notices too, `None` if the bot can't read it or doesn't trust the device it was sent from), `message(event_id)` (a `SentMessage` to edit, redact or react to) |
+| `ctx.room` | `Room` with `id`, `name`, `version`, `encrypted`, `member_count`, `is_direct`, `has_name` (a name or an address, clients name other rooms after their members), `invited` (the invited members), `await members()`, `await member(user_id)`, `await power_level(user_id)`, `await read_message(event_id)` (a `Message` in the room, e.g. the one a command replies to: its current text with edits, notices too, `None` if the bot can't read it or doesn't trust the device it was sent from), `await ref_of(event_id)` (what the plugin attached to a message of the bot, see [Messages showing items](#messages-showing-items)), `message(event_id)` (a `SentMessage` to edit, redact or react to) |
 | `ctx.sender` | `User` with `id`, `server`, `await display_name()`, `await link()` (a link with the display name, which mentions the user) |
 | `await ctx.reply(text, ...)` | sends to the room of the command or event, like `send()` |
 
-`SentMessage`: `id`, `room_id`, `await edit(text)`, `await redact(reason)`, `await react(key)`,
+`SentMessage`: `id`, `room_id`, `await edit(text, ref=)`, `await redact(reason)`, `await react(key)`,
 `await add_buttons({key: handler})`, `await remove_buttons(keys)`, `buttons()`.
 
 `expanded` is Markdown shown only after expanding the message, e.g. details below a summary. `mentions` decides whether
 users linked in the text are notified, `mention_room` whether the whole room is (`@room`). `delay` shows the bot as typing
 for up to a second before sending a message. `msgtype` sends a message with another msgtype than `m.text`, e.g. a chat
 effect like `nic.custom.confetti`, which Element shows to everyone who has the room open if the text is its emoji.
+
+### Messages showing items
+
+A message that shows items of the plugin, e.g. a date or a numbered list of ideas, carries what it shows with `ref=`:
+JSON values, which `await ctx.room.ref_of(event_id)` reads back, e.g. for a command replying to the message or a reaction
+to it. The plugin doesn't have to remember its messages, also not for how long, and every message it sent can be
+replied to, however old.
+
+    sent = await ctx.reply(f"Added {name}", ref={"date": name})
+    ...
+    reference = await ctx.room.ref_of(ctx.event.reply_to)     # {"date": name}, None if it isn't such a message
+
+- The values are kept in the message's content (`rocks.pack.nio_smith.ref`, by plugin name): encrypted in encrypted
+  rooms, but readable by the room's members, so they shouldn't hold more than the message shows.
+- Each plugin reads only what it attached itself, and only from messages of the bot: anyone could send a message with
+  the same content.
+- Edits keep the values, `edit(text, ref=)` replaces them.
+- Reading them fetches the message, a request to the homeserver per lookup, and `None` comes back if the bot can't read
+  it (see `read_message()`). Messages from before the plugin attached anything have nothing attached.
 
 ## Errors
 
@@ -368,7 +388,7 @@ async def test_cake():
   are raised to the test.
 - `await bot.run_timer(handler)`, `await bot.run_scheduled(now)` (the scheduled calls due at a time),
   `await bot.start()`, `await bot.stop()`, `await bot.upgrade_room(old_room_id, new_room_id)`.
-- `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`),
+- `bot.sent`: what the plugin sent (`text`, `notice`, `edits`, `current`, `redacted`, `reactions`, `image`, `ref`),
   `bot.texts(room_id)`: the current texts of those not redacted. `bot.watches`, `bot.buttons`, `bot.scheduled`,
   `bot.dynamic_commands`, `bot.left`, `bot.upgrades`; `bot.room_names`, `bot.invited`, `bot.profiles`, `bot.aliases` and `bot.images` set what
   room names, invited members, `ctx.users.profile()`, room addresses and `ctx.fetch_image()` find. `bot.messages`: the

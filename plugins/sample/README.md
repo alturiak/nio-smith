@@ -254,5 +254,16 @@ the message, also after the bot's session has changed (e.g. when moving to the R
 Example: as a reply to `Roads? Where we're going, we don't need roads.`
 > Replied to: Roads? Where we're going, we don't need roads.
 
+Replying to a message of `sample_ref`, the answer ends with what the plugin attached to it:
+> Replied to: Words attached to this message, edited: 1.21 gigawatts · ref: {"words": ["1.21", "gigawatts"]}
+
 Without a reply: `Reply to a message with this command`. If the message can't be read (e.g. not decrypted, or not a
 message): `Could not read the message replied to`
+
+### sample_ref
+Usage: `!sample_ref <words>`  
+Attach the words to a message (`ref=`), and edit it: replying `!sample_read_reply` to it reads them back, from the
+message itself instead of the plugin's data. Edits keep them.
+
+Example: `!sample_ref 1.21 gigawatts`
+> Words attached to this message, edited: 1.21 gigawatts

@@ -72,7 +72,9 @@ backend.
 #### `core/messages.py`
 
 The content of the bot's messages: Markdown converted to HTML, the plain-text body, mentions, link previews, edits
-that only change something if the text differs, images with their BlurHash. Sends them through the backend.
+that only change something if the text differs, images with their BlurHash, and what plugins attach to messages
+(`REF_KEY`, by plugin name, kept by edits; `core/smith_host.py` only reads it back from the bot's own messages). Sends
+them through the backend.
 
 #### `core/callbacks.py`
 

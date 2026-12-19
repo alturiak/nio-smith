@@ -118,9 +118,19 @@ class SentMessage:
         self.id: str = event_id
         self.notice: bool = notice
 
-    async def edit(self, text: str, *, expanded: str = "", link_previews: bool = True, mention_room: bool = False, mentions: bool = True):
-        """Replace the message's text (Markdown), if it differs. Only messages of the bot can be edited"""
-        options = SendOptions(notice=self.notice, expanded=expanded, link_previews=link_previews, mention_room=mention_room, mentions=mentions)
+    async def edit(self, text: str, *, expanded: str = "", link_previews: bool = True, mention_room: bool = False, mentions: bool = True, ref: Any = None):
+        """
+        Replace the message's text (Markdown), if it differs. Only messages of the bot can be edited
+        :param ref: replaces what the plugin attached to the message (see Context.send()), kept if None
+        """
+        options = SendOptions(
+            notice=self.notice,
+            expanded=expanded,
+            link_previews=link_previews,
+            mention_room=mention_room,
+            mentions=mentions,
+            ref=normalised("ref of a message", ref),
+        )
         await self.__host.edit(self.room_id, self.id, text, options)
 
     async def redact(self, reason: str = "") -> None:
@@ -264,11 +274,22 @@ class Room:
     async def read_message(self, event_id: str) -> "Message | None":
         """
         A message in the room, e.g. the one a command replies to (Message.reply_to): its current text, taking edits into
-        account, without the quote of the message it replies to itself (a reply fallback). Notices are read too. None if
-        it isn't a text message, can't be fetched or decrypted, or, as with the messages the bot passes to plugins, was
-        sent from a device the bot doesn't trust
+        account, without the quote of the message it replies to itself (a reply fallback), and what the plugin attached to
+        it if the bot sent it (Message.ref). Notices are read too. None if it isn't a text message, can't be fetched or
+        decrypted, or, as with the messages the bot passes to plugins, was sent from a device the bot doesn't trust
         """
         return await self.__host.read_message(self.id, event_id)
+
+    async def ref_of(self, event_id: str | None) -> Any:
+        """
+        What the plugin attached to a message of the bot it sent (`send(ref=)`), e.g. the item a message a command replies
+        to (Message.reply_to) or a reaction reacts to (Reaction.relates_to) shows. None if it has nothing attached, isn't
+        the bot's or can't be read (see read_message()), or event_id is None
+        """
+        if event_id is None:
+            return None
+        message: Message | None = await self.read_message(event_id)
+        return message.ref if message else None
 
     def message(self, event_id: str, notice: bool = False) -> SentMessage:
         """A message in the room, to edit, redact or react to. `notice` keeps an edited notice a notice"""
@@ -314,10 +335,13 @@ class Message(Event):
 
     :param body: the plain text
     :param formatted_body: the HTML, if there is one
+    :param ref: what the plugin attached to a message of the bot it sent (`send(ref=)`), read with Room.read_message():
+                None for messages of others, of other plugins or without one
     """
 
     body: str
     formatted_body: str | None = None
+    ref: Any = None
 
     @property
     def reply_to(self) -> str | None:

@@ -4,6 +4,7 @@ release tests use it to check the parts of the interface the other plugins don't
 """
 
 import asyncio
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from random import randrange
@@ -383,4 +384,18 @@ async def sample_read_reply(ctx: CommandContext):
     original: Message | None = await ctx.room.read_message(ctx.event.reply_to)
     if original is None:
         raise UserError("Could not read the message replied to")
-    await ctx.reply(f"Replied to: {original.body}")
+    # what this plugin attached to a message of the bot, e.g. with sample_ref
+    attached: str = f" · ref: {json.dumps(original.ref)}" if original.ref is not None else ""
+    await ctx.reply(f"Replied to: {original.body}{attached}")
+
+
+@plugin.command()
+async def sample_ref(ctx: CommandContext, *words: str):
+    """Attach the words to a message, edit it, and read them back by replying sample_read_reply to it"""
+
+    if not words:
+        raise UserError("Usage: `sample_ref <words>`")
+    # what a message shows, for commands replying to it or reactions to it, kept in the message instead of the plugin's data
+    sent = await ctx.reply(f"Words attached to this message: {' '.join(words)}", ref={"words": list(words)})
+    # edits keep it
+    await sent.edit(f"Words attached to this message, edited: {' '.join(words)}")

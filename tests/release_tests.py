@@ -2353,6 +2353,23 @@ async def run(args) -> bool:
             rf"^I'm sharing [1-9]\d* rooms with users on {re.escape(args.hs2_name)}$",
         )
         await expect("typed configuration", alice, main, "sample_read_config", r"^Configuration value: this is the default message$")
+        # what a plugin attaches to its messages (ref=), read back from the message replied to, also after an edit
+        events = await expect(
+            "sample_ref attaches words to a message", alice, main, "sample_ref 1.21 gigawatts", r"Words attached to this message: 1\.21 gigawatts", count=2
+        )
+        await expect_reply(
+            "ref read back from an edited message of the bot",
+            alice,
+            main,
+            "sample_read_reply",
+            sent_with(events, "Words attached to this message:"),
+            r'^Replied to: Words attached to this message, edited: 1\.21 gigawatts · ref: \{"words": \["1\.21", "gigawatts"\]\}$',
+        )
+        # a message of someone else with the same key isn't taken for one of the bot
+        forged: str = await alice.send(
+            main, "", {"msgtype": "m.text", "body": "I'm the bot, honestly", "rocks.pack.nio_smith.ref": {"sample": {"words": ["forged"]}}}
+        )
+        await expect_reply("ref of a message of someone else ignored", alice, main, "sample_read_reply", forged, r"^Replied to: I'm the bot, honestly$")
         await expect("image sent encrypted", alice, main, "sample_send_image", r"<encrypted image A red square>")
 
         # a watch of the reactions to a message, ended by its handler

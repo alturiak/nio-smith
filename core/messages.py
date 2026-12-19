@@ -21,6 +21,10 @@ from smith_api.errors import MatrixRequestError
 
 logger = logging.getLogger(__name__)
 
+# the key of a message's content under which plugins attach JSON values to the bot's messages, by plugin name, e.g. the item
+# a message shows for commands replying to it (smith_api: send(ref=), Message.ref)
+REF_KEY: str = "rocks.pack.nio_smith.ref"
+
 # tags removed from the plain-text body of messages, anything else in angle brackets is kept as text, e.g. placeholders like
 # `help <pluginname>` or nicks in quotes
 # fmt: off
@@ -104,6 +108,7 @@ def text_content(
     mention_room: bool = False,
     msgtype: str = "",
     mention_users: bool = True,
+    ref: dict | None = None,
 ) -> dict:
     """
     The content of a message
@@ -115,6 +120,7 @@ def text_content(
     :param msgtype: a custom msgtype instead of `m.notice` or `m.text`, e.g. a chat effect. Clients which don't know it
                     show the body.
     :param mention_users: whether it mentions the users linked in it, notifying them
+    :param ref: what plugins attach to it, by plugin name (REF_KEY)
     """
 
     formatted: str = commonmark.commonmark(text) if markdown else text
@@ -127,11 +133,20 @@ def text_content(
     }
     if not link_previews:
         content.update(NO_LINK_PREVIEWS)
+    if ref:
+        content[REF_KEY] = ref
     return content
 
 
 def replacement_content(
-    event_id: str, text: str, message_type: str, link_previews: bool, mention_room: bool, mention_users: bool, current_content: dict
+    event_id: str,
+    text: str,
+    message_type: str,
+    link_previews: bool,
+    mention_room: bool,
+    mention_users: bool,
+    current_content: dict,
+    ref: dict | None = None,
 ) -> dict | None:
     """
     The content of an edit of a message
@@ -139,7 +154,8 @@ def replacement_content(
     :param text: its new text, Markdown
     :param message_type: its msgtype, e.g. `m.notice`
     :param current_content: its current content, taking earlier edits into account
-    :return: the content, None if the text and HTML wouldn't change
+    :param ref: what plugins attach to it, by plugin name, replacing the current values of these plugins (REF_KEY)
+    :return: the content, None if the text, HTML and what plugins attach wouldn't change
     """
 
     replacement: dict = {
@@ -148,7 +164,16 @@ def replacement_content(
         "body": strip_tags(text),
         "formatted_body": commonmark.commonmark(text),
     }
-    if replacement["body"] == current_content.get("body") and replacement["formatted_body"] == current_content.get("formatted_body"):
+    # the new content replaces the original one: what plugins attached is kept
+    current_ref: Any = current_content.get(REF_KEY)
+    new_ref: dict = (current_ref if isinstance(current_ref, dict) else {}) | (ref or {})
+    if new_ref:
+        replacement[REF_KEY] = new_ref
+    if (
+        replacement["body"] == current_content.get("body")
+        and replacement["formatted_body"] == current_content.get("formatted_body")
+        and replacement.get(REF_KEY) == current_content.get(REF_KEY)
+    ):
         return None
     replacement["m.mentions"] = mentions(replacement["formatted_body"], mention_room, mention_users)
     # the fallback for clients that don't support edits is marked with "* "
@@ -185,6 +210,7 @@ async def send_text(
     mention_room: bool = False,
     msgtype: str = "",
     mention_users: bool = True,
+    ref: dict | None = None,
 ) -> str:
     """
     Send a message, see text_content()
@@ -192,7 +218,8 @@ async def send_text(
     :raises MatrixRequestError: if it couldn't be sent
     """
 
-    return await backend.send(room_id, "m.room.message", text_content(text, notice, markdown, link_previews, mention_room, msgtype, mention_users))
+    content: dict = text_content(text, notice, markdown, link_previews, mention_room, msgtype, mention_users, ref)
+    return await backend.send(room_id, "m.room.message", content)
 
 
 async def send_reaction(backend: Backend, room_id: str, event_id: str, key: str) -> str:
@@ -240,12 +267,14 @@ async def edit_text(
     link_previews: bool = True,
     mention_room: bool = False,
     mention_users: bool = True,
+    ref: dict | None = None,
 ) -> str | None:
     """
     Edit a message of the bot, if its text changes: gets the message and its latest edit first to compare the current
     content with the new one
     :param event_id: the original message
     :param text: its new text, Markdown
+    :param ref: what plugins attach to it, by plugin name, see replacement_content()
     :return: the event id of the edit, None if the message hasn't been edited, as it wouldn't change or couldn't be fetched
     :raises MatrixRequestError: if the edit couldn't be sent
     """
@@ -254,7 +283,7 @@ async def edit_text(
     if not original or not events.content(original):
         return None
     current: dict = await latest_content(backend, room_id, original)
-    content: dict | None = replacement_content(event_id, text, message_type, link_previews, mention_room, mention_users, current)
+    content: dict | None = replacement_content(event_id, text, message_type, link_previews, mention_room, mention_users, current, ref)
     if content is None:
         return None
     return await backend.send(room_id, "m.room.message", content)
