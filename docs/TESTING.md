@@ -332,8 +332,8 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `338/338 passed in <m:ss>`, with `--migrate` `342/342`, with the key
-   backup off one less (`337/337`, `341/341`).
+1. All checks print `PASS`, and the summary says `359/359 passed in <m:ss>`, with `--migrate` `363/363`, with the key
+   backup off one less (`358/358`, `362/362`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
