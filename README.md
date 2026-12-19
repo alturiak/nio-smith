@@ -7,7 +7,13 @@ Nio Smith
 
 A plugin-based bot for [@matrix-org](https://github.com/matrix-org), supporting room version 12 and ready for the upcoming invisible crypto.  
 Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html), now with lots of improvements on top.
-It's starting point was the lovely [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453).
+Since v0.1.1, the bot can optionally run on a new Matrix client built on the official
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`), which will replace matrix-nio:
+matrix-nio isn't well maintained and implements none of Matrix 2.0, so the bot needs workarounds for cross-signing,
+verification, room version 12 and bugs in its device store, while matrix-rust-sdk is maintained by the Matrix.org
+Foundation and Element, and Element X is built on it. Switching keeps the bot's identity and encrypted history, see
+[docs/SETUP.md](docs/SETUP.md#switching-to-the-rust-client) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).  
+The bot's starting point was the lovely [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453).
 
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
