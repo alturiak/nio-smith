@@ -23,3 +23,8 @@ tracing = { version = "0.1", features = ["log"] }
 reqwest = { version = "0.13", default-features = false }
 percent-encoding = "2"
 mime = "0.3"
+
+# matrix-sdk with a patch encrypting reactions, which matrix-sdk sends unencrypted even to encrypted rooms
+# (vendor/README.md). Check with every upgrade of matrix-sdk whether it's still needed.
+[patch.crates-io]
+matrix-sdk = { path = "vendor/matrix-sdk" }

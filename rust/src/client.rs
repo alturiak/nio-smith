@@ -80,13 +80,8 @@ fn shown_name(member: &matrix_sdk::room::RoomMember) -> String {
 async fn snapshot(room: &Room) -> Value {
     let members = room.members_no_sync(RoomMemberships::JOIN | RoomMemberships::INVITE).await.unwrap_or_default();
     let mut users = serde_json::Map::new();
-    let mut joined = 0;
     for member in &members {
-        let membership = member.membership().to_string();
-        if membership == "join" {
-            joined += 1;
-        }
-        users.insert(member.user_id().to_string(), json!([membership, shown_name(member)]));
+        users.insert(member.user_id().to_string(), json!([member.membership().to_string(), shown_name(member)]));
     }
     let name = match room.display_name().await {
         Ok(name) => name.to_string(),
@@ -101,8 +96,9 @@ async fn snapshot(room: &Room) -> Value {
         "name": name,
         "version": room.version().map(|v| v.to_string()).unwrap_or_else(|| "1".into()),
         "encrypted": encrypted,
-        // counted from the member list: the summary's counts are only sent with lazy-loaded members
-        "member_count": joined,
+        // joined and invited, as smith_api's Room.member_count and matrix-nio count them. Counted from the member list:
+        // the summary's counts are only sent with lazy-loaded members
+        "member_count": members.len(),
         "named": room.name().is_some() || room.canonical_alias().is_some(),
         "members": users,
         "replacement_room": room.successor_room().map(|successor| successor.room_id.to_string()),

@@ -1,0 +1,32 @@
+Patched dependencies
+===
+
+## matrix-sdk
+
+`matrix-sdk/` is matrix-sdk 0.21.0 from crates.io (Apache-2.0, https://github.com/matrix-org/matrix-rust-sdk), its
+`src/`, `build.rs`, `Cargo.toml` and `README.md`, with `matrix-sdk.patch` applied. `Cargo.toml` (`[patch.crates-io]`)
+builds the module with it instead of the release on crates.io.
+
+The patch makes matrix-sdk encrypt reactions (`m.reaction`) in encrypted rooms, like every other event: matrix-sdk sends
+them unencrypted ("Reactions are currently famously not encrypted", `prepare_message_like_event()` in
+`src/room/futures.rs`), and offers no public way to encrypt an event otherwise. Element encrypts reactions, and the bot
+ignores unencrypted events in encrypted rooms, as their sender's device can't be checked (MSC4153), so other instances
+of the bot would ignore its reactions, e.g. on buttons. The matrix-nio backend does the same (`core/niosend.py`,
+`send_encrypted_reaction()`). It also drops the integration tests from `Cargo.toml`, which aren't vendored.
+
+### Upgrading matrix-sdk
+
+With every new release of matrix-sdk, check in its `src/room/futures.rs` (`prepare_message_like_event()`) and its
+changelog whether it still skips encrypting reactions:
+
+- If it encrypts them by now, remove `matrix-sdk/`, `matrix-sdk.patch` and the `[patch.crates-io]` entry in
+  `Cargo.toml`, and this section.
+- Otherwise, replace `matrix-sdk/` with the new release and apply the patch again, adjusting it if needed:
+  ```shell
+  cd rust/vendor
+  rm -r matrix-sdk && mkdir matrix-sdk
+  cp -r ~/.cargo/registry/src/*/matrix-sdk-<version>/{src,build.rs,Cargo.toml,README.md} matrix-sdk/
+  patch -d matrix-sdk -p1 < matrix-sdk.patch
+  ```
+  Then update the version in this file, `matrix-sdk = "=<version>"` in `Cargo.toml` and `Cargo.lock`
+  (`cargo update -p matrix-sdk`), and regenerate the patch from the changed files if it had to be adjusted.

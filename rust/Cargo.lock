@@ -1778,8 +1778,6 @@ dependencies = [
 [[package]]
 name = "matrix-sdk"
 version = "0.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48b2589a660de0aa75c36938000b19f598491ffe29ed42c7de90855f06691c81"
 dependencies = [
  "anymap3",
  "as_variant",

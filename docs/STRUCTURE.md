@@ -332,7 +332,9 @@ directly with the bot's access token. `src/verification.rs` answers emoji verifi
 refuses others, reporting each step to Python. `src/logging.rs` queues the log records of the SDK for Python, so that
 nothing calls into Python from the SDK's threads. `src/convert.rs` turns JSON into Python objects, and failed requests
 into `smith_matrix.RequestError` (`ConnectionError` if the homeserver couldn't be reached) with the HTTP status, the
-Matrix error code and how long to wait if rate-limited.
+Matrix error code and how long to wait if rate-limited. `vendor/matrix-sdk/` is matrix-sdk with a patch
+(`vendor/matrix-sdk.patch`) encrypting reactions, which matrix-sdk sends unencrypted, used instead of the release on
+crates.io; `vendor/README.md` says how to check and re-apply it with each new release of matrix-sdk.
 
 #### `tools/release.py`
 Helps preparing a release: sets the version in `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`,

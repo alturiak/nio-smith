@@ -23,7 +23,7 @@ class RoomInfo:
     :param name: its name as clients show it, computed from its members if it has none
     :param version: its room version
     :param encrypted: whether it's encrypted
-    :param member_count: the number of its joined members
+    :param member_count: the number of its members, joined and invited, as smith_api's Room.member_count
     :param named: whether it has a name or an address
     :param invited: its invited users' display names, the user id if there's none, by user id
     :param replacement_room: the room replacing it after a room upgrade (its tombstone), None if it hasn't been upgraded
