@@ -15,6 +15,7 @@ How long to wait is taken from the response's `Retry-After` header (MSC4041), wh
 from `retry_after_ms` in its body, which MSC4041 deprecates.
 """
 
+import asyncio
 import datetime
 import email.utils
 import logging
