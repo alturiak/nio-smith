@@ -110,6 +110,8 @@ The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new relea
 
 ## Accepted MSCs by spec version
 
+The tables are laid out for code.pack.rocks and may not render correctly elsewhere, e.g. on GitHub: [docs/MSCs.md on code.pack.rocks](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/MSCs.md).
+
 All 88 MSCs relevant for a bot:<br>
 Implemented on matrix-nio: high (19/28), medium (7/23), low (5/37)<br>
 Implemented on matrix-rust-sdk: high (21/28), medium (12/23), low (5/37)
@@ -122,7 +124,7 @@ Implemented on matrix-rust-sdk: high (1/1), medium (1/7), low (0/3)</summary>
 Accepted, but not in a released version of the specification yet.
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4381">MSC4381</a></td><td>Remove plaintext sender key</td><td>high</td><td>❌</td><td>✔ matrix-rust-sdk</td><td>matrix-nio can't decrypt messages without the plaintext sender key</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4095">MSC4095</a></td><td>Bundled URL previews</td><td>medium</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td><code>m.<wbr>url_<wbr>previews: []</code> to suppress link previews</td></tr>
@@ -148,7 +150,7 @@ Implemented on matrix-rust-sdk: low (1/4)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.20.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4127">MSC4127</a></td><td>Removal of query string auth</td><td>low</td><td>✔ matrix-nio</td><td>✔ matrix-rust-sdk</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3784">MSC3784</a></td><td>Using room type of <code>m.<wbr>policy</code> for policy rooms</td><td>low</td><td>❌</td><td>❌</td><td></td></tr>
@@ -167,7 +169,7 @@ Implemented on matrix-rust-sdk: low (0/4)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.19.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4287">MSC4287</a></td><td>Sharing key backup preference between clients</td><td>low</td><td>❌</td><td>◐ matrix-rust-sdk</td><td>the bot backs up its keys unless <code>matrix.<wbr>key_<wbr>backup</code> is false; matrix-nio neither reads nor sets the preference; matrix-rust-sdk sets the unstable <code>m.<wbr>org.<wbr>matrix.<wbr>custom.<wbr>backup_<wbr>disabled</code> when the backup is turned on, the bot doesn't read it</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2545">MSC2545</a></td><td>Image Packs (Emoticons &amp; Stickers)</td><td>low</td><td>❌</td><td>❌</td><td></td></tr>
@@ -186,7 +188,7 @@ Implemented on matrix-rust-sdk: high (1/2), medium (0/1), low (0/3)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.18.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4153">MSC4153</a></td><td>Exclude non-cross-signed devices</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td>on by default, <code>matrix.<wbr>exclude_<wbr>insecure_<wbr>devices</code>; reactions sent unencrypted are accepted, <code>matrix.<wbr>accept_<wbr>unencrypted_<wbr>reactions</code>; matrix-rust-sdk shares room keys only with cross-signed devices (<code>IdentityBasedStrategy</code>), nio-smith ignores events from others</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4341">MSC4341</a></td><td>Support for RFC 8628 Device Authorization Grant</td><td>high</td><td>❌</td><td>❌</td><td>the login suited for bots without a browser; matrix-rust-sdk supports it, the bot doesn't use it yet</td></tr>
@@ -207,7 +209,7 @@ Implemented on matrix-rust-sdk: medium (1/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.17.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4210">MSC4210</a></td><td>Remove legacy mentions</td><td>medium</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td>the bot's messages always carry <code>m.<wbr>mentions</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4312">MSC4312</a></td><td>Resetting cross-signing keys in the OAuth world</td><td>medium</td><td>❌</td><td>❌</td><td>the bot's cross-signing keys are uploaded with its password</td></tr>
@@ -224,7 +226,7 @@ Implemented on matrix-rust-sdk: high (3/3), medium (0/1), low (0/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.16.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4289">MSC4289</a></td><td>Explicitly privilege room creators</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk</td><td>power levels of room creators, <code>core/<wbr>powerlevels.<wbr>py</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4291">MSC4291</a></td><td>Room IDs as hashes of the create event</td><td>high</td><td>✔ matrix-nio + nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td>room ids without server names, also for room upgrades; matrix-nio handles the room ids, nio-smith joins upgraded rooms through their server</td></tr>
@@ -245,7 +247,7 @@ Implemented on matrix-rust-sdk: high (1/6), medium (1/1), low (0/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.15.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4147">MSC4147</a></td><td>Including device keys with Olm-encrypted events</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk</td><td>added to matrix-nio's Olm machine</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2964">MSC2964</a></td><td>Usage of OAuth 2.0 authorization code grant and refresh token grant</td><td>high</td><td>❌</td><td>❌</td><td></td></tr>
@@ -269,7 +271,7 @@ Implemented on matrix-rust-sdk: low (1/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.14.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4213">MSC4213</a></td><td>Remove server_name parameter from <code>join</code> and <code>knock</code> endpoints</td><td>low</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4260">MSC4260</a></td><td>Reporting users (Client-Server API)</td><td>low</td><td>❌</td><td>❌</td><td></td></tr>
@@ -286,7 +288,7 @@ Implemented on matrix-rust-sdk: medium (1/1), low (0/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.13.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2781">MSC2781</a></td><td>Remove the reply fallbacks from the specification</td><td>medium</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td>the bot doesn't send replies, commands in replies work with and without fallback</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3823">MSC3823</a></td><td>Account Suspension</td><td>low</td><td>❌</td><td>❌</td><td>suspension and locking of the bot's account aren't detected</td></tr>
@@ -304,7 +306,7 @@ Implemented on matrix-rust-sdk: low (1/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.12.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4156">MSC4156</a></td><td>Migrate server_name to via</td><td>low</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td>joins upgraded rooms with <code>via</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3939">MSC3939</a></td><td>Account locking</td><td>low</td><td>❌</td><td>❌</td><td></td></tr>
@@ -321,7 +323,7 @@ Implemented on matrix-rust-sdk: low (2/4)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.11.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3916">MSC3916</a></td><td>Authentication for media</td><td>low</td><td>✔ matrix-nio</td><td>✔ matrix-rust-sdk</td><td>matrix-nio downloads media from the authenticated endpoints, the bot only uploads</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4126">MSC4126</a></td><td>Deprecation of query string auth</td><td>low</td><td>✔ matrix-nio</td><td>✔ matrix-rust-sdk</td><td>matrix-nio sends the access token in a header</td></tr>
@@ -340,7 +342,7 @@ Implemented on matrix-rust-sdk: high (2/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.10.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2530">MSC2530</a></td><td>Body field as media caption</td><td>high</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td>images with captions</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4041">MSC4041</a></td><td>Http header Retry-After for http code 429</td><td>high</td><td>✔ matrix-nio + nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td>the bot waits as long as the <code>Retry-After</code> header says, otherwise <code>retry_<wbr>after_<wbr>ms</code>; matrix-nio reads <code>retry_<wbr>after_<wbr>ms</code>, nio-smith the header, <code>core/<wbr>membership.<wbr>py</code>; matrix-rust-sdk reads <code>Retry-After</code> and <code>retry_<wbr>after_<wbr>ms</code>, nio-smith's own requests too</td></tr>
@@ -377,7 +379,7 @@ Implemented on matrix-rust-sdk: high (1/1), medium (1/1), low (0/1)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.7.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2677">MSC2677</a></td><td>Annotations and reactions</td><td>high</td><td>✔ matrix-nio + nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td>the bot reacts, plugins use reactions as buttons; matrix-nio sends reactions unencrypted, nio-smith encrypts them in encrypted rooms; matrix-rust-sdk sends reactions unencrypted, patched to encrypt them in encrypted rooms (see above)</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3952">MSC3952</a></td><td>Intentional Mentions</td><td>medium</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td>linked users are mentioned unless a plugin turns it off (<code>mention_<wbr>users</code>), the room only if asked for (<code>mention_<wbr>room</code>)</td></tr>
@@ -395,7 +397,7 @@ Implemented on matrix-rust-sdk: high (1/1), low (0/1)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.6.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3783">MSC3783</a></td><td>Fixed base64 for SAS verification</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk</td><td><code>hkdf-hmac-sha256.<wbr>v2</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3030">MSC3030</a></td><td>Jump to date API endpoint</td><td>low</td><td>❌</td><td>❌</td><td></td></tr>
@@ -412,7 +414,7 @@ Implemented on matrix-rust-sdk: high (1/1)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.5.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3267">MSC3267</a></td><td>Reference relations</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk</td><td>verification events</td></tr>
 </tbody>
@@ -428,7 +430,7 @@ Implemented on matrix-rust-sdk: high (1/1), medium (0/1), low (0/1)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.4.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2676">MSC2676</a></td><td>Message editing</td><td>high</td><td>✔ nio-smith</td><td>✔ nio-smith</td><td>the bot edits its messages with a fallback, recognizes edits by their relation and doesn't run commands from them</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3440">MSC3440</a></td><td>Threading via <code>m.<wbr>thread</code> relation</td><td>medium</td><td>❌</td><td>❌</td><td>commands in threads are answered in the main timeline</td></tr>
@@ -446,7 +448,7 @@ Implemented on matrix-rust-sdk: high (1/2), medium (1/2)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.3.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2674">MSC2674</a></td><td>Event Relationships</td><td>high</td><td>✔ matrix-nio + nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3700">MSC3700</a></td><td>Deprecate plaintext sender key</td><td>high</td><td>◐ matrix-nio</td><td>◐ matrix-rust-sdk</td><td>matrix-nio still sends the sender key and needs it to decrypt; matrix-rust-sdk still sends the sender key, but doesn't need it to decrypt</td></tr>
@@ -465,7 +467,7 @@ Implemented on matrix-rust-sdk: high (1/1)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.2.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2732">MSC2732</a></td><td>Olm fallback keys</td><td>high</td><td>❌</td><td>✔ matrix-rust-sdk</td><td>matrix-nio: a bot offline for long can run out of one-time keys</td></tr>
 </tbody>
@@ -481,7 +483,7 @@ Implemented on matrix-rust-sdk: high (5/5), medium (5/5), low (0/5)</summary>
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.1.md)
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/1756">MSC1756</a></td><td>Cross-signing devices using a master identity key</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td>the bot's cross-signing keys, <code>core/<wbr>crosssigning.<wbr>py</code>; matrix-rust-sdk creates and uploads them, nio-smith takes over matrix-nio's when switching</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2241">MSC2241</a></td><td>Key verification in DMs</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk + nio-smith</td><td>verification in direct chats only</td></tr>
@@ -511,7 +513,7 @@ Implemented on matrix-rust-sdk: high (2/2), medium (1/1), low (0/1)</summary>
 Accepted before v1.1, when the APIs were still versioned separately (r0).
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/1717">MSC1717</a></td><td>Common definitions for key verification methods</td><td>high</td><td>✔ nio-smith</td><td>✔ matrix-rust-sdk</td><td>emoji verification, <code>core/<wbr>verification.<wbr>py</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/1719">MSC1719</a></td><td>Olm session unwedging</td><td>high</td><td>✔ matrix-nio</td><td>✔ matrix-rust-sdk</td><td></td></tr>
@@ -526,7 +528,7 @@ Accepted before v1.1, when the APIs were still versioned separately (r0).
 <summary><strong>Not relevant for a bot</strong> (184 MSCs)</summary>
 
 <table>
-<thead><tr><th width="97">MSC</th><th width="233">Title</th><th width="105">Relevancy</th><th width="114">matrix-nio</th><th width="134">matrix-rust-sdk</th><th width="328">Notes</th></tr></thead>
+<thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="150">matrix-nio</th><th width="170">matrix-rust-sdk</th><th width="401">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/1659">MSC1659</a></td><td>Proposal: Change Event IDs to Hashes</td><td>none</td><td>–</td><td>–</td><td>spec version: before v1.1</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/1692">MSC1692</a></td><td>Terms of service at registration</td><td>none</td><td>–</td><td>–</td><td>spec version: v1.11</td></tr>

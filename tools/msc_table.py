@@ -268,10 +268,9 @@ SDK_PATCHES: dict[str, list[tuple[str, list[int], list[str]]]] = {
     ],
 }
 
-# the columns of all tables with their widths in pixels, padding included, the same in every table: together GitHub's
-# content width of 1012 pixels (code.pack.rocks has 1214), Title and Notes at least as wide as their longest words
-# (Notes without <wbr>, which GitHub removes)
-COLUMNS: list[tuple[str, int]] = [("MSC", 97), ("Title", 233), ("Relevancy", 105), ("matrix-nio", 114), ("matrix-rust-sdk", 134), ("Notes", 328)]
+# the columns of all tables with their widths in pixels, padding included, the same in every table: together the content
+# width of code.pack.rocks, 1214 pixels, Title at least as wide as its longest word. Wider than GitHub's 1012 pixels.
+COLUMNS: list[tuple[str, int]] = [("MSC", 97), ("Title", 290), ("Relevancy", 105), ("matrix-nio", 150), ("matrix-rust-sdk", 170), ("Notes", 401)]
 # spec versions released longer ago than this are collapsed
 COLLAPSE_AFTER: datetime.timedelta = datetime.timedelta(days=365)
 
@@ -651,6 +650,10 @@ nio-smith implements {count} MSCs itself where {sdk} doesn't cover them, or not 
 
 </details>
 """
+SPEC_VERSIONS_NOTE: str = (
+    "The tables are laid out for code.pack.rocks and may not render correctly elsewhere, e.g. on GitHub: "
+    "[docs/MSCs.md on code.pack.rocks](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/MSCs.md)."
+)
 SECTION_INTRODUCTIONS: dict[str, str] = {
     UPCOMING: "Accepted, but not in a released version of the specification yet.\n\n",
     BEFORE_V1_1: "Accepted before v1.1, when the APIs were still versioned separately (r0).\n\n",
@@ -890,7 +893,7 @@ def main():
 
     today: datetime.date = datetime.date.today()
     all_relevant: list[list[str]] = [list(row[2:8]) for row in rows if row[4] != N]
-    sections: list[str] = [f"All {len(all_relevant)} MSCs relevant for a bot:<br>\n{implemented_of(all_relevant)}"]
+    sections: list[str] = [SPEC_VERSIONS_NOTE, f"All {len(all_relevant)} MSCs relevant for a bot:<br>\n{implemented_of(all_relevant)}"]
     groups: list[tuple[str, str, bool]] = [(UPCOMING, "<strong>Upcoming</strong>", True)]
     for version in reversed(dates):
         recent: bool = not dates[version] or datetime.date.fromisoformat(dates[version]) > today - COLLAPSE_AFTER
