@@ -6,14 +6,17 @@ Nio Smith
 [![#nio-smith](https://img.shields.io/matrix/nio-smith:matrix.org?color=blue&label=Join%20%23nio-smith)](https://matrix.to/#/!rdBDrHapAsYdvmgGMP:pack.rocks?via=pack.rocks)
 
 A plugin-based bot for [@matrix-org](https://github.com/matrix-org), supporting room version 12 and ready for the upcoming invisible crypto.  
-Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html), now with lots of improvements on top.
+Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html), (and [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453)) now with 
+lots of improvements on top.  
+
 Since v0.1.1, the bot can optionally run on a new Matrix client built on the official
-[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`). It will replace matrix-nio,
-which isn't well maintained and implements none of Matrix 2.0. On matrix-nio, the bot needs workarounds for
-cross-signing, verification, room version 12 and bugs in its device store. matrix-rust-sdk is maintained by the
-Matrix.org Foundation and Element, and Element X is built on it. Switching keeps the bot's identity and encrypted
-history, see [docs/SETUP.md](docs/SETUP.md#switching-to-the-rust-client) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).  
-The bot's starting point was the lovely [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453).
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`).  
+It will soon replace matrix-nio, which isn't well maintained and implements none of Matrix 2.0.  
+
+On matrix-nio, the bot needs workarounds for cross-signing, verification, room version 12 and bugs in its device store.  
+matrix-rust-sdk is maintained by the Matrix.org Foundation and Element, and Element X is built on it.  
+
+Switching keeps the bot's identity and encrypted history, see [docs/SETUP.md](docs/SETUP.md#switching-to-the-rust-client) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).
 
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
