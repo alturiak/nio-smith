@@ -7,7 +7,7 @@ The accepted MSCs are fetched from GitHub (merged pull requests labelled "propos
 their classification is kept below. To add newly accepted MSCs, run the script: those not reviewed yet are listed and shown
 with relevance "?" in the table. Classify them in CLASSIFICATION (relevance, support, note; leaving them out means "only
 concerns homeservers etc."), add supported ones to IMPLEMENTED_IN, the commits implementing them in nio-smith to COMMITS,
-how the Rust client supports them to RUST (unless as on matrix-nio, implemented in nio-smith alone), add them to
+how matrix-rust-sdk supports them to RUST (unless as on matrix-nio, implemented in nio-smith alone), add them to
 REVIEWED, and run it again. Patches to matrix-rust-sdk (rust/vendor/) are listed in SDK_PATCHES.
 
 The spec version of an MSC is the first one whose changelog (content/changelog/ in matrix-org/matrix-spec) mentions it.
@@ -23,6 +23,7 @@ it makes, the changelogs are downloaded from raw.githubusercontent.com.
 
 import argparse
 import datetime
+import html
 import json
 import os
 import re
@@ -190,7 +191,7 @@ IMPLEMENTATION_NOTES: dict[int, str] = {
     4304: "matrix-nio doesn't know the power levels of room creators yet, `core/powerlevels.py`",
     4041: "matrix-nio reads `retry_after_ms`, nio-smith the header, `core/membership.py`",
 }
-# the Rust client (`matrix.backend: rust`) on matrix-rust-sdk: MSC: (support, implemented in, note). MSCs not listed are
+# matrix-rust-sdk (`matrix.backend: rust`): MSC: (support, implemented in, note). MSCs not listed are
 # supported as on matrix-nio, where nio-smith implements them alike or they aren't supported at all, see rust_support()
 SDK, SDK_NS = "matrix-rust-sdk", "matrix-rust-sdk + nio-smith"
 RUST: dict[int, tuple[str, str, str]] = {
@@ -209,11 +210,11 @@ RUST: dict[int, tuple[str, str, str]] = {
     3700: (P, SDK, "matrix-rust-sdk still sends the sender key, but doesn't need it to decrypt"),
     4381: (Y, SDK, ""),
     2732: (Y, SDK, ""),
-    2399: (Y, SDK, "on the Rust client, the reason is logged with messages the bot can't decrypt"),
+    2399: (Y, SDK, "on matrix-rust-sdk, the reason is logged with messages the bot can't decrypt"),
     1946: (Y, SDK, ""),
     2472: (Y, SDK, ""),
     2874: (Y, SDK, ""),
-    2526: (Y, SDK, "on the Rust client, replacing secret storage deletes the old key backup"),
+    2526: (Y, SDK, "on matrix-rust-sdk, replacing secret storage deletes the old key backup"),
     4287: (P, SDK, "matrix-rust-sdk sets the unstable `m.org.matrix.custom.backup_disabled` when the backup is turned on, the bot doesn't read it"),
     # messages and relations
     2674: (Y, SDK_NS, ""),
@@ -232,22 +233,45 @@ RUST: dict[int, tuple[str, str, str]] = {
     2918: (X, "", "matrix-rust-sdk supports them, the bot doesn't request them"),
     4186: (X, "", "matrix-rust-sdk supports it, the bot uses `/sync`"),
 }
-# commits implementing the MSCs on the Rust client
+# commits implementing the MSCs on matrix-rust-sdk
 RUST_COMMITS: dict[int, list[str]] = {
     2677: ["6fcdb40"],
     4153: ["4fb10a3", "bc13b2f"],
 }
 
-# patches to matrix-rust-sdk (rust/vendor/), shown in their own section: (what it changes, MSCs, commits)
-SDK_PATCHES: list[tuple[str, list[int], list[str]]] = [
+# the backends, each with its own section of what nio-smith implements and patches: (name, SDK, note on the SDK)
+NIO_BACKEND, RUST_BACKEND = "matrix-nio", "matrix-rust-sdk"
+BACKENDS: list[tuple[str, str, str]] = [
     (
-        "Encrypt reactions (`m.reaction`) in encrypted rooms, as Element does: matrix-rust-sdk sends them unencrypted. Clients "
-        "excluding devices that aren't cross-signed, like the bot itself, would ignore them otherwise, e.g. its clicks on buttons "
-        "(`rust/vendor/matrix-sdk.patch`, checked with every new release of matrix-sdk, see [rust/vendor/README.md](../rust/vendor/README.md))",
-        [2677, 4153],
-        ["6fcdb40"],
+        NIO_BACKEND,
+        "matrix-nio",
+        "Some of them rely on matrix-nio's internals (see [STRUCTURE.md](STRUCTURE.md)), which have to be checked before upgrading matrix-nio.",
+    ),
+    (
+        RUST_BACKEND,
+        "matrix-rust-sdk",
+        "The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new release of matrix-sdk, see "
+        "[rust/vendor/README.md](../rust/vendor/README.md).",
     ),
 ]
+# patches to the SDKs, by backend: (what it changes, MSCs, commits)
+SDK_PATCHES: dict[str, list[tuple[str, list[int], list[str]]]] = {
+    NIO_BACKEND: [],
+    RUST_BACKEND: [
+        (
+            "Encrypt reactions (`m.reaction`) in encrypted rooms, as Element does: matrix-rust-sdk sends them unencrypted. Clients "
+            "excluding devices that aren't cross-signed, like the bot itself, would ignore them otherwise, e.g. its clicks on buttons "
+            "(`rust/vendor/matrix-sdk.patch`)",
+            [2677, 4153],
+            ["6fcdb40"],
+        ),
+    ],
+}
+
+# the columns of all tables with their widths in pixels, the same in every table
+COLUMNS: list[tuple[str, int]] = [("MSC", 70), ("Title", 185), ("Relevancy", 75), ("matrix-nio", 105), ("matrix-rust-sdk", 125), ("Notes", 260)]
+# spec versions released longer ago than this are collapsed
+COLLAPSE_AFTER: datetime.timedelta = datetime.timedelta(days=365)
 
 # commits implementing the MSCs in nio-smith
 COMMITS: dict[int, list[str]] = {
@@ -584,40 +608,51 @@ a bot like nio-smith and whether it supports them. Accepted MSCs are those merge
 them are part of the specification already. Left out: MSCs marked obsolete or rejected, and the earlier default room
 versions, superseded by MSC4239. Generated by `tools/msc_table.py`, which also lists newly accepted MSCs to review.
 
-- **Relevant for a bot**
+- **Relevancy** for a bot
   - high: affects what the bot does in rooms, its encryption, or whether it can log in at all
   - medium: a feature users or admins of the bot would notice
   - low: rarely needed by a bot, or only by some plugins
   - none: only concerns homeservers, federation, identity servers, application services, calls, widgets or the spec
     process, nothing for a bot to implement
   - ?: not reviewed yet
-- **matrix-nio** and **Rust client**: whether the bot supports the MSC on matrix-nio, its default client, and on the
-  Rust client on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`), which will
-  replace it: ✔ yes, ◐ partly, ❌ no, – nothing to support. For supported MSCs, where they're implemented: in the SDK
+- **matrix-nio** and **matrix-rust-sdk**: whether the bot supports the MSC on matrix-nio, its default client, and on
+  [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`, through `smith_matrix`),
+  which will replace it: ✔ yes, ◐ partly, ❌ no, – nothing to support. For supported MSCs, where they're implemented: in the SDK
   (matrix-nio or matrix-rust-sdk), in nio-smith where the SDK doesn't cover them, or in both.
 
 MSCs relevant for a bot are grouped by the version of the [Matrix specification](https://spec.matrix.org) they went
 into, as its changelog says, and sorted by relevance, then by support on either client, then by number. Those not in
-a released version yet are upcoming. MSCs not relevant for a bot follow in a collapsed table at the end.
+a released version yet are upcoming, versions released more than a year ago are collapsed. Above each table, how many
+of its MSCs each client supports fully, by relevance. MSCs not relevant for a bot follow in a collapsed table at the end.
 
 ## Implemented in nio-smith
 
-The SDKs don't cover these MSCs, or not completely, so nio-smith implements them itself, on both clients unless noted.
-Some of them rely on matrix-nio's internals (see [STRUCTURE.md](STRUCTURE.md)), which have to be checked before
-upgrading matrix-nio. The commits implementing them follow each MSC.
+What nio-smith implements itself and patches in the SDK, by backend. The commits follow each entry.
+"""
+BACKEND_SECTION: str = """
+### {name}
 
+nio-smith implements {count} MSCs itself where {sdk} doesn't cover them, or not completely, {patch_count}.
+
+<details>
+<summary><strong>MSCs and patches</strong></summary>
+
+{note}
+
+**Implemented in nio-smith**
+
+{implemented}
+
+**Patches to {sdk}**
+
+{patches}
+
+</details>
 """
 SECTION_INTRODUCTIONS: dict[str, str] = {
     UPCOMING: "Accepted, but not in a released version of the specification yet.\n\n",
     BEFORE_V1_1: "Accepted before v1.1, when the APIs were still versioned separately (r0).\n\n",
 }
-PATCHES_INTRODUCTION: str = """
-
-## Patches to matrix-rust-sdk
-
-The Rust client builds on a patched matrix-rust-sdk, for what it doesn't offer otherwise. The commits follow each patch.
-
-"""
 
 
 def fetch_accepted() -> list[dict]:
@@ -683,16 +718,60 @@ def spec_version_of(proposal: dict, dates: dict[str, str], first: dict[int, str]
     return BEFORE_V1_1 if proposal["merged"] and proposal["merged"] < dates.get("v1.1", "") else UPCOMING
 
 
-def table_of(header: list[str], rows: list[list[str]]) -> str:
-    """:return: a Markdown table"""
+def html_of(text: str) -> str:
+    """
+    :return: Markdown text of a table cell as HTML, as Markdown in HTML tables isn't converted: links, and code, which may
+        break after dots, underscores and slashes so it doesn't widen its column
+    """
 
-    lines: list[str] = ["| " + " | ".join(header) + " |", "|" + "|".join("-" * (len(column) + 2) for column in header) + "|"]
-    return "\n".join(lines + ["| " + " | ".join(row) + " |" for row in rows])
+    parts: list[str] = []
+    for part in re.split(r"(`[^`]+`)", text):
+        if len(part) > 1 and part.startswith("`") and part.endswith("`"):
+            parts.append("<code>" + re.sub(r"([._/])", r"\1<wbr>", html.escape(part[1:-1])) + "</code>")
+        else:
+            parts.append(re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', html.escape(part, quote=False)))
+    return "".join(parts)
+
+
+def table_of(rows: list[list[str]]) -> str:
+    """
+    :param rows: the cells, as Markdown
+    :return: an HTML table with the columns and widths of COLUMNS, which Markdown tables can't be given
+    """
+
+    lines: list[str] = ["<table>", "<thead><tr>" + "".join(f'<th width="{width}">{name}</th>' for name, width in COLUMNS) + "</tr></thead>", "<tbody>"]
+    lines += ["<tr>" + "".join(f"<td>{html_of(cell)}</td>" for cell in row) + "</tr>" for row in rows]
+    return "\n".join(lines + ["</tbody>", "</table>"])
+
+
+def implemented_of(relevant: list[list[str]]) -> str:
+    """
+    :param relevant: the rows of a table of relevant MSCs
+    :return: how many of them each backend supports fully, by relevance, one line each: "Implemented on matrix-nio: high (1/2), low (0/1)"
+    """
+
+    if not relevant:
+        return "No relevant MSCs"
+    backends: list[str] = []
+    for name, column in ((NIO_BACKEND, 3), (RUST_BACKEND, 4)):
+        counts: list[str] = []
+        for relevance in sorted({row[2] for row in relevant}, key=RELEVANCE_ORDER.get):
+            rows: list[list[str]] = [row for row in relevant if row[2] == relevance]
+            label: str = "not reviewed" if relevance == UNREVIEWED else relevance
+            counts.append(f"{label} ({sum(row[column].startswith(Y) for row in rows)}/{len(rows)})")
+        backends.append(f"Implemented on {name}: {', '.join(counts)}")
+    return "<br>\n".join(backends)
+
+
+def details_of(summary: str, content: str, expanded: bool) -> str:
+    """:return: a section that can be collapsed and expanded, collapsed unless expanded"""
+
+    return f"<details{' open' if expanded else ''}>\n<summary>{summary}</summary>\n\n{content}\n\n</details>"
 
 
 def title_of(proposal: dict) -> str:
     title: str = re.sub(r"^\s*(MSC[\s:-]*\d+[\s:-]*|Proposal:?\s*)", "", proposal["title"], flags=re.I).strip(" :-") or proposal["title"]
-    return (title[0].upper() + title[1:]).replace("|", "\\|")
+    return title[0].upper() + title[1:]
 
 
 def commit_links(commits: list[str]) -> str:
@@ -712,14 +791,14 @@ def nio_of(number: int) -> tuple[str, str]:
 
 def rust_support_of(number: int, support: str, implemented_in: str) -> tuple[str, str, str]:
     """
-    :return: the support of an MSC on the Rust client, where it's implemented and a note: as listed in RUST, otherwise as
+    :return: the support of an MSC on matrix-rust-sdk, where it's implemented and a note: as listed in RUST, otherwise as
         on matrix-nio if nio-smith implements it alone or it isn't supported
     """
 
     if number in RUST:
         return RUST[number]
     if support in (Y, P) and implemented_in != NS:
-        sys.exit(f"MSC{number} is supported on matrix-nio through {implemented_in}, but RUST doesn't say how on the Rust client")
+        sys.exit(f"MSC{number} is supported on matrix-nio through {implemented_in}, but RUST doesn't say how on matrix-rust-sdk")
     return support, implemented_in, ""
 
 
@@ -776,41 +855,60 @@ def main():
         )
     rows.sort()
 
-    local: list[str] = []
-    for number in sorted(set(IMPLEMENTED_IN) | set(RUST)):
-        nio_local: bool = IMPLEMENTED_IN.get(number) in (NS, BOTH) and CLASSIFICATION[number][1] in (Y, P)
-        rust_local: bool = rust_support_of(number, *nio_of(number))[1] in (NS, SDK_NS)
-        if not nio_local and not rust_local:
-            continue
-        title: str = next(row[3] for row in rows if row[2] == number)
-        clients: str = "" if nio_local and rust_local else (" (on matrix-nio)" if nio_local else " (on the Rust client)")
-        commits: list[str] = (COMMITS.get(number, []) if nio_local else []) + (RUST_COMMITS.get(number, []) if rust_local else [])
-        entry: str = f"- [MSC{number}]({PROPOSAL_URL.format(number=number)}): {title}{clients}"
-        local.append(entry + (f": {commit_links(list(dict.fromkeys(commits)))}" if commits else ""))
+    backends: list[str] = []
+    for name, sdk, sdk_note in BACKENDS:
+        implemented: list[str] = []
+        for number in sorted(set(IMPLEMENTED_IN) | set(RUST)):
+            if name == NIO_BACKEND:
+                local: bool = IMPLEMENTED_IN.get(number) in (NS, BOTH) and CLASSIFICATION[number][1] in (Y, P)
+                commits: list[str] = COMMITS.get(number, [])
+            else:
+                local = rust_support_of(number, *nio_of(number))[1] in (NS, SDK_NS)
+                commits = COMMITS.get(number, []) + RUST_COMMITS.get(number, [])
+            if not local:
+                continue
+            title: str = next(row[3] for row in rows if row[2] == number)
+            entry: str = f"- [MSC{number}]({PROPOSAL_URL.format(number=number)}): {title}"
+            implemented.append(entry + (f": {commit_links(list(dict.fromkeys(commits)))}" if commits else ""))
+        patches: list[str] = []
+        for text, msc_numbers, commits in SDK_PATCHES[name]:
+            msc_links: str = ", ".join(f"[MSC{number}]({PROPOSAL_URL.format(number=number)})" for number in msc_numbers)
+            patches.append(f"- {text}. {msc_links}: {commit_links(commits)}")
+        backends.append(
+            BACKEND_SECTION.format(
+                name=name,
+                sdk=sdk,
+                count=len(implemented),
+                patch_count=f"with {len(patches)} patch{'es' if len(patches) > 1 else ''} to it" if patches else "without patching it",
+                note=sdk_note,
+                implemented="\n".join(implemented) or "None.",
+                patches="\n".join(patches) or "None.",
+            )
+        )
 
-    patches: list[str] = []
-    for text, numbers, commits in SDK_PATCHES:
-        msc_links: str = ", ".join(f"[MSC{number}]({PROPOSAL_URL.format(number=number)})" for number in numbers)
-        patches.append(f"- {text}. {msc_links}: {commit_links(commits)}")
-
-    sections: list[str] = []
-    header: list[str] = ["MSC", "Title", "Relevant for a bot", "matrix-nio", "Rust client", "Notes"]
-    groups: list[tuple[str, str]] = [(UPCOMING, "Upcoming"), *((v, f"[{v}]({CHANGELOG_LINK.format(version=v)}) ({dates[v]})") for v in reversed(dates))]
-    for version, heading in groups + [(BEFORE_V1_1, "Before v1.1")]:
+    today: datetime.date = datetime.date.today()
+    all_relevant: list[list[str]] = [list(row[2:8]) for row in rows if row[4] != N]
+    sections: list[str] = [f"All {len(all_relevant)} MSCs relevant for a bot:<br>\n{implemented_of(all_relevant)}"]
+    groups: list[tuple[str, str, bool]] = [(UPCOMING, "<strong>Upcoming</strong>", True)]
+    for version in reversed(dates):
+        recent: bool = not dates[version] or datetime.date.fromisoformat(dates[version]) > today - COLLAPSE_AFTER
+        groups.append((version, f"<strong>{version}</strong> ({dates[version]})", recent))
+    groups.append((BEFORE_V1_1, "<strong>Before v1.1</strong>", False))
+    for version, summary, expanded in groups:
         relevant: list[list[str]] = [[f"[MSC{row[2]}]({PROPOSAL_URL.format(number=row[2])})", *row[3:8]] for row in rows if row[8] == version and row[4] != N]
-        sections.append(f"### {heading}\n\n" + (SECTION_INTRODUCTIONS.get(version, "") + (table_of(header, relevant) if relevant else "No relevant MSCs.")))
+        introduction: str = SECTION_INTRODUCTIONS.get(version, f"[Changelog]({CHANGELOG_LINK.format(version=version)})\n\n")
+        summary += f"<br>\n{implemented_of(relevant)}"
+        sections.append(details_of(summary, introduction + (table_of(relevant) if relevant else "No relevant MSCs."), expanded))
     irrelevant: list[list[str]] = [
-        [f"[MSC{row[2]}]({PROPOSAL_URL.format(number=row[2])})", row[3], row[8]] for row in sorted(rows, key=lambda row: row[2]) if row[4] == N
+        [f"[MSC{row[2]}]({PROPOSAL_URL.format(number=row[2])})", *row[3:7], f"spec version: {row[8]}"]
+        for row in sorted(rows, key=lambda row: row[2])
+        if row[4] == N
     ]
-    sections.append(
-        f"<details>\n<summary>Not relevant for a bot ({len(irrelevant)} MSCs)</summary>\n\n"
-        + table_of(["MSC", "Title", "Spec version"], irrelevant)
-        + "\n\n</details>"
-    )
+    sections.append(details_of(f"<strong>Not relevant for a bot</strong> ({len(irrelevant)} MSCs)", table_of(irrelevant), False))
 
     with open(OUTPUT, "w") as output:
-        output.write(INTRODUCTION.format(date=datetime.date.today().isoformat()))
-        output.write("\n".join(local) + PATCHES_INTRODUCTION + "\n".join(patches) + "\n\n## Accepted MSCs by spec version\n\n" + "\n\n".join(sections) + "\n")
+        output.write(INTRODUCTION.format(date=today.isoformat()))
+        output.write("".join(backends) + "\n## Accepted MSCs by spec version\n\n" + "\n\n".join(sections) + "\n")
     print(f"{OUTPUT}: {len(rows)} MSCs, {len(unreviewed)} not reviewed yet")
 
 
