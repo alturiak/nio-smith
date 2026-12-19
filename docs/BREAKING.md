@@ -1,25 +1,8 @@
 Breaking changes
 ===
 Changes that require action when upgrading, newest first. Releases are listed under "Recent" for two months after
-their release, then under "Past".
-
-## Versions
-nio-smith follows [semantic versioning](https://semver.org). Its public interface, which these entries are about:
-- `smith_api`, the plugin interface ([PLUGINS.md](PLUGINS.md)). `smith_api.API_VERSION` rises with each release adding
-  to it, so that plugins can require the version they're written for (`Plugin(api=)`).
-- `config.yaml`, the configuration files of the bundled plugins, the command line of `main.py` and its environment
-  variables ([SETUP.md](SETUP.md)).
-- The data and state the bot and the bundled plugins keep. Upgrading converts them, but earlier versions may not be able
-  to read them afterwards.
-- The requirements: raising the minimum version of Python, matrix-nio or a plugin's requirements is a breaking change.
-
-Everything else in `core/` isn't part of it, including the deprecated old plugin interface (`core.plugin`), which keeps
-working until its removal is announced here. What users see of the bundled plugins' commands is described in the
-release notes.
-
-Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0.2.0), others the patch version
-(0.1.0 → 0.1.1). 1.0.0 is the release completing the rewrite of the core in Rust, removing matrix-nio. From then on, breaking changes raise the major
-version, deprecations and new features the minor version, and fixes alone the patch version.
+their release, then under "Past". What counts as a breaking change is described in
+[Versions](../README.md#versions).
 
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.

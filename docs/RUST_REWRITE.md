@@ -712,7 +712,7 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    release tests pass against both backends, before the first release of phase 9, which is the first with the wheel.
 9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`. The versions follow semantic versioning
-   (decided 2026-12-13, see "Versions" in `docs/BREAKING.md`): the first two are minor releases of 0.x, the one removing
+   (decided 2026-12-13, see "Versions" in `README.md`): the first two are minor releases of 0.x, the one removing
    matrix-nio is 1.0.0. The old plugin interface keeps working through the compatibility layer then; removing it later
    is a major release.
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
