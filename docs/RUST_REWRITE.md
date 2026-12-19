@@ -500,9 +500,10 @@ admin's help, and only once:
 1. matrix-nio syncs the old device one last time, without handling events, to receive the room keys of messages sent
    while the bot was down: senders shared them only with the old device, and logging it out deletes them on the server.
    Skipped with a warning if matrix-nio isn't installed anymore, those messages then can't be decrypted.
-2. The bot's matrix-nio store is read by the Python side while nio is still installed, or by a small reader for its
-   SQLite file: the cross-signing private keys (`<store>/cross_signing.json`) and the room keys, exported in the
-   standard key export format.
+2. The bot's matrix-nio store is read by the Python side: the cross-signing private keys
+   (`<store>/cross_signing.json`, read without matrix-nio as well) and the room keys, exported in the standard key
+   export format by matrix-nio, so only while it's still installed. Reading its SQLite file without matrix-nio isn't
+   planned, as it holds pickled Olm sessions (decided 2026-12-20).
 3. matrix-rust-sdk logs in with the configured password as a new device: matrix-nio stores its encryption state in a
    format the SDK can't import, so the device can't be kept.
 4. It imports the cross-signing keys and signs the new device with them. Users who verified the bot keep trusting it,
