@@ -1,6 +1,6 @@
 """
 What the core sees of the Matrix client: one instance for the bot, implemented with matrix-nio (core/nio_backend.py) and
-later with the Rust module (phase 6 of docs/RUST_REWRITE.md on the rust-rewrite branch). The plugin loader, the callbacks,
+with the Rust module (core/rust_backend.py), chosen by `matrix.backend`. The plugin loader, the callbacks,
 room upgrades and the services of plugins (core/smith_host.py) are built on it, none of them talks to the client directly.
 
 Events cross the boundary once, converted to the types of `smith_api` (core/events.py), and are handed to an `EventSink`.
@@ -241,6 +241,13 @@ class Backend(ABC):
         """
 
     # running
+
+    async def open(self) -> None:
+        """
+        Restore the client's state of the last run, e.g. the rooms, before the plugins are loaded
+
+        :raises MatrixRequestError: if the client's store can't be opened
+        """
 
     @abstractmethod
     async def run(self, sink: EventSink) -> bool:

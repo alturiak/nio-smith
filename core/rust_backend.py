@@ -1,0 +1,702 @@
+"""
+The backend (core/backend.py) on the Rust module `smith_matrix` (rust/, on matrix-sdk), chosen by `matrix.backend: rust`.
+
+The module keeps the client's state and keys in an SQLite store in `<store>/rust/`, so the rooms are known right after
+a restart. Each sync returns its events with how the bot can trust their senders, which this module decides by
+`matrix.exclude_insecure_devices`, and the rooms that changed, which are kept here for the backend's synchronous methods.
+Sending, redacting, joining and leaving are retried here while the homeserver rate-limits them, like on matrix-nio. On
+the first start, the bot moves from its matrix-nio device to a new one (core/rust_migration.py).
+"""
+
+import asyncio
+import json
+import logging
+import os
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, TypeVar
+
+from core import events, ratelimit, rust_migration
+from core.backend import Backend, EventSink, RoomInfo
+from core.messages import text_content
+from core.powerlevels import CREATOR_POWER_LEVEL
+from core.verification_messages import NOT_DIRECT, NOT_SET_UP, OLD_ROOM, OLD_ROOM_FORBIDDEN, UNREADABLE_NOTICE, emoji_message
+from smith_api.errors import MatrixConnectionError, MatrixRequestError
+from smith_api.types import Profile
+
+try:
+    import smith_matrix
+except ModuleNotFoundError:
+    smith_matrix = None
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+# the folder of the Rust client's store, in the bot's store
+STORE_FOLDER = "rust"
+SYNC_TIMEOUT_MS = 30000
+# how long to wait before syncing again after the homeserver couldn't be reached
+RECONNECT_SECONDS = 15
+# failed logins, e.g. while the homeserver restarts, are tried again this often, this many seconds apart
+LOGIN_RETRIES = 5
+LOGIN_RETRY_SECONDS = 60
+# retries of an event as long as the homeserver rate-limits it, see core/niosend.py
+SEND_RATELIMIT_RETRIES = 10
+# retries of an event after other errors
+SEND_ERROR_RETRIES = 3
+SEND_ERROR_SECONDS = 3
+# how long to wait for the keys of an inviter before joining their room anyway
+KEY_QUERY_TIMEOUT = 10  # seconds
+# loggers of the SDK whose records are routine for the bot, logged at DEBUG whatever their level:
+# - every failed request, also those the bot handles itself (rate limits, rooms without a key backup, ...): the bot logs
+#   failures that matter with their context
+# - the event cache and the rooms' latest events, which the bot doesn't use: they complain about rooms they don't know yet
+#   during the first sync, and about events they can't decrypt yet
+ROUTINE_LOGGERS: tuple[str, ...] = ("matrix_sdk.http_client", "matrix_sdk.event_cache", "matrix_sdk.latest_events")
+# senders of events the bot accepts with matrix.exclude_insecure_devices: unencrypted events (None) outside encrypted
+# rooms, and events from devices cross-signed by their owners, whether the bot has verified the owner or not
+TRUSTED: set[str | None] = {None, "verified", "unverified_identity", "verification_violation"}
+
+
+def available() -> bool:
+    """Whether the Rust module is installed"""
+    return smith_matrix is not None
+
+
+def converted(err: Exception) -> MatrixRequestError:
+    """A RequestError of the Rust module as MatrixRequestError, MatrixConnectionError if the homeserver couldn't be reached"""
+
+    message, status, errcode, retry_after_ms = (list(err.args) + [None] * 4)[:4]
+    cls = MatrixConnectionError if isinstance(err, smith_matrix.ConnectionError) else MatrixRequestError
+    error = cls(str(message), status=status, errcode=errcode)
+    error.retry_after_ms = retry_after_ms
+    return error
+
+
+async def call(request: Awaitable[T]) -> T:
+    """Await a request of the Rust module, raising MatrixRequestError if it fails"""
+    try:
+        return await request
+    except smith_matrix.RequestError as err:
+        raise converted(err) from err
+
+
+class RustBackend(Backend):
+    """The Matrix client of the bot on the Rust module"""
+
+    def __init__(self, config: Any):
+        """
+        :param config: the bot's configuration (core.config.Config)
+        """
+
+        self.__config: Any = config
+        self.store_path: str = os.path.join(config.store_filepath, STORE_FOLDER)
+        self.client: Any = None
+        # the joined rooms, as returned by the module (see snapshot() in rust/src/client.rs), by room id
+        self.__rooms: dict[str, dict] = {}
+        self.__sink: EventSink | None = None
+        # the inviters of rooms the bot has been invited to, whose keys are queried before joining
+        self.__inviters: dict[str, str] = {}
+        # when the bot moved from matrix-nio (ms): events decrypted with imported keys are only trusted if they're older
+        self.__migrated_at: int | None = None
+        # senders and devices whose events are ignored, logged once each
+        self.__ignored: set[tuple[str, str]] = set()
+        # the first sync after logging in as a new device has no token: its timeline holds the rooms' latest events, which
+        # have been handled before or are too old, so they aren't handed over
+        self.__initial_sync: bool = False
+        self.__encryption_ready: bool = False
+        self.__cross_signed: bool = False
+        # references to running tasks, without them they might be garbage-collected before they're done
+        self.__tasks: set[asyncio.Task] = set()
+
+    # opening
+
+    async def open(self) -> None:
+        smith_matrix.set_log_level(logging.getLogger().getEffectiveLevel())
+        self.__run_in_background(self.__forward_logs())
+        config = self.__config
+        self.client = await call(smith_matrix.Client.open(config.homeserver_url, self.store_path, config.store_passphrase, config.exclude_insecure_devices))
+        self.__migrated_at = rust_migration.migrated_at(self.store_path)
+        if self.client.logged_in:
+            self.__rooms = await call(self.client.room_snapshots())
+
+    async def __forward_logs(self) -> None:
+        """Log the records of the module and the SDK, those of ROUTINE_LOGGERS at DEBUG"""
+        while True:
+            for level, name, message in await smith_matrix.next_logs():
+                if name.startswith(ROUTINE_LOGGERS):
+                    level = min(level, logging.DEBUG)
+                logger_ = logging.getLogger(name)
+                if logger_.isEnabledFor(level):
+                    logger_.log(level, message)
+
+    def __run_in_background(self, coroutine: Awaitable) -> None:
+        task: asyncio.Task = asyncio.ensure_future(coroutine)
+        self.__tasks.add(task)
+        task.add_done_callback(self.__tasks.discard)
+
+    @property
+    def user_id(self) -> str:
+        return (self.client.user_id if self.client is not None and self.client.logged_in else "") or self.__config.user_id
+
+    @property
+    def device_id(self) -> str:
+        return self.client.device_id if self.client is not None else ""
+
+    @property
+    def rate_limited(self) -> bool:
+        return ratelimit.is_ratelimited("send")
+
+    # rooms
+
+    def rooms(self) -> list[str]:
+        return list(self.__rooms)
+
+    def room(self, room_id: str) -> RoomInfo | None:
+        room: dict | None = self.__rooms.get(room_id)
+        if room is None:
+            return None
+        return RoomInfo(
+            room_id=room_id,
+            name=room["name"],
+            version=room["version"],
+            encrypted=room["encrypted"],
+            member_count=room["member_count"],
+            named=room["named"],
+            invited={user_id: name for user_id, (membership, name) in room["members"].items() if membership == "invite"},
+            replacement_room=room["replacement_room"],
+        )
+
+    def room_user_ids(self, room_id: str) -> list[str]:
+        room: dict | None = self.__rooms.get(room_id)
+        return list(room["members"]) if room else []
+
+    def room_user_name(self, room_id: str, user_id: str) -> str | None:
+        room: dict | None = self.__rooms.get(room_id)
+        if room is None or user_id not in room["members"]:
+            return None
+        return room["members"][user_id][1] or user_id
+
+    async def power_level(self, room_id: str, user_id: str) -> int:
+        if room_id not in self.__rooms:
+            return 0
+        try:
+            level: int | None = await call(self.client.power_level(room_id, user_id))
+        except MatrixRequestError as err:
+            logger.warning(f"Could not get the power level of {user_id} in {room_id}: {err}")
+            return 0
+        return CREATOR_POWER_LEVEL if level is None else level
+
+    # sending
+
+    async def __with_retries(self, request: Callable[[], Awaitable[T]], description: str, kind: str, max_retries: int = ratelimit.MAX_RETRIES) -> T:
+        """
+        Send a request, repeating it as long as the homeserver rate-limits it, up to max_retries times. Requests of the same
+        kind wait for each other (see core/ratelimit.py)
+        """
+
+        async with ratelimit.queue(kind):
+            retries: int = 0
+            while True:
+                try:
+                    return await call(request())
+                except MatrixRequestError as err:
+                    if err.errcode != "M_LIMIT_EXCEEDED" or retries >= max_retries:
+                        raise
+                    retries += 1
+                    ratelimit.limited(kind)
+                    retry_after_ms: int | None = getattr(err, "retry_after_ms", None)
+                    wait: float = ratelimit.wait_seconds(retry_after_ms / 1000 if retry_after_ms is not None else None)
+                    source: str = "homeserver" if retry_after_ms is not None else "default"
+                    logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s ({source}, retry: {retries}/{max_retries}).")
+                    await asyncio.sleep(wait)
+
+    def __cannot_encrypt(self, room_id: str) -> bool:
+        """Whether an event mustn't be sent to a room: it's encrypted or unknown, and encryption is disabled"""
+        room: dict | None = self.__rooms.get(room_id)
+        return not self.__config.enable_encryption and (room is None or room["encrypted"])
+
+    async def send(self, room_id: str, event_type: str, content: dict) -> str:
+        if self.__cannot_encrypt(room_id):
+            logger.warning(f"Not sending {event_type} to {room_id}: the room is encrypted or unknown, and encryption is disabled (matrix.enable_encryption)")
+            raise MatrixRequestError(f"Could not send {event_type} to {room_id}: the room is encrypted or unknown, and encryption is disabled")
+
+        # the same transaction id for all attempts, so that the homeserver doesn't post an event twice if a response got lost
+        transaction_id: str = str(uuid.uuid4())
+        body: str = json.dumps(content)
+        error_retries: int = 0
+        while True:
+            try:
+                return await self.__with_retries(
+                    lambda: self.client.send(room_id, event_type, body, transaction_id),
+                    f"send {event_type} to {room_id}",
+                    "send",
+                    max_retries=SEND_RATELIMIT_RETRIES,
+                )
+            except MatrixRequestError as err:
+                if err.errcode == "M_FORBIDDEN":
+                    # e.g. the power level is too low, which doesn't change by trying again
+                    logger.warning(f"Not allowed to send {event_type} to {room_id}: {err}")
+                    raise
+                if err.errcode == "M_TOO_LARGE":
+                    logger.warning(f"Not sending {event_type} to {room_id}: the event is too large ({len(body.encode())} bytes of content). The event is lost!")
+                    raise
+                if err.errcode == "M_LIMIT_EXCEEDED" or error_retries >= SEND_ERROR_RETRIES:
+                    logger.warning(f"Could not send {event_type} to {room_id}, giving up: {err}. The event is lost!")
+                    raise
+                error_retries += 1
+                logger.warning(
+                    f"Error sending {event_type} to {room_id}: {err}. Retrying in {SEND_ERROR_SECONDS}s (Retry: {error_retries}/{SEND_ERROR_RETRIES})."
+                )
+                await asyncio.sleep(SEND_ERROR_SECONDS)
+
+    async def redact(self, room_id: str, event_id: str, reason: str = "", log_forbidden: bool = True) -> None:
+        transaction_id: str = str(uuid.uuid4())
+        try:
+            # redactions count as messages, so they wait for the events being sent
+            await self.__with_retries(lambda: self.client.redact(room_id, event_id, reason, transaction_id), f"redact {event_id} in {room_id}", "send")
+        except MatrixRequestError as err:
+            if log_forbidden or err.errcode != "M_FORBIDDEN":
+                logger.warning(f"Could not redact {event_id} in {room_id}: {err}")
+            raise
+
+    async def typing(self, room_id: str, typing: bool, timeout: int = 30000) -> None:
+        try:
+            await call(self.client.typing(room_id, typing, timeout))
+        except MatrixRequestError as err:
+            logger.debug(f"Could not set typing in {room_id}: {err}")
+
+    async def upload(self, data: bytes, content_type: str, filename: str, encrypt: bool) -> tuple[str, dict | None]:
+        # without encryption, the file would be uploaded unencrypted before sending the event is refused
+        if encrypt and not self.__config.enable_encryption:
+            raise MatrixRequestError("Not uploading a file for an encrypted room or one that isn't known: encryption is disabled (matrix.enable_encryption)")
+        url, keys = await call(self.client.upload(data, content_type, encrypt))
+        return url, keys if encrypt else None
+
+    async def refresh_members(self, room_id: str) -> None:
+        room: dict | None = self.__rooms.get(room_id)
+        if not room or not room["encrypted"]:
+            return
+        try:
+            await call(self.client.sync_members(room_id))
+        except MatrixRequestError as err:
+            logger.debug(f"Could not refresh the members of {room_id}: {err}")
+
+    # reading
+
+    async def get_event(self, room_id: str, event_id: str, decrypt: bool = True) -> dict | None:
+        try:
+            result: dict = await call(self.client.get_event(room_id, event_id, decrypt))
+        except MatrixRequestError as err:
+            logger.warning(f"Could not get {event_id} in {room_id}: {err}")
+            return None
+        source: dict = result["event"]
+        if not decrypt:
+            return source
+        if result["verification"] == "undecryptable" or source.get("type") == "m.room.encrypted":
+            logger.warning(f"Could not decrypt {event_id} in {room_id}: {result.get('utd_reason')}")
+            return None
+        return source if self.__trusted(room_id, source, result["verification"]) else None
+
+    async def replacements(self, room_id: str, event_id: str) -> AsyncIterator[dict]:
+        token: str | None = None
+        while True:
+            page, token = await call(self.client.replacements(room_id, event_id, token))
+            for item in page:
+                yield item["event"]
+            if not token:
+                return
+
+    async def room_state(self, room_id: str) -> list[dict]:
+        return await call(self.client.room_state(room_id))
+
+    async def joined_members(self, room_id: str) -> dict[str, Profile]:
+        members: dict = await call(self.client.joined_members(room_id))
+        return {user_id: Profile(user_id, info.get("display_name"), info.get("avatar_url")) for user_id, info in members.items()}
+
+    async def profile(self, user_id: str) -> Profile:
+        response: dict = await call(self.client.profile(user_id))
+        return Profile(user_id, response.get("displayname"), response.get("avatar_url"))
+
+    async def resolve_alias(self, alias: str) -> str | None:
+        return await call(self.client.resolve_alias(alias))
+
+    async def joined_member_count(self, room_id: str, via_user_id: str) -> int | None:
+        via: str | None = via_user_id.split(":", 1)[1] if ":" in via_user_id else None
+        try:
+            return await call(self.client.joined_member_count(room_id, via))
+        except MatrixRequestError as err:
+            logger.warning(f"Could not get the summary of {room_id}: {err}")
+            return None
+
+    # membership
+
+    async def join(self, room_id: str, via: list[str] | None = None) -> None:
+        inviter: str | None = self.__inviters.pop(room_id, None)
+        if inviter and self.__config.enable_encryption:
+            # the SDK ignores verification requests from devices it doesn't know, e.g. sent right after creating a direct chat
+            try:
+                await asyncio.wait_for(call(self.client.query_keys(inviter)), KEY_QUERY_TIMEOUT)
+            except (MatrixRequestError, TimeoutError) as err:
+                logger.debug(f"Could not query the keys of {inviter} before joining {room_id}: {err!r}")
+        description: str = f"join {room_id}" + (f" via {', '.join(via)}" if via else "")
+        await self.__with_retries(lambda: self.client.join(room_id, via or []), description, "join")
+
+    async def leave(self, room_id: str) -> bool:
+        try:
+            await self.__with_retries(lambda: self.client.leave(room_id), f"leave {room_id}", "leave")
+        except MatrixRequestError as err:
+            logger.error(f"Could not leave {room_id}: {err}")
+            return False
+        return True
+
+    async def forget(self, room_id: str) -> None:
+        await call(self.client.forget(room_id))
+
+    # events
+
+    def __trusted(self, room_id: str, source: dict, verification: str | None) -> bool:
+        """Whether the bot trusts the sender of an event, always unless insecure devices are excluded"""
+
+        sender: str = source.get("sender", "")
+        if sender == self.user_id or not self.__config.exclude_insecure_devices:
+            return True
+        room: dict | None = self.__rooms.get(room_id)
+        if verification is None:
+            if not room or not room["encrypted"]:
+                return True
+            # sent unencrypted to an encrypted room, which doesn't tell from which device
+            if (sender, "") not in self.__ignored:
+                self.__ignored.add((sender, ""))
+                logger.info(f"Ignoring unencrypted events in encrypted rooms like {room_id} from {sender}, as their device can't be checked (MSC4153).")
+            return False
+        if verification in TRUSTED:
+            return True
+        if verification == "insecure_source" and self.__migrated_at and source.get("origin_server_ts", 0) < self.__migrated_at:
+            # decrypted with a key imported from matrix-nio's store or the backup, sent before the switch
+            return True
+        if (sender, verification) not in self.__ignored:
+            self.__ignored.add((sender, verification))
+            if verification == "unsigned_device":
+                reason = "it isn't cross-signed by its owner (MSC4153). Set matrix: exclude_insecure_devices: false to accept them."
+            elif verification == "insecure_source":
+                reason = "it was decrypted with a key from a backup or export, which doesn't prove who sent it."
+            else:
+                reason = f"its device can't be trusted ({verification})."
+            logger.info(f"Ignoring events in encrypted rooms like {room_id} from a device of {sender}, as {reason}")
+        return False
+
+    async def __on_event(self, room_id: str, item: dict) -> None:
+        source: dict = item["event"]
+        verification: str | None = item["verification"]
+        if verification == "undecryptable":
+            logger.debug(f"Could not decrypt {source.get('event_id')} in {room_id} from {source.get('sender')}: {item.get('utd_reason')}")
+            return
+        if "state_key" in source or "event_id" not in source or "sender" not in source:
+            return
+        event_type: str | None = source.get("type")
+        if event_type == "m.room.message":
+            msgtype: Any = events.content(source).get("msgtype")
+            if msgtype not in ("m.text", "m.notice"):
+                return
+            name: str = self.__rooms.get(room_id, {}).get("name", room_id)
+            body: Any = events.content(source).get("body")
+            logger.debug(f"{'Notice' if msgtype == 'm.notice' else 'Message'} in {room_id} ({name}) from {source['sender']}: {body}")
+            if msgtype == "m.notice":
+                # notices are only counted, not passed to plugins, so their devices aren't checked
+                await self.__sink.on_notice(events.message(room_id, source))
+            elif self.__trusted(room_id, source, verification):
+                await self.__sink.on_message(events.message(room_id, source))
+        elif event_type == "m.reaction":
+            if self.__trusted(room_id, source, verification) and (reaction := events.reaction(room_id, source)):
+                await self.__sink.on_reaction(reaction)
+
+    async def __on_invite(self, room_id: str, state: list[dict]) -> None:
+        # an invite consists of several events with different senders, only the invitation of the bot itself matters
+        for event in state:
+            content: dict = events.content(event)
+            if event.get("type") == "m.room.member" and event.get("state_key") == self.user_id and content.get("membership") == "invite":
+                self.__inviters[room_id] = event.get("sender", "")
+                await self.__sink.on_invite(room_id, event.get("sender", ""), content.get("is_direct") is True)
+                return
+
+    async def __sync(self) -> None:
+        """Sync once and hand over what the sync brought"""
+
+        since: str | None = rust_migration.nio_sync_token(self.store_path)
+        # with the complete state of the rooms, which the new client doesn't have yet
+        response: dict = await call(self.client.sync(SYNC_TIMEOUT_MS, since, since is not None))
+        if since:
+            rust_migration.forget_sync_token(self.store_path)
+            logger.info(f"Continued from the last sync of matrix-nio, handing over the {len(response['events'])} events since")
+        initial: bool = self.__initial_sync
+        self.__initial_sync = False
+        await self.__on_sync(response, timeline=not initial)
+
+    async def __on_sync(self, response: dict, timeline: bool = True) -> None:
+        """
+        :param timeline: whether to hand over the events, not the ones of a sync without a token
+        """
+
+        # the rooms first, so that the events' handlers see them as they are
+        self.__rooms.update(response["rooms"])
+        for room_id in response["left"]:
+            self.__rooms.pop(room_id, None)
+        for item in response["events"] if timeline else []:
+            await self.__on_event(item["room_id"], item)
+        for invite in response["invites"]:
+            await self.__on_invite(invite["room_id"], invite["events"])
+        await self.__sink.on_sync()
+
+    # the bot's encryption
+
+    def __recovery_key(self) -> str | None:
+        """The recovery key: matrix.recovery_key, otherwise the one in the store"""
+
+        if self.__config.recovery_key:
+            return self.__config.recovery_key
+        try:
+            with open(os.path.join(self.__config.store_filepath, "recovery_key")) as file:
+                return file.read().strip() or None
+        except FileNotFoundError:
+            return None
+
+    def __save_recovery_key(self, key: str) -> None:
+        path: str = os.path.join(self.__config.store_filepath, "recovery_key")
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w") as file:
+            file.write(key + "\n")
+        logger.warning(
+            f"Created the recovery key of {self.user_id}: {key} - with it, the bot's keys can be restored if its store is lost. Keep a copy "
+            f"outside the store: it's kept in {os.path.abspath(path)}, and can be set as matrix.recovery_key."
+        )
+
+    async def __may_replace(self, what: str) -> bool:
+        """
+        Whether keys of the account the bot can't read may be replaced: if replace_cross_signing_keys is set or the bot is
+        the account's only session, as other sessions would lose their cross-signing or couldn't read the backup anymore
+        """
+
+        if self.__config.replace_cross_signing_keys:
+            logger.warning(f"Replacing the {what} of {self.user_id}, which the bot can't read, as replace_cross_signing_keys is set.")
+            return True
+        try:
+            devices: list[dict] = await call(self.client.devices())
+        except MatrixRequestError as err:
+            logger.error(f"Could not list the sessions of {self.user_id}, so its {what} aren't replaced: {err}")
+            return False
+        others: list[dict] = [device for device in devices if device.get("device_id") != self.device_id]
+        if not others:
+            logger.warning(f"Replacing the {what} of {self.user_id}, which the bot can't read, as the bot is its only session.")
+            return True
+        sessions: str = ", ".join(f"{device.get('display_name') or 'unnamed'} ({device.get('device_id')})" for device in others)
+        logger.error(
+            f"{self.user_id} already has {what} the bot can't read, e.g. because it has been logged in with another client, and the account has "
+            f"other sessions: {sessions}. Set its recovery key as matrix.recovery_key, log out the other sessions, or set "
+            f"replace_cross_signing_keys to replace them."
+        )
+        return False
+
+    async def __setup_encryption(self) -> None:
+        """Make sure the bot has its cross-signing keys, its device is signed with them, and its keys are backed up"""
+
+        client = self.client
+        status: dict = await call(client.encryption_status())
+        complete: bool = status["has_master"] and status["has_self_signing"] and status["has_user_signing"]
+        recovery_key: str | None = self.__recovery_key()
+        if not complete and status["identity_on_server"] and recovery_key:
+            # e.g. after the store was lost
+            try:
+                await call(client.recover(recovery_key))
+                status = await call(client.encryption_status())
+                complete = status["has_master"] and status["has_self_signing"] and status["has_user_signing"]
+                if complete:
+                    logger.info("Restored the bot's cross-signing keys from secret storage")
+            except MatrixRequestError as err:
+                logger.warning(f"Could not restore the bot's cross-signing keys from secret storage: {err}")
+        if not complete:
+            if status["identity_on_server"] and not await self.__may_replace("cross-signing keys"):
+                return
+            await call(client.bootstrap_cross_signing(self.__config.user_password))
+            status = await call(client.encryption_status())
+            logger.info(f"Uploaded new cross-signing keys, the master key is {status['master_key']}")
+        try:
+            await call(client.sign_own_device())
+            self.__cross_signed = True
+        except MatrixRequestError as err:
+            logger.error(f"The bot's device {self.device_id} isn't signed with its cross-signing keys: {err}")
+        if self.__config.key_backup:
+            await self.__setup_backup(recovery_key)
+
+    async def __setup_backup(self, recovery_key: str | None) -> None:
+        """Make sure secret storage holds the bot's keys and its room keys are backed up, with a recovery key"""
+
+        client = self.client
+        status: dict = await call(client.encryption_status())
+        if status["recovery"] == "Enabled":
+            return
+        if recovery_key and (status["recovery"] == "Incomplete" or status["backup_on_server"]):
+            try:
+                await call(client.recover(recovery_key))
+                status = await call(client.encryption_status())
+                if status["recovery"] == "Enabled":
+                    logger.info("Backing up the bot's room keys to the existing key backup")
+                    return
+            except MatrixRequestError as err:
+                logger.warning(
+                    f"{'matrix.recovery_key' if self.__config.recovery_key else 'The recovery key'} doesn't open the secret storage of {self.user_id}: {err}"
+                )
+        if status["recovery"] == "Disabled" and not status["backup_on_server"]:
+            if self.__config.recovery_key:
+                logger.error(f"Not backing up the bot's keys: matrix.recovery_key is set, but {self.user_id} has no secret storage.")
+                return
+            self.__save_recovery_key(await call(client.enable_recovery()))
+            return
+        # secret storage or a backup the bot can't read
+        if self.__config.recovery_key:
+            logger.error(f"Not backing up the bot's keys: matrix.recovery_key doesn't match the secret storage of {self.user_id}.")
+            return
+        if await self.__may_replace("secret storage and key backup"):
+            self.__save_recovery_key(await call(client.reset_recovery()))
+
+    # verification
+
+    def __current_direct_chat(self, room_id: str, user_id: str) -> str:
+        """The newest replacement of a room that is still a direct chat with the user, the room itself if there is none"""
+
+        seen: set[str] = {room_id}
+        while True:
+            replacement_id: str | None = self.__rooms.get(room_id, {}).get("replacement_room")
+            replacement: dict | None = self.__rooms.get(replacement_id) if replacement_id else None
+            if replacement is None or replacement_id in seen or set(replacement["members"]) != {self.user_id, user_id}:
+                return room_id
+            seen.add(replacement_id)
+            room_id = replacement_id
+
+    async def __post(self, room_id: str, message: str) -> bool:
+        try:
+            await self.send(room_id, "m.room.message", text_content(message, notice=True))
+            return True
+        except MatrixRequestError:
+            return False
+
+    async def __on_verification(self, report: dict) -> None:
+        kind: str = report["kind"]
+        room_id: str = report["room_id"]
+        user_id: str = report["user_id"]
+        if kind == "refused_to_device":
+            logger.info(f"Refusing verification by {user_id} outside a direct chat")
+        elif kind == "refused_not_direct":
+            logger.warning(f"Refusing verification by {user_id}, {room_id} is not a direct chat ({report.get('members')} members).")
+            await self.__post(room_id, NOT_DIRECT)
+        elif kind == "refused_not_set_up":
+            logger.warning(f"Refusing verification by {user_id}, the bot has no cross-signing keys (see above).")
+            await self.__post(room_id, NOT_SET_UP)
+        elif kind == "refused_methods":
+            logger.info(f"Refusing verification by {user_id}, their client doesn't offer emoji")
+        elif kind == "requested":
+            logger.info(f"{user_id} requested verification in {room_id}")
+            room: dict = self.__rooms.get(room_id, {})
+            if self.__config.exclude_insecure_devices and room.get("encrypted") and not report.get("device_cross_signed"):
+                # the verification goes on, in case the device is cross-signed in the meantime
+                logger.warning(
+                    f"The device {report.get('device_id')} {user_id} requested verification with in {room_id} isn't cross-signed by them, so it "
+                    f"doesn't get the keys to read the bot's answers in the encrypted room (MSC4153), and the verification won't finish. They have "
+                    f"to verify this session with their other ones or their recovery key first."
+                )
+                try:
+                    content: str = json.dumps(text_content(UNREADABLE_NOTICE, notice=True))
+                    await call(self.client.send_unencrypted(room_id, "m.room.message", content, str(uuid.uuid4())))
+                except MatrixRequestError as err:
+                    logger.warning(f"Could not send an unencrypted notice to {room_id}: {err}")
+        elif kind == "emoji":
+            message: str = emoji_message([(symbol, name) for symbol, name in report["emoji"]])
+            await self.__post(room_id, message)
+            current_room_id: str = self.__current_direct_chat(room_id, user_id)
+            if current_room_id != room_id:
+                # clients may still consider the old room the direct chat, while the user reads the new one
+                logger.info(f"{room_id} has been replaced by {current_room_id}, posting the emoji there too")
+                await self.__post(current_room_id, OLD_ROOM.format(room_id=room_id) + message)
+        elif kind == "done":
+            logger.info(f"{user_id} has verified the bot with their device {report.get('device_id')}")
+        elif kind == "cancelled":
+            logger.info(f"The verification with {user_id} was cancelled: {report.get('reason')}")
+        elif kind == "error":
+            logger.warning(f"Verification with {user_id} failed: {report.get('error')}")
+            current_room_id = self.__current_direct_chat(room_id, user_id)
+            if current_room_id != room_id:
+                # e.g. an upgraded room, where the bot's power level is too low to post since the upgrade
+                await self.__post(current_room_id, OLD_ROOM_FORBIDDEN.format(room_id=room_id))
+
+    async def __verification_reports(self) -> None:
+        while True:
+            report: dict | None = await self.client.next_report()
+            if report is None:
+                return
+            try:
+                await self.__on_verification(report)
+            except Exception:
+                logger.exception(f"Error handling the verification report {report}")
+
+    # running
+
+    async def __login(self) -> bool:
+        """Log in, moving the bot from matrix-nio on the first start: False if it couldn't"""
+
+        config = self.__config
+        retries: int = 0
+        while not self.client.logged_in:
+            try:
+                if rust_migration.pending(config, self.store_path):
+                    await rust_migration.migrate(self.client, config, self.store_path)
+                    self.__migrated_at = rust_migration.migrated_at(self.store_path)
+                else:
+                    await call(self.client.login(config.user_id, config.user_password, config.device_name))
+                    logger.info(f"Logged in as a new device {self.device_id}")
+                # after moving from matrix-nio, the first sync continues from matrix-nio's last one instead
+                self.__initial_sync = rust_migration.nio_sync_token(self.store_path) is None
+            except MatrixConnectionError:
+                raise
+            except MatrixRequestError as err:
+                logger.error(f"Failed to login: {err}, retrying in {LOGIN_RETRY_SECONDS}s... ({retries})")
+                # try logging in a few times to work around temporary login errors during homeserver restarts
+                if retries >= LOGIN_RETRIES:
+                    return False
+                retries += 1
+                await asyncio.sleep(LOGIN_RETRY_SECONDS)
+        return True
+
+    async def run(self, sink: EventSink) -> bool:
+        config = self.__config
+        self.__sink = sink
+        while True:
+            try:
+                if not await self.__login():
+                    return False
+                if config.enable_encryption and not self.__encryption_ready:
+                    self.__encryption_ready = True
+                    await self.__setup_encryption()
+                    # lets users verify the bot in direct chats
+                    self.client.start_verification()
+                    self.__run_in_background(self.__verification_reports())
+                logger.info(f"Logged in as {self.user_id}")
+                while True:
+                    await self.__sync()
+
+            except MatrixConnectionError as err:
+                logger.debug(f"Connection error: {err!r}", exc_info=True)
+                logger.warning(f"Unable to connect to homeserver, retrying in {RECONNECT_SECONDS}s...")
+                await asyncio.sleep(RECONNECT_SECONDS)
+            except MatrixRequestError as err:
+                if err.errcode == "M_UNKNOWN_TOKEN":
+                    # e.g. the session has been logged out by an admin: log in again as the same device, keeping its keys
+                    logger.warning(f"The homeserver doesn't accept the bot's access token anymore, logging in again as {self.device_id}: {err}")
+                    try:
+                        await call(self.client.login(config.user_id, config.user_password, config.device_name, self.device_id))
+                    except MatrixRequestError as login_error:
+                        logger.error(f"Could not log in again: {login_error}")
+                        return False
+                    continue
+                logger.error(f"Error while connected to the homeserver, trying again in {RECONNECT_SECONDS}s: {err}")
+                await asyncio.sleep(RECONNECT_SECONDS)

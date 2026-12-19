@@ -85,6 +85,8 @@ class Config:
 
         # Storage setup
         self.store_filepath = paths.data_path(self._get_cfg(["storage", "store_filepath"], required=True))
+        # encrypts the Rust client's store, not used by matrix-nio
+        self.store_passphrase: str | None = self._get_cfg(["storage", "store_passphrase"], default=None, required=False)
 
         # Create the store folder if it doesn't exist
         if not os.path.isdir(self.store_filepath):
@@ -103,13 +105,14 @@ class Config:
             raise ConfigError("matrix.user_id must be in the form @name:domain")
 
         self.user_password = self._get_cfg(["matrix", "user_password"], required=True)
-        self.device_id = self._get_cfg(["matrix", "device_id"], required=True)
-        self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template")
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
-        # the Matrix client: matrix-nio, or the Rust module once it's available (docs/RUST_REWRITE.md on the rust-rewrite branch)
+        # the Matrix client: matrix-nio, or the Rust module (core/rust_backend.py)
         self.backend: str = self._get_cfg(["matrix", "backend"], default="nio", required=False)
         if self.backend not in BACKENDS:
             raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {self.backend}")
+        # matrix-nio's device. The Rust client creates its own device on its first start, moving from this one if there is one
+        self.device_id: str | None = self._get_cfg(["matrix", "device_id"], required=self.backend == "nio")
+        self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template" if self.backend == "nio" else "nio-smith")
         self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=False)
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.exclude_insecure_devices = self._get_cfg(["matrix", "exclude_insecure_devices"], default=True, required=False)

@@ -16,13 +16,14 @@ matrix:
   user_password: ""
   # The URL of the homeserver to connect to
   homeserver_url: https://example.com
-  # The Matrix client the bot uses: `nio` (matrix-nio). `rust` is going to choose its successor, built on matrix-sdk,
-  # once it's available.
+  # The Matrix client the bot uses: `nio` (matrix-nio), or `rust` (its successor on matrix-sdk, which needs the module
+  # smith_matrix). On its first start, `rust` moves the bot from its matrix-nio device to a new one, once.
   #backend: nio
-  # The device ID that is **non pre-existing** device
+  # matrix-nio's device ID, of a **non pre-existing** device
   # If this device ID already exists, messages will be dropped silently in encrypted rooms
+  # Not needed with `rust`, which creates its own device on its first start
   device_id: ABCDEFGHIJ
-  # What to name the logged in device
+  # What to name the logged in device (default: nio-template with `nio`, nio-smith with `rust`)
   device_name: nio-template
   # End-to-end encryption support
   #
@@ -63,6 +64,8 @@ storage:
   # The path to a directory for internal bot storage
   # containing encryption keys, sync tokens, etc.
   store_filepath: "./store"
+  # Encrypts the store of the `rust` client (<store_filepath>/rust/), optional. It can't be read without it anymore
+  #store_passphrase: ""
 
 # Logging setup
 logging:

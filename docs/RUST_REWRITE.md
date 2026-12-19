@@ -7,7 +7,7 @@ the plugin loader directly, with the old interface running through an adapter (s
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 follow on this branch, merged
-into `master` together (see [Phases](#phases)).
+into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, is done.
 
 ## Goals
 
@@ -52,27 +52,27 @@ every Python version from 3.13 on.
 
 | Component | Replaces | Notes |
 |---|---|---|
-| Client: login, session restore, sync loop | nio's `AsyncClient`, parts of `main.py` | classic `/sync`; Sliding Sync can follow later |
-| Room state | `core/roomcache.py`, nio's in-memory rooms | the SDK stores state in SQLite, so it survives restarts |
-| Event conversion | nio's event classes | events reach Python as `core.types.Event` (see below), with their full JSON |
+| Client: login, session restore, sync loop | nio's `AsyncClient`, parts of `main.py` | classic `/sync`, driven by Python one sync at a time; Sliding Sync can follow later |
+| Room state | `core/roomcache.py`, nio's in-memory rooms | the SDK stores state in SQLite, so it survives restarts; each sync returns the rooms that changed, kept in Python for the backend's synchronous methods |
+| Event conversion | nio's event classes | events reach Python as dicts with their full JSON and how the bot can trust their sender, `core/events.py` turns them into the types of `smith_api` |
 | Sending: messages, edits, reactions, redactions, images | the `room_send`/`room_redact`/upload parts of `core/chat_functions.py` | content is built in Python and sent as raw JSON, so custom fields (`m.url_previews`, mentions) stay possible |
-| Joining, leaving, forgetting rooms, invites | `core/membership.py` | the SDK retries rate-limited requests |
-| Room summaries | `core/roomsummary.py` | the SDK's room preview |
+| Joining, leaving, forgetting rooms, invites | `core/membership.py` | retried by Python while rate-limited, like sending (`core/ratelimit.py`) |
+| Room summaries | `core/roomsummary.py` | requested directly: the SDK's room preview reads invited rooms from the invite's state |
 | Power levels | `core/powerlevels.py` | the SDK knows room version 12's creators |
 | Cross-signing | `core/crosssigning.py`, pycryptodome | the SDK's cross-signing; existing keys are imported on the first start |
 | Excluding insecure devices | `core/devicetrust.py` | the SDK's identity-based room key sharing, set by `exclude_insecure_devices`; incoming events are decrypted from every device and dropped by their sender's verification state (see [Spike results](#spike-results)) |
 | Emoji verification | `core/verification.py` | rebuilt on the SDK's verification: only in direct chats, the bot posts its emoji and confirms from its side; the bot queries the inviter's keys before joining a direct chat |
 | Workarounds | `core/niofixes.py`, `core/devicestore.py` | dropped |
 | Errors | nio's response and error classes | `MatrixRequestError` with HTTP status, `errcode` and message, `MatrixConnectionError` |
-| Logging | nio's loggers | the SDK's `tracing` output goes to Python's `logging` (pyo3-log), its routine lines at DEBUG |
+| Logging | nio's loggers | the SDK's `tracing` output goes to Python's `logging` through a queue Python reads, its routine lines at DEBUG |
 | Migration from matrix-nio | | see [Migration](#migration) |
 
 ### Adapted in Python
 
 | Component | Change |
 |---|---|
-| `main.py` | starts the Rust client instead of nio's, otherwise unchanged |
-| `core/callbacks.py` | receives `core.types.Event` objects from the Rust client, dispatching to commands and hooks stays as it is; on matrix-nio, it converts nio's events to them before handing them to the plugin loader |
+| `main.py` | creates the backend chosen by `matrix.backend` and opens it before loading the plugins |
+| `core/callbacks.py` | receives the types of `smith_api` from either backend (done in phase 5) |
 | `core/bot_commands.py`, `core/plugin.py` | move to `core/compat/` as the old interface, rebuilt on `smith_api` |
 | `core/pluginloader.py` | loads plugins of both interfaces from all plugin folders, reads the declarations of new ones, runs handlers with their contexts, see [Plugin loader](#plugin-loader) |
 | `core/timer.py` | rewritten as a scheduler: runs the timers of both interfaces at computed times, persists scheduled calls as data, see [Timers](#timers) |
@@ -385,8 +385,8 @@ All of `smith_api` in the tables above is implemented on matrix-nio, plus `smith
 is on `ctx.bot` and isn't privileged; `User.link()` is a coroutine (it needs the display name); `mention()` isn't there,
 `link()` mentions.
 
-**Done (phase 5):** the backend boundary below, see [Phases](#phases). **Next:** phase 6, the Rust module, implementing
-`core.backend.Backend`.
+**Done (phase 5):** the backend boundary below, see [Phases](#phases). **Done (phase 6):** the Rust module behind it,
+`core/rust_backend.py`.
 
 **Two boundaries:**
 
@@ -650,7 +650,23 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      Going beyond the plan, on matrix-nio what the compatibility layer doesn't offer falls back to nio's own client and
      rooms, with a warning once per plugin and name, so old plugins don't lose anything before the switch.
    - Outside `core/nio_backend.py` and the modules behind it, the core imports without matrix-nio installed.
-6. **Rust module:** the components listed above, the migration, and the compatibility layer on the new types.
+6. **Rust module, done:** the components listed above and the migration, on matrix-sdk 0.21.0. The compatibility layer
+   needed no changes, as it's built on the backend (phase 5).
+   - `rust/src/`: the module `smith_matrix` (`client.rs`, `verification.rs`, `logging.rs`, `convert.rs`), replacing the
+     spike; `core/rust_backend.py` builds the backend on it, `core/rust_migration.py` moves the bot from matrix-nio.
+   - Events are decrypted from every device, the backend decides by the sender's trust: devices cross-signed by their
+     owners are trusted, also if the bot hasn't verified the owner; keys from matrix-nio's export or the backup
+     (`InsecureSource`) only for events sent before the switch.
+   - The first sync after the migration continues from matrix-nio's last sync token, with the rooms' complete state:
+     messages sent while the bot was down are handled once, older ones aren't handled again. A first sync without a
+     token (a new device without matrix-nio) only hands over invites, not the rooms' latest events.
+   - Checked against the release tests' environment (moved from matrix-nio, then restored): migration with 466 of 466
+     room keys, a command sent while the bot was down answered once, cross-signing, secret storage and key backup,
+     invites and direct chats, commands in encrypted, unencrypted and federated rooms, MSC4153, verification refusals,
+     the rate limit, buttons, edits, images, profiles. Emoji verification of the bot by a user is still to be checked
+     with a client, the release tests don't cover it.
+   - New options: `storage.store_passphrase`; `matrix.device_id` is only needed for matrix-nio, `matrix.device_name`
+     defaults to `nio-smith` with `rust`.
 7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
    `docs/SETUP.md` updated.
 8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
@@ -666,8 +682,9 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 
 ## Spike results
 
-Go: everything the plan relies on works with matrix-sdk 0.20.0. The spike is `rust/` (the module `smith_matrix`, values
-crossing the boundary as JSON for now) and `rust/spike.py`, which runs its checks against a separate test environment
+Go: everything the plan relies on works with matrix-sdk 0.20.0 (the module uses 0.21.0 since phase 6, see
+[Decisions](#decisions)). The spike was `rust/` (the module `smith_matrix`, values
+crossing the boundary as JSON) and `rust/spike.py` (replaced by the module of phase 6, see git history), which ran its checks against a separate test environment
 (`~/nio-smith-spike`, ports 8181/8182 and 8581/8582) with the bot running on matrix-nio at first, then moves the bot to the
 Rust client. All 27 checks pass, on Python 3.14 with uvloop, against Synapse 1.166.0.
 
@@ -715,6 +732,11 @@ Questions answered while planning (2026-12-11, #61):
 - The plugin interface is named `smith_api` (renamed from `smith`, 2026-12-11): `smith` is taken on PyPI, where a
   dependency of a plugin could bring a module of the same name, and was easily mistaken for the bot itself. `api` alone
   was too generic, next to the web APIs many plugins use.
+- The module uses matrix-sdk 0.21.0 instead of the spike's 0.20.0 (2026-12-19): 0.20.0 is affected by the advisories
+  published on 2026-12-17 and fixed in 0.20.1, among them GHSA-45gv-27rj-p9hg (an emoji verification can be replaced),
+  GHSA-88h7-52fr-r3r8 (unverified keys in an identity), GHSA-f7mj-mq4w-h54w (recovery marking a server-supplied identity
+  as verified) and GHSA-5wm5-prvm-whmh (verification invites exposing room history). Raise it with every release of
+  matrix-sdk fixing advisories.
 - Phase 5 is developed on `master`, phases 6 to 8 on `rust-rewrite`, merged into `master` together (2026-12-14). The
   backend boundary doesn't depend on Rust, and on `master` later core changes don't have to be merged across it. The
   Rust module only reaches `master` with the builds publishing its wheels and the tests running against both backends,
