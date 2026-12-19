@@ -666,14 +666,18 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - Checked against the release tests' environment (moved from matrix-nio, then restored): migration with 466 of 466
      room keys, a command sent while the bot was down answered once, cross-signing, secret storage and key backup,
      invites and direct chats, commands in encrypted, unencrypted and federated rooms, MSC4153, verification refusals,
-     the rate limit, buttons, edits, images, profiles. Emoji verification of the bot by a user is still to be checked
-     with a client, the release tests don't cover it.
+     the rate limit, buttons, edits, images, profiles. Emoji verification of the bot by a user, which the release tests
+     don't cover, works with a client (checked on the live bot, 2026-12-19).
    - New options: `storage.store_passphrase`; `matrix.device_id` is only needed for matrix-nio, `matrix.device_name`
      defaults to `nio-smith` with `rust`.
    - Found on the live bot (2026-12-19): with `matrix.device_id` removed from the configuration, as the sample suggested
      for `rust`, the migration didn't find matrix-nio's store and the bot logged in as a new device without taking
      anything over. It now moves from the only device matrix-nio has a store of, and refuses to start if there are
      several without `matrix.device_id`; `testenv.py start --migrate` removes `matrix.device_id` to cover it.
+   - Also found on the live bot: Sable (like Element X) sends reactions unencrypted to encrypted rooms, which the bot
+     ignored on both backends under MSC4153; accepted with `matrix.accept_unencrypted_reactions` (on by default) since.
+     Otherwise the live bot works on the Rust client: the migration (2008 of 2008 room keys), cross-signing, commands,
+     its own reactions in encrypted rooms and emoji verification.
 7. **Builds, done:** `tools/release.py` builds the wheel on parzival, not on the Forgejo runner, and attaches it to the
    release on code.pack.rocks instead of a package registry (decided 2026-12-19):
    - `version` sets the version of the bot and the module together (`pyproject.toml`, `rust/Cargo.toml`,
