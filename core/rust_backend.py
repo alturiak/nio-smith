@@ -130,6 +130,9 @@ class RustBackend(Backend):
         config = self.__config
         self.client = await call(smith_matrix.Client.open(config.homeserver_url, self.store_path, config.store_passphrase, config.exclude_insecure_devices))
         self.__migrated_at = rust_migration.migrated_at(self.store_path)
+        if not self.client.logged_in and self.__migrated_at is None:
+            # before logging in as a new device: raises ConfigError if it isn't clear which of matrix-nio's stores to move from
+            rust_migration.nio_device(config)
         if self.client.logged_in:
             self.__rooms = await call(self.client.room_snapshots())
 

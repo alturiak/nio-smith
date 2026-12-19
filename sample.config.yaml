@@ -21,7 +21,8 @@ matrix:
   #backend: nio
   # matrix-nio's device ID, of a **non pre-existing** device
   # If this device ID already exists, messages will be dropped silently in encrypted rooms
-  # Not needed with `rust`, which creates its own device on its first start
+  # Not needed with `rust`, which creates its own device on its first start: it moves from matrix-nio's store of this
+  # device then, without it from the only device matrix-nio has a store of
   device_id: ABCDEFGHIJ
   # What to name the logged in device (default: nio-template with `nio`, nio-smith with `rust`)
   device_name: nio-template

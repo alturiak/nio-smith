@@ -20,6 +20,8 @@ import secrets
 import time
 from typing import Any
 
+from core.errors import ConfigError
+
 logger = logging.getLogger(__name__)
 
 MIGRATION_FILE = "migration.json"
@@ -32,13 +34,31 @@ LAST_SYNC_FILTER: dict = {
 }
 
 
-def nio_store(config: Any) -> str | None:
-    """The database of matrix-nio's store for the configured device, None if there is none"""
+def nio_device(config: Any) -> str | None:
+    """
+    The device of matrix-nio's store to move from: the configured one, or without matrix.device_id (which only matrix-nio
+    needs) the only device matrix-nio has a store of
 
-    if not config.device_id:
+    :return: the device id, None if there is no such store
+    :raises ConfigError: if there are stores of several devices and no matrix.device_id telling which one
+    """
+
+    if config.device_id:
+        path: str = os.path.join(config.store_filepath, f"{config.user_id}_{config.device_id}.db")
+        return config.device_id if os.path.isfile(path) else None
+    prefix: str = f"{config.user_id}_"
+    try:
+        devices: list[str] = sorted(
+            name.removeprefix(prefix).removesuffix(".db") for name in os.listdir(config.store_filepath) if name.startswith(prefix) and name.endswith(".db")
+        )
+    except FileNotFoundError:
         return None
-    path: str = os.path.join(config.store_filepath, f"{config.user_id}_{config.device_id}.db")
-    return path if os.path.isfile(path) else None
+    if len(devices) > 1:
+        raise ConfigError(
+            f"matrix-nio has stores of the devices {', '.join(devices)} in {config.store_filepath}, so the bot doesn't know which one to move to the "
+            f"Rust client from: set matrix.device_id to the device it used last"
+        )
+    return devices[0] if devices else None
 
 
 def migrated_at(rust_store: str) -> int | None:
@@ -81,13 +101,14 @@ def forget_sync_token(rust_store: str) -> None:
 
 def pending(config: Any, rust_store: str) -> bool:
     """Whether the bot has run on matrix-nio, and hasn't moved to the Rust client yet"""
-    return migrated_at(rust_store) is None and nio_store(config) is not None
+    return migrated_at(rust_store) is None and nio_device(config) is not None
 
 
-async def export_from_nio(config: Any, path: str, passphrase: str) -> tuple[bool, str | None]:
+async def export_from_nio(config: Any, device: str, path: str, passphrase: str) -> tuple[bool, str | None]:
     """
     Sync matrix-nio's device one last time and export its room keys
 
+    :param device: matrix-nio's device, see nio_device()
     :return: whether they have been exported, and the token of matrix-nio's last sync before this one, where the Rust
              client continues: the last sync skips the rooms' events
     """
@@ -106,14 +127,14 @@ async def export_from_nio(config: Any, path: str, passphrase: str) -> tuple[bool
     client = AsyncClient(
         config.homeserver_url,
         config.user_id,
-        device_id=config.device_id,
+        device_id=device,
         store_path=config.store_filepath,
         config=AsyncClientConfig(store=DisplayNameStore, store_sync_tokens=True, encryption_enabled=True),
     )
     try:
         response = await client.login(password=config.user_password, device_name=config.device_name)
         if isinstance(response, LoginError):
-            logger.warning(f"Could not log in with the matrix-nio session {config.device_id} to take over its room keys: {response.message}")
+            logger.warning(f"Could not log in with the matrix-nio session {device} to take over its room keys: {response.message}")
             return False, None
         token: str | None = client.loaded_sync_token or None
         sync = await client.sync(timeout=0, sync_filter=LAST_SYNC_FILTER)
@@ -122,7 +143,7 @@ async def export_from_nio(config: Any, path: str, passphrase: str) -> tuple[bool
         await client.export_keys(path, passphrase)
         return True, token
     except Exception as err:
-        logger.warning(f"Could not export the room keys of the matrix-nio session {config.device_id}: {err!r}")
+        logger.warning(f"Could not export the room keys of the matrix-nio session {device}: {err!r}")
         return False, None
     finally:
         await client.close()
@@ -153,10 +174,13 @@ async def migrate(client: Any, config: Any, rust_store: str) -> None:
     from core.rust_backend import call
     from smith_api.errors import MatrixRequestError
 
-    logger.warning(f"Moving the bot from its matrix-nio session {config.device_id} to a new session of the Rust client. This happens only once.")
+    device: str | None = nio_device(config)
+    if device is None:
+        raise RuntimeError("There's no matrix-nio store to move from, check pending() first")
+    logger.warning(f"Moving the bot from its matrix-nio session {device} to a new session of the Rust client. This happens only once.")
     export_path: str = os.path.join(rust_store, EXPORT_FILE)
     passphrase: str = secrets.token_urlsafe(32)
-    exported, token = await export_from_nio(config, export_path, passphrase) if config.enable_encryption else (False, None)
+    exported, token = await export_from_nio(config, device, export_path, passphrase) if config.enable_encryption else (False, None)
 
     await call(client.login(config.user_id, config.user_password, config.device_name))
     logger.info(f"Logged in as the new session {client.device_id}")
@@ -179,17 +203,17 @@ async def migrate(client: Any, config: Any, rust_store: str) -> None:
 
     descriptor = os.open(os.path.join(rust_store, MIGRATION_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as file:
-        state: dict = {"migrated_at": int(time.time() * 1000), "old_device": config.device_id, "new_device": client.device_id}
+        state: dict = {"migrated_at": int(time.time() * 1000), "old_device": device, "new_device": client.device_id}
         if token:
             state["nio_sync_token"] = token
         json.dump(state, file)
 
     # senders would keep encrypting for the old device, and a copy of the old store could read new messages
     try:
-        await call(client.delete_device(config.device_id, config.user_password))
-        logger.info(f"Logged out the matrix-nio session {config.device_id}")
+        await call(client.delete_device(device, config.user_password))
+        logger.info(f"Logged out the matrix-nio session {device}")
     except MatrixRequestError as err:
         if err.status == 404:
-            logger.info(f"The matrix-nio session {config.device_id} has been logged out already")
+            logger.info(f"The matrix-nio session {device} has been logged out already")
         else:
-            logger.warning(f"Could not log out the matrix-nio session {config.device_id}, please log it out with another client: {err}")
+            logger.warning(f"Could not log out the matrix-nio session {device}, please log it out with another client: {err}")

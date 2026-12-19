@@ -247,6 +247,8 @@ class Backend(ABC):
         Restore the client's state of the last run, e.g. the rooms, before the plugins are loaded
 
         :raises MatrixRequestError: if the client's store can't be opened
+        :raises ConfigError: if the configuration doesn't fit the store, e.g. it isn't clear which of matrix-nio's stores to move
+                             to the Rust client from
         """
 
     @abstractmethod

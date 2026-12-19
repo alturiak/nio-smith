@@ -301,7 +301,11 @@ old store, matrix-nio would use the device again without uploading its keys, so 
 a new store under the old device id, the users' clients would refuse the device's new keys. `--migrate` removes the Rust
 client's store and logs out its device (`Logged out the Rust client's device {device}`), so that the bot moves from
 matrix-nio again, as on the first start after switching. It needs matrix-nio's store to have been used since the
-previous migration.
+previous migration. It also removes `matrix.device_id`, as admins may do when switching (`Removed matrix.device_id from
+the bot's configuration, the migration finds matrix-nio's store by itself`), so that the migration has to find
+matrix-nio's store by itself; if there are stores of several devices, it keeps it (`Kept matrix.device_id, matrix-nio
+has stores of several devices: {stores}`). Starting matrix-nio again sets it to the device the migration moved from if
+the bot hasn't moved yet, otherwise to a new one as described above.
 
 The lines below are given as matrix-nio logs them. On the Rust client, the lines of `core.nio_backend`,
 `core.niosend`, `core.membership`, `core.devicetrust`, `core.verification`, `core.crosssigning` and `core.keybackup` are

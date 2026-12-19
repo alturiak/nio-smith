@@ -8,6 +8,7 @@ import signal
 from core.backend import Backend
 from core.callbacks import Callbacks
 from core.config import Config
+from core.errors import ConfigError
 from smith_api.errors import MatrixRequestError
 from core import fuzzy
 from core.roomupgrade import RoomUpgrader
@@ -135,6 +136,9 @@ async def main():
         await backend.open()
     except MatrixRequestError as err:
         logger.fatal(f"Could not open the client's store: {err}")
+        exit(1)
+    except ConfigError as err:
+        logger.fatal(f"{err}, exiting.")
         exit(1)
 
     # has to be instantiated before the plugins, as their configuration may refer to rooms which have been upgraded

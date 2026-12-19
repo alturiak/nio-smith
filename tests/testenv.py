@@ -602,13 +602,43 @@ class Environment:
         except (FileNotFoundError, ValueError):
             return None
 
+    def __nio_device(self) -> str | None:
+        """
+        :return: matrix-nio's device: matrix.device_id, which --migrate removes, otherwise the device the migration moved
+                 from, otherwise the only one matrix-nio has a store of (as core/rust_migration.py finds it)
+        """
+
+        config: dict = self.bot_config()
+        if config["matrix"].get("device_id"):
+            return config["matrix"]["device_id"]
+        if (migration := self.__migration()) and migration.get("old_device"):
+            return migration["old_device"]
+        prefix: str = f"{config['matrix']['user_id']}_"
+        devices: list[str] = [
+            name.removeprefix(prefix).removesuffix(".db") for name in os.listdir(self.store) if name.startswith(prefix) and name.endswith(".db")
+        ]
+        return devices[0] if len(devices) == 1 else None
+
     def __nio_files(self) -> list[str]:
         """
         :return: the files of matrix-nio's store of the bot's device (its database and device lists)
         """
 
+        device: str | None = self.__nio_device()
+        if not device:
+            return []
+        return glob.glob(os.path.join(glob.escape(self.store), f"{self.bot_config()['matrix']['user_id']}_{device}.*"))
+
+    def __set_nio_device(self, device: str | None):
+        """Set matrix.device_id in the bot's configuration, None removes it"""
+
         config: dict = self.bot_config()
-        return glob.glob(os.path.join(glob.escape(self.store), f"{config['matrix']['user_id']}_{config['matrix']['device_id']}.*"))
+        if device:
+            config["matrix"]["device_id"] = device
+        else:
+            config["matrix"].pop("device_id", None)
+        with open(os.path.join(self.dir, "config.yaml"), "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
 
     def __nio_logged_out(self) -> bool:
         """
@@ -623,29 +653,35 @@ class Environment:
         """
         Let matrix-nio log in as a new device if the migration has logged out its device. With the old store, it would use
         the device again without uploading its keys, so nobody could encrypt for it, and with a new store under the same
-        device id, clients refuse the device's new keys: matrix.device_id is set to a new one
+        device id, clients refuse the device's new keys: matrix.device_id is set to a new one. If --migrate has removed
+        matrix.device_id and the migration hasn't happened, it is set to matrix-nio's device again
         """
 
         if self.__nio_logged_out():
             for path in self.__nio_files():
                 os.remove(path)
             self.renew_nio_device()
+        elif not self.bot_config()["matrix"].get("device_id"):
+            device: str | None = self.__nio_device()
+            if device:
+                self.__set_nio_device(device)
+            else:
+                self.renew_nio_device()
 
     def renew_nio_device(self):
         """Give matrix-nio a new device id, logging out the old device if it still exists"""
 
-        config: dict = self.bot_config()
-        old: str = config["matrix"]["device_id"]
+        old: str | None = self.__nio_device()
         new: str = "NIO" + "".join(random.choices(string.ascii_uppercase, k=7))
-        self.__delete_bot_devices([old])
-        config["matrix"]["device_id"] = new
-        with open(os.path.join(self.dir, "config.yaml"), "w") as f:
-            yaml.safe_dump(config, f, sort_keys=False)
+        if old:
+            self.__delete_bot_devices([old])
+        self.__set_nio_device(new)
         log(f"matrix-nio's device {old} has been logged out by the migration to the Rust client, it logs in as the new device {new}")
 
     def prepare_migration(self):
         """
-        Remove the Rust client's store and log out its device, so that the bot moves from matrix-nio again on its start
+        Remove the Rust client's store and log out its device, so that the bot moves from matrix-nio again on its start.
+        matrix.device_id is removed, as admins may do when switching: the migration finds matrix-nio's store by itself
         """
 
         if not [path for path in self.__nio_files() if path.endswith(".db")] or self.__nio_logged_out():
@@ -660,6 +696,13 @@ class Environment:
                 log(f"Logged out the Rust client's device {migration['new_device']}")
             log("Removing the Rust client's store, the bot moves from matrix-nio again")
             shutil.rmtree(rust_store)
+        prefix: str = f"{self.bot_config()['matrix']['user_id']}_"
+        stores: list[str] = [name for name in os.listdir(self.store) if name.startswith(prefix) and name.endswith(".db")]
+        if len(stores) == 1:
+            self.__set_nio_device(None)
+            log("Removed matrix.device_id from the bot's configuration, the migration finds matrix-nio's store by itself")
+        else:
+            log(f"Kept matrix.device_id, matrix-nio has stores of several devices: {', '.join(sorted(stores))}")
 
     def __delete_bot_devices(self, device_ids: list[str]):
         """

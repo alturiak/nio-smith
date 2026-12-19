@@ -545,7 +545,9 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 
 ## Configuration
 
-- `matrix.device_id` is replaced by the device the Rust client creates on its first start, kept in its store.
+- `matrix.device_id` is replaced by the device the Rust client creates on its first start, kept in its store. On that
+  start, it names matrix-nio's store to move from; without it, the bot moves from the only device matrix-nio has a store
+  of, and refuses to start if there are several.
 - `matrix.device_name` stays, its default changes from `nio-template` to `nio-smith`.
 - `matrix.replace_cross_signing_keys` and `matrix.exclude_insecure_devices` keep their meaning.
 - New, optional: `storage.store_passphrase`, encrypting the SDK's SQLite store.
@@ -668,6 +670,10 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      with a client, the release tests don't cover it.
    - New options: `storage.store_passphrase`; `matrix.device_id` is only needed for matrix-nio, `matrix.device_name`
      defaults to `nio-smith` with `rust`.
+   - Found on the live bot (2026-12-19): with `matrix.device_id` removed from the configuration, as the sample suggested
+     for `rust`, the migration didn't find matrix-nio's store and the bot logged in as a new device without taking
+     anything over. It now moves from the only device matrix-nio has a store of, and refuses to start if there are
+     several without `matrix.device_id`; `testenv.py start --migrate` removes `matrix.device_id` to cover it.
 7. **Builds, done:** `tools/release.py` builds the wheel on parzival, not on the Forgejo runner, and attaches it to the
    release on code.pack.rocks instead of a package registry (decided 2026-12-19):
    - `version` sets the version of the bot and the module together (`pyproject.toml`, `rust/Cargo.toml`,
