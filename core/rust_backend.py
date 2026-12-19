@@ -381,10 +381,14 @@ class RustBackend(Backend):
         if verification is None:
             if not room or not room["encrypted"]:
                 return True
-            # sent unencrypted to an encrypted room, which doesn't tell from which device
+            # sent unencrypted to an encrypted room, which doesn't tell from which device; some clients send reactions that way
+            if source.get("type") == "m.reaction" and self.__config.accept_unencrypted_reactions:
+                return True
             if (sender, "") not in self.__ignored:
                 self.__ignored.add((sender, ""))
                 logger.info(f"Ignoring unencrypted events in encrypted rooms like {room_id} from {sender}, as their device can't be checked (MSC4153).")
+            else:
+                logger.debug(f"Ignoring the unencrypted {source.get('type')} {source.get('event_id')} in {room_id} from {sender} (MSC4153)")
             return False
         if verification in TRUSTED:
             return True
@@ -400,6 +404,8 @@ class RustBackend(Backend):
             else:
                 reason = f"its device can't be trusted ({verification})."
             logger.info(f"Ignoring events in encrypted rooms like {room_id} from a device of {sender}, as {reason}")
+        else:
+            logger.debug(f"Ignoring the {source.get('type')} {source.get('event_id')} in {room_id} from a device of {sender} ({verification})")
         return False
 
     async def __on_event(self, room_id: str, item: dict) -> None:

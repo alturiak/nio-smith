@@ -264,9 +264,9 @@ The script logs in alice, carol and bob as encrypted clients (their stores and s
 repeated runs don't hit the homeserver's rate limit for logins), and a second device of alice, `alice-unsigned`. alice,
 bob and carol set up cross-signing with the bot's own implementation (`core/crosssigning.py`), as the bot excludes
 devices that aren't cross-signed by their owner. `alice-unsigned` doesn't, for the checks of this. Then the script
-creates new rooms and runs the checks below in the order listed. The users send reactions encrypted in encrypted rooms, as
-clients like Element do: matrix-nio sends them unencrypted, which the bot ignores there. It prints one line per check,
-`<mm:ss> PASS  <check>  (+<seconds>s)` or `<mm:ss> FAIL  <check>  (+<seconds>s)  [<what the bot sent>]`, with the time since
+creates new rooms and runs the checks below in the order listed. The users send reactions encrypted in encrypted rooms,
+as clients like Element do (matrix-nio sends them unencrypted), except for the check of unencrypted reactions. It
+prints one line per check, `<mm:ss> PASS  <check>  (+<seconds>s)` or `<mm:ss> FAIL  <check>  (+<seconds>s)  [<what the bot sent>]`, with the time since
 the start and since the previous check, then `<passed>/<total> passed in <m:ss>`, the checks that took longest (with the
 work done before them) and the failed checks, and exits with 1 if a check failed. Most of a run's time is spent waiting
 for timers and for the time checks of missing answers allow: 3s for an answer the bot would send right away, 6s over
@@ -332,8 +332,8 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `337/337 passed in <m:ss>`, with `--migrate` `341/341`, with the key
-   backup off one less (`336/336`, `340/340`).
+1. All checks print `PASS`, and the summary says `338/338 passed in <m:ss>`, with `--migrate` `342/342`, with the key
+   backup off one less (`337/337`, `341/341`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -2704,6 +2704,15 @@ bob reacts to the message with 🅰️.
 
 - The bot redacts bob's reaction.
 - Check: the redaction arrives within 25s.
+
+#### `unencrypted click in encrypted room accepted`
+
+carol reacts to the message with 🅰️, unencrypted, through the API, as clients like Element X and Sable send reactions.
+An unencrypted event doesn't tell which device sent it, but with `matrix.accept_unencrypted_reactions` (the default) the
+bot accepts reactions sent that way, unlike messages (see `unencrypted command in encrypted room ignored`).
+
+- Reply: `m.notice` `Button 🅰️ clicked by @carol:localhost:8481`
+- Check: `Button 🅰️ clicked by @carol:localhost:8481`
 
 #### `other reactions are no clicks`
 

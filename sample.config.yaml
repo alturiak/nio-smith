@@ -44,6 +44,11 @@ matrix:
   # the keys to read the bot's messages in encrypted rooms, and the bot ignores their messages there (MSC4153), like
   # Element does. Set this to false to include them.
   exclude_insecure_devices: true
+  # Some clients (e.g. Element X, Sable) send reactions unencrypted to encrypted rooms. They don't tell which device sent
+  # them, so with exclude_insecure_devices they'd be ignored like messages sent that way, e.g. clicks on the bot's buttons
+  # and votes. Their sender is still authenticated by their homeserver. Set this to false to ignore them, once the clients
+  # used with the bot encrypt reactions.
+  accept_unencrypted_reactions: true
   # With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver, encrypted with a
   # recovery key. With it, the bot restores its cross-signing keys if they're lost, keeping its identity, so that users
   # don't have to verify it again. Future versions of nio-smith (built on matrix-rust-sdk) restore its room keys as well,

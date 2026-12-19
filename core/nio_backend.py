@@ -307,7 +307,9 @@ class NioBackend(Backend):
         await self.__sink.on_notice(events.message(room.room_id, event_source(event)))
 
     async def __on_reaction(self, room: MatrixRoom, event: ReactionEvent):
-        if not await self.__trusted(room, event):
+        # some clients send reactions unencrypted to encrypted rooms, which doesn't tell from which device
+        unencrypted_accepted: bool = self.__config.accept_unencrypted_reactions and not event.decrypted
+        if not unencrypted_accepted and not await self.__trusted(room, event):
             return
         if reaction := events.reaction(room.room_id, event_source(event)):
             await self.__sink.on_reaction(reaction)

@@ -2,7 +2,8 @@
 Excluding devices that aren't cross-signed by their owner (MSC4153, https://github.com/matrix-org/matrix-spec-proposals/pull/4153):
 the bot doesn't share room keys with them, so they can't read its messages in encrypted rooms, and ignores messages and
 reactions sent from them in encrypted rooms. matrix-nio doesn't know cross-signing, so the bot queries the users' keys
-itself and checks the signatures. Turned off with matrix.exclude_insecure_devices: false.
+itself and checks the signatures. Turned off with matrix.exclude_insecure_devices: false. Reactions sent unencrypted, as
+some clients do, are accepted with matrix.accept_unencrypted_reactions (core/nio_backend.py).
 """
 
 import asyncio
@@ -201,6 +202,8 @@ class DeviceTrust:
                 logger.info(
                     f"Ignoring unencrypted events in encrypted rooms like {room.room_id} from {event.sender}, as their device can't be checked (MSC4153)."
                 )
+            else:
+                logger.debug(f"Ignoring the unencrypted {type(event).__name__} {event.event_id} in {room.room_id} from {event.sender} (MSC4153)")
             return False
         sender_key: str | None = getattr(event, "sender_key", None)
         if not sender_key:
@@ -223,6 +226,8 @@ class DeviceTrust:
                 f"Ignoring events in encrypted rooms like {room.room_id} from device {device} of {event.sender}, as it isn't cross-signed by its "
                 f"owner (MSC4153). Set matrix: exclude_insecure_devices: false to accept them."
             )
+        else:
+            logger.debug(f"Ignoring the {type(event).__name__} {event.event_id} in {room.room_id} from an insecure device of {event.sender} (MSC4153)")
         return False
 
     def __sending_device(self, user_id: str, sender_key: str) -> DeviceKeys | None:

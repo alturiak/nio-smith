@@ -331,13 +331,17 @@ class User:
         devices: dict = keys.get("device_keys", {}).get(user_id, {})
         return [device_id for device_id, device in devices.items() if self_signing_id not in device.get("signatures", {}).get(user_id, {})]
 
-    async def send_reaction(self, room_id: str, content: dict):
+    async def send_reaction(self, room_id: str, content: dict, encrypt: bool = True):
         """
         Send a reaction encrypted in encrypted rooms, as clients like Element do: matrix-nio's room_send() sends reactions
-        unencrypted, which the bot ignores in encrypted rooms
+        unencrypted, as clients like Element X and Sable do
+        :param encrypt: False to send it unencrypted even to an encrypted room
         """
 
         room: MatrixRoom | None = self.client.rooms.get(room_id)
+        if not encrypt:
+            path: str = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/m.reaction/{time.time_ns()}"
+            return await self.client._send(RoomSendResponse, "PUT", path, json.dumps(content), (room_id,))
         if room is None or not room.encrypted:
             return await self.client.room_send(room_id, "m.reaction", content, ignore_unverified_devices=True)
         if self.client.olm.should_share_group_session(room_id):
@@ -346,16 +350,17 @@ class User:
         path: str = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/{event_type}/{time.time_ns()}"
         return await self.client._send(RoomSendResponse, "PUT", path, json.dumps(encrypted), (room_id,))
 
-    async def react(self, room_id: str, event_id: str, key: str, wait: float = 15, count: int = 1) -> list:
+    async def react(self, room_id: str, event_id: str, key: str, wait: float = 15, count: int = 1, encrypt: bool = True) -> list:
         """
         React to an event, e.g. click a button, and collect the messages the bot sends to the room afterwards
         :param count: number of messages to wait for, further ones arriving within QUIET_SECONDS are included
         :param wait: maximum time to wait for count messages
+        :param encrypt: False to send it unencrypted even to an encrypted room
         """
 
         start = len(self.received)
         content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": event_id, "key": key}}
-        response = await self.send_reaction(room_id, content)
+        response = await self.send_reaction(room_id, content, encrypt)
         # to check whether the bot removes the click
         self.last_reaction = getattr(response, "event_id", "")
 
@@ -2057,6 +2062,9 @@ async def run(args) -> bool:
         check("button clicked from other server", "Button 🅰️ clicked by " + bob.user_id in text(events), text(events))
         click = bob.last_reaction
         check("bot removes the click from other server", await wait_for(lambda: as_awaitable(bob.redacted(click)), wait=FEDERATION_WAIT), click)
+        # matrix.accept_unencrypted_reactions (default): clients like Element X and Sable send reactions unencrypted
+        events = await carol.react(main, buttons_id, "🅰️", encrypt=False)
+        check("unencrypted click in encrypted room accepted", "Button 🅰️ clicked by " + carol.user_id in text(events), text(events))
         events = await alice.react(main, buttons_id, "👍", wait=NO_REPLY_WAIT)
         check("other reactions are no clicks", not events and not alice.redacted(alice.last_reaction), text(events))
         events = await alice.react(main, buttons_id, "🅱️")
