@@ -1,5 +1,6 @@
 # Copies releases published on code.pack.rocks to the GitHub mirror (github.com/alturiak/nio-smith).
-# The push mirror only copies commits and tags, not releases.
+# The push mirror only copies commits and tags, not releases. The release's assets, e.g. the wheel of smith_matrix, are
+# copied with it.
 # Needs the repository secret GH_RELEASE_TOKEN: a GitHub fine-grained token for alturiak/nio-smith with
 # "Contents: read and write".
 name: Copy release to GitHub
@@ -37,8 +38,8 @@ jobs:
               sys.exit("The repository secret GH_RELEASE_TOKEN is missing.")
 
 
-          def call(url, token, method="GET", data=None, github=False):
-              """Send a request, return (status, parsed json); 404 is returned, other errors end the job."""
+          def call(url, token, method="GET", data=None, github=False, raw=None, parse=True):
+              """Send a request, return (status, parsed json, or the bytes with parse=False); 404 is returned, other errors end the job."""
               headers = {"Authorization": f"token {token}", "User-Agent": "nio-smith release copy"}
               if github:
                   headers |= {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
@@ -46,10 +47,16 @@ jobs:
               if data is not None:
                   body = json.dumps(data).encode()
                   headers["Content-Type"] = "application/json"
+              elif raw is not None:
+                  body = raw
+                  headers["Content-Type"] = "application/octet-stream"
               request = urllib.request.Request(url, data=body, method=method, headers=headers)
               try:
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      return response.status, json.load(response)
+                  with urllib.request.urlopen(request, timeout=300) as response:
+                      content = response.read()
+                      if not parse:
+                          return response.status, content
+                      return response.status, json.loads(content) if content else None
               except urllib.error.HTTPError as e:
                   if e.code == 404:
                       return 404, None
@@ -118,3 +125,15 @@ jobs:
               del data["tag_name"], data["target_commitish"]
               status, result = github(f"/releases/{existing['id']}", "PATCH", data)
               print(f"Updated {result['html_url']}")
+
+          # 4. Copy the assets, e.g. the wheel of smith_matrix, replacing those of the same name
+          github_assets = {asset["name"]: asset for asset in result["assets"]}
+          for asset in release["assets"]:
+              status, content = call(asset["browser_download_url"], os.environ["FORGEJO_TOKEN"], parse=False)
+              if status == 404:
+                  sys.exit(f"Couldn't download {asset['name']} from code.pack.rocks.")
+              if asset["name"] in github_assets:
+                  github(f"/releases/assets/{github_assets[asset['name']]['id']}", "DELETE")
+              upload = f"https://uploads.github.com/repos/alturiak/nio-smith/releases/{result['id']}/assets?name={urllib.parse.quote(asset['name'])}"
+              call(upload, os.environ["GH_TOKEN"], "POST", github=True, raw=content)
+              print(f"Copied {asset['name']} ({len(content) // 2**20} MB)")

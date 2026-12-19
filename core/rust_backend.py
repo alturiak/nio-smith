@@ -21,6 +21,7 @@ from core.backend import Backend, EventSink, RoomInfo
 from core.messages import text_content
 from core.powerlevels import CREATOR_POWER_LEVEL
 from core.verification_messages import NOT_DIRECT, NOT_SET_UP, OLD_ROOM, OLD_ROOM_FORBIDDEN, UNREADABLE_NOTICE, emoji_message
+from core.version import VERSION
 from smith_api.errors import MatrixConnectionError, MatrixRequestError
 from smith_api.types import Profile
 
@@ -62,6 +63,17 @@ TRUSTED: set[str | None] = {None, "verified", "unverified_identity", "verificati
 def available() -> bool:
     """Whether the Rust module is installed"""
     return smith_matrix is not None
+
+
+def check_version() -> None:
+    """Warn if the installed module was built for another version of the bot, as their interface changes together"""
+
+    module_version = getattr(smith_matrix, "__version__", "unknown")
+    if module_version != VERSION:
+        logger.warning(
+            f"The module smith_matrix has version {module_version}, the bot {VERSION}: install the matching one with `pip install -r requirements.txt`, "
+            "or build it from rust/ (see docs/SETUP.md)"
+        )
 
 
 def converted(err: Exception) -> MatrixRequestError:

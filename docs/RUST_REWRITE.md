@@ -7,7 +7,8 @@ the plugin loader directly, with the old interface running through an adapter (s
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 follow on this branch, merged
-into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, is done.
+into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, and phase 7, the builds,
+are done.
 
 ## Goals
 
@@ -561,10 +562,10 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
 ## What switching means for admins
 
 - **Installation:** the bot needs the `smith_matrix` wheel for the installed version, installed with
-  `pip install -r requirements.txt` from the package registry on code.pack.rocks. Prebuilt wheels are provided for Linux
-  x86_64 and aarch64 (glibc 2.28 or later, which includes Debian 11 and newer) and macOS on Apple silicon. Other platforms
-  (32-bit ARM, musl, Windows) get no prebuilt wheels (decided 2026-12-11) and build it from source, which needs a Rust toolchain from [rustup](https://rustup.rs), several
-  GB of RAM and some minutes.
+  `pip install -r requirements.txt` from the release on code.pack.rocks. A prebuilt wheel is provided for Linux x86_64
+  only (glibc 2.28 or later, which includes Debian 11 and newer, decided 2026-12-19). Other platforms (aarch64, macOS,
+  32-bit ARM, musl, Windows) build it from source with `pip install ./rust`, which needs a Rust toolchain from
+  [rustup](https://rustup.rs), several GB of RAM and some minutes.
 - **Deployments copying the checkout** (rsync, `git pull`) have to install the matching wheel in the bot's virtualenv as
   well, as its version is pinned to the bot's version.
 - **Python** stays at 3.13 or later. matrix-nio, python-olm, vodozemac (Python) and pycryptodome are no longer needed by
@@ -602,7 +603,7 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - in-room emoji verification started by matrix-js-sdk, in a direct chat only
    - identity-based key sharing matching `exclude_insecure_devices` (MSC4153)
    - power levels of room version 12, room previews
-   - abi3 manylinux wheels (built in a container, the Forgejo runner is left for phase 7)
+   - abi3 manylinux wheels (built in a container, see phase 7)
 2. **Plugin interface:** `smith_api`, implemented on matrix-nio first, the old interface rebuilt on it in
    `core/compat/`, `docs/PLUGINS.md`. This doesn't depend on Rust and is developed on `master`, so plugins can move to
    the new interface before the switch. Started with `smith_api` and `core/smith_host.py` (commands, events, timers,
@@ -667,13 +668,21 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      with a client, the release tests don't cover it.
    - New options: `storage.store_passphrase`; `matrix.device_id` is only needed for matrix-nio, `matrix.device_name`
      defaults to `nio-smith` with `rust`.
-7. **Builds:** maturin builds in `.forgejo/workflows/`, wheels published to the package registry on code.pack.rocks,
-   `docs/SETUP.md` updated.
+7. **Builds, done:** `tools/release.py` builds the wheel on parzival, not on the Forgejo runner, and attaches it to the
+   release on code.pack.rocks instead of a package registry (decided 2026-12-19):
+   - `version` sets the version of the bot and the module together (`pyproject.toml`, `rust/Cargo.toml`,
+     `rust/Cargo.lock`), the URL of the wheel in `requirements.txt` and the tag in `docs/SETUP.md`; the bot warns on
+     start if the module's version differs from its own.
+   - `wheel` builds `smith_matrix-<version>-cp313-abi3-manylinux_2_28_x86_64.whl` with maturin in its container under
+     Podman and checks that it imports with the bot's version; `upload` attaches it to the release (or its draft).
+   - `requirements.txt` installs the wheel on Linux x86_64 from the release's download URL, other platforms build it
+     with `pip install ./rust` (`docs/SETUP.md`). Until the first release with the wheel, it has no such line.
+   - `.forgejo/workflows/github-release.yml` copies the release's assets to GitHub with it.
 8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
 
-   Phases 6 to 8 are developed on `rust-rewrite` and merged into `master` together, once the wheels are published and
-   the release tests pass against both backends, before the first release of phase 9.
+   Phases 6 to 8 are developed on `rust-rewrite` and merged into `master` together, once the wheel builds and the
+   release tests pass against both backends, before the first release of phase 9, which is the first with the wheel.
 9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`. The versions follow semantic versioning
    (decided 2026-12-13, see "Versions" in `docs/BREAKING.md`): the first two are minor releases of 0.x, the one removing
@@ -700,7 +709,7 @@ Rust client. All 27 checks pass, on Python 3.14 with uvloop, against Synapse 1.1
 | Identity-based key sharing (MSC4153) | works: devices that aren't cross-signed get no room keys |
 | Power levels of room version 12 | works: the creator has infinite power |
 | Room previews of invites | works |
-| abi3 manylinux wheel | a wheel for every Python ≥ 3.13 (`cp313-abi3`), 26 MB; the release build takes 2.5 minutes on 24 threads. Built in the maturin container (`ghcr.io/pyo3/maturin`) as `manylinux_2_28_x86_64`, which runs on glibc 2.28 and later. Not yet built on the Forgejo runner (phase 7) |
+| abi3 manylinux wheel | a wheel for every Python ≥ 3.13 (`cp313-abi3`), 26 MB; the release build takes 2.5 minutes on 24 threads. Built in the maturin container (`ghcr.io/pyo3/maturin`) as `manylinux_2_28_x86_64`, which runs on glibc 2.28 and later. Built by `tools/release.py` since phase 7 |
 
 Findings the implementation has to handle:
 
@@ -741,3 +750,6 @@ Questions answered while planning (2026-12-11, #61):
   backend boundary doesn't depend on Rust, and on `master` later core changes don't have to be merged across it. The
   Rust module only reaches `master` with the builds publishing its wheels and the tests running against both backends,
   so installing the bot never needs a Rust toolchain.
+- Phase 7 (2026-12-19): only Linux x86_64 gets a prebuilt wheel for now, built locally on parzival rather than on the
+  Forgejo runner on otter, and attached to the release rather than published to the package registry, so a release
+  holds everything it needs.

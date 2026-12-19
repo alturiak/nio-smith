@@ -109,8 +109,12 @@
   the major version, deprecations and new features the minor version, fixes alone the patch version. A release adding
   to `smith_api` raises `smith_api.API_VERSION` by one, however many additions it has, and `docs/PLUGINS.md` (`api`)
   lists what it added.
-- The release commit (`Release v<version>`) sets the version in `pyproject.toml` and the tag in `docs/SETUP.md`
-  (`git clone --branch`, `git checkout`), and updates `docs/BREAKING.md`.
+- The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
+  (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt`, the tag in
+  `docs/SETUP.md`), and updates `docs/BREAKING.md`.
+- After tagging the release commit, build the wheel of `smith_matrix` from the tag on parzival with
+  `tools/release.py wheel`, create the release on code.pack.rocks as a draft, attach the wheel with
+  `tools/release.py upload v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
   - "Unreleased": breaking changes on `master` without a release yet, one `### <title>` each. Add an entry in the same
     commit as the breaking change. Titles of entries only concerning plugins are prefixed like commit subjects

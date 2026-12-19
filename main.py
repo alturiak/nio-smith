@@ -34,6 +34,7 @@ def create_backend(config: Config) -> Backend | None:
         if not rust_backend.available():
             logger.fatal("matrix.backend: rust needs the module smith_matrix, which isn't installed. See docs/SETUP.md, or use `nio`.")
             return None
+        rust_backend.check_version()
         return rust_backend.RustBackend(config)
     from core.nio_backend import NioBackend
 

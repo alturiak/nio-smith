@@ -334,6 +334,11 @@ nothing calls into Python from the SDK's threads. `src/convert.rs` turns JSON in
 into `smith_matrix.RequestError` (`ConnectionError` if the homeserver couldn't be reached) with the HTTP status, the
 Matrix error code and how long to wait if rate-limited.
 
+#### `tools/release.py`
+Helps preparing a release: sets the version in `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`,
+`requirements.txt` (the URL of the wheel) and `docs/SETUP.md`, builds the wheel of `smith_matrix` for Linux x86_64 with
+maturin in its container under Podman, and attaches it to the release on code.pack.rocks.
+
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of
 accepted MSCs on GitHub and the classification kept in the script. Lists newly accepted MSCs that haven't been reviewed
