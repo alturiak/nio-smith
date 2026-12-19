@@ -35,6 +35,12 @@ Install python dependencies:
 pip install -r requirements.txt
 ```
 
+Alternatively, install them with [Poetry](https://python-poetry.org) from `pyproject.toml`, into the activated virtual
+environment (Poetry creates one of its own if none is active):
+```
+poetry install --no-root
+```
+
 To install all plugin requirements (specified in each plugin's `requirements.txt`), you may optionally run:
 ```
 find plugins -name requirements.txt -exec pip install -r {} \;
@@ -45,7 +51,7 @@ find plugins -name requirements.txt -exec pip install -r {} \;
 The bot's Matrix client on matrix-rust-sdk (`matrix.backend: rust` in the configuration) is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
 
-On Linux x86_64 with glibc 2.28 or later, `requirements.txt` (or `poetry install`) installs it from
+On Linux x86_64 with glibc 2.28 or later, `requirements.txt` (or `poetry install --no-root`) installs it from
 the release on code.pack.rocks, for the release you've checked out. If you've checked out HEAD, that's the module of the
 latest release, the bot logs a warning if its version doesn't match: build it from source then.
 
@@ -97,8 +103,8 @@ Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys
 ```
 Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
 bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
-using its backup instead of replacing it. On the Rust client (`matrix.backend: rust`), it restores its room keys from the
-backup as well, keeping the bot's encrypted history. matrix-nio doesn't restore room keys.
+using its backup instead of replacing it. On the Rust client (`matrix.backend: rust`), it restores its room keys from
+the backup as well, keeping the bot's encrypted history. matrix-nio doesn't restore room keys.
 
 ## Running
 
@@ -173,9 +179,9 @@ to the file `BUILD` next to `main.py` when deploying:
 git describe --tags --long --dirty --match "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --abbrev=7 > BUILD
 ```
 
-Run `pip install -r requirements.txt` again with every upgrade: each release changes it, as it installs the Rust
-client's module of the same version. Install the plugins' requirements again if they changed. If you've built the Rust
-client from source, build it again.
+Run `pip install -r requirements.txt` (or `poetry install --no-root`) again with every upgrade: each release changes
+it, as it installs the Rust client's module of the same version. Install the plugins' requirements again if they
+changed. If you've built the Rust client from source, build it again.
 
 Proceed with "Running" as usual.
 
