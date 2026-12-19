@@ -7,8 +7,10 @@ Numeric dates are read day first: `10.01.2027` is January 10, also `10/01/2027`,
 `10.1.` (see `date_order` in [Configuration](#configuration)). Dates starting with a four-digit year (`2027-01-10`) are
 always read as year, month and day. Two-digit years are at most 20 years ahead: `27` is 2027, `68` is 1968.
 
-Almost any other common format (and language) may be used to enter the date:
-  - Generic parsing of dates in over 200 language locales plus numerous formats in a language agnostic fashion.
+Dates are read in German and English (`languages`), with what German speakers usually write: `morgen 19 Uhr`,
+`Freitag um 19:30`, `nächsten Montag`, `am 10.1. um 19:30`, `9h`. Almost any other common format may be used:
+  - Generic parsing of dates in over 200 language locales plus numerous formats in a language agnostic fashion, for the
+    languages set with `languages`.
   - Generic parsing of relative dates like: '1 min ago', '2 weeks ago', '3 months, 1 week and 1 day ago', 'in 2 days', 
     'tomorrow'.
   - Generic parsing of dates with time zones abbreviations or UTC offsets like: 'August 14, 2015 EST', 'July 4, 2013 
@@ -16,8 +18,10 @@ Almost any other common format (and language) may be used to enter the date:
 
 See [dateparser](https://pypi.org/project/dateparser/) for details.
 
-Dates entered without a time of day (`25.05.2030`, `next friday`) are stored without one, and get a reminder at the start
-of their day only. Dates entered without a year (`12.6.`, `June 12`) are the next one to come.
+Dates entered without a time of day (`25.05.2030`, `next friday`, `tomorrow`, `in 3 days`) are stored without one, and get
+a reminder at the start of their day only. Dates entered without a year (`12.6.`, `June 12`) are the next one to come.
+Dates in the past can be added, e.g. to keep them for reference, but aren't reminded of: the confirmation says so
+(`Date party added for today 20:00 (2 h ago). It's in the past, there won't be a reminder.`).
 
 Dates can recur yearly, monthly or weekly, from their date on. Monthly dates on a day a month doesn't have (e.g. the
 31st) occur on its last day, yearly dates and birthdays on February 29 on February 28 in other years (see
@@ -46,13 +50,17 @@ Usage: `!date_add <name or username> <date in most common formats> [description]
 Add a date or birthday - dates consisting of multiple words must be enclosed in quotes.  
 
 Example: `!date_add second_breakfast tomorrow`  
-Add a date called "second_breakfast" for the next day at the same time of day.
-> Date second_breakfast added for tomorrow 14:03.
+Add a date called "second_breakfast" for the next day, without a time of day.
+> Date second_breakfast added for tomorrow.
 
 The bot also reacts to the command with ✅.
 
 Example: `!date_add flux_capacitor "in 88 days" "Great Scott!"`  
-Add a date called "flux_capacitor" 88 days in the future at the same time of day.
+Add a date called "flux_capacitor" 88 days in the future, without a time of day.
+
+Example: `!date_add elevenses "morgen 11 Uhr"`  
+Add a date called "elevenses" for tomorrow at 11:00.
+> Date elevenses added for tomorrow 11:00 (in 21 h).
 
 Example: `!date_add towel_day 25.05.2030 "Don't forget your towel"`  
 Add a date called "towel_day" for May 25, 2030, without a time of day.
@@ -87,9 +95,11 @@ Example: a name that is stored already
 > Error: date towel_day already exists:  
 > 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
 
-A date that can't be parsed is answered with
-``Invalid date. Usage: `date_add <name or username> <date> [description] [--yearly|--monthly|--weekly]` `` and ❌,
-missing arguments or several options with the usage and the examples above.
+A date that can't be read is answered with examples of dates in the configured order (`date_order`) and ❌:
+> Couldn't read `Silvester` as a date. Dates look like `10.01.2027 19:30`, `10.1.`, `morgen 19 Uhr`, `in 3 days` or
+> `next friday 8pm`.
+
+Missing arguments or several options are answered with the usage and the examples above.
 
 See [dateparser](https://pypi.org/project/dateparser/) for more information on accepted date formats.
 
@@ -128,7 +138,7 @@ birthdays by their next occurrence
 
 Example: `!date_list`
 > **Dates of this room**  
-> 📅 **second_breakfast · tomorrow 14:03 · in 23 h**  
+> 📅 **second_breakfast · tomorrow**  
 > 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel  
 > 🔁 **standup** · Mo., 14.12.2026, 09:00 · in 5 days · weekly · Have you tried turning it off and on again?  
 > 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59  
@@ -142,7 +152,7 @@ Usage: `!date_next`
 Display the next upcoming date or recurring date for the current room, and the next birthday, which may be today
 
 Example: `!date_next`
-> 📅 **second_breakfast · tomorrow 14:03 · in 23 h**  
+> 📅 **second_breakfast · tomorrow**  
 > 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
 
 The birthday person is named, not linked, so that asking doesn't notify them. A recurring date whose time has passed
@@ -201,6 +211,9 @@ who has the room open. Other clients, including Element X, show the emoji.
   (default: 60)
 - `date_order`: the order of day, month and year in numeric dates: `DMY` (`10.01.2027` is January 10), `MDY`
   (`01/10/2027` is January 10) or `YMD` (default: `DMY`)
+- `languages`: the languages dates are entered in, as language codes
+  [dateparser knows](https://dateparser.readthedocs.io/en/latest/supported_locales.html), e.g. `[de, en, fr]`. German
+  phrases like `19 Uhr` and `nächsten Montag` are read with any (default: `[de, en]`)
 
 ## Storage
 The entries are stored per room in `plugins/dates/dates.json`, as plain JSON (`dates`), the reminders posted for today's

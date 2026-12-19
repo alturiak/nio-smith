@@ -1337,7 +1337,7 @@ level 50 (`power_level`).
 
 carol in main: `!date_add fire_drill tomorrow "0118 999 881 999 119 725 3"`
 
-- Reply: `m.notice` `Date fire_drill added for tomorrow {HH:MM}.` and reaction ✅.
+- Reply: `m.notice` `Date fire_drill added for tomorrow.`, a date without a time of day, and reaction ✅.
 - Check: `Date fire_drill added`
 
 #### `date_del of an own date without power level`
@@ -1407,6 +1407,45 @@ come.
 
 - Reply: reaction ✅.
 - Check: `<reaction ✅>`
+
+#### `date_add with German words`
+
+`!date_add feierabend "morgen 19 Uhr" "Have you tried turning it off and on again?"`: `19 Uhr` is read as 19:00.
+
+- Reply: `m.notice` `Date feierabend added for tomorrow 19:00 (in {n} h).`, without the distance from 24 hours on, and
+  reaction ✅.
+- Check: `^Date feierabend added for tomorrow 19:00( \(in \d+ h\))?\. ‖ <reaction ✅>$`
+
+#### `date_del feierabend`
+
+`!date_del feierabend`
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
+
+#### `date_add of a time that has passed`
+
+`!date_add missed "heute 00:00"`: today at midnight, which has passed (unless the script runs in the first minute of the
+day). The date is kept, but its reminders aren't posted, also not right away.
+
+- Reply: `m.notice` `Date missed added for today 00:00 ({n} h ago). It's in the past, there won't be a reminder.` and
+  reaction ✅, without a reminder.
+- Check: `^Date missed added for today 00:00 \(\d+ (min|h) ago\)\. It's in the past, there won't be a reminder\. ‖ <reaction ✅>$`
+
+#### `date_del missed`
+
+`!date_del missed`
+
+- Reply: reaction ✅, still without a reminder.
+- Check: `^<reaction ✅>$`
+
+#### `date_add of a date that can't be read`
+
+`!date_add new_year Silvester`
+
+- Reply: `m.notice` with examples of dates in the configured order (`date_order: DMY`) and reaction ❌:
+  ``Couldn't read `Silvester` as a date. Dates look like `10.01.2027 19:30`, `10.1.`, `morgen 19 Uhr`, `in 3 days` or `next friday 8pm`.``
+- Check: ``^Couldn't read `Silvester` as a date\. Dates look like `10\.01\.2027 19:30`, `10\.1\.`, `morgen 19 Uhr`, .* ‖ <reaction ❌>$``
 
 #### `dates are room-specific`
 
@@ -1485,7 +1524,7 @@ alice in birthdays, right after the announcement, while the bot may still be rea
 been posted:
 `!date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"`
 
-- Reply: `m.notice` `Date panucci_pizza added for {date}, {HH:MM} (in 3 days).` and reaction ✅.
+- Reply: `m.notice` `Date panucci_pizza added for {date} (in 3 days).`, a date without a time of day, and reaction ✅.
 - Check: `Date panucci_pizza added`
 
 That the date is kept is checked [at the end](#date-added-while-the-bot-posted-reminders-is-kept).

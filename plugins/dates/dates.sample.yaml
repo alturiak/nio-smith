@@ -20,5 +20,10 @@
 # YMD. Dates starting with a four-digit year, like 2027-01-10, are always read as year, month and day (default: DMY)
 # date_order: DMY
 
+# The languages dates are entered in, as language codes dateparser knows
+# (https://dateparser.readthedocs.io/en/latest/supported_locales.html). German phrases like "19 Uhr" and "nächsten
+# Montag" are read with any (default: [de, en])
+# languages: [de, en]
+
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/dates/README.md"

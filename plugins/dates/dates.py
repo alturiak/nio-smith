@@ -32,6 +32,8 @@ class Config:
     celebration_interval: float = 60
     # the order of day, month and year in numeric dates like 10.01.2027: DMY, MDY or YMD
     date_order: str = "DMY"
+    # the languages dates are entered in, as codes dateparser knows: de, en, fr, ...
+    languages: list[str] = field(default_factory=lambda: ["de", "en"])
 
 
 plugin = Plugin("dates", category="General", description="Stores dates and birthdays, posts reminders", config=Config, data_version=2)
@@ -97,6 +99,40 @@ WEEKDAYS: list[str] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
 DATE_ORDERS: list[str] = ["DMY", "MDY", "YMD"]
 # a numeric date: 10.01.2027, 10.1., 10/01/27, 2027-01-10. Without a year, dates separated by dots need the dot after the
 # month, so that times like 10.30 aren't read as dates, and dates separated by slashes or dashes aren't read at all
+# the languages of dates if the configuration item languages isn't valid
+DEFAULT_LANGUAGES: list[str] = ["de", "en"]
+# the languages of dates by the value of the configuration item languages, once checked
+checked_languages: dict[tuple[str, ...], list[str]] = {}
+# examples of dates, by the value of date_order, for the hints of commands
+DATE_EXAMPLES: dict[str, str] = {
+    "DMY": "`10.01.2027 19:30`, `10.1.`, `morgen 19 Uhr`, `in 3 days` or `next friday 8pm`",
+    "MDY": "`01/10/2027 7:30pm`, `January 10`, `tomorrow 7pm`, `in 3 days` or `next friday 8pm`",
+    "YMD": "`2027-01-10 19:30`, `January 10`, `tomorrow 7pm`, `in 3 days` or `next friday 8pm`",
+}
+# German weekdays, to be read after "nächsten" or "kommenden" as dateparser reads "next friday", which it doesn't read in
+# German, by their English names
+GERMAN_WEEKDAYS: dict[str, str] = {
+    "montag": "monday",
+    "dienstag": "tuesday",
+    "mittwoch": "wednesday",
+    "donnerstag": "thursday",
+    "freitag": "friday",
+    "samstag": "saturday",
+    "sonnabend": "saturday",
+    "sonntag": "sunday",
+}
+# words of dates dateparser doesn't understand, and what they are replaced with: "19 Uhr", "19.30 Uhr", "19h" (dateparser
+# reads "in 2 h" itself), "um 19", "nächsten Freitag", and "am" or "um" before a date or time, but not "am" after a time
+PHRASES: list[tuple[re.Pattern, Any]] = [
+    (re.compile(r"(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?(?:\s*uhr\b|h\b)", re.IGNORECASE), lambda m: f"{m[1]}:{m[2] or '00'}"),
+    (re.compile(r"\bum\s+(\d{1,2})(?![\d:.])", re.IGNORECASE), lambda m: f"{m[1]}:00"),
+    (
+        re.compile(rf"\b(?:nächste[nr]?|naechste[nr]?|kommende[nr]?)\s+({'|'.join(GERMAN_WEEKDAYS)})\b", re.IGNORECASE),
+        lambda m: f"next {GERMAN_WEEKDAYS[m[1].lower()]}",
+    ),
+    (re.compile(r"\b(?:diese[nr]?|this)\s+(?=\w)", re.IGNORECASE), ""),
+    (re.compile(r"(?<!\d )(?<!\d)\bam\s+|\bum\s+|\bat\s+(?=\d)", re.IGNORECASE), ""),
+]
 NUMERIC_DATE: re.Pattern = re.compile(r"(?<![\w.:/-])(\d{1,4})([./-])(\d{1,2})(?:\2(\d{2,4})?)?(?![\w:/-]|\.\d)")
 
 # time of the last chat effect posted for a birthday, by room
@@ -114,6 +150,7 @@ async def read_settings(ctx: Context):
     reminder_time(warn=True)
     leap_day(warn=True)
     date_order(warn=True)
+    languages(warn=True)
 
 
 def reminder_time(warn: bool = False) -> datetime.time:
@@ -160,6 +197,26 @@ def date_order(warn: bool = False) -> str:
             logger.warning(f"dates: invalid date_order {settings.date_order!r}, using DMY (valid: {', '.join(DATE_ORDERS)})")
         value = "DMY"
     return value
+
+
+def languages(warn: bool = False) -> list[str]:
+    """
+    :param warn: whether to log an invalid value
+    :return: the languages dates are entered in, from the configuration item languages
+    """
+
+    value: Any = settings.languages
+    configured: tuple[str, ...] = (value,) if isinstance(value, str) else tuple(value) if isinstance(value, (list, tuple)) else ()
+    if configured not in checked_languages:
+        try:
+            # dateparser checks the languages when it parses
+            DateDataParser(languages=list(configured)).get_date_data("2000-01-01")
+            checked_languages[configured] = list(configured)
+        except (TypeError, ValueError) as err:
+            if warn:
+                logger.warning(f"dates: invalid languages {value!r} ({err}), using {', '.join(DEFAULT_LANGUAGES)}")
+            checked_languages[configured] = DEFAULT_LANGUAGES
+    return checked_languages[configured]
 
 
 @dataclass
@@ -442,6 +499,9 @@ def parse_date(text: str, prefer_future: bool = True) -> tuple[datetime.date | d
     """
 
     year_given: bool | None = None
+    for pattern, replacement in PHRASES:
+        text = pattern.sub(replacement, text)
+    text = " ".join(text.split())
     if match := NUMERIC_DATE.search(text):
         day: datetime.date | None = numeric_date(match, prefer_future)
         if day is None:
@@ -453,15 +513,15 @@ def parse_date(text: str, prefer_future: bool = True) -> tuple[datetime.date | d
     settings: dict = {"RETURN_TIME_AS_PERIOD": True, "DATE_ORDER": date_order()}
     if prefer_future:
         settings["PREFER_DATES_FROM"] = "future"
-    data = DateDataParser(settings=settings).get_date_data(text)
+    data = DateDataParser(languages=languages(), settings=settings).get_date_data(text)
     parsed: datetime.datetime | None = data.date_obj
     if parsed is None:
         return None
     if year_given is None:
         year_given = re.search(rf"(?<!\d){parsed.year}(?!\d)", text) is not None
-    # dates entered without a time of day ("2030-05-25", "next friday") are parsed as midnight, relative ones ("tomorrow",
-    # "in 88 days") at the current time of day
-    if data.period != "time" and parsed.time() == datetime.time() and parsed.tzinfo is None:
+    # dates entered without a time of day are days: "2030-05-25" and "next friday" are parsed as midnight, relative ones
+    # like "tomorrow" or "in 88 days" at the current time of day
+    if data.period != "time":
         return parsed.date(), year_given
     return parsed.replace(microsecond=0).astimezone(), year_given
 
@@ -844,6 +904,25 @@ async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) 
     return notes
 
 
+async def reply_invalid_date(ctx: CommandContext, text: str):
+    """Answer a command with a date that can't be read, with examples of dates in the configured order"""
+
+    await ctx.reply(f"Couldn't read `{text.replace('`', '')}` as a date. Dates look like {DATE_EXAMPLES[date_order()]}.")
+    await react(ctx, "❌")
+
+
+def past_note(entry: Entry) -> str:
+    """:return: a note for confirmations of a single date that has passed, which is kept but not reminded of"""
+    return " It's in the past, there won't be a reminder." if entry.is_past() else ""
+
+
+async def skip_past_reminders(ctx: Context, entry: Entry):
+    """Keep the reminders of a date added or changed to a time of today that has passed from being posted"""
+
+    if entry.is_past() and entry.is_today():
+        await set_reminded(ctx, entry, "now")
+
+
 async def reply_usage_message(ctx: CommandContext):
     """
     Reply with a detailed usage message
@@ -901,8 +980,7 @@ async def date_add(ctx: CommandContext, *command_args: str):
 
     parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(args[0], member is not None, "yearly" if member else repeat)
     if parsed is None:
-        await ctx.reply("Invalid date. Usage: `date_add <name or username> <date> [description] [--yearly|--monthly|--weekly]`")
-        await react(ctx, "❌")
+        await reply_invalid_date(ctx, args[0])
         return
 
     if member:
@@ -927,7 +1005,8 @@ async def date_add(ctx: CommandContext, *command_args: str):
             message = f"Birthday of {entry_name(entry, names)} added for {summary(entry, names)}."
     else:
         kind: str = f"{entry.repeat.capitalize()} date" if entry.repeat else "Date"
-        message = f"{kind} {entry.key} added for {summary(entry, {})}."
+        message = f"{kind} {entry.key} added for {summary(entry, {})}.{past_note(entry)}"
+    await skip_past_reminders(ctx, entry)
     await ctx.reply(message)
     await react(ctx, "✅")
     # a date of today is reminded of right away
@@ -989,8 +1068,7 @@ async def date_edit(ctx: CommandContext, *command_args: str):
     if args and args[0] != "-":
         parsed: tuple[datetime.date | datetime.datetime, bool] | None = entry_date(args[0], entry.birthday, entry.repeat)
         if parsed is None:
-            await ctx.reply(f"Invalid date. {usage}")
-            await react(ctx, "❌")
+            await reply_invalid_date(ctx, args[0])
             return
         entry.date, entry.year_known = parsed
     elif not entry.year_known and entry.repeat != "yearly":
@@ -1006,7 +1084,8 @@ async def date_edit(ctx: CommandContext, *command_args: str):
         if entry.birthday
         else f"{entry.repeat.capitalize()} date {entry.key}" if entry.repeat else f"Date {entry.key}"
     )
-    await ctx.reply(f"{kind} changed to {summary(entry, names)}.")
+    await skip_past_reminders(ctx, entry)
+    await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}")
     await react(ctx, "✅")
     # a date changed to today is reminded of right away
     await post_reminders(ctx)

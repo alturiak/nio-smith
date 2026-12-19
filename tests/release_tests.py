@@ -1356,6 +1356,33 @@ async def run(args) -> bool:
             count=2,
         )
         await expect("date_del no_year", alice, main, "date_del no_year", r"<reaction ✅>")
+        await expect(
+            "date_add with German words",
+            alice,
+            main,
+            'date_add feierabend "morgen 19 Uhr" "Have you tried turning it off and on again?"',
+            r"^Date feierabend added for tomorrow 19:00( \(in \d+ h\))?\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect("date_del feierabend", alice, main, "date_del feierabend", r"<reaction ✅>")
+        # a time of today that has passed: kept, but not reminded of, also not right away
+        await expect(
+            "date_add of a time that has passed",
+            alice,
+            main,
+            'date_add missed "heute 00:00"',
+            r"^Date missed added for today 00:00 \(\d+ (min|h) ago\)\. It's in the past, there won't be a reminder\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect("date_del missed", alice, main, "date_del missed", r"^<reaction ✅>$")
+        await expect(
+            "date_add of a date that can't be read",
+            alice,
+            main,
+            "date_add new_year Silvester",
+            r"^Couldn't read `Silvester` as a date\. Dates look like `10\.01\.2027 19:30`, `10\.1\.`, `morgen 19 Uhr`, .* ‖ <reaction ❌>$",
+            count=2,
+        )
         events = await alice.ask(plain, f"{p}date_list", wait=8)
         check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
