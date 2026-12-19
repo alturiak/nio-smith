@@ -9,7 +9,7 @@ data, dynamic registrations, scheduler, plugin folders, lifecycle and configurat
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
-phase 8, the tests, are done.
+phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 makes the Rust client optional.
 
 ## Goals
 
@@ -706,14 +706,17 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - Going back to matrix-nio after the switch doesn't work as "Migration" (point 6) expects with `matrix.device_id`
      set: matrix-nio uses the device the migration logged out again, with its old store without uploading its keys, or
      with a new store under the same id with new keys, which clients refuse. It needs a new `matrix.device_id` and the
-     old device's store removed, as `tests/testenv.py` does: to be described for admins with the releases of phase 9.
+     old device's store removed, as `tests/testenv.py` does: described for admins in `docs/SETUP.md` ("Switching to the
+     Rust client") since v0.1.1.
 
    Phases 6 to 8 are developed on `rust-rewrite` and merged into `master` together, once the wheel builds and the
    release tests pass against both backends, before the first release of phase 9, which is the first with the wheel.
 9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`. The versions follow semantic versioning
-   (decided 2026-12-13, see "Versions" in `README.md`): the first two are minor releases of 0.x, the one removing
-   matrix-nio is 1.0.0. The old plugin interface keeps working through the compatibility layer then; removing it later
+   (decided 2026-12-13, see "Versions" in `README.md`): the one removing matrix-nio is 1.0.0, the one before it changes
+   a default (`matrix.backend: rust`) and is a minor release of 0.x. The first one, v0.1.1 (2026-12-19), is done: a
+   patch release, as making the Rust client optional broke nothing, with the wheel attached and the release tests
+   passed on both backends. The live bot has run on the Rust client since 2026-12-19. The old plugin interface keeps working through the compatibility layer then; removing it later
    is a major release.
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
    the Rust client before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
