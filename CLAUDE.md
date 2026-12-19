@@ -110,8 +110,8 @@
   to `smith_api` raises `smith_api.API_VERSION` by one, however many additions it has, and `docs/PLUGINS.md` (`api`)
   lists what it added.
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
-  (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt`, the tag in
-  `docs/SETUP.md`), and updates `docs/BREAKING.md`.
+  (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and
+  `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.
 - After tagging the release commit, build the wheel of `smith_matrix` from the tag on parzival with
   `tools/release.py wheel`, create the release on code.pack.rocks as a draft, attach the wheel with
   `tools/release.py upload v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.

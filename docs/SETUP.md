@@ -47,9 +47,9 @@ find plugins -name requirements.txt -exec pip install -r {} \;
 The bot's Matrix client on matrix-rust-sdk (`matrix.backend: rust` in the configuration) is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
 
-On Linux x86_64 with glibc 2.28 or later (Debian 11 and newer), `requirements.txt` installs it from the release on
-code.pack.rocks, for the release you've checked out. If you've checked out HEAD, that's the module of the latest release,
-the bot logs a warning if its version doesn't match: build it from source then.
+On Linux x86_64 with glibc 2.28 or later (Debian 11 and newer), `requirements.txt` (or `poetry install`) installs it from
+the release on code.pack.rocks, for the release you've checked out. If you've checked out HEAD, that's the module of the
+latest release, the bot logs a warning if its version doesn't match: build it from source then.
 
 On other platforms (aarch64, macOS, 32-bit ARM, musl, Windows), build it from source. This needs a Rust toolchain from
 [rustup](https://rustup.rs), a C compiler (e.g. `apt install build-essential`), several GB of RAM and some minutes:

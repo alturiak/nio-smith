@@ -37,6 +37,8 @@ urlextract = ">=1.9.0"
 # emoji verification and the key backup, installed with matrix-nio[e2e], but used directly
 vodozemac = ">=0.9.0.post2"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
+# the Rust client (matrix.backend: rust), the wheel attached to the release, for Linux x86_64 only: other platforms build
+# it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
 wikipedia = ">=1.4.0"
 yarl = ">=1.9.4"
 howlongtobeatpy = ">=1.0.24"

@@ -7,7 +7,7 @@ it to the release on code.pack.rocks.
     python3 tools/release.py upload v0.2.0   # attach it to the release (draft or published) of the tag
 
 `version` sets the version in pyproject.toml (the bot's), rust/Cargo.toml and rust/Cargo.lock (the module's, which has
-to match the bot's), the URL of the wheel in requirements.txt and the tag in docs/SETUP.md.
+to match the bot's), the URL of the wheel in requirements.txt and pyproject.toml, and the tag in docs/SETUP.md.
 
 `wheel` builds an abi3 wheel for Python 3.13 and later on Linux x86_64 (manylinux_2_28, glibc 2.28 and later) with
 maturin in its container (ghcr.io/pyo3/maturin) under Podman, and checks that it imports with the version of the bot.
@@ -39,7 +39,7 @@ DOWNLOAD_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/downloa
 TOKEN_FILE: Path = Path.home() / ".config" / "code.pack.rocks" / "token"
 IMAGE: str = "ghcr.io/pyo3/maturin"
 PLATFORM: str = "manylinux_2_28_x86_64"
-# the comment in requirements.txt followed by the line of the wheel
+# the comment in requirements.txt and pyproject.toml followed by the line of the wheel
 WHEEL_COMMENT: str = "# the Rust client (matrix.backend: rust)"
 WHEEL_MARKER: str = 'sys_platform == "linux" and platform_machine == "x86_64"'
 
@@ -68,6 +68,23 @@ def replace(path: Path, pattern: str, replacement: str, count: int = 1) -> None:
     path.write_text(new)
 
 
+def set_wheel_line(path: Path, line: str) -> None:
+    """Set the line of the wheel following WHEEL_COMMENT and the comment's further lines, adding it if it's missing"""
+
+    lines = path.read_text().splitlines()
+    try:
+        index = next(i for i, text in enumerate(lines) if text.startswith(WHEEL_COMMENT))
+    except StopIteration:
+        sys.exit(f"{path.relative_to(REPOSITORY)} has no line starting with {WHEEL_COMMENT!r}")
+    while index + 1 < len(lines) and lines[index + 1].startswith("#"):
+        index += 1
+    if index + 1 < len(lines) and lines[index + 1].startswith("smith_matrix"):
+        lines[index + 1] = line
+    else:
+        lines.insert(index + 1, line)
+    path.write_text("\n".join(lines) + "\n")
+
+
 def set_version(version: str) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit(f"{version!r} isn't a version like 0.2.0")
@@ -78,20 +95,9 @@ def set_version(version: str) -> None:
     replace(REPOSITORY / "docs" / "SETUP.md", r"(--branch |git checkout )v\d+\.\d+\.\d+", rf"\1v{version}", count=2)
 
     # the line following the comment is the wheel's, added by the first release
-    requirements = REPOSITORY / "requirements.txt"
-    lines = requirements.read_text().splitlines()
-    try:
-        index = next(i for i, line in enumerate(lines) if line.startswith(WHEEL_COMMENT))
-    except StopIteration:
-        sys.exit(f"requirements.txt has no line starting with {WHEEL_COMMENT!r}")
-    while index + 1 < len(lines) and lines[index + 1].startswith("#"):
-        index += 1
-    line = f"smith_matrix @ {DOWNLOAD_URL.format(version=version, wheel=wheel_name(version))} ; {WHEEL_MARKER}"
-    if index + 1 < len(lines) and lines[index + 1].startswith("smith_matrix"):
-        lines[index + 1] = line
-    else:
-        lines.insert(index + 1, line)
-    requirements.write_text("\n".join(lines) + "\n")
+    url = DOWNLOAD_URL.format(version=version, wheel=wheel_name(version))
+    set_wheel_line(REPOSITORY / "requirements.txt", f"smith_matrix @ {url} ; {WHEEL_MARKER}")
+    set_wheel_line(REPOSITORY / "pyproject.toml", f"smith_matrix = {{ url = \"{url}\", markers = '{WHEEL_MARKER}' }}")
     print(f"Set the version to {version}: pyproject.toml, rust/Cargo.toml, rust/Cargo.lock, requirements.txt, docs/SETUP.md")
 
 

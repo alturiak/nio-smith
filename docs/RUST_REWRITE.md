@@ -671,12 +671,13 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 7. **Builds, done:** `tools/release.py` builds the wheel on parzival, not on the Forgejo runner, and attaches it to the
    release on code.pack.rocks instead of a package registry (decided 2026-12-19):
    - `version` sets the version of the bot and the module together (`pyproject.toml`, `rust/Cargo.toml`,
-     `rust/Cargo.lock`), the URL of the wheel in `requirements.txt` and the tag in `docs/SETUP.md`; the bot warns on
-     start if the module's version differs from its own.
+     `rust/Cargo.lock`), the URL of the wheel in `requirements.txt` and `pyproject.toml` and the tag in `docs/SETUP.md`;
+     the bot warns on start if the module's version differs from its own.
    - `wheel` builds `smith_matrix-<version>-cp313-abi3-manylinux_2_28_x86_64.whl` with maturin in its container under
      Podman and checks that it imports with the bot's version; `upload` attaches it to the release (or its draft).
-   - `requirements.txt` installs the wheel on Linux x86_64 from the release's download URL, other platforms build it
-     with `pip install ./rust` (`docs/SETUP.md`). Until the first release with the wheel, it has no such line.
+   - `requirements.txt` and `pyproject.toml` install the wheel on Linux x86_64 from the release's download URL, other
+     platforms build it with `pip install ./rust` (`docs/SETUP.md`). Until the first release with the wheel, they have no
+     such line.
    - `.forgejo/workflows/github-release.yml` copies the release's assets to GitHub with it.
 8. **Tests, done:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
