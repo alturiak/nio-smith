@@ -147,6 +147,13 @@ If you've checked out HEAD, just do
 git pull
 ```
 
+`!help` shows the bot's version, and the number of commits since its release and the latest commit if the bot runs newer
+code, read with git. If you deploy the bot's code without its git repository, e.g. by copying it to a server, write them
+to the file `BUILD` next to `main.py` when deploying:
+```
+git describe --tags --long --dirty --match "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --abbrev=7 > BUILD
+```
+
 In case of changed requirements, repeat "Install Python dependencies". If you've built the Rust client from source,
 build it again.
 

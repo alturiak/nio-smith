@@ -252,6 +252,14 @@ class Bot:
         return self.__host.version
 
     @property
+    def build(self) -> str:
+        """
+        The commits since the release of the bot's version, if it runs code from after it: their number and the latest
+        commit, e.g. `+5 (cf8b1f2)`, `(cf8b1f2, modified)` with uncommitted changes, "" for a release or if it's unknown
+        """
+        return self.__host.build
+
+    @property
     def rate_limited(self) -> bool:
         """
         Whether the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional

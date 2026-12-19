@@ -108,6 +108,10 @@ class FakeHost(Host):
         return "testing"
 
     @property
+    def build(self) -> str:
+        return ""
+
+    @property
     def rate_limited(self) -> bool:
         return self.__bot.rate_limited
 

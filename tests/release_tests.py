@@ -52,7 +52,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.crosssigning import KEY_USAGES, CrossSigning, SigningKey, decode_base64, verify_signature  # noqa: E402
 from core.keybackup import backup_public_key, decode_recovery_key, decrypt_secret, decrypt_session, matches_description  # noqa: E402
-from core.version import VERSION  # noqa: E402
+from core.version import BUILD, VERSION  # noqa: E402
 import testenv  # noqa: E402
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
@@ -1157,7 +1157,11 @@ async def run(args) -> bool:
 
         # --- plugins
         await expect(
-            "help", alice, main, "help", rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}\*$"
+            "help",
+            alice,
+            main,
+            "help",
+            rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}{re.escape(' ' + BUILD if BUILD else '')}\*$",
         )
         await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo \[<words> \.\.\.\]`: ")
         await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")

@@ -37,7 +37,7 @@ async def help(ctx: CommandContext, plugin_name: str | None = None):
         # print loaded plugins
         plugin_texts: list[tuple[str, str, int | None]] = [(summary.name, summary.description, 0) for summary in plugins.values()]
         headline: str = f"**Available Plugins in this room**  \nuse `{prefix}help <pluginname>` to get detailed help"
-        help_text: str = build_sorted_text_output(headline, plugin_texts) + f"\n*nio-smith v{ctx.bot.version}*"
+        help_text: str = build_sorted_text_output(headline, plugin_texts) + f"\n*nio-smith v{ctx.bot.version}{' ' + ctx.bot.build if ctx.bot.build else ''}*"
 
     else:
         # print plugin-specific commands

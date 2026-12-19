@@ -16,7 +16,7 @@ import requests
 
 from core import events, fuzzy, messages, paths, roommap
 from core.backend import Backend, RoomInfo
-from core.version import VERSION
+from core.version import BUILD, VERSION
 from PIL import Image
 from smith_api.data import Data
 from smith_api.errors import MatrixRequestError
@@ -109,6 +109,10 @@ class BackendHost(Host):
     @property
     def version(self) -> str:
         return VERSION
+
+    @property
+    def build(self) -> str:
+        return BUILD
 
     @property
     def rate_limited(self) -> bool:

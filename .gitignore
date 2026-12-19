@@ -14,6 +14,8 @@ venv/
 # Bot local files
 *.db
 store/
+# git describe of deployed code, see docs/SETUP.md
+BUILD
 
 # Python
 __pycache__/

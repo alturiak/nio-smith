@@ -148,6 +148,11 @@ class Host(ABC):
 
     @property
     @abstractmethod
+    def build(self) -> str:
+        """The commits since the release of the bot's version, e.g. `+5 (cf8b1f2)`, "" for a release or if unknown"""
+
+    @property
+    @abstractmethod
     def rate_limited(self) -> bool:
         """Whether the homeserver has rate-limited the bot's messages within the last minute"""
 

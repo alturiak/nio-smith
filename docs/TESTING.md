@@ -1009,11 +1009,14 @@ if the plugin logs more.
   `xkcd`: Fetch an xkcd-comic and post it to the room  
   `youtube`: Watches for youtube links and posts video title, description, thumbnail and other various details  
   
-  *nio-smith v0.0.12*
+  *nio-smith v0.0.12 +5 (6b03953)*
   ```
-  The last line is the bot's version from `pyproject.toml`.
-- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v0.0.12\*$``, with the prefix
-  the script has been given (`--prefix`) and the version in the repository's `pyproject.toml`
+  The last line is the bot's version from `pyproject.toml`, followed by the number of commits since the version's tag and
+  the latest commit, as `git describe --tags --long --dirty --match v<version>` tells (`(6b03953, modified)` with
+  uncommitted changes, only the commit without a tag for the version, nothing on the tag itself).
+- Check: ``use `!help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v0.0.12 \+5 \(6b03953\)\*$``,
+  with the prefix the script has been given (`--prefix`), and the version and commits of the repository the script runs
+  from, which the bot runs from too
 
 #### `help <plugin>`
 
