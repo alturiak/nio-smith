@@ -26,8 +26,8 @@ Everything lives outside the repository, in `~/nio-smith-test/` (adjust as neede
 ### Setup with `tests/testenv.py`
 
 `tests/testenv.py` does everything described in the following sections: it installs a pinned Synapse version, configures
-both homeservers, registers the accounts, configures the bot and copies the plugins. Run it with the bot's virtualenv,
-from the repository:
+both homeservers, registers the accounts, builds the Rust module, configures the bot and copies the plugins. Run it with
+the bot's virtualenv, from the repository:
 
 ```shell
 .venv/bin/python tests/testenv.py setup     # once, or again to complete or update the environment
@@ -36,8 +36,18 @@ from the repository:
 .venv/bin/python tests/testenv.py stop
 ```
 
+The tests run against both of the bot's Matrix clients ([Backends](#backends)), chosen when starting:
+
+```shell
+.venv/bin/python tests/testenv.py start --backend nio                 # matrix-nio
+.venv/bin/python tests/testenv.py start --backend rust                # the Rust client
+.venv/bin/python tests/testenv.py start --backend rust --migrate      # moving from matrix-nio to the Rust client again
+.venv/bin/python tests/testenv.py start --backend rust --migrate --key-backup off
+```
+
 It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
-anything: Python 3.13 or later, matrix-nio with encryption, fuzzywuzzy (optional for the bot, but the tests check fuzzy
+anything: Python 3.13 or later, matrix-nio with encryption, a Rust toolchain ([rustup](https://rustup.rs)) and maturin
+(`pip install maturin`) for the Rust module, fuzzywuzzy (optional for the bot, but the tests check fuzzy
 matching), `openssl`, `localhost` resolving to `127.0.0.1`, the IPv6 loopback `::1` and free ports. The requirements of
 all plugins are installed by `setup` into the virtualenv it's run with, if any are missing, `start` only checks them. If no prebuilt Synapse package is available for the system, pip builds it from
 source, which needs a Rust toolchain.
@@ -108,6 +118,12 @@ rc_invites:
 # by default 10 messages at once, then one every 5 seconds, which would delay most checks by 5 seconds, the test users'
 # commands as well as the bot's answers. The release tests give the bot a rate limit in one check.
 rc_message: {per_second: 1000, burst_count: 1000}
+# by default 5 logins in a row from an address, then one every ~5 minutes, and 3 per account: the tests log in the
+# admin, the bot through the admin API, and the bot twice more when moving to the Rust client (matrix-nio's last sync
+# and the new device), all from localhost. Failed logins keep their limit.
+rc_login:
+  address: {per_second: 10, burst_count: 1000}
+  account: {per_second: 10, burst_count: 1000}
 ```
 
 Both generated log configs (`hs<i>/localhost:848<i>.log.config`) write to `~/nio-smith-test/homeserver.log`. Change
@@ -140,13 +156,18 @@ plus the bot's `store/`.
 ### Bot setup
 
 The bot's virtualenv needs `requirements.txt` and the requirements of all plugins, so that the tests cover as many as
-possible:
+possible, and the Rust module `smith_matrix` built from the working tree, optimized as it's released:
 
 ```shell
 cd ~/PycharmProjects/nio-smith
 .venv/bin/pip install -r requirements.txt
 for f in plugins/*/requirements.txt; do .venv/bin/pip install -r $f; done
+.venv/bin/pip install maturin
+VIRTUAL_ENV=$PWD/.venv .venv/bin/python -m maturin develop --release --manifest-path rust/Cargo.toml
 ```
+
+Run `maturin develop` again after every change in `rust/`: `testenv.py start` does so when a file in `rust/` is newer
+than the installed module, or its version differs from the bot's.
 
 The bot loads the plugins' code from the repository (`plugins/` next to `main.py`), and their configuration and data
 from `plugins/<name>/` in its configuration and data folders, which default to its working directory: a copy of the
@@ -257,9 +278,58 @@ next command, is counted for that one. A check of a reply waits until the reply 
 the bot posts in between, e.g. reminders, don't end it early. Run the tests again before treating a single failure as a
 bug.
 
+### Backends
+
+The bot runs on matrix-nio or on the Rust client (`matrix.backend`), the tests have to pass on both. A release is
+tested with three runs, each started from the previous one's state:
+
+1. `testenv.py start --backend nio`, then the tests: on matrix-nio, which also gives the next run a populated
+   matrix-nio store, with the room keys of the run's rooms.
+2. The tests with `--migrate`: the script restarts the bot on the Rust client with `testenv.py start --backend rust
+   --migrate`, after the [checks of the switch](#moving-to-the-rust-client---migrate) (before which the bot has to run on
+   matrix-nio). The other checks then run on the Rust client.
+3. The steps above again with `--key-backup off` added to both `start`s, which turns the bot's key backup off
+   (`matrix.key_backup: false`), so that the Rust client can only read messages from before the switch with the room
+   keys taken over from matrix-nio. Then `testenv.py start --key-backup on` again.
+
+`testenv.py start --backend rust` without `--migrate` keeps the Rust client's store and session, for runs after changes
+to the Rust client. The environment keeps both stores: the Rust client's in `store/rust/`, matrix-nio's next to it. The
+migration logs out matrix-nio's device, so when matrix-nio is started again afterwards, `testenv.py start` removes its
+store and sets `matrix.device_id` to a new device id (`matrix-nio's device {old} has been logged out by the migration to
+the Rust client, it logs in as the new device NIO{...}`), signed with the bot's cross-signing keys on start. With its
+old store, matrix-nio would use the device again without uploading its keys, so nobody could encrypt for it, and with
+a new store under the old device id, the users' clients would refuse the device's new keys. `--migrate` removes the Rust
+client's store and logs out its device (`Logged out the Rust client's device {device}`), so that the bot moves from
+matrix-nio again, as on the first start after switching. It needs matrix-nio's store to have been used since the
+previous migration.
+
+The lines below are given as matrix-nio logs them. On the Rust client, the lines of `core.nio_backend`,
+`core.niosend`, `core.membership`, `core.devicetrust`, `core.verification`, `core.crosssigning` and `core.keybackup` are
+logged by `core.rust_backend` instead, mostly with the same messages, except for:
+
+| matrix-nio | Rust client (`core.rust_backend`) |
+|------------|-----------------------------------|
+| `Ratelimit hit trying to {action}, trying again in {n.n}s (Retry-After, retry: {n}/10).` | `... (homeserver, retry: {n}/10).`: the SDK reads `Retry-After` and `retry_after_ms` alike |
+| `core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key` | none, the SDK signs its device when uploading the keys |
+| `core.crosssigning [INFO] Restored the bot's cross-signing keys from secret storage, the master key is {key}` | `Restored the bot's cross-signing keys from secret storage` |
+| `core.keybackup [INFO] Set up secret storage ...`, `Stored the bot's cross-signing keys in secret storage ...`, `Created the key backup {version} ...` | none: the SDK sets up recovery as a whole after `Created the recovery key of @bot:localhost:8481: {key} - with it, the bot's keys can be restored if its store is lost. ...` |
+| nothing on later starts | `Backing up the bot's room keys to the existing key backup`, on every start with the key backup on |
+| `core.devicetrust [INFO] Ignoring events in encrypted rooms like {room} from device {device} of {user}, as ...` | `Ignoring events in encrypted rooms like {room} from a device of {user}, as ...` |
+| `core.niosend [WARNING] Not allowed to send m.room.message to {upgrade}: You don't have permission ...` | `Not allowed to send m.room.message to {upgrade}: Could not send m.room.message to {upgrade}: the server returned an error: [403 / M_FORBIDDEN] You don't have permission ...`, and the error in `core.roomupgrade`'s lines worded the same way |
+| `core.nio_backend [ERROR] Error while connected to the homeserver, logging in again in 15s` | `Error while connected to the homeserver, trying again in 15s: {error}` |
+
+On its first start without a matrix-nio store, the Rust client logs `Logged in as a new device {device}` before
+`Logged in as @bot:localhost:8481`, and after moving from matrix-nio the lines of
+[`command sent while the bot was down answered once`](#command-sent-while-the-bot-was-down-answered-once). matrix-nio's
+own lines (`nio.*`) don't appear.
+
+With `matrix.key_backup: false`, `bot's keys are in secret storage` isn't run, and `room keys in key backup` is replaced
+by `room keys not in key backup when it's off`, so a run has one check less.
+
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `223/223 passed in <m:ss>`.
+1. All checks print `PASS`, and the summary says `337/337 passed in <m:ss>`, with `--migrate` `341/341`, with the key
+   backup off one less (`336/336`, `340/340`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -383,7 +453,7 @@ core.pluginloader [INFO] Loaded plugin rss:
 core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_titles, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_all_feeds (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
-core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown
+core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown, sample_read_reply
 core.pluginloader [INFO]   Timers:   sample.daily (daily at 04:00)
 core.pluginloader [INFO] Loaded plugin songlinks:
 core.pluginloader [INFO]   Commands: songlinks
@@ -522,6 +592,51 @@ core.callbacks [INFO] Got invite to {room} from {inviter}.
 Commands use the default prefix `!`, directly followed by the command (`!help`). Each check is listed under the name
 the script prints.
 
+### Moving to the Rust client (`--migrate`)
+
+Only with `--migrate` (see [Backends](#backends)), before all other checks, in a room of its own: `{switch}` (`switch
+{time}`), created by alice, encrypted, with the bot invited. alice sends `Roads? Where we're going, we don't need roads.`
+there, as a message the bot reads after the switch.
+
+#### `echo before the switch`
+
+alice: `!echo before the switch`, still answered by matrix-nio.
+
+- Reply: `m.text` `before the switch`
+- Check: this reply
+
+#### `command sent while the bot was down answered once`
+
+The script stops the bot (`testenv.py`), alice sends `!echo while the bot was down`, and the script starts the bot with
+`--backend rust --migrate`. matrix-nio syncs one last time for the room key of alice's message, the Rust client takes
+over the bot's cross-signing and room keys, and its first sync continues from matrix-nio's last one.
+
+- Log, before `core.rust_backend [INFO] Logged in as @bot:localhost:8481`:
+  ```
+  core.rust_migration [WARNING] Moving the bot from its matrix-nio session {device_id} to a new session of the Rust client. This happens only once.
+  core.rust_migration [INFO] Logged in as the new session {device}
+  core.rust_migration [INFO] Took over the bot's cross-signing keys, its new session is signed with them
+  core.rust_migration [INFO] Took over {n} of {n} room keys of the matrix-nio session
+  core.rust_migration [INFO] Logged out the matrix-nio session {device_id}
+  ```
+  With both numbers the same. After it:
+  `core.rust_backend [INFO] Continued from the last sync of matrix-nio, handing over the {n} events since`.
+- Reply: `m.text` `while the bot was down`
+- Check: exactly one such reply, within 30s and 3s more for a second one
+
+#### `command sent before the switch not answered again`
+
+- Check: no further `before the switch` among the bot's messages since the bot was stopped: what matrix-nio has handled
+  isn't handled again
+
+#### `message from before the switch read`
+
+alice: `!sample_read_reply`, as a reply to `Roads? Where we're going, we don't need roads.`, which the bot reads from the
+room's history: it needs the room key of the message from matrix-nio, or, with the key backup, from the backup.
+
+- Reply: `m.notice` `Replied to: Roads? Where we're going, we don't need roads.`
+- Check: this reply
+
 ### Bot start
 
 #### `bot's devices are cross-signed`
@@ -608,11 +723,14 @@ token of the bot, and start the bot again:
 
 #### `matrix.backend` (manual)
 
-Not scripted, as the bot doesn't start. With `matrix.backend: rust`, until the Rust client is available, the bot exits
-before loading plugins with `__main__ [CRITICAL] matrix.backend: the Rust client isn't available in this version yet, use `nio`.`
-With another value, e.g. `matrix.backend: libolm`, it exits with
-`core.errors.ConfigError: matrix.backend must be one of nio, rust, not libolm`. Without the option, and with
-`matrix.backend: nio`, it starts as described above.
+Not scripted, as the bot doesn't start or the module would have to be replaced. With another value, e.g.
+`matrix.backend: libolm`, the bot exits with `core.errors.ConfigError: matrix.backend must be one of nio, rust, not libolm`.
+Without the option, and with `matrix.backend: nio`, it starts on matrix-nio. With `matrix.backend: rust`:
+- Without the module `smith_matrix` (`pip uninstall smith_matrix`), the bot exits before loading plugins with
+  `__main__ [CRITICAL] matrix.backend: rust needs the module smith_matrix, which isn't installed. See docs/SETUP.md, or use `nio`.`
+- With a module of another version than the bot's, e.g. built before raising the version, it starts after
+  `core.rust_backend [WARNING] The module smith_matrix has version {version}, the bot {version}: install the matching one with `pip install -r requirements.txt`, or build it from rust/ (see docs/SETUP.md)`.
+  `testenv.py start` builds it again in that case, so try it by starting the bot by hand.
 
 ### Invites
 
@@ -2961,8 +3079,10 @@ alice in the replacement: `!quote_del x`. alice created the version 12 room and 
 alice in main: `!bot_rooms_list`, after the room upgrade.
 
 - Replies: two `m.notice`s, one table each: the group rooms, then the direct chats. Both list the rooms of earlier runs
-  too, sorted by member count, the largest rooms first, and by name. The plain text versions have a row per line, with
-  tab-separated cells:
+  too, sorted by member count, the largest rooms first, and by name. A table of more than 100 rooms, e.g. the group rooms
+  after a dozen runs, is posted in parts of 100 rooms, titled `Group rooms ({n}, part {i}/{parts})`: a single message
+  would be larger than the homeserver accepts. The script joins the parts and waits for the last one of the direct
+  chats. The plain text versions have a row per line, with tab-separated cells:
   ```
   Group rooms ({n})
 

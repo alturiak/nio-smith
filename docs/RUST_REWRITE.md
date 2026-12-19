@@ -680,6 +680,21 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - `.forgejo/workflows/github-release.yml` copies the release's assets to GitHub with it.
 8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
+   - `tests/testenv.py start --backend nio|rust [--migrate] [--key-backup on|off]`; `setup` builds the module, `start`
+     rebuilds it when `rust/` changed. Both stores are kept side by side: matrix-nio gets a new device after the
+     migration has logged its device out, `--migrate` removes the Rust client's store and logs out its device.
+   - `tests/release_tests.py --migrate` restarts the bot from matrix-nio on the Rust client before the other checks:
+     a command sent while the bot was down is answered once, commands handled before aren't handled again, and a
+     message from before the switch is read (`sample_read_reply`), with the key backup and without it.
+   - Found by the runs on the Rust client: matrix-sdk never encrypts reactions, patched in `rust/vendor/` (decided
+     2026-12-19, to be checked with every new release of matrix-sdk); `member_count` counted only joined members, not
+     invited ones as `smith_api` documents. On matrix-nio: retrying rate-limited joins and leaves failed since phase 6
+     (`asyncio` no longer imported in `core/membership.py`). In the manage_bot plugin, `bot_rooms_list` failed with
+     more than about 300 rooms, as the message got larger than homeservers accept.
+   - Going back to matrix-nio after the switch doesn't work as "Migration" (point 6) expects with `matrix.device_id`
+     set: matrix-nio uses the device the migration logged out again, with its old store without uploading its keys, or
+     with a new store under the same id with new keys, which clients refuse. It needs a new `matrix.device_id` and the
+     old device's store removed, as `tests/testenv.py` does: to be described for admins with the releases of phase 9.
 
    Phases 6 to 8 are developed on `rust-rewrite` and merged into `master` together, once the wheel builds and the
    release tests pass against both backends, before the first release of phase 9, which is the first with the wheel.
@@ -688,6 +703,9 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    (decided 2026-12-13, see "Versions" in `docs/BREAKING.md`): the first two are minor releases of 0.x, the one removing
    matrix-nio is 1.0.0. The old plugin interface keeps working through the compatibility layer then; removing it later
    is a major release.
+   The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
+   the Rust client before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
+   from before the switch only from the key backup, those sent while the bot was down not at all).
 
 ## Spike results
 

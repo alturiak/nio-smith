@@ -5,6 +5,8 @@ federating over localhost, the test accounts and a bot instance using a copy of 
 Run with the bot's virtualenv, which provides PyYAML:
     .venv/bin/python tests/testenv.py setup     # create the environment, or complete and update an existing one
     .venv/bin/python tests/testenv.py start     # start both homeservers and the bot (copies the current plugins first)
+    .venv/bin/python tests/testenv.py start --backend rust             # the same with the Rust client
+    .venv/bin/python tests/testenv.py start --backend rust --migrate   # move the bot from matrix-nio to it again
     .venv/bin/python tests/testenv.py stop      # stop them again
     .venv/bin/python tests/testenv.py command   # print the command running tests/release_tests.py against it
 
@@ -12,7 +14,10 @@ setup may be run again at any time: it only creates what's missing and re-applie
 rooms, plugin data and the test users' sessions. Its options (directory, ports, Synapse version) are saved in the
 environment, start and stop use them from there. Delete the directory to start over.
 
-Needs Linux or macOS, Python 3.13 or later, openssl and internet access (installing Synapse and the plugins' requirements,
+setup builds the Rust module smith_matrix into the virtualenv it's run with (maturin develop), start builds it again
+when rust/ has changed since, so that both backends are tested with the current code.
+
+Needs Linux or macOS, Python 3.13 or later, a Rust toolchain, openssl and internet access (installing Synapse and the plugins' requirements,
 some plugins query online services). setup and start check these first and list everything missing, except for the
 plugins' requirements, which setup installs into the virtualenv it's run with.
 docs/TESTING.md describes the same setup step by step: keep both in line when changing one of them.
@@ -27,12 +32,15 @@ import glob
 import importlib.util
 import json
 import os
+import random
 import shutil
 import signal
 import socket
+import string
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 MIN_PYTHON = (3, 13)
@@ -97,6 +105,12 @@ LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
 # the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it
 # takes over
 OLD_STATE_ROOM = "!songlinks:localhost"
+BACKENDS = ["nio", "rust"]
+# the Rust client's store in the bot's store (core/rust_backend.py), and its note of the migration (core/rust_migration.py)
+RUST_STORE = "rust"
+MIGRATION_FILE = "migration.json"
+# what the module is built from, rebuilt by start when one of these changed
+RUST_SOURCES = ["rust/src/**/*.rs", "rust/Cargo.toml", "rust/Cargo.lock", "rust/pyproject.toml", "rust/python/**/*.py"]
 
 
 def log(message: str):
@@ -114,6 +128,17 @@ def missing_requirements() -> list[str]:
 
     importlib.invalidate_caches()
     return [plugin for plugin, modules in PLUGIN_MODULES.items() if any(importlib.util.find_spec(module) is None for module in modules)]
+
+
+def bot_version() -> str:
+    """
+    :return: the bot's version, which the Rust module's has to match
+    """
+
+    import tomllib
+
+    with open(os.path.join(REPO, "pyproject.toml"), "rb") as f:
+        return tomllib.load(f)["tool"]["poetry"]["version"]
 
 
 def bot_environment() -> dict[str, str]:
@@ -177,6 +202,7 @@ class Environment:
         os.makedirs(self.dir, exist_ok=True)
         self.save()
         self.__install_plugin_requirements()
+        self.build_module()
         self.__install_synapse()
         for i in (1, 2):
             self.__configure_homeserver(i)
@@ -308,6 +334,10 @@ class Environment:
                 # test users' commands as well as the bot's answers. The release tests give the bot a rate limit in
                 # one check of how it copes with the limit, through an admin's override (see ADMIN)
                 "rc_message": {"per_second": 1000, "burst_count": 1000},
+                # by default 5 logins in a row from an address, then one every ~5 minutes, and 3 per account: the tests log
+                # in the admin, the bot through the admin API, and the bot twice more when moving to the Rust client
+                # (matrix-nio's last sync and the new device), all from localhost. Failed logins keep their limit
+                "rc_login": {kind: {"per_second": 10, "burst_count": 1000} for kind in ("address", "account")},
             }
         )
         with open(config_path, "w") as f:
@@ -490,6 +520,165 @@ class Environment:
         else:
             raise RuntimeError(f"Could not register {user_id}: {result.stdout}{result.stderr}")
 
+    # --- the Rust module
+
+    @staticmethod
+    def __installed_module() -> tuple[str | None, float]:
+        """
+        :return: the version of smith_matrix installed in the virtualenv, None if it isn't, and when it was built
+        """
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                "import os, smith_matrix; print(smith_matrix.__version__); print(os.path.getmtime(smith_matrix.smith_matrix.__file__))",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            return None, 0.0
+        version, built = result.stdout.split()
+        return version, float(built)
+
+    def build_module(self, changed_only: bool = False):
+        """
+        Build smith_matrix from rust/ into the virtualenv (maturin develop, optimized as released)
+        :param changed_only: only if the installed one has another version or is older than the sources
+        """
+
+        if changed_only:
+            version, built = self.__installed_module()
+            sources = [path for pattern in RUST_SOURCES for path in glob.glob(os.path.join(REPO, pattern), recursive=True)]
+            if version == bot_version() and built >= max(os.path.getmtime(path) for path in sources):
+                return
+        log("Building the Rust module smith_matrix (maturin develop --release), which takes some minutes the first time")
+        try:
+            run(
+                [sys.executable, "-m", "maturin", "develop", "--release", "--manifest-path", os.path.join(REPO, "rust", "Cargo.toml")],
+                env={**os.environ, "VIRTUAL_ENV": sys.prefix},
+            )
+        except subprocess.CalledProcessError:
+            sys.exit("Building the Rust module failed, see maturin's output above.")
+        version, _ = self.__installed_module()
+        if version != bot_version():
+            sys.exit(f"The Rust module built has version {version}, the bot {bot_version()}: set both with tools/release.py version.")
+
+    # --- backends
+
+    @property
+    def store(self) -> str:
+        return os.path.join(self.dir, "store")
+
+    def bot_config(self) -> dict:
+        with open(os.path.join(self.dir, "config.yaml")) as f:
+            return yaml.safe_load(f)
+
+    def configure_backend(self, backend: str | None, key_backup: bool | None) -> str:
+        """
+        Set matrix.backend and matrix.key_backup in the bot's configuration, keeping what's set if None
+        :return: the backend the bot is started with
+        """
+
+        config: dict = self.bot_config()
+        if backend is not None:
+            config["matrix"]["backend"] = backend
+        if key_backup is not None:
+            config["matrix"]["key_backup"] = key_backup
+        with open(os.path.join(self.dir, "config.yaml"), "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+        return config["matrix"].get("backend") or "nio"
+
+    def __migration(self) -> dict | None:
+        """
+        :return: the Rust client's note of moving from matrix-nio, None if it hasn't
+        """
+
+        try:
+            with open(os.path.join(self.store, RUST_STORE, MIGRATION_FILE)) as f:
+                return json.load(f)
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def __nio_files(self) -> list[str]:
+        """
+        :return: the files of matrix-nio's store of the bot's device (its database and device lists)
+        """
+
+        config: dict = self.bot_config()
+        return glob.glob(os.path.join(glob.escape(self.store), f"{config['matrix']['user_id']}_{config['matrix']['device_id']}.*"))
+
+    def __nio_logged_out(self) -> bool:
+        """
+        :return: whether matrix-nio's device has been logged out by the migration and hasn't been used since
+        """
+
+        migration: dict | None = self.__migration()
+        database: list[str] = [path for path in self.__nio_files() if path.endswith(".db")]
+        return bool(migration and database and os.path.getmtime(database[0]) * 1000 < migration["migrated_at"])
+
+    def prepare_nio(self):
+        """
+        Let matrix-nio log in as a new device if the migration has logged out its device. With the old store, it would use
+        the device again without uploading its keys, so nobody could encrypt for it, and with a new store under the same
+        device id, clients refuse the device's new keys: matrix.device_id is set to a new one
+        """
+
+        if self.__nio_logged_out():
+            for path in self.__nio_files():
+                os.remove(path)
+            self.renew_nio_device()
+
+    def renew_nio_device(self):
+        """Give matrix-nio a new device id, logging out the old device if it still exists"""
+
+        config: dict = self.bot_config()
+        old: str = config["matrix"]["device_id"]
+        new: str = "NIO" + "".join(random.choices(string.ascii_uppercase, k=7))
+        self.__delete_bot_devices([old])
+        config["matrix"]["device_id"] = new
+        with open(os.path.join(self.dir, "config.yaml"), "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+        log(f"matrix-nio's device {old} has been logged out by the migration to the Rust client, it logs in as the new device {new}")
+
+    def prepare_migration(self):
+        """
+        Remove the Rust client's store and log out its device, so that the bot moves from matrix-nio again on its start
+        """
+
+        if not [path for path in self.__nio_files() if path.endswith(".db")] or self.__nio_logged_out():
+            sys.exit(
+                "matrix-nio's store is empty or logged out: start the bot with --backend nio and run the tests first, so that there's a populated store to move from."
+            )
+        migration: dict | None = self.__migration()
+        rust_store: str = os.path.join(self.store, RUST_STORE)
+        if os.path.exists(rust_store):
+            if migration and migration.get("new_device"):
+                self.__delete_bot_devices([migration["new_device"]])
+                log(f"Logged out the Rust client's device {migration['new_device']}")
+            log("Removing the Rust client's store, the bot moves from matrix-nio again")
+            shutil.rmtree(rust_store)
+
+    def __delete_bot_devices(self, device_ids: list[str]):
+        """
+        Log out devices of the bot, logging in as another one for this (logged out with them). Devices that don't exist
+        are skipped
+        """
+
+        def request(method: str, path: str, body: dict, token: str | None = None) -> dict:
+            headers: dict = {"Content-Type": "application/json"}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            req = urllib.request.Request(self.client_url(1) + path, data=json.dumps(body).encode(), method=method, headers=headers)
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return json.loads(response.read() or b"{}")
+
+        auth: dict = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": self.bot_id}, "password": "bot"}
+        login: dict = request("POST", "/_matrix/client/v3/login", auth)
+        request("POST", "/_matrix/client/v3/delete_devices", {"devices": [*device_ids, login["device_id"]], "auth": auth}, login["access_token"])
+
     # --- prerequisites
 
     def check_prerequisites(self, setup: bool):
@@ -522,6 +711,12 @@ class Environment:
         missing: list[str] = missing_requirements()
         if missing and not setup:
             problems.append(f"Requirements of the plugins {', '.join(missing)} are missing: run `setup` again, which installs them.")
+
+        # building the Rust module
+        if not shutil.which("cargo"):
+            problems.append("cargo is missing, the Rust module smith_matrix is built with it: install a Rust toolchain from https://rustup.rs.")
+        if importlib.util.find_spec("maturin") is None:
+            problems.append(f"maturin is missing, which builds the Rust module smith_matrix: {sys.executable} -m pip install maturin")
 
         if setup and not shutil.which("openssl"):
             problems.append("openssl is missing, it's needed to create the homeservers' certificates.")
@@ -644,7 +839,7 @@ class Environment:
         while time.monotonic() < deadline:
             with open(output) as f:
                 content = f.read()
-            if "Logged in as" in content:
+            if f"Logged in as {self.bot_id}\n" in content:
                 log("The bot has logged in")
                 return
             if process.poll() is not None:
@@ -813,17 +1008,25 @@ class Environment:
         with open(path, "w") as f:
             json.dump(data, f)
 
-    def start(self):
+    def start(self, backend: str | None = None, key_backup: bool | None = None, migrate: bool = False):
         self.check_prerequisites(setup=False)
-        # the bot is run with the current code of the plugins
+        # the bot is run with the current code of the plugins, and of the Rust module
+        self.build_module(changed_only=True)
+        backend = self.configure_backend(backend, key_backup)
+        if migrate and backend != "rust":
+            sys.exit("--migrate moves the bot to the Rust client, use it with --backend rust.")
         self.sync_plugins()
         self.plant_stale_timer()
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
         self.plant_old_songlinks_state()
         self.start_homeservers()
+        if backend == "nio":
+            self.prepare_nio()
+        elif migrate:
+            self.prepare_migration()
         self.start_bot()
-        log(f"Running. Run the tests with: {self.test_command()}")
+        log(f"Running on the backend {backend}. Run the tests with: {self.test_command()}")
 
     def stop(self):
         self.stop_bot()
@@ -852,6 +1055,12 @@ def main():
     group.add_argument("--hs1-federation-port", type=int, default=8481, help="also part of hs1's server name (default: %(default)s)")
     group.add_argument("--hs2-client-port", type=int, default=8082, help="(default: %(default)s)")
     group.add_argument("--hs2-federation-port", type=int, default=8482, help="also part of hs2's server name (default: %(default)s)")
+    group = parser.add_argument_group("start only, kept in the bot's configuration for later starts")
+    group.add_argument("--backend", choices=BACKENDS, help="matrix.backend, the bot's Matrix client (default: as before, initially nio)")
+    group.add_argument("--key-backup", choices=["on", "off"], help="matrix.key_backup (default: as before, initially on)")
+    group.add_argument(
+        "--migrate", action="store_true", help="with --backend rust: move the bot from matrix-nio's store again, as on the first start after switching"
+    )
     args = parser.parse_args()
 
     if args.action == "setup":
@@ -876,7 +1085,7 @@ def main():
     else:
         environment = Environment.load(args.dir)
         if args.action == "start":
-            environment.start()
+            environment.start(args.backend, None if args.key_backup is None else args.key_backup == "on", args.migrate)
         elif args.action == "stop":
             environment.stop()
         else:
