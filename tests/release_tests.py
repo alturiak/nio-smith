@@ -8,6 +8,9 @@ Each run creates new rooms, so runs don't influence each other. The users' devic
 Run from the test environment's directory, with the bot's virtualenv:
     ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
 
+With --migrate, the bot has to run on matrix-nio: the script restarts it with tests/testenv.py, moving it to the Rust
+client, before the other checks, which then run on the Rust client.
+
 Exits with 1 if any check failed. Everything not covered here (e.g. emoji verification, restarts, outages) has to be
 tested manually.
 """
@@ -50,6 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.crosssigning import KEY_USAGES, CrossSigning, SigningKey, decode_base64, verify_signature  # noqa: E402
 from core.keybackup import backup_public_key, decode_recovery_key, decrypt_secret, decrypt_session, matches_description  # noqa: E402
 from core.version import VERSION  # noqa: E402
+import testenv  # noqa: E402
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
 CLOCK_MARGIN_MS = 500
@@ -683,16 +687,22 @@ ROOM_LIST_HEADER = ["Name", "Room ID", "Version", "Members", "Other members"]
 def room_tables(events: list) -> dict[str, list[list[str]]]:
     """
     Tables posted by bot_rooms_list, read from the plain text versions of the messages: a title line, e.g. "Direct chats
-    (2)", followed by a row per line with tab-separated cells
-    :return: the tables' rows, without the header, by title without the count
+    (2)", or "Group rooms (230, part 2/3)" for the parts of larger tables, followed by a row per line with tab-separated
+    cells
+    :return: the tables' rows, without the header, by title without the count, the parts joined
     """
 
     tables: dict[str, list[list[str]]] = {}
     for e in events:
         lines: list[str] = [line for line in getattr(e, "body", "").splitlines() if line.strip()]
         if len(lines) >= 2 and lines[1].split("\t") == ROOM_LIST_HEADER:
-            tables[re.sub(r" \(\d+\)$", "", lines[0])] = [line.split("\t") for line in lines[2:]]
+            tables.setdefault(re.sub(r" \(\d+(, part \d+/\d+)?\)$", "", lines[0]), []).extend(line.split("\t") for line in lines[2:])
     return tables
+
+
+def room_tables_complete(events: list) -> bool:
+    """Whether the last table of bot_rooms_list, the direct chats, has arrived completely"""
+    return any(re.match(r"Direct chats \((\d+|\d+, part (\d+)/\2)\)\n", getattr(e, "body", "")) for e in events)
 
 
 # port of the frontends served by the script, testenv.py configures them as the friendly_frontends plugin's for X (Twitter)
@@ -955,6 +965,12 @@ async def run(args) -> bool:
     # another device of alice, which isn't cross-signed. Started after alice's, so that her keys exist already
     alice_unsigned = User("alice-unsigned", alice.user_id, args.hs1, bot, args.store_dir, cross_signed=False)
     users = (alice, bob, carol, alice_unsigned)
+    environment = testenv.Environment.load(args.testenv)
+    config: dict = environment.bot_config()
+    backend: str = config["matrix"].get("backend") or "nio"
+    key_backup: bool = config["matrix"].get("key_backup", True) is not False
+    if args.migrate and backend != "nio":
+        sys.exit(f"--migrate moves the bot from matrix-nio to the Rust client, but it runs on {backend}: start it with `testenv.py start --backend nio` first.")
     feed_server = FeedServer()
     await feed_server.start()
     forgejo_server = ForgejoServer()
@@ -976,13 +992,39 @@ async def run(args) -> bool:
 
     exit_stack = contextlib.AsyncExitStack()
     try:
+        # --- moving from matrix-nio to the Rust client, before all other checks, which then run on the Rust client
+        if args.migrate:
+            switch = await alice.create_room(f"switch {time.strftime('%H:%M:%S')}", [bot])
+            await wait_for(lambda: alice.is_member(switch, bot, "join"), wait=MEMBERSHIP_WAIT)
+            roads: str = await alice.send(switch, "Roads? Where we're going, we don't need roads.")
+            await expect("echo before the switch", alice, switch, "echo before the switch", r"^before the switch$")
+            await asyncio.to_thread(environment.stop_bot)
+            down_start: int = len(alice.received)
+            await alice.send(switch, f"{p}echo while the bot was down")
+            await asyncio.to_thread(environment.start, "rust", None, True)
+
+            def answers(pattern: str) -> list:
+                return [e for r, e in alice.received[down_start:] if r == switch and isinstance(e, RoomMessageText) and re.search(pattern, e.body)]
+
+            await wait_for(lambda: as_awaitable(bool(answers(r"^while the bot was down$"))), wait=30)
+            # time for a second answer, and for answers to commands handled before the switch
+            await asyncio.sleep(NO_REPLY_WAIT)
+            down: list = answers(r"^while the bot was down$")
+            check("command sent while the bot was down answered once", len(down) == 1, text(down))
+            again: list = answers(r"^before the switch$")
+            check("command sent before the switch not answered again", not again, text(again))
+            content: dict = {"msgtype": "m.text", "body": f"{p}sample_read_reply", "m.relates_to": {"m.in_reply_to": {"event_id": roads}}}
+            events = await alice.ask(switch, "", content=content, until=lambda events: "Replied to" in text(events))
+            check("message from before the switch read", bool(re.search(r"Replied to: Roads\? Where we're going", text(events))), text(events))
+
         # --- bot start: the bot sets up its cross-signing keys before logging "Logged in as"
         unsigned: dict[str, list[str] | None] = {user.name: await user.unsigned_devices(bot) for user in (alice, bob)}
         check("bot's devices are cross-signed", all(devices == [] for devices in unsigned.values()), str(unsigned))
         # the bot backs up its keys after setting up cross-signing (matrix.key_backup)
         bot_reader = BotReader(args, *await exit_stack.enter_async_context(admin_session(args, as_bot=True)))
-        problems: list[str] = await bot_reader.secret_storage_problems(await alice.master_key(bot))
-        check("bot's keys are in secret storage", not problems, "; ".join(problems))
+        if key_backup:
+            problems: list[str] = await bot_reader.secret_storage_problems(await alice.master_key(bot))
+            check("bot's keys are in secret storage", not problems, "; ".join(problems))
 
         # --- invites and rooms
         stamp = time.strftime("%H:%M:%S")
@@ -1031,7 +1073,10 @@ async def run(args) -> bool:
             backed_up: dict | None = await bot_reader.backed_up_session(main, alice_session)
             return bool(backed_up) and backed_up.get("sender_key") == alice.client.olm.account.identity_keys["curve25519"]
 
-        check("room keys in key backup", await wait_for(alice_key_backed_up, wait=20), alice_session)
+        if key_backup:
+            check("room keys in key backup", await wait_for(alice_key_backed_up, wait=20), alice_session)
+        else:
+            check("room keys not in key backup when it's off", not await wait_for(alice_key_backed_up, wait=10), alice_session)
         # MSC4153: the bot doesn't share the room key with alice's device that isn't cross-signed
         ok = await wait_for(lambda: as_awaitable(any(r == main for r, _ in alice_unsigned.received[unsigned_start:])), wait=10)
         seen = [e for r, e in alice_unsigned.received[unsigned_start:] if r == main]
@@ -2168,7 +2213,7 @@ async def run(args) -> bool:
             check("creator of a version 12 room has full power", ok, text(events))
 
         # --- managing the bot, after the room upgrade so that the list contains the replacement room
-        events = await alice.ask(main, f"{p}bot_rooms_list", count=2)
+        events = await alice.ask(main, f"{p}bot_rooms_list", count=2, until=room_tables_complete)
         tables = room_tables(events)
         groups = {row[1]: row for row in tables.get("Group rooms", [])}
         direct_chats = {row[1]: row for row in tables.get("Direct chats", [])}
@@ -2185,9 +2230,18 @@ async def run(args) -> bool:
             dm_carol: ["carol", dm_carol, "12", "2", f"carol ({carol.user_id})"],
             dm_bob: ["bob", dm_bob, "12", "2", f"bob ({bob.user_id})"],
         }
-        detail: str = text(events)
-        check("bot_rooms_list: group rooms", all(groups.get(room) == row for room, row in expected_groups.items()), detail)
-        check("bot_rooms_list: direct chats", all(direct_chats.get(room) == row for room, row in expected_direct_chats.items()), detail)
+
+        def mismatches(rows: dict[str, list[str]], expected: dict[str, list[str]]) -> str:
+            """The expected rows that differ, with what the table has instead, or the tables' text if there are none"""
+            wrong: list[str] = [f"{row} instead of {rows.get(room)}" for room, row in expected.items() if rows.get(room) != row]
+            return "; ".join(wrong) if tables else text(events)
+
+        check("bot_rooms_list: group rooms", all(groups.get(room) == row for room, row in expected_groups.items()), mismatches(groups, expected_groups))
+        check(
+            "bot_rooms_list: direct chats",
+            all(direct_chats.get(room) == row for room, row in expected_direct_chats.items()),
+            mismatches(direct_chats, expected_direct_chats),
+        )
         left = [room for room in (upgrade, dm_multi, group) if room in groups or room in direct_chats]
         check("bot_rooms_list: rooms the bot isn't in are missing", bool(tables) and not left, ", ".join(left))
         counts = [[int(row[3]) for row in rows] for rows in tables.values()]
@@ -2380,6 +2434,12 @@ def main():
     )
     parser.add_argument("--bot-store", default="store", help="the bot's store, holding its recovery key (default: %(default)s)")
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
+    parser.add_argument("--testenv", default=".", help="the test environment's directory, holding the bot's configuration (default: %(default)s)")
+    parser.add_argument(
+        "--migrate",
+        action="store_true",
+        help="restart the bot, running on matrix-nio, with tests/testenv.py, moving it to the Rust client before the other checks",
+    )
     args = parser.parse_args()
 
     # nio warns about every unverified device, which buries the results

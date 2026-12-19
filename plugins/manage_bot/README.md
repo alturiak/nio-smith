@@ -9,7 +9,9 @@ Usage: `!bot_rooms_list`
 Display tables of all rooms the bot is in, with their name, room_id, room version and member count, sorted by member
 count, the largest rooms first. Direct chats are posted as a separate table after the group rooms. Unnamed rooms
 without an alias with the bot and at most one other member are considered direct chats. For rooms with up to two
-members, the members other than the bot are listed by display name and user id.
+members, the members other than the bot are listed by display name and user id. Tables of more than 100 rooms are
+posted in parts of 100 rooms each, titled e.g. **Group rooms** (230, part 2/3), as homeservers don't accept larger
+messages.
 
 Example: `!bot_rooms_list`
 > **Group rooms** (3)

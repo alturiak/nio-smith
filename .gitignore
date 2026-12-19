@@ -34,3 +34,6 @@ plugins/*/*.json
 
 # other stuff
 poetry.lock
+
+# wheels built by tools/release.py
+dist/

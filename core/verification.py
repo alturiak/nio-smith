@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from core.niosend import room_send, send_text_to_room
 from core.crosssigning import CrossSigning, sha256_base64
+from core.verification_messages import NOT_DIRECT, NOT_SET_UP, OLD_ROOM, OLD_ROOM_FORBIDDEN, UNREADABLE_NOTICE, emoji_message
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +35,6 @@ REQUEST_MAX_AGE_MS = 10 * 60 * 1000
 REQUEST_MAX_FUTURE_MS = 5 * 60 * 1000
 # a verification is given up when nothing happens for this long
 FLOW_TIMEOUT = 10 * 60  # seconds
-# sent unencrypted to devices requesting verification which can't read the bot's encrypted answers (MSC4153)
-UNREADABLE_NOTICE = (
-    "I can't answer your verification request: this session isn't verified with your other sessions, so it can't read my "
-    "encrypted messages. Please verify this session first, with another session or your recovery key, then verify me again. "
-    "This message isn't encrypted, as your session couldn't read it otherwise."
-)
 # matrix-nio's list of emoji, with the names of the specification that clients show
 EMOJI: list[tuple] = [(symbol, {"Wrench": "Spanner", "Thumbs up": "Thumbs Up", "Airplane": "Aeroplane"}.get(name, name)) for symbol, name in Sas.emoji]
 
@@ -162,7 +157,7 @@ class Verifier:
         if members != {self.client.user_id, event.sender}:
             logger.warning(f"Refusing verification by {event.sender}, {room.room_id} is not a direct chat ({len(members)} members).")
             await self.__send(room.room_id, "cancel", event.event_id, {"code": "m.user", "reason": "Please verify me in a direct chat with me."})
-            await send_text_to_room(self.client, room.room_id, "I can only be verified in a direct chat with me.")
+            await send_text_to_room(self.client, room.room_id, NOT_DIRECT)
             return
 
         if SAS_METHOD not in content.get("methods", []):
@@ -172,7 +167,7 @@ class Verifier:
         if not self.cross_signing.master_key:
             logger.warning(f"Refusing verification by {event.sender}, the bot has no cross-signing keys (see above).")
             await self.__send(room.room_id, "cancel", event.event_id, {"code": "m.user", "reason": "Verification is not set up."})
-            await send_text_to_room(self.client, room.room_id, "I can't be verified yet, my cross-signing keys aren't set up.")
+            await send_text_to_room(self.client, room.room_id, NOT_SET_UP)
             return
 
         device: OlmDevice | None = await self.__device(event.sender, content.get("from_device"))
@@ -196,12 +191,7 @@ class Verifier:
             current_room_id: str = self.__current_direct_chat(flow.room_id, flow.user_id)
             if current_room_id != flow.room_id:
                 # e.g. an upgraded room, where the bot's power level is too low to post since the upgrade
-                await send_text_to_room(
-                    self.client,
-                    current_room_id,
-                    f"Your client started the verification in the old room {flow.room_id}, where I'm not allowed to post anymore. "
-                    f"It probably still lists that room as our direct chat.",
-                )
+                await send_text_to_room(self.client, current_room_id, OLD_ROOM_FORBIDDEN.format(room_id=flow.room_id))
 
     async def __start(self, flow: Flow, content: dict):
         if flow.state != "ready":
@@ -253,15 +243,13 @@ class Verifier:
             f"{self.client.user_id}|{self.client.device_id}|{flow.public_key}|{flow.flow_id}"
         )
         emoji: list[tuple] = [EMOJI[index] for index in flow.established.bytes(info).emoji_indices]
-        message: str = "Please compare these emoji with the ones your client shows, and confirm there if they match:  \n" + "  \n".join(
-            f"{symbol} {name}" for symbol, name in emoji
-        )
+        message: str = emoji_message(emoji)
         await send_text_to_room(self.client, flow.room_id, message)
         current_room_id: str = self.__current_direct_chat(flow.room_id, flow.user_id)
         if current_room_id != flow.room_id:
             # clients may still consider the old room the direct chat, while the user reads the new one
             logger.info(f"{flow.room_id} has been replaced by {current_room_id}, posting the emoji there too")
-            await send_text_to_room(self.client, current_room_id, f"Your client started the verification in the old room {flow.room_id}.  \n" + message)
+            await send_text_to_room(self.client, current_room_id, OLD_ROOM.format(room_id=flow.room_id) + message)
         await self.__send(flow.room_id, "mac", flow.flow_id, self.__own_mac(flow))
 
     def __current_direct_chat(self, room_id: str, user_id: str) -> str:

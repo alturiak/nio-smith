@@ -17,6 +17,8 @@ aiofiles
 pycryptodome>=3.19.1
 # emoji verification and the key backup, installed with matrix-nio[e2e], but used directly
 vodozemac>=0.9.0.post2
+# the Rust client (matrix.backend: rust), the wheel attached to the release, for Linux x86_64 only: other platforms build
+# it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
 
 # minimum versions of indirect dependencies with fixed security issues
 aiohttp>=3.14.4

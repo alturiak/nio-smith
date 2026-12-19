@@ -19,26 +19,14 @@ import asyncio
 import datetime
 import email.utils
 import logging
-import time
 from collections.abc import Awaitable, Callable
 
+from core import ratelimit
 from nio import AsyncClient, ErrorResponse, JoinResponse, JoinError, RoomLeaveResponse, Response
 
 logger = logging.getLogger(__name__)
 
-MAX_RETRIES: int = 5
-# used if the homeserver doesn't say how long to wait
-DEFAULT_RETRY_SECONDS: float = 5
-# upper limit of a single wait, in case the homeserver asks for an unreasonably long one
-MAX_RETRY_SECONDS: float = 60
-
-# one queue per kind of request, joins and leaves are limited separately
-_queues: dict[str, asyncio.Lock] = {}
-# how long a kind of request counts as rate-limited after the homeserver has last refused one. Synapse's limit for messages
-# (rc_message, by default 10 in a row, then one every 5 seconds) takes about 50 seconds to recover completely
-RATELIMITED_SECONDS: float = 60
-# when the homeserver has last rate-limited a request, by its kind (time.monotonic())
-_last_limited: dict[str, float] = {}
+MAX_RETRIES: int = ratelimit.MAX_RETRIES
 
 
 def retry_after(response: ErrorResponse) -> tuple[float, str]:
@@ -66,19 +54,10 @@ def retry_after(response: ErrorResponse) -> tuple[float, str]:
     if seconds is None and response.retry_after_ms:
         seconds = response.retry_after_ms / 1000
         source = "retry_after_ms"
-    if seconds is None:
-        seconds = DEFAULT_RETRY_SECONDS
-    return min(max(seconds, 0), MAX_RETRY_SECONDS), source
+    return ratelimit.wait_seconds(seconds), source
 
 
-def is_ratelimited(kind: str) -> bool:
-    """
-    The homeserver doesn't tell how many requests are left, so this is only known once it has refused one
-    :param kind: which queue the requests belong to, see with_retries()
-    :return: True if the homeserver has rate-limited such a request within the last RATELIMITED_SECONDS
-    """
-
-    return kind in _last_limited and time.monotonic() - _last_limited[kind] < RATELIMITED_SECONDS
+is_ratelimited = ratelimit.is_ratelimited
 
 
 async def with_retries(request: Callable[[], Awaitable[Response]], description: str, kind: str, max_retries: int = MAX_RETRIES) -> Response:
@@ -92,12 +71,12 @@ async def with_retries(request: Callable[[], Awaitable[Response]], description: 
     :return: the last response
     """
 
-    async with _queues.setdefault(kind, asyncio.Lock()):
+    async with ratelimit.queue(kind):
         response: Response = await request()
         retries: int = 0
         while isinstance(response, ErrorResponse) and response.status_code == "M_LIMIT_EXCEEDED" and retries < max_retries:
             retries += 1
-            _last_limited[kind] = time.monotonic()
+            ratelimit.limited(kind)
             wait, source = retry_after(response)
             logger.warning(f"Ratelimit hit trying to {description}, trying again in {wait:.1f}s ({source}, retry: {retries}/{max_retries}).")
             await asyncio.sleep(wait)

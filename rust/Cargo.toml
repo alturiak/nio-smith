@@ -1,0 +1,30 @@
+[package]
+name = "smith_matrix"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "smith_matrix"
+crate-type = ["cdylib"]
+
+[dependencies]
+matrix-sdk = { version = "=0.21.0", features = ["bundled-sqlite"] }
+matrix-sdk-base = "=0.21.0"
+pyo3 = { version = "0.30", features = ["abi3-py313", "extension-module"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde_json = "1"
+log = { version = "0.4", features = ["std"] }
+futures-util = "0.3"
+# the SDK's tracing output goes to the log crate, and from there through a queue to Python's logging (src/logging.rs)
+tracing = { version = "0.1", features = ["log"] }
+# requests the SDK has no method for, e.g. room summaries; uses the SDK's TLS setup, as features are unified
+reqwest = { version = "0.13", default-features = false }
+percent-encoding = "2"
+mime = "0.3"
+
+# matrix-sdk with a patch encrypting reactions, which matrix-sdk sends unencrypted even to encrypted rooms
+# (vendor/README.md). Check with every upgrade of matrix-sdk whether it's still needed.
+[patch.crates-io]
+matrix-sdk = { path = "vendor/matrix-sdk" }

@@ -1,0 +1,223 @@
+"""
+Helps preparing a release: sets the version everywhere, builds the wheel of the Rust module `smith_matrix` and attaches
+it to the release on code.pack.rocks.
+
+    python3 tools/release.py version 0.2.0   # set the version for the release commit
+    python3 tools/release.py wheel           # build the wheel into dist/, from a clean checkout of the tagged commit
+    python3 tools/release.py upload v0.2.0   # attach it to the release (draft or published) of the tag
+
+`version` sets the version in pyproject.toml (the bot's), rust/Cargo.toml and rust/Cargo.lock (the module's, which has
+to match the bot's), the URL of the wheel in requirements.txt and the tag in docs/SETUP.md.
+
+`wheel` builds an abi3 wheel for Python 3.13 and later on Linux x86_64 (manylinux_2_28, glibc 2.28 and later) with
+maturin in its container (ghcr.io/pyo3/maturin) under Podman, and checks that it imports with the version of the bot.
+Cargo's downloads are kept in the Podman volume `nio-smith-cargo`, its build in rust/target/manylinux.
+
+`upload` attaches the wheel to the release of the tag, replacing an earlier upload of the same name. Attach it to the
+draft before publishing the release, the workflow copying releases to GitHub copies the wheel with it. Needs a token
+of code.pack.rocks with write access to the repository in CODE_PACK_ROCKS_TOKEN, or in ~/.config/code.pack.rocks/token.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+REPOSITORY: Path = Path(__file__).resolve().parent.parent
+DIST: Path = REPOSITORY / "dist"
+API: str = "https://code.pack.rocks/api/v1/repos/alturiak/nio-smith"
+DOWNLOAD_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v{version}/{wheel}"
+TOKEN_FILE: Path = Path.home() / ".config" / "code.pack.rocks" / "token"
+IMAGE: str = "ghcr.io/pyo3/maturin"
+PLATFORM: str = "manylinux_2_28_x86_64"
+# the comment in requirements.txt followed by the line of the wheel
+WHEEL_COMMENT: str = "# the Rust client (matrix.backend: rust)"
+WHEEL_MARKER: str = 'sys_platform == "linux" and platform_machine == "x86_64"'
+
+
+def wheel_name(version: str) -> str:
+    return f"smith_matrix-{version}-cp313-abi3-{PLATFORM}.whl"
+
+
+def bot_version() -> str:
+    with open(REPOSITORY / "pyproject.toml", "rb") as f:
+        return tomllib.load(f)["tool"]["poetry"]["version"]
+
+
+def module_version() -> str:
+    with open(REPOSITORY / "rust" / "Cargo.toml", "rb") as f:
+        return tomllib.load(f)["package"]["version"]
+
+
+def replace(path: Path, pattern: str, replacement: str, count: int = 1) -> None:
+    """Replace a pattern in a file, which has to occur `count` times"""
+
+    text = path.read_text()
+    new, found = re.subn(pattern, replacement, text, flags=re.MULTILINE)
+    if found != count:
+        sys.exit(f"{path.relative_to(REPOSITORY)}: expected {count} occurrence(s) of {pattern!r}, found {found}")
+    path.write_text(new)
+
+
+def set_version(version: str) -> None:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        sys.exit(f"{version!r} isn't a version like 0.2.0")
+
+    replace(REPOSITORY / "pyproject.toml", r'^(version = )"[^"]*"', rf'\1"{version}"')
+    replace(REPOSITORY / "rust" / "Cargo.toml", r'^(version = )"[^"]*"', rf'\1"{version}"')
+    replace(REPOSITORY / "rust" / "Cargo.lock", r'^(name = "smith_matrix"\nversion = )"[^"]*"', rf'\1"{version}"')
+    replace(REPOSITORY / "docs" / "SETUP.md", r"(--branch |git checkout )v\d+\.\d+\.\d+", rf"\1v{version}", count=2)
+
+    # the line following the comment is the wheel's, added by the first release
+    requirements = REPOSITORY / "requirements.txt"
+    lines = requirements.read_text().splitlines()
+    try:
+        index = next(i for i, line in enumerate(lines) if line.startswith(WHEEL_COMMENT))
+    except StopIteration:
+        sys.exit(f"requirements.txt has no line starting with {WHEEL_COMMENT!r}")
+    while index + 1 < len(lines) and lines[index + 1].startswith("#"):
+        index += 1
+    line = f"smith_matrix @ {DOWNLOAD_URL.format(version=version, wheel=wheel_name(version))} ; {WHEEL_MARKER}"
+    if index + 1 < len(lines) and lines[index + 1].startswith("smith_matrix"):
+        lines[index + 1] = line
+    else:
+        lines.insert(index + 1, line)
+    requirements.write_text("\n".join(lines) + "\n")
+    print(f"Set the version to {version}: pyproject.toml, rust/Cargo.toml, rust/Cargo.lock, requirements.txt, docs/SETUP.md")
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(REPOSITORY), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def build_wheel(allow_dirty: bool) -> None:
+    version = bot_version()
+    if module_version() != version:
+        sys.exit(f"rust/Cargo.toml has version {module_version()}, the bot {version}: set both with `tools/release.py version`")
+    if not allow_dirty:
+        if git("status", "--porcelain", "--", "rust", "pyproject.toml"):
+            sys.exit("rust/ or pyproject.toml has uncommitted changes (--allow-dirty to build anyway)")
+        if git("tag", "--points-at", "HEAD").split().count(f"v{version}") == 0:
+            print(f"Warning: HEAD isn't tagged v{version}, the wheel is built from {git('rev-parse', '--short', 'HEAD')}")
+
+    command = [
+        "podman",
+        "run",
+        "--rm",
+        "--pull=newer",
+        "--volume",
+        f"{REPOSITORY / 'rust'}:/io:Z",
+        "--volume",
+        "nio-smith-cargo:/root/.cargo/registry",
+        "--env",
+        "CARGO_TARGET_DIR=/io/target/manylinux",
+        IMAGE,
+        "build",
+        "--release",
+        "--locked",
+        "--compatibility",
+        "manylinux_2_28",
+        "--out",
+        "/io/target/manylinux/wheels",
+    ]
+    print("Building:", " ".join(command))
+    subprocess.run(command, check=True)
+
+    built = REPOSITORY / "rust" / "target" / "manylinux" / "wheels" / wheel_name(version)
+    if not built.exists():
+        sys.exit(f"maturin didn't build {built.name}")
+    DIST.mkdir(exist_ok=True)
+    wheel = DIST / built.name
+    built.replace(wheel)
+
+    # it has to import with the bot's version, in a virtualenv of its own
+    with tempfile.TemporaryDirectory() as venv:
+        subprocess.run([sys.executable, "-m", "venv", venv], check=True)
+        python = str(Path(venv) / "bin" / "python")
+        subprocess.run([python, "-m", "pip", "install", "--quiet", str(wheel)], check=True)
+        imported = subprocess.run([python, "-I", "-c", "import smith_matrix; print(smith_matrix.__version__)"], check=True, capture_output=True, text=True)
+    if imported.stdout.strip() != version:
+        sys.exit(f"The wheel imports as version {imported.stdout.strip()!r}, expected {version}")
+    print(f"Built {wheel.relative_to(REPOSITORY)} ({wheel.stat().st_size // 2**20} MB), it imports as version {version}")
+
+
+def token() -> str:
+    if os.environ.get("CODE_PACK_ROCKS_TOKEN"):
+        return os.environ["CODE_PACK_ROCKS_TOKEN"]
+    try:
+        return TOKEN_FILE.read_text().strip()
+    except OSError:
+        sys.exit(f"No token: set CODE_PACK_ROCKS_TOKEN, or put it in {TOKEN_FILE}")
+
+
+def call(method: str, path: str, data: bytes | None = None, content_type: str | None = None) -> object:
+    headers = {"Authorization": f"token {token()}", "Accept": "application/json"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            body = response.read()
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as e:
+        sys.exit(f"{method} {path} failed: {e.code} {e.read().decode(errors='replace')[:500]}")
+
+
+def upload(tag: str) -> None:
+    version = tag.removeprefix("v")
+    if version != bot_version():
+        sys.exit(f"The tag {tag} doesn't match the bot's version {bot_version()}")
+    wheel = DIST / wheel_name(version)
+    if not wheel.exists():
+        sys.exit(f"{wheel.relative_to(REPOSITORY)} doesn't exist, build it with `tools/release.py wheel`")
+
+    # drafts aren't found by their tag, look through the latest releases
+    releases = call("GET", "/releases?limit=50")
+    release = next((r for r in releases if r["tag_name"] == tag), None)
+    if release is None:
+        sys.exit(f"There's no release (or draft) for the tag {tag} on code.pack.rocks, create it first")
+
+    for asset in release["assets"]:
+        if asset["name"] == wheel.name:
+            call("DELETE", f"/releases/{release['id']}/assets/{asset['id']}")
+            print(f"Removed the earlier upload of {wheel.name}")
+
+    boundary = uuid.uuid4().hex
+    body = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="attachment"; filename="{wheel.name}"\r\n' "Content-Type: application/octet-stream\r\n\r\n"
+    ).encode()
+    body += wheel.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    asset = call("POST", f"/releases/{release['id']}/assets?name={urllib.parse.quote(wheel.name)}", body, f"multipart/form-data; boundary={boundary}")
+    print(f"Attached {asset['browser_download_url']}" + (" to the draft, publish it to copy it to GitHub" if release["draft"] else ""))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Prepare a release: set the version, build and attach the wheel of smith_matrix")
+    commands = parser.add_subparsers(dest="command", required=True)
+    version = commands.add_parser("version", help="set the version for the release commit")
+    version.add_argument("version", help="the new version, e.g. 0.2.0")
+    wheel = commands.add_parser("wheel", help="build the wheel into dist/")
+    wheel.add_argument("--allow-dirty", action="store_true", help="build with uncommitted changes in rust/, e.g. to try the build")
+    attach = commands.add_parser("upload", help="attach the wheel to the release of a tag")
+    attach.add_argument("tag", help="the tag of the release, e.g. v0.2.0")
+    args = parser.parse_args()
+
+    if args.command == "version":
+        set_version(args.version)
+    elif args.command == "wheel":
+        build_wheel(args.allow_dirty)
+    else:
+        upload(args.tag)
+
+
+if __name__ == "__main__":
+    main()

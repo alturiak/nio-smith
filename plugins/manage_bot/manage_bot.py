@@ -14,6 +14,10 @@ class Config:
     manage_bot_power_level: int = 100
 
 
+# rows per message of bot_rooms_list: a homeserver accepts events of up to 64 KiB, including the encryption's overhead and
+# the plain text version, which a table of about 300 rooms exceeds
+ROWS_PER_MESSAGE = 100
+
 plugin = Plugin("manage_bot", category="General", description="Provide functions to manage the bot from an admin-room", config=Config, privileged=True)
 
 
@@ -74,7 +78,8 @@ async def bot_rooms_list(ctx: CommandContext):
     Displays a list of rooms the bot is in
 
     Name, room id, version and member count of all rooms, sorted by member count, the largest rooms first. Group rooms and
-    direct chats are posted as separate tables, the other members of rooms with up to two members are listed.
+    direct chats are posted as separate tables, the other members of rooms with up to two members are listed. Tables of
+    more than ROWS_PER_MESSAGE rooms are posted in parts, as the homeserver doesn't accept larger messages.
     """
 
     groups: list[list[str]] = []
@@ -89,8 +94,10 @@ async def bot_rooms_list(ctx: CommandContext):
 
     header: list[str] = ["Name", "Room ID", "Version", "Members", "Other members"]
     for title, rows in (("Group rooms", groups), ("Direct chats", direct_chats)):
-        if rows:
-            await ctx.reply(f"<p><b>{title}</b> ({len(rows)})</p>\n" + html_table(header, rows), markdown=False)
+        parts: list[list[list[str]]] = [rows[start : start + ROWS_PER_MESSAGE] for start in range(0, len(rows), ROWS_PER_MESSAGE)]
+        for number, part in enumerate(parts, 1):
+            count: str = f"{len(rows)}, part {number}/{len(parts)}" if len(parts) > 1 else str(len(rows))
+            await ctx.reply(f"<p><b>{title}</b> ({count})</p>\n" + html_table(header, part), markdown=False)
 
 
 @plugin.command(rooms=rooms, power_level=power_level)

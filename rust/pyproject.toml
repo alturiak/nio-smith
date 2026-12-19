@@ -1,0 +1,11 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "smith_matrix"
+requires-python = ">=3.13"
+dynamic = ["version"]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]

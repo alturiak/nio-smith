@@ -8,6 +8,7 @@ import signal
 from core.backend import Backend
 from core.callbacks import Callbacks
 from core.config import Config
+from smith_api.errors import MatrixRequestError
 from core import fuzzy
 from core.roomupgrade import RoomUpgrader
 
@@ -28,8 +29,13 @@ def create_backend(config: Config) -> Backend | None:
     """The Matrix client chosen by `matrix.backend`, None if it isn't available"""
 
     if config.backend == "rust":
-        logger.fatal("matrix.backend: the Rust client isn't available in this version yet, use `nio`.")
-        return None
+        from core import rust_backend
+
+        if not rust_backend.available():
+            logger.fatal("matrix.backend: rust needs the module smith_matrix, which isn't installed. See docs/SETUP.md, or use `nio`.")
+            return None
+        rust_backend.check_version()
+        return rust_backend.RustBackend(config)
     from core.nio_backend import NioBackend
 
     return NioBackend(config)
@@ -124,6 +130,11 @@ async def main():
     # restores the room state of the last run, before the plugins are loaded
     backend: Backend | None = create_backend(config)
     if backend is None:
+        exit(1)
+    try:
+        await backend.open()
+    except MatrixRequestError as err:
+        logger.fatal(f"Could not open the client's store: {err}")
         exit(1)
 
     # has to be instantiated before the plugins, as their configuration may refer to rooms which have been upgraded

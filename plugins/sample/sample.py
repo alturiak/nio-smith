@@ -18,6 +18,7 @@ from smith_api import (
     Edit,
     EventContext,
     MatrixRequestError,
+    Message,
     Plugin,
     Reaction,
     Room,
@@ -371,3 +372,15 @@ async def sample_read_config(ctx: CommandContext):
 async def sample_markdown(ctx: CommandContext):
     """Post a message containing a markdown code block"""
     await ctx.reply("This is a test message header\n\n```python\nimport markdown\n```\n\nThis is a test message footer")
+
+
+@plugin.command()
+async def sample_read_reply(ctx: CommandContext):
+    """Quote the message the command replies to, read from the room's history"""
+
+    if ctx.event.reply_to is None:
+        raise UserError("Reply to a message with this command")
+    original: Message | None = await ctx.room.read_message(ctx.event.reply_to)
+    if original is None:
+        raise UserError("Could not read the message replied to")
+    await ctx.reply(f"Replied to: {original.body}")

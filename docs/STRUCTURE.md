@@ -28,7 +28,8 @@ What the core sees of the Matrix client (`Backend`): rooms as of the last sync (
 redacting, uploading, fetching events, edits, state, members and profiles, joining and leaving rooms, and running the
 sync loop. Failed requests raise `smith_api.errors.MatrixRequestError`. Events reach the core once, as the types of
 `smith_api`, through an `EventSink`. The plugin loader, the callbacks, room upgrades and the services of plugins are
-built on it, so the Rust module can replace matrix-nio behind it.
+built on it, so the Rust module can replace matrix-nio behind it. `open()` restores the client's state before the
+plugins are loaded.
 
 #### `core/nio_backend.py`
 
@@ -36,6 +37,27 @@ The backend on matrix-nio (`NioBackend`): creates the client, restores its room 
 its events, sets up cross-signing, verification, key backup and excluding insecure devices, logs in and syncs, logging
 in again after connection errors. The other matrix-nio specific modules (`core/niosend.py`, `core/membership.py`,
 `core/powerlevels.py`, `core/roomsummary.py`, `core/niofixes.py`, `core/devicestore.py`) are only used behind it.
+
+#### `core/rust_backend.py`
+
+The backend on the Rust module `smith_matrix` (`RustBackend`, `matrix.backend: rust`, see `rust/` below): keeps
+the joined rooms as each sync returns them, decides by `matrix.exclude_insecure_devices` whose events to hand over from
+the trust each event comes with, retries sending, redacting, joining and leaving while the homeserver rate-limits them
+(`core/ratelimit.py`), sets up cross-signing, secret storage and key backup with the module, posts the verification
+messages the module's reports call for (`core/verification_messages.py`), and forwards the module's log records, those
+of the SDK's routine loggers at DEBUG.
+
+#### `core/rust_migration.py`
+
+Moves the bot from its matrix-nio device to a new one of the Rust client on its first start: a last sync of the old
+device and an export of its room keys (if matrix-nio is installed), a login as a new device, importing the cross-signing
+and room keys, and logging out the old device. The switch and matrix-nio's last sync token, where the first sync of the
+Rust client continues, are kept in `<store_filepath>/rust/migration.json`.
+
+#### `core/ratelimit.py`
+
+What both backends share about rate limits: one queue per kind of request, so that retries don't compete, and whether a
+kind has been rate-limited within the last minute (`Backend.rate_limited`).
 
 #### `core/niosend.py`
 
@@ -298,6 +320,26 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 - `smith_api/oldstate.py`: the dynamic registrations of the old interface (`OldState`), handed to `on_old_state` handlers
 - `smith_api/errors.py`: `UserError` for messages to users, errors of requests to the homeserver, `PrivilegeError`
 - `smith_api/testing.py`: `FakeBot`, running a plugin's handlers without a homeserver, e.g. in unit tests
+
+#### `rust/`
+
+The Python module `smith_matrix` on matrix-sdk, built with maturin (`maturin develop -m rust/Cargo.toml`), which
+`core/rust_backend.py` builds on. `src/client.rs` offers the client's operations: opening the SQLite store in
+`<store_filepath>/rust/` (encrypted with `storage.store_passphrase`) and restoring the session, login, syncs returning
+the events with how the bot can trust their senders and the rooms that changed, sending, reading, membership, and the
+bot's cross-signing, recovery and key backup. Requests the SDK has no method for, e.g. room summaries, are sent
+directly with the bot's access token. `src/verification.rs` answers emoji verification requests in direct chats and
+refuses others, reporting each step to Python. `src/logging.rs` queues the log records of the SDK for Python, so that
+nothing calls into Python from the SDK's threads. `src/convert.rs` turns JSON into Python objects, and failed requests
+into `smith_matrix.RequestError` (`ConnectionError` if the homeserver couldn't be reached) with the HTTP status, the
+Matrix error code and how long to wait if rate-limited. `vendor/matrix-sdk/` is matrix-sdk with a patch
+(`vendor/matrix-sdk.patch`) encrypting reactions, which matrix-sdk sends unencrypted, used instead of the release on
+crates.io; `vendor/README.md` says how to check and re-apply it with each new release of matrix-sdk.
+
+#### `tools/release.py`
+Helps preparing a release: sets the version in `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`,
+`requirements.txt` (the URL of the wheel) and `docs/SETUP.md`, builds the wheel of `smith_matrix` for Linux x86_64 with
+maturin in its container under Podman, and attaches it to the release on code.pack.rocks.
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of
