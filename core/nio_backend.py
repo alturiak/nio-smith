@@ -42,7 +42,7 @@ from nio import (
 )
 from nio.api import Api, RelationshipType
 
-from core import events, membership, niofixes
+from core import events, membership, niofixes, startuplog
 from core.backend import Backend, EventSink, RoomInfo
 from core.niosend import redact_event, room_send
 from core.crosssigning import CrossSigning
@@ -399,6 +399,7 @@ class NioBackend(Backend):
                 # restored encrypted rooms need their members' device keys refreshed (nio only does this for rooms in a sync response)
                 self.__room_cache.track_users()
 
+                startuplog.summarize()
                 logger.info(f"Logged in as {config.user_id}")
                 # only does something if there was no usable room state snapshot
                 await self.__room_cache.sync_full_state()

@@ -561,6 +561,28 @@ core.smith_runtime [INFO] Plugin songlinks has taken over the dynamic registrati
 Without this line, the rooms songlinks were turned on in would be lost when upgrading, or the old state would be
 replaced without being taken over, if `core.smith_runtime [WARNING] plugins/songlinks/songlinks_state.json is the state of the old plugin interface, which plugin songlinks doesn't use anymore.` is logged instead.
 
+Right before `Logged in as`, the bot repeats the warnings and errors of its own loggers (`core`, `plugins`, `smith_api`,
+`__main__`) since it read its configuration, the first line of each, with repeated ones counted. With the lines above:
+```
+core.startuplog [ERROR] Started with 1 error and 12 warnings, repeated here in case they've scrolled by:
+core.startuplog [WARNING]   plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working first when the old plugin interface is removed.
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working first when the old plugin interface is removed.
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working first when the old plugin interface is removed.
+core.startuplog [WARNING]   plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in a future release
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+core.startuplog [WARNING]   plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in a future release
+core.startuplog [WARNING]   core.plugin [WARNING] Required configuration item api_base for plugin sonarr could not be found
+core.startuplog [ERROR]   core.pluginloader [ERROR] Error importing sonarr due to missing configuration items. Skipping.
+core.startuplog [WARNING]   core.plugin [WARNING] Dropping dynamic timer coingecko.removed_method of plugin coingecko: its method doesn't exist anymore
+core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin dates from version 1 to 2, the previous version is kept as plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}
+core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin quote from version 1 to 2, the previous version is kept as plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}
+```
+at most 20 of them, followed by `core.startuplog [ERROR]   ... and {n} more, see above` if there are more. It's logged
+at the first login only, not when the bot logs in again later. Without these lines, warnings and errors logged while
+the plugins are loaded would scroll by unnoticed.
+
 ## Rooms
 
 Each run creates these rooms, named with the time the run started. Synapse creates rooms of version 12 by default:

@@ -4,7 +4,7 @@ import os
 import yaml
 import sys
 from typing import Any
-from core import paths
+from core import paths, startuplog
 from core.errors import ConfigError
 from core.scheduler import timezone
 
@@ -82,6 +82,8 @@ class Config:
             handler = logging.StreamHandler(sys.stdout)
             handler.setFormatter(formatter)
             logger.addHandler(handler)
+        # repeated before the bot logs in, see core/startuplog.py
+        startuplog.start()
 
         # Storage setup
         self.store_filepath = paths.data_path(self._get_cfg(["storage", "store_filepath"], required=True))

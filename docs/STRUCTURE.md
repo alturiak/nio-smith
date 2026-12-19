@@ -110,6 +110,12 @@ option is left out of the config file. Obviously there are some config values
 that are required though, like the homeserver URL, username, access token etc.
 Otherwise the bot can't function.
 
+#### `core/startuplog.py`
+
+Collects the warnings and errors of the bot's own loggers from when `core/config.py` has set up the logging, and
+repeats them right before the backend logs `Logged in as` the first time, so that those logged while the plugins are
+loaded don't scroll by unnoticed.
+
 #### `core/crosssigning.py`
 
 Creates the bot's cross-signing keys, uploads them and signs the bot's device with them, which matrix-nio doesn't

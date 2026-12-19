@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
-from core import events, ratelimit, rust_migration
+from core import events, ratelimit, rust_migration, startuplog
 from core.backend import Backend, EventSink, RoomInfo
 from core.messages import text_content
 from core.powerlevels import CREATOR_POWER_LEVEL
@@ -701,6 +701,7 @@ class RustBackend(Backend):
                     # lets users verify the bot in direct chats
                     self.client.start_verification()
                     self.__run_in_background(self.__verification_reports())
+                startuplog.summarize()
                 logger.info(f"Logged in as {self.user_id}")
                 while True:
                     await self.__sync()
