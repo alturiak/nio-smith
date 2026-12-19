@@ -445,7 +445,7 @@ core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
 core.pluginloader [INFO] Loaded plugin projects:
-core.pluginloader [INFO]   Commands: project_add, project_list, project_remove, project_owner, project_repo, project_pull, project_share, project_unshare, idea_add, idea, idea_list, idea_remove, idea_resolve, idea_reopen, vote
+core.pluginloader [INFO]   Commands: project, projects, ideas, idea, vote, done, drop, reopen, forget
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO]   Timers:   projects.pull_repositories (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin quote:
@@ -2007,135 +2007,182 @@ alice in plain: `!quote {n}`
 - Reply: `m.notice` `Error: no quotes stored`
 - Check: `^Error: no quotes stored$`
 
-#### `project_list without projects`
+#### `projects without projects`
 
 The checks of the projects plugin run all by alice in main unless noted. Project A has no repository, so the pull timer
-leaves it alone and the checks don't race with it. {pa} is project A's id, {pb} project B's, {pc} project C's.
+leaves it alone and the checks don't race with it. {pa} is project A's id, {pd} project D's, {pb} project B's, {pc}
+project C's.
 
-`!project_list`
+`!projects`
 
-- Reply: `m.notice` ``This room has no projects. Register one with `!project_add <name> [<repository url> [<label>]]`.``
+- Reply: `m.notice` ``This room has no projects. Register one with `!project add <name> [<repository url> [<label>]]`.``
 - Check: `^This room has no projects\.`
 
-#### `project_add`
+#### `project without arguments`
 
-`!project_add Flux Capacitor {time}`
+`!project`
+
+- Reply: `m.notice`, `Usage:` and the usage of each action, one per line, from `` `!project add <name> [<repository url> [<label>]]` ``
+  to `` `!project default [<project> | none]` ``
+- Check: the first and the last usage, as a regular expression
+
+#### `project add`
+
+`!project add Flux Capacitor {time}`
 
 - Reply: `m.notice`
   ```
   Project **Flux Capacitor {time}** registered as `{pa}`, owned by alice.  
-  Add ideas with `!idea_add {pa} <idea>`.
+  Add ideas with `!idea <idea>`.
   ```
-- Check: ``^Project \*\*Flux Capacitor {time}\*\* registered as `(\d+)`, owned by alice\.``, {pa} is kept
+- Check: the same, as a regular expression, {pa} is kept
 
-#### `project_add with a number as name`
+#### `project add with a number as name`
 
-`!project_add 88`
+`!project add 88`
 
-- Reply: `m.notice` ``Usage: `!project_add <name> [<repository url> [<label>]]`, the name can't be a number``
-- Check: ``^Usage: `!project_add <name>.*can't be a number$``
+- Reply: `m.notice` ``Usage: `!project add <name> [<repository url> [<label>]]`, the name can't be a number``
+- Check: ``^Usage: `!project add <name>.*can't be a number$``
 
-#### `project_add of a project the room has`
+#### `project add of a project the room has`
 
-`!project_add flux capacitor {time}`
+`!project add flux capacitor {time}`
 
 - Reply: `m.notice` `This room has a project named flux capacitor {time} already.`
 - Check: the same, as a regular expression
 
-#### `idea_add`
+#### `idea`
 
-carol: `!idea_add {pa} Needs 1.21 gigawatts #42`
+carol: `!idea Needs 1.21 gigawatts #42`, added to the room's only project; its event id is kept for the reply below
 
 - Reply: `m.notice`
   ```
-  Added. Idea `1` of **Flux Capacitor {time}**: Needs 1.21 gigawatts · #42  
-  0 votes · react with 👍 or send `!vote {pa} 1` to vote.
+  Added to **Flux Capacitor {time}**: Needs 1.21 gigawatts · #42  
+  0 votes · react with 👍 or reply `!vote` to vote.
   ```
 - Check: the same, as a regular expression
 
-#### `idea_add by the project's name`
+#### `idea with the project's name`
 
-`!idea_add flux Plutonium from the Libyans`, the project given by the beginning of its name
+`!idea flux Plutonium from the Libyans`, the project given by the beginning of its name
 
-- Reply: `m.notice`, as above, ``Added. Idea `2` of **Flux Capacitor {time}**: Plutonium from the Libyans``; its event
-  id is kept for the reaction below
-- Check: ``^Added\. Idea `2` of ``
+- Reply: `m.notice`, as above, `Added to **Flux Capacitor {time}**: Plutonium from the Libyans`; its event id is kept
+  for the reaction below
+- Check: `^Added to \*\*Flux Capacitor {time}\*\*: Plutonium from the Libyans`
 
 #### `bot reacts to an idea's message with 👍`
 
-The bot reacts to the message of idea 2 with 👍, for others to click on; its own reaction isn't a vote.
+The bot reacts to the message of the idea with 👍, for others to click on; its own reaction isn't a vote.
 
 - Check: the bot's 👍 reaction to the message, within 15s
 
-#### `vote`, `vote again takes it back`, `vote for an unknown idea`
+#### `vote by replying to an idea`, `vote by words of the idea takes it back`, `vote for an unknown idea`
 
-carol: `!vote {pa} 1` twice, then `!vote {pa} 99`
+carol: `!vote` replying to the message of the gigawatts idea, `!vote gigawatts`, then `!vote hoverboard`
 
 - Replies: `m.notice`
-  ``Voted: idea `1` of **Flux Capacitor {time}** (Needs 1.21 gigawatts) has 1 vote.``,
-  ``Vote taken back: idea `1` of **Flux Capacitor {time}** (Needs 1.21 gigawatts) has 0 votes.`` and
-  `` Flux Capacitor {time} has no idea `99`. ``
-- Checks: the first and the last as regular expressions, ``^Vote taken back: idea `1` .* has 0 votes\.$``
+  `Voted: **Needs 1.21 gigawatts** (Flux Capacitor {time}) has 1 vote.`,
+  `Vote taken back: **Needs 1.21 gigawatts** (Flux Capacitor {time}) has 0 votes.` and
+  ``No idea matches hoverboard, `!ideas` lists them.``
+- Checks: the first and the last as regular expressions, `^Vote taken back: \*\*Needs 1\.21 gigawatts\*\* .* has 0 votes\.$`
 
 #### `reaction to an idea is a vote`
 
-bob reacts with 👍 to the message of idea 2
+bob reacts with 👍 to the message of the plutonium idea
 
-- Edit of that message: ``Idea `2` of **Flux Capacitor {time}**: Plutonium from the Libyans`` and
-  ``1 vote · react with 👍 or send `!vote {pa} 2` to vote.``
-- Check: `1 vote ·` in an edit of the message, within 6s
+- Edit of that message: `**Flux Capacitor {time}**: Plutonium from the Libyans` and
+  ``1 vote · react with 👍 or reply `!vote` to vote.``
+- Check: `1 vote ·` in an edit of the message, within 25s
 
-#### `idea_list`
+#### `ideas`
 
-`!idea_list {pa}`
+`!ideas`, the event id of the list is kept
 
 - Reply: `m.notice`
   ```
   **Ideas for Flux Capacitor {time}** (`{pa}`):  
-  - `2` Plutonium from the Libyans · 1 vote  
-  - `1` Needs 1.21 gigawatts · 0 votes · #42
+  1️⃣ Plutonium from the Libyans · 1 vote  
+  2️⃣ Needs 1.21 gigawatts · 0 votes · #42
 
-  `!vote {pa} <idea>` votes for an idea.
+  React with a number or reply `!vote <number>` to vote.
   ```
 - Check: the same, as a regular expression
 
-#### `idea_resolve by someone else`, `idea_resolve`, `idea_resolve of a resolved idea`
+#### `bot reacts to a list with the numbers of its ideas`
 
-Ideas are resolved by whoever added them, the project's owner or a moderator. carol: `!idea_resolve {pa} 2` (added by
-alice), then `!idea_resolve {pa} 1` (added by carol) twice
+- Check: the bot's 1️⃣ and 2️⃣ reactions to the list, within 15s
 
-- Replies: `m.notice` ``Only whoever added idea `2`, the owner of Flux Capacitor {time} or a moderator can resolve it.``,
-  ``Idea `1` of **Flux Capacitor {time}** resolved: Needs 1.21 gigawatts`` and
-  ``Idea `1` of Flux Capacitor {time} is resolved already.``
+#### `number reacting to a list is a vote`
+
+carol reacts with 2️⃣ to the list
+
+- Edit of the list: as above, with `2️⃣ Needs 1.21 gigawatts · 1 vote · #42`, the ideas keep their numbers
+- Check: `2️⃣ Needs 1.21 gigawatts · 1 vote` in an edit of the list, within 15s
+
+#### `vote by number of the room's latest list`
+
+bob: `!vote 2`, the number of the gigawatts idea in the list above
+
+- Reply: `m.notice` `Voted: **Needs 1.21 gigawatts** (Flux Capacitor {time}) has 2 votes.` (within 25s, over the
+  other server)
+- Check: `^Voted: \*\*Needs 1\.21 gigawatts\*\* .* has 2 votes\.$`
+
+#### `done by someone else`, `done by number of the list replied to`, `done of a resolved idea`
+
+Ideas are resolved by whoever added them, the project's owner or a moderator. carol, replying to the list: `!done 1`
+(the plutonium idea, added by alice) and `!done 2` (the gigawatts idea, added by carol), whose event id is kept, then
+`!done #42`, the idea of issue 42
+
+- Replies: `m.notice`
+  `Only whoever added **Plutonium from the Libyans** (Flux Capacitor {time}), the owner of Flux Capacitor {time} or a moderator can resolve it.`,
+  `Done: **Needs 1.21 gigawatts** (Flux Capacitor {time})` and
+  `**Needs 1.21 gigawatts** (Flux Capacitor {time}) is done already.`
 - Checks: the same, as regular expressions
 
 #### `resolved ideas are hidden`
 
-`!idea_list {pa}`
+`!ideas`
 
 - Reply: `m.notice`
   ```
   **Ideas for Flux Capacitor {time}** (`{pa}`):  
-  - `2` Plutonium from the Libyans · 1 vote
+  1️⃣ Plutonium from the Libyans · 1 vote
 
-  *1 resolved idea not shown*
+  *1 resolved idea not shown, `!ideas resolved` lists them*
 
-  `!vote {pa} <idea>` votes for an idea.
+  React with a number or reply `!vote <number>` to vote.
   ```
 - Check: the list and the note, as a regular expression
 
-#### `vote for a resolved idea`, `idea_reopen`, `idea_reopen of an open idea`
+#### `vote for a resolved idea`, `reopen by replying to an idea`, `reopen of an open idea`, `drop`
 
-bob: `!vote {pa} 1`, then alice (the owner): `!idea_reopen {pa} 1` twice
+bob: `!vote` replying to the answer `Done: …`, then alice (the owner): `!reopen` replying to the same answer,
+`!reopen gigawatts` and `!drop gigawatts`
 
-- Replies: `m.notice` ``Idea `1` of Flux Capacitor {time} is resolved, `!idea_reopen {pa} 1` reopens it.`` (within
-  6s, over the other server), ``Idea `1` of **Flux Capacitor {time}** reopened: Needs 1.21 gigawatts`` and
-  ``Idea `1` of Flux Capacitor {time} isn't resolved.``
+- Replies: `m.notice`
+  ``**Needs 1.21 gigawatts** (Flux Capacitor {time}) is done, reply `!reopen` to reopen it.`` (within 25s, over the
+  other server), `Reopened: **Needs 1.21 gigawatts** (Flux Capacitor {time})`,
+  `**Needs 1.21 gigawatts** (Flux Capacitor {time}) isn't resolved.` and
+  `Dropped: **Needs 1.21 gigawatts** (Flux Capacitor {time})`
 - Checks: the same, as regular expressions
 
-#### `project_list`
+#### `ideas resolved`, `reopen by number of the room's latest list`
 
-`!project_list`
+`!ideas resolved`, then `!reopen 1`
+
+- Replies: `m.notice`
+  ```
+  **Resolved ideas of Flux Capacitor {time}** (`{pa}`):  
+  1️⃣ Needs 1.21 gigawatts · dropped · #42
+
+  Reply `!reopen <number>` to reopen an idea.
+  ```
+  without reactions, and `Reopened: **Needs 1.21 gigawatts** (Flux Capacitor {time})`
+- Checks: the same, as regular expressions
+
+#### `projects`
+
+`!projects`
 
 - Reply: `m.notice`
   ```
@@ -2144,27 +2191,83 @@ bob: `!vote {pa} 1`, then alice (the owner): `!idea_reopen {pa} 1` twice
   ```
 - Check: the same, as a regular expression
 
-#### `project_share by someone else than the owner`
+#### `project add of a second project`, `idea without a project in a room with several`, `idea with the project's id`
 
-bob: `!project_share {pa} {plain}`
+`!project add Delorean {time}`, then carol: `!idea Time circuits` and `!idea {pd} Time circuits`
+
+- Replies: `m.notice`
+  ```
+  Project **Delorean {time}** registered as `{pd}`, owned by alice.  
+  Add ideas with `!idea {pd} <idea>`.
+  ```
+  ``This room has several projects: use `!idea <project> <idea>`, or set a default one with `!project default <project>`.``
+  and `Added to **Delorean {time}**: Time circuits` (as above)
+- Checks: the first from `registered as`, {pd} is kept, the others as regular expressions
+
+#### `ideas of all projects`
+
+`!ideas`, without a project in a room with several and no default one
+
+- Reply: `m.notice`, up to 3 ideas per project, numbered through
+  ```
+  **Flux Capacitor {time}** (`{pa}`): 2 ideas  
+  1️⃣ Needs 1.21 gigawatts · 2 votes · #42  
+  2️⃣ Plutonium from the Libyans · 1 vote
+
+  **Delorean {time}** (`{pd}`): 1 idea  
+  3️⃣ Time circuits · 0 votes
+
+  `!ideas <project>` lists all ideas of a project.
+
+  React with a number or reply `!vote <number>` to vote.
+  ```
+- Check: the same up to the hint, as a regular expression
+
+#### `project default by someone else`, `project default`, `idea is added to the default project`
+
+carol: `!project default {pd}`, alice (the owner): `!project default {pd}`, carol: `!idea Mr. Fusion`
+
+- Replies: `m.notice` `Only the owner of Delorean {time} or a moderator can make it the default project.`,
+  ``**Delorean {time}** is now the default project of this room: `!idea <idea>` adds ideas to it.`` and
+  `Added to **Delorean {time}**: Mr. Fusion` (as above)
+- Checks: the same, as regular expressions
+
+#### `projects shows the default project`, `project default none`, `project remove of the second project`
+
+`!projects`, `!project default none` and `!project remove {pd}`
+
+- Replies: `m.notice`, the projects with ``- `{pd}` **Delorean {time}** · 2 ideas · owner alice · default``,
+  `This room has no default project anymore.` and ``Project **Delorean {time}** (`{pd}`) removed, with its 2 ideas.``
+- Checks: the same, as regular expressions
+
+#### `project share by someone else than the owner`
+
+bob: `!project share {pa} {plain}`
 
 - Reply: `m.notice` `Only the owner of Flux Capacitor {time}, @alice:localhost:8481, can share it.`
 - Check: `^Only the owner of .*, can share it\.$`
 
-#### `project_share with a room the bot isn't in`
+#### `project share with something that isn't a room`
 
-`!project_share {pa} !doesnotexist:localhost`
+`!project share {pa} plain`
+
+- Reply: `m.notice` ``plain isn't a room, use its id or address (`#name:server`).``
+- Check: the same, as a regular expression
+
+#### `project share with a room the bot isn't in`
+
+`!project share {pa} !doesnotexist:localhost`
 
 - Reply: `m.notice` ``I'm not in the room `!doesnotexist:localhost`, project not shared.``
 - Check: the same, as a regular expression
 
-#### `project_share`, `project_share announces it in the other room`, `project_share lists the rooms`
+#### `project share`, `project share announces it in the other room`, `project share lists the rooms`
 
-`!project_share {pa} {plain}`, then `!project_share {pa}`
+`!project share {pa} {plain}`, then `!project share {pa}`
 
 - Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with plain {time} (`{plain}`).``
 - In plain: `m.notice`
-  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from main {time} (`{main}`): `!idea_list {pa}` lists its ideas.``
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from main {time} (`{main}`): `!ideas {pa}` lists its ideas.``
 - Reply to the second: `m.notice`
   ```
   **Flux Capacitor {time}** is shown in:  
@@ -2175,141 +2278,157 @@ bob: `!project_share {pa} {plain}`
 
 #### `shared project is shown`, `ideas are added in a shared room`
 
-alice in plain: `!project_list` and `!idea_add {pa} Hoverboard`
+alice in plain: `!projects` and `!idea Hoverboard`, added to the only project of plain
 
 - Replies: `m.notice`
   ``**Projects of this room:**`` with ``- `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice · also in main {time} (`{main}`)``
-  and ``Added. Idea `3` of **Flux Capacitor {time}**: Hoverboard`` (as above)
+  and `Added to **Flux Capacitor {time}**: Hoverboard` (as above)
 - Checks: the parts given, as regular expressions
 
-#### `project_unshare of the room it was registered in`, `project_unshare tells the other room`, `an unshared project isn't shown in the room it was registered in`
+#### `project unshare of the room it was registered in`, `project unshare tells the other room`, `an unshared project isn't shown in the room it was registered in`
 
 All rooms showing a project work with it the same way, there's no room it belongs to. alice in plain:
-`!project_unshare {pa} {main}`, then alice in main: `!project_list`
+`!project unshare {pa} {main}`, then alice in main: `!projects`
 
 - Reply: `m.notice` ``**Flux Capacitor {time}** is no longer shown in main {time} (`{main}`).``
 - In main: `m.notice`
   ``This room no longer shows the project **Flux Capacitor {time}** (`{pa}`), unshared by @alice:localhost:8481 from plain {time} (`{plain}`).``
-- Reply to `!project_list`: the reply of [`project_list without projects`](#project_list-without-projects)
+- Reply to `!projects`: the reply of [`projects without projects`](#projects-without-projects)
 - Checks: the first reply, as a regular expression, the message in main within 15s, and `^This room has no projects\.`
 
-#### `project_unshare of the last room`
+#### `project unshare of the last room`
 
-alice in plain: `!project_unshare {pa} {plain}`, the only room showing the project now
+alice in plain: `!project unshare {pa} {plain}`, the only room showing the project now
 
-- Reply: `m.notice` ``plain {time} (`{plain}`) is the only room showing Flux Capacitor {time}, `!project_remove {pa}` removes it.``
+- Reply: `m.notice` ``plain {time} (`{plain}`) is the only room showing Flux Capacitor {time}, `!project remove {pa}` removes it.``
 - Check: the same, as a regular expression
 
-#### `project_share from a room it was shared with`, `project_share from a room it was shared with announces it`
+#### `project share from a room it was shared with`, `project share from a room it was shared with announces it`
 
-alice in plain: `!project_share {pa} {main}`
+alice in plain: `!project share {pa} {main}`
 
 - Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with main {time} (`{main}`).``
 - In main: `m.notice`
-  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from plain {time} (`{plain}`): `!idea_list {pa}` lists its ideas.``
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from plain {time} (`{plain}`): `!ideas {pa}` lists its ideas.``
 - Checks: `^\*\*Flux Capacitor {time}\*\* is now shared with main` and the message in main within 15s
 
-#### `project_unshare`, `project_unshare tells the room`, `an unshared project isn't shown`
+#### `project unshare`, `project unshare tells the room`, `an unshared project isn't shown`
 
-`!project_unshare {pa} {plain}`, then alice in plain: `!project_list`
+`!project unshare {pa} {plain}`, then alice in plain: `!projects`
 
 - Reply: `m.notice` ``**Flux Capacitor {time}** is no longer shown in plain {time} (`{plain}`).``
 - In plain: `m.notice`
   ``This room no longer shows the project **Flux Capacitor {time}** (`{pa}`), unshared by @alice:localhost:8481 from main {time} (`{main}`).``
-- Reply to `!project_list`: the reply of [`project_list without projects`](#project_list-without-projects)
+- Reply to `!projects`: the reply of [`projects without projects`](#projects-without-projects)
 - Checks: the first reply, as a regular expression, the message in plain within 15s, and `^This room has no projects\.`
 
-#### `project_owner by a non-moderator`, `project_owner`, `former owner can't share`
+#### `project owner by a non-moderator`, `project owner`, `former owner can't share`
 
-carol: `!project_owner {pa} carol`, bob (power level 50 in main): `!project_owner {pa} carol`, alice:
-`!project_share {pa} {plain}`
+carol: `!project owner {pa} carol`, bob (power level 50 in main): `!project owner {pa} carol`, alice:
+`!project share {pa} {plain}`
 
 - Replies: `m.notice` `Only moderators (power level 50) can change the owner of a project.`,
-  `**Flux Capacitor {time}** is now owned by carol.` (within 6s, over the other server) and
+  `**Flux Capacitor {time}** is now owned by carol.` (within 25s, over the other server) and
   `Only the owner of Flux Capacitor {time}, @carol:localhost:8481, can share it.`
 - Checks: the same, as regular expressions
 
-#### `idea_remove`, `project_remove by its owner`
+#### `forget`, `project remove by its owner`
 
-carol: `!idea_remove {pa} 1`, then `!project_remove {pa}`
+carol: `!forget gigawatts`, then `!project remove {pa}`
 
-- Replies: `m.notice` ``Idea `1` of **Flux Capacitor {time}** removed.`` and
+- Replies: `m.notice` `Forgot **Needs 1.21 gigawatts** (Flux Capacitor {time}).` and
   ``Project **Flux Capacitor {time}** (`{pa}`) removed, with its 2 ideas.``
 - Checks: the same, as regular expressions
 
-#### `project_add with a repository`
+#### `project add with a repository`
 
-`!project_add Heart {time} {forgejo}/alturiak/towel good-first-issue`. The script serves the issues of
-`alturiak/towel` as Forgejo does: the list with a pull request (99, not an idea), the reactions per issue, one per user,
-and a ❤️ which isn't a vote. Issues 42 (2 👍) and 43 (none) are labelled `good-first-issue`, 44 (1 👍) `later`.
+`!project add Heart {time} {forgejo}/alturiak/towel good-first-issue`. The script serves the issues of
+`alturiak/towel` as Forgejo does: the list of open issues with a pull request (99, not an idea), single issues with
+their state, the reactions per issue, one per user, and a ❤️ which isn't a vote. Issues 42 (2 👍) and 43 (none) are
+labelled `good-first-issue`, 44 (1 👍) `later`.
 
 - Reply: `m.notice`
   ```
   Project **Heart {time}** registered as `{pb}`, owned by alice.  
   Pulled 2 open issues labelled good-first-issue as ideas.  
-  Add ideas with `!idea_add {pb} <idea>`.
+  Add ideas with `!idea <idea>`.
   ```
 - Check: ``registered as `(\d+)`, owned by alice\.\s+Pulled 2 open issues labelled good-first-issue as ideas\.``, {pb}
   is kept
 
 #### `pulled ideas with their repository votes`
 
-`!idea_list {pb}`
+`!ideas {pb}`
 
 - Reply: `m.notice`
   ```
   **Ideas for Heart {time}** (`{pb}`):  
-  - `1` Find the Heart of Gold · 2 votes (0 here, 2 on the repo) · [#42]({forgejo}/alturiak/towel/issues/42)  
-  - `2` Build a hyperdrive · 0 votes · [#43]({forgejo}/alturiak/towel/issues/43)
+  1️⃣ Find the Heart of Gold · 2 votes (0 here, 2 on the repo) · [#42]({forgejo}/alturiak/towel/issues/42)  
+  2️⃣ Build a hyperdrive · 0 votes · [#43]({forgejo}/alturiak/towel/issues/43)
 
-  `!vote {pb} <idea>` votes for an idea.
+  React with a number or reply `!vote <number>` to vote.
   ```
 - Check: the two ideas, as a regular expression
 
-#### `project_pull by someone else than the owner`, `project_pull with another label`
+#### `project pull by someone else than the owner`, `project pull with another label`
 
-bob: `!project_pull {pb}`, then alice: `!project_pull {pb} later`
+bob: `!project pull {pb}`, then alice: `!project pull {pb} later`. Issues 42 and 43 aren't among the open issues
+labelled `later`: the plugin reads them one by one, they're open.
 
 - Replies: `m.notice` `Only the owner of Heart {time}, @alice:localhost:8481, can pull its issues.` and
   `Pulled 1 open issue of **Heart {time}**: 1 new idea, 0 updated.`
 - Checks: `^Only the owner of .*, can pull its issues\.$` and the second, as a regular expression
 
-#### `vote for a pulled idea`
+#### `vote for a pulled idea by its issue`
 
-carol: `!vote {pb} 3`
+carol: `!vote #44`
 
-- Reply: `m.notice` ``Voted: idea `3` of **Heart {time}** (Don't panic) has 2 votes (1 here, 1 on the repo).``
-- Check: ``^Voted: idea `3` .* \(Don't panic\) has 2 votes \(1 here, 1 on the repo\)\.$``
-
-#### `idea_resolve of a pulled idea`
-
-`!idea_resolve {pb} 2`: issue 43 stays open, its idea stays resolved when the timer pulls it again (see
-[`resolved pulled ideas stay resolved`](#resolved-pulled-ideas-stay-resolved))
-
-- Reply: `m.notice` ``Idea `2` of **Heart {time}** resolved: Build a hyperdrive``
+- Reply: `m.notice` `Voted: **Don't panic** (Heart {time}) has 2 votes (1 here, 1 on the repo).`
 - Check: the same, as a regular expression
 
-#### `idea`
+#### `drop of a pulled idea`
 
-`!idea heart 1`
+`!drop hyperdrive`: issue 43 stays open, its idea stays resolved when the timer pulls it again (see
+[`resolved pulled ideas stay resolved`](#resolved-pulled-ideas-stay-resolved))
 
-- Reply: `m.notice`
+- Reply: `m.notice` `Dropped: **Build a hyperdrive** (Heart {time})`
+- Check: the same, as a regular expression
+
+#### `project pull of a closed issue`, `ideas of closed issues are resolved`
+
+The script closes issue 42, then alice: `!project pull {pb}` and `!ideas {pb} resolved`. The timer may pull the issue
+first, so the counts of the reply aren't checked.
+
+- Replies: `m.notice` `Pulled 1 open issue of **Heart {time}**: 0 new ideas, 0 updated, 1 closed.` (or without
+  `1 closed`) and
   ```
-  Idea `1` of **Heart {time}**: Find the Heart of Gold · [#42]({forgejo}/alturiak/towel/issues/42)  
-  2 votes (0 here, 2 on the repo) · react with 👍 or send `!vote {pb} 1` to vote.
+  **Resolved ideas of Heart {time}** (`{pb}`):  
+  1️⃣ Find the Heart of Gold · done · [#42]({forgejo}/alturiak/towel/issues/42)  
+  2️⃣ Build a hyperdrive · dropped · [#43]({forgejo}/alturiak/towel/issues/43)
+
+  Reply `!reopen <number>` to reopen an idea.
   ```
-- Check: the first line and the votes, as a regular expression
+- Checks: `^Pulled 1 open issue of \*\*Heart {time}\*\*: ` and the two ideas, as a regular expression
 
-#### `project_add with a broken repository`, `project_list shows the failed pull`, `project_pull of a broken repository`, `project_remove`
+#### `project pull of a reopened issue`, `ideas of reopened issues are reopened`
 
-`!project_add Broken {time} {forgejo}/alturiak/broken`, whose API answers 404, `!project_list`, `!project_pull {pc}` and
-`!project_remove {pc}`
+The script reopens issue 42, then alice: `!project pull {pb}` and `!ideas {pb}`. The idea is reopened, as it was
+resolved by closing its issue; the dropped idea of issue 43 stays dropped.
+
+- Replies: `m.notice` `Pulled 2 open issues of **Heart {time}**: 0 new ideas, 0 updated, 1 reopened.` (or without
+  `1 reopened`) and the ideas with `1️⃣ Find the Heart of Gold · 2 votes (0 here, 2 on the repo)`
+- Checks: `^Pulled 2 open issues of \*\*Heart {time}\*\*: ` and the idea, as a regular expression
+
+#### `project add with a broken repository`, `projects shows the failed pull`, `project pull of a broken repository`, `project remove`
+
+`!project add Broken {time} {forgejo}/alturiak/broken`, whose API answers 404, `!projects`, `!project pull {pc}` and
+`!project remove {pc}`
 
 - Replies: `m.notice`
   ```
   Project **Broken {time}** registered as `{pc}`, owned by alice.  
   ⚠️ Couldn't pull the issues of {forgejo}/alturiak/broken: repository not found  
-  Add ideas with `!idea_add {pc} <idea>`.
+  Add ideas with `!idea {pc} <idea>`.
   ```
   the projects with `- `{pc}` **Broken {time}** · 0 ideas · owner alice · [repository]({forgejo}/alturiak/broken)` and
   below it `  ⚠️ last pull failed: repository not found`,
@@ -2318,15 +2437,15 @@ carol: `!vote {pb} 3`
 - Checks: `⚠️ Couldn't pull the issues of .*/alturiak/broken: repository not found`,
   `Broken {time}.*\s+⚠️ last pull failed: repository not found` and the last two, as regular expressions
 
-#### `project_add before upgrade` and `idea_add before upgrade`
+#### `project add before upgrade` and `idea before upgrade`
 
-alice in the room upgrade: `!project_add Upgrade {time}` and `!idea_add {n} Great Scott! {time}`
+alice in the room upgrade: `!project add Upgrade {time}` and `!idea Great Scott! {time}`
 
 - Checks: `registered as `(\d+)`` and `Great Scott! {time}`, the project's id is kept
 
 #### `projects moved to the replacement room` and `ideas moved to the replacement room`
 
-After the upgrade, alice in the replacement room: `!project_list` and `!idea_list {n}`
+After the upgrade, alice in the replacement room: `!projects` and `!ideas {n}`
 
 - Checks: `Upgrade {time}` and `Great Scott! {time}`
 
@@ -3460,23 +3579,23 @@ alice in status: `!uptime_list`
 
 The script adds issue 45, `Mostly harmless {time}`, labelled
 `good-first-issue`, and raises issue 42's 👍 to 5. The timer pulls them within its interval (`check_interval: 1`),
-without posting anything; the script polls `!idea_list {pb}` until the new idea shows up:
+without posting anything; the script polls `!ideas {pb}` until the new idea shows up:
 
 - Check: `Mostly harmless {time}` in the replies, within 150s
 
 #### `pulled ideas' repository votes are updated by the timer`
 
-alice in main: `!idea_list {pb}`
+alice in main: `!ideas {pb}`
 
 - Reply: `m.notice`, with the ideas
-  ``- `1` Find the Heart of Gold · 5 votes (0 here, 5 on the repo) · [#42](...)`` first and
-  ``- `4` Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [#45](...)``, and below them
-  `*1 resolved idea not shown*`
+  `1️⃣ Find the Heart of Gold · 5 votes (0 here, 5 on the repo) · [#42](...)` first and
+  `2️⃣ Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [#45](...)`, and below them
+  ``*1 resolved idea not shown, `!ideas resolved` lists them*``
 - Check: both ideas, as a regular expression
 
 #### `resolved pulled ideas stay resolved`
 
-- Check: the reply above doesn't show idea 2, `Build a hyperdrive`, and notes `*1 resolved idea not shown*`
+- Check: the reply above doesn't show the idea `Build a hyperdrive`, and notes `*1 resolved idea not shown`
 
 #### `all of the bot's messages could be decrypted`
 

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
+from smith_api import arguments
 from smith_api.data import Data, normalised
 from smith_api.errors import PrivilegeError
 from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
@@ -273,6 +274,15 @@ class Bot:
     def resolve_room(self, room_id: str) -> str:
         """The room replacing a room after room upgrades, the room itself if it hasn't been replaced"""
         return self.__host.resolve_room(room_id)
+
+    async def find_room(self, address: str) -> Room | None:
+        """
+        A room given by its id, address (`#name:server`) or matrix.to link, as users give rooms in commands, None if it
+        isn't one or its address can't be resolved. The bot needn't be in the room
+        """
+
+        room_id: str | None = await arguments.find_room(self.__host, address)
+        return Room(self.__host, room_id) if room_id else None
 
 
 class Context:

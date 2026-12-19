@@ -46,7 +46,7 @@ All handlers are coroutine functions (`async def`).
   replacement). Other plugins get a `PrivilegeError`.
 - `api`: the version of `smith_api` the plugin is written for (`smith_api.API_VERSION`), a newer one than the bot offers
   keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited`,
-  `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`
+  `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`, version 3 `ctx.bot.find_room()`
 
 ## Declarations
 
@@ -113,7 +113,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.config` | the plugin's configuration, an instance of its `Config` |
 | `ctx.data` | the plugin's data, see [Data](#data) |
 | `ctx.files` | the plugin's folder in the data folder (a `pathlib.Path`), for caches, downloads and other files it writes |
-| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help), `resolve_room(room_id)` (the room replacing a room after room upgrades) |
+| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help), `resolve_room(room_id)` (the room replacing a room after room upgrades), `await find_room(address)` (a room given by its id, address or matrix.to link, as users give rooms in commands, None if it isn't one) |
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |

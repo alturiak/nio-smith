@@ -137,6 +137,20 @@ def parse(params: list[Parameter], args: list[str]) -> list[Any]:
     return values
 
 
+async def find_room(host: Host, address: str) -> str | None:
+    """
+    :return: the id of a room given by its id, alias or matrix.to link, None if it isn't one or the alias can't be resolved
+    """
+
+    text: str = address.removeprefix(MATRIX_TO).split("?", 1)[0]
+    # room ids of room version 12 have no server name
+    if text.startswith("!") and len(text) > 1:
+        return text
+    if text.startswith("#") and ":" in text:
+        return await host.resolve_alias(text)
+    return None
+
+
 async def resolve_one(param: Parameter, value: Any, host: Host, room_id: str) -> Any:
     """
     Look up a user or room given as an argument: a user by id, link or display name among the members of the room, a room
@@ -159,13 +173,9 @@ async def resolve_one(param: Parameter, value: Any, host: Host, room_id: str) ->
             if name.lower() == text.lower():
                 return User(host, user_id, room_id)
         raise ArgumentError(f"There's no `{value}` in this room (`<{param.name}>`), try their user id.")
-    # room ids of room version 12 have no server name
-    if text.startswith("!") and len(text) > 1:
-        return Room(host, text)
-    if text.startswith("#") and ":" in text:
-        found: str | None = await host.resolve_alias(text)
-        if found:
-            return Room(host, found)
+    found: str | None = await find_room(host, value)
+    if found:
+        return Room(host, found)
     raise ArgumentError(f"`{value}` isn't a room (`<{param.name}>`), use its id or address (`#name:server`).")
 
 

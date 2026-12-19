@@ -1,6 +1,6 @@
 # Sample configuration of the projects plugin. Rename to projects.yaml to use, all items are optional.
 
-# Minutes between automatic pulls of the projects' repositories, at least 1, 0 to pull only with project_pull (default: 60)
+# Minutes between automatic pulls of the projects' repositories, at least 1, 0 to pull only with `project pull` (default: 60)
 # check_interval: 60
 
 # Power level of moderators, who can change a project's owner and remove any project or idea (default: 50)
