@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# the folder of the Rust client's store, in the bot's store
+# the folder of matrix-rust-sdk's store, in the bot's store
 STORE_FOLDER = "rust"
 SYNC_TIMEOUT_MS = 30000
 # how long to wait before syncing again after the homeserver couldn't be reached

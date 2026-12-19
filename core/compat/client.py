@@ -8,7 +8,7 @@ What plugins of the old interface get instead of matrix-nio's client, rooms and 
 
 They're built from matrix-nio's own classes if it's installed, otherwise from the stand-in registered as `nio`
 (core/compat/nio_standin.py), so `isinstance()` checks of plugins keep working. On matrix-nio, what isn't offered here
-falls back to its client and rooms, logged once per plugin and name, as it stops working with the Rust client.
+falls back to its client and rooms, logged once per plugin and name, as it stops working with matrix-rust-sdk.
 """
 
 import importlib

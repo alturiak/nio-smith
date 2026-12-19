@@ -5,7 +5,7 @@ federating over localhost, the test accounts and a bot instance using a copy of 
 Run with the bot's virtualenv, which provides PyYAML:
     .venv/bin/python tests/testenv.py setup     # create the environment, or complete and update an existing one
     .venv/bin/python tests/testenv.py start     # start both homeservers and the bot (copies the current plugins first)
-    .venv/bin/python tests/testenv.py start --backend rust             # the same with the Rust client
+    .venv/bin/python tests/testenv.py start --backend rust             # the same with matrix-rust-sdk
     .venv/bin/python tests/testenv.py start --backend rust --migrate   # move the bot from matrix-nio to it again
     .venv/bin/python tests/testenv.py stop      # stop them again
     .venv/bin/python tests/testenv.py command   # print the command running tests/release_tests.py against it
@@ -106,7 +106,7 @@ LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
 # takes over
 OLD_STATE_ROOM = "!songlinks:localhost"
 BACKENDS = ["nio", "rust"]
-# the Rust client's store in the bot's store (core/rust_backend.py), and its note of the migration (core/rust_migration.py)
+# matrix-rust-sdk's store in the bot's store (core/rust_backend.py), and its note of the migration (core/rust_migration.py)
 RUST_STORE = "rust"
 MIGRATION_FILE = "migration.json"
 # what the module is built from, rebuilt by start when one of these changed
@@ -335,7 +335,7 @@ class Environment:
                 # one check of how it copes with the limit, through an admin's override (see ADMIN)
                 "rc_message": {"per_second": 1000, "burst_count": 1000},
                 # by default 5 logins in a row from an address, then one every ~5 minutes, and 3 per account: the tests log
-                # in the admin, the bot through the admin API, and the bot twice more when moving to the Rust client
+                # in the admin, the bot through the admin API, and the bot twice more when moving to matrix-rust-sdk
                 # (matrix-nio's last sync and the new device), all from localhost. Failed logins keep their limit
                 "rc_login": {kind: {"per_second": 10, "burst_count": 1000} for kind in ("address", "account")},
             }
@@ -593,7 +593,7 @@ class Environment:
 
     def __migration(self) -> dict | None:
         """
-        :return: the Rust client's note of moving from matrix-nio, None if it hasn't
+        :return: the note of moving from matrix-nio to matrix-rust-sdk, None if it hasn't
         """
 
         try:
@@ -680,7 +680,7 @@ class Environment:
 
     def prepare_migration(self):
         """
-        Remove the Rust client's store and log out its device, so that the bot moves from matrix-nio again on its start.
+        Remove matrix-rust-sdk's store and log out its device, so that the bot moves from matrix-nio again on its start.
         matrix.device_id is removed, as admins may do when switching: the migration finds matrix-nio's store by itself
         """
 

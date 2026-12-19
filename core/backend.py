@@ -251,7 +251,7 @@ class Backend(ABC):
 
         :raises MatrixRequestError: if the client's store can't be opened
         :raises ConfigError: if the configuration doesn't fit the store, e.g. it isn't clear which of matrix-nio's stores to move
-                             to the Rust client from
+                             to matrix-rust-sdk from
         """
 
     @abstractmethod

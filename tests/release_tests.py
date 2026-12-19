@@ -8,8 +8,8 @@ Each run creates new rooms, so runs don't influence each other. The users' devic
 Run from the test environment's directory, with the bot's virtualenv:
     ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
 
-With --migrate, the bot has to run on matrix-nio: the script restarts it with tests/testenv.py, moving it to the Rust
-client, before the other checks, which then run on the Rust client.
+With --migrate, the bot has to run on matrix-nio: the script restarts it with tests/testenv.py, moving it to
+matrix-rust-sdk, before the other checks, which then run on matrix-rust-sdk.
 
 Exits with 1 if any check failed. Everything not covered here (e.g. emoji verification, restarts, outages) has to be
 tested manually.
@@ -1009,7 +1009,7 @@ async def run(args) -> bool:
 
     exit_stack = contextlib.AsyncExitStack()
     try:
-        # --- moving from matrix-nio to the Rust client, before all other checks, which then run on the Rust client
+        # --- moving from matrix-nio to matrix-rust-sdk, before all other checks, which then run on matrix-rust-sdk
         if args.migrate:
             switch = await alice.create_room(f"switch {time.strftime('%H:%M:%S')}", [bot])
             await wait_for(lambda: alice.is_member(switch, bot, "join"), wait=MEMBERSHIP_WAIT)

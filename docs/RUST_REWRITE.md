@@ -9,7 +9,7 @@ data, dynamic registrations, scheduler, plugin folders, lifecycle and configurat
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
-phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 makes the Rust client optional.
+phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 adds matrix-rust-sdk as an optional backend.
 
 ## Goals
 
@@ -78,8 +78,8 @@ every Python version from 3.13 on.
 | `core/bot_commands.py`, `core/plugin.py` | move to `core/compat/` as the old interface, rebuilt on `smith_api` |
 | `core/pluginloader.py` | loads plugins of both interfaces from all plugin folders, reads the declarations of new ones, runs handlers with their contexts, see [Plugin loader](#plugin-loader) |
 | `core/timer.py` | rewritten as a scheduler: runs the timers of both interfaces at computed times, persists scheduled calls as data, see [Timers](#timers) |
-| `core/chat_functions.py` | keeps building message content (Markdown, HTML, mentions, link previews), sends through the Rust client |
-| `core/roomupgrade.py` | the Rust client reports tombstones and joins the replacement room, checking the upgrade's legitimacy and moving plugin data stays Python |
+| `core/chat_functions.py` | keeps building message content (Markdown, HTML, mentions, link previews), sends through `smith_matrix` |
+| `core/roomupgrade.py` | `smith_matrix` reports tombstones and joins the replacement room, checking the upgrade's legitimacy and moving plugin data stays Python |
 | `core/config.py` | new options (see [Configuration](#configuration)), nio's log filtering is replaced |
 
 ### Unchanged
@@ -442,7 +442,7 @@ joins them by the plugin's name, nothing depends on which plugin folder the code
    apply the room map, run `on_start` handlers, start the scheduler.
 3. Events are dispatched while the bot syncs.
 4. `stop()`: stop the scheduler, stop dispatching, cancel running handlers after a grace period and wait for them, run
-   `on_stop` handlers, save the state of dynamic registrations. It runs before the Rust client shuts down, which needs an
+   `on_stop` handlers, save the state of dynamic registrations. It runs before `smith_matrix` shuts down, which needs an
    orderly shutdown of its own (see [Spike results](#spike-results)), and on matrix-nio as well.
 
 ### Timers
@@ -494,8 +494,8 @@ when it's loaded (`core/compat/deprecation.py`), as the compatibility layer itse
 
 ## Migration
 
-The bot moves its matrix-nio device to the Rust client on its first start with the Rust client, without the admin's help,
-and only once:
+The bot moves its matrix-nio device to matrix-rust-sdk on its first start with `matrix.backend: rust`, without the
+admin's help, and only once:
 
 1. matrix-nio syncs the old device one last time, without handling events, to receive the room keys of messages sent
    while the bot was down: senders shared them only with the old device, and logging it out deletes them on the server.
@@ -503,7 +503,7 @@ and only once:
 2. The bot's matrix-nio store is read by the Python side while nio is still installed, or by a small reader for its
    SQLite file: the cross-signing private keys (`<store>/cross_signing.json`) and the room keys, exported in the
    standard key export format.
-3. The Rust client logs in with the configured password as a new device: matrix-nio stores its encryption state in a
+3. matrix-rust-sdk logs in with the configured password as a new device: matrix-nio stores its encryption state in a
    format the SDK can't import, so the device can't be kept.
 4. It imports the cross-signing keys and signs the new device with them. Users who verified the bot keep trusting it,
    as they verified its master key, not its device.
@@ -515,7 +515,7 @@ and only once:
    read new messages (decided 2026-12-11).
 
 If the bot backs up its keys already (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)), steps 2, 4 and 5 can
-be done with the recovery key instead: the Rust client reads the cross-signing keys and the backup key from secret
+be done with the recovery key instead: matrix-rust-sdk reads the cross-signing keys and the backup key from secret
 storage and downloads the room keys from the backup. This is the fallback if the room keys can't be exported from
 matrix-nio's store, and the only way if the store is lost.
 
@@ -537,16 +537,16 @@ matrix-nio, which doesn't support either of the following.
   track it. Keys received before the feature is turned on are uploaded once, on its first start.
 - **Encryption:** with pycryptodome (AES-CTR, HMAC-SHA-256, HKDF, Curve25519), which the core already requires for
   cross-signing, or vodozemac where it offers the primitives.
-- Restoring room keys from the backup is left to the Rust client: on matrix-nio, the bot only uploads them. It restores
+- Restoring room keys from the backup is left to matrix-rust-sdk: on matrix-nio, the bot only uploads them. It restores
   its cross-signing keys from secret storage, though, if they're missing or don't match the server's.
 
 This gives the migration a second way that doesn't depend on reading matrix-nio's store, protects the bot's keys and
 encrypted history against losing the store, and covers the key backup with a recovery key that Matrix 2.0 clients
-expect. Once the bot runs on the Rust client, the SDK continues the same backup and secret storage by itself.
+expect. Once the bot runs on matrix-rust-sdk, it continues the same backup and secret storage by itself.
 
 ## Configuration
 
-- `matrix.device_id` is replaced by the device the Rust client creates on its first start, kept in its store. On that
+- `matrix.device_id` is replaced by the device matrix-rust-sdk creates on its first start, kept in its store. On that
   start, it names matrix-nio's store to move from; without it, the bot moves from the only device matrix-nio has a store
   of, and refuses to start if there are several.
 - `matrix.device_name` stays, its default changes from `nio-template` to `nio-smith`.
@@ -575,8 +575,8 @@ expect. Once the bot runs on the Rust client, the SDK continues the same backup 
   the core, plugins may still need aiohttp.
 - **First start:** the bot logs in as a new device and logs out the old one. Its device list shows the new device,
   cross-signed by the bot, so clients show no warnings and nobody has to verify the bot again. The first start takes
-  longer, as the Rust client syncs all rooms once.
-- **Store:** the Rust client's state and encryption keys live in `<store>/rust/`, an SQLite database. The old store can
+  longer, as matrix-rust-sdk syncs all rooms once.
+- **Store:** matrix-rust-sdk's state and encryption keys live in `<store>/rust/`, an SQLite database. The old store can
   be deleted once the bot runs fine, but keep it as long as going back to an earlier version might be necessary.
 - **Going back** to an earlier version needs the old store: the bot logs in as yet another device.
 - **Recovery key:** with key backup, the bot logs its recovery key once. Admins should keep a copy outside the store:
@@ -677,7 +677,7 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      several without `matrix.device_id`; `testenv.py start --migrate` removes `matrix.device_id` to cover it.
    - Also found on the live bot: Sable (like Element X) sends reactions unencrypted to encrypted rooms, which the bot
      ignored on both backends under MSC4153; accepted with `matrix.accept_unencrypted_reactions` (on by default) since.
-     Otherwise the live bot works on the Rust client: the migration (2008 of 2008 room keys), cross-signing, commands,
+     Otherwise the live bot works on matrix-rust-sdk: the migration (2008 of 2008 room keys), cross-signing, commands,
      its own reactions in encrypted rooms and emoji verification.
 7. **Builds, done:** `tools/release.py` builds the wheel on parzival, not on the Forgejo runner, and attaches it to the
    release on code.pack.rocks instead of a package registry (decided 2026-12-19):
@@ -694,11 +694,11 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
    - `tests/testenv.py start --backend nio|rust [--migrate] [--key-backup on|off]`; `setup` builds the module, `start`
      rebuilds it when `rust/` changed. Both stores are kept side by side: matrix-nio gets a new device after the
-     migration has logged its device out, `--migrate` removes the Rust client's store and logs out its device.
-   - `tests/release_tests.py --migrate` restarts the bot from matrix-nio on the Rust client before the other checks:
+     migration has logged its device out, `--migrate` removes matrix-rust-sdk's store and logs out its device.
+   - `tests/release_tests.py --migrate` restarts the bot from matrix-nio on matrix-rust-sdk before the other checks:
      a command sent while the bot was down is answered once, commands handled before aren't handled again, and a
      message from before the switch is read (`sample_read_reply`), with the key backup and without it.
-   - Found by the runs on the Rust client: matrix-sdk never encrypts reactions, patched in `rust/vendor/` (decided
+   - Found by the runs on matrix-rust-sdk: matrix-sdk never encrypts reactions, patched in `rust/vendor/` (decided
      2026-12-19, to be checked with every new release of matrix-sdk); `member_count` counted only joined members, not
      invited ones as `smith_api` documents. On matrix-nio: retrying rate-limited joins and leaves failed since phase 6
      (`asyncio` no longer imported in `core/membership.py`). In the manage_bot plugin, `bot_rooms_list` failed with
@@ -706,20 +706,20 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - Going back to matrix-nio after the switch doesn't work as "Migration" (point 6) expects with `matrix.device_id`
      set: matrix-nio uses the device the migration logged out again, with its old store without uploading its keys, or
      with a new store under the same id with new keys, which clients refuse. It needs a new `matrix.device_id` and the
-     old device's store removed, as `tests/testenv.py` does: described for admins in `docs/SETUP.md` ("Switching to the
-     Rust client") since v0.1.1.
+     old device's store removed, as `tests/testenv.py` does: described for admins in `docs/SETUP.md` ("Switching to
+     matrix-rust-sdk") since v0.1.1.
 
    Phases 6 to 8 are developed on `rust-rewrite` and merged into `master` together, once the wheel builds and the
    release tests pass against both backends, before the first release of phase 9, which is the first with the wheel.
-9. **Releases:** one release with the Rust client optional (`matrix.backend: nio`, default), the next with it as the
+9. **Releases:** one release with matrix-rust-sdk optional (`matrix.backend: nio`, default), the next with it as the
    default, then matrix-nio is removed, each announced in `docs/BREAKING.md`. The versions follow semantic versioning
    (decided 2026-12-13, see "Versions" in `README.md`): the one removing matrix-nio is 1.0.0, the one before it changes
    a default (`matrix.backend: rust`) and is a minor release of 0.x. The first one, v0.1.1 (2026-12-19), is done: a
-   patch release, as making the Rust client optional broke nothing, with the wheel attached and the release tests
-   passed on both backends. The live bot has run on the Rust client since 2026-12-19. The old plugin interface keeps working through the compatibility layer then; removing it later
+   patch release, as adding matrix-rust-sdk as an option broke nothing, with the wheel attached and the release tests
+   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The old plugin interface keeps working through the compatibility layer then; removing it later
    is a major release.
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
-   the Rust client before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
+   matrix-rust-sdk before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
    from before the switch only from the key backup, those sent while the bot was down not at all).
 
 ## Spike results
@@ -727,8 +727,8 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 Go: everything the plan relies on works with matrix-sdk 0.20.0 (the module uses 0.21.0 since phase 6, see
 [Decisions](#decisions)). The spike was `rust/` (the module `smith_matrix`, values
 crossing the boundary as JSON) and `rust/spike.py` (replaced by the module of phase 6, see git history), which ran its checks against a separate test environment
-(`~/nio-smith-spike`, ports 8181/8182 and 8581/8582) with the bot running on matrix-nio at first, then moves the bot to the
-Rust client. All 27 checks pass, on Python 3.14 with uvloop, against Synapse 1.166.0.
+(`~/nio-smith-spike`, ports 8181/8182 and 8581/8582) with the bot running on matrix-nio at first, then moves the bot to
+matrix-rust-sdk. All 27 checks pass, on Python 3.14 with uvloop, against Synapse 1.166.0.
 
 | Item | Result |
 |---|---|

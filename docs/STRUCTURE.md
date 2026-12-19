@@ -49,10 +49,10 @@ of the SDK's routine loggers at DEBUG.
 
 #### `core/rust_migration.py`
 
-Moves the bot from its matrix-nio device to a new one of the Rust client on its first start: a last sync of the old
+Moves the bot from its matrix-nio device to a new one of matrix-rust-sdk on its first start: a last sync of the old
 device and an export of its room keys (if matrix-nio is installed), a login as a new device, importing the cross-signing
-and room keys, and logging out the old device. The switch and matrix-nio's last sync token, where the first sync of the
-Rust client continues, are kept in `<store_filepath>/rust/migration.json`.
+and room keys, and logging out the old device. The switch and matrix-nio's last sync token, where the first sync of
+matrix-rust-sdk continues, are kept in `<store_filepath>/rust/migration.json`.
 
 #### `core/ratelimit.py`
 
@@ -136,7 +136,7 @@ backed up is kept in `<store_filepath>/key_backup.json`. Secret storage or a bac
 the same conditions as cross-signing keys. It reads the room keys from matrix-nio's Olm machine
 (`inbound_group_store`): check it before upgrading matrix-nio. With the recovery key, it restores the cross-signing keys from
 secret storage for `core/crosssigning.py` if they're missing or don't match the server's, also with `matrix.key_backup`
-off. Restoring room keys from the backup is left to the Rust client of the planned rewrite.
+off. Restoring room keys from the backup is left to matrix-rust-sdk.
 
 #### `core/devicetrust.py`
 

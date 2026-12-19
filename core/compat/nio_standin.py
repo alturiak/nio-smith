@@ -1,5 +1,5 @@
 """
-A stand-in for matrix-nio, registered as `nio` when matrix-nio isn't installed, e.g. with the Rust client: offers the names
+A stand-in for matrix-nio, registered as `nio` when matrix-nio isn't installed, e.g. with matrix-rust-sdk: offers the names
 plugins of the old interface import from it, with the constructors and attributes of matrix-nio's classes they use. The
 compatibility layer (core/compat/client.py) builds its responses, rooms and events from whichever of the two is loaded, so
 `isinstance()` checks of plugins keep working. A name it doesn't offer makes a plugin importing it fail to load, with a

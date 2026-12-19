@@ -249,7 +249,7 @@ Configuration options in `sample.yaml`
 ### sample_read_reply
 Usage: `!sample_read_reply`, as a reply to a message  
 Quote the message the command replies to, read from the room's history. In an encrypted room this needs the room key of
-the message, also after the bot's session has changed (e.g. when moving to the Rust client).
+the message, also after the bot's session has changed (e.g. when moving to matrix-rust-sdk).
 
 Example: as a reply to `Roads? Where we're going, we don't need roads.`
 > Replied to: Roads? Where we're going, we don't need roads.

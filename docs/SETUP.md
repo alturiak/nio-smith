@@ -46,7 +46,7 @@ To install all plugin requirements (specified in each plugin's `requirements.txt
 find plugins -name requirements.txt -exec pip install -r {} \;
 ```
 
-### The Rust client
+### `smith_matrix`
 
 The bot's Matrix client on matrix-rust-sdk (`matrix.backend: rust` in the configuration) is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
@@ -63,18 +63,18 @@ pip install ./rust
 ```
 Repeat `pip install ./rust` after upgrading the bot.
 
-### Switching to the Rust client
+### Switching to matrix-rust-sdk
 
-matrix-nio stays the default client for now. To switch to the Rust client:
+matrix-nio stays the default client for now. To switch to matrix-rust-sdk:
 
 1. Back up the store (`storage.store_filepath`) and the plugins' data (`plugins/<name>/` in the data folder).
 2. Install `smith_matrix` as described above, and keep matrix-nio installed for the first start.
-3. Set `matrix.backend: rust` in `config.yaml`. Optionally, set `storage.store_passphrase` to encrypt the Rust client's
+3. Set `matrix.backend: rust` in `config.yaml`. Optionally, set `storage.store_passphrase` to encrypt matrix-rust-sdk's
    store (`<store_filepath>/rust/`): it can't be read without it anymore.
 4. Start the bot. On its first start, it syncs matrix-nio's device one last time, logs in as a new device signed with
    the bot's cross-signing keys, takes over its room keys, logs out the old device and continues from matrix-nio's last
    sync. Users don't have to verify the bot again, and commands sent while it was down are answered once. The first
-   start takes longer, as the Rust client syncs all rooms once.
+   start takes longer, as matrix-rust-sdk syncs all rooms once.
 
 On that start, `matrix.device_id` names the store of matrix-nio's device to move from. Without it, the bot moves from
 the only device matrix-nio has a store of, and refuses to start if there are stores of several devices, naming them.
@@ -103,7 +103,7 @@ Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys
 ```
 Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
 bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
-using its backup instead of replacing it. On the Rust client (`matrix.backend: rust`), it restores its room keys from
+using its backup instead of replacing it. On matrix-rust-sdk (`matrix.backend: rust`), it restores its room keys from
 the backup as well, keeping the bot's encrypted history. matrix-nio doesn't restore room keys.
 
 ## Running
@@ -180,8 +180,8 @@ git describe --tags --long --dirty --match "v$(sed -n 's/^version = "\(.*\)"/\1/
 ```
 
 Run `pip install -r requirements.txt` (or `poetry install --no-root`) again with every upgrade: each release changes
-it, as it installs the Rust client's module of the same version. Install the plugins' requirements again if they
-changed. If you've built the Rust client from source, build it again.
+it, as it installs `smith_matrix` of the same version. Install the plugins' requirements again if they
+changed. If you've built `smith_matrix` from source, build it again.
 
 Proceed with "Running" as usual.
 

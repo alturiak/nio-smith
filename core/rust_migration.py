@@ -1,14 +1,14 @@
 """
-Moving the bot from matrix-nio to the Rust client, on its first start with `matrix.backend: rust`, once and without the
+Moving the bot from matrix-nio to matrix-rust-sdk, on its first start with `matrix.backend: rust`, once and without the
 admin's help (see "Migration" in docs/RUST_REWRITE.md):
 
 1. matrix-nio syncs the old device one last time, without handling events, to receive the room keys of messages sent
    while the bot was down, and exports all room keys from its store. Skipped with a warning if matrix-nio isn't installed.
-2. The Rust client logs in as a new device: matrix-nio's encryption state can't be imported.
+2. matrix-rust-sdk logs in as a new device: matrix-nio's encryption state can't be imported.
 3. It imports the cross-signing keys (`<store>/cross_signing.json`), signing the new device: users who verified the bot
    keep trusting it. Without them, the bot's encryption setup restores them with the recovery key (core/rust_backend.py).
 4. It imports the room keys, so messages from before the switch can still be decrypted.
-5. The switch is noted in `<store>/rust/migration.json` with matrix-nio's last sync token, where the Rust client's first
+5. The switch is noted in `<store>/rust/migration.json` with matrix-nio's last sync token, where matrix-rust-sdk's first
    sync continues, and the old device is logged out. matrix-nio's store stays
    untouched, so an earlier version of the bot can still be started, logging in as yet another device.
 """
@@ -73,7 +73,7 @@ def migrated_at(rust_store: str) -> int | None:
 
 def nio_sync_token(rust_store: str) -> str | None:
     """
-    The token of matrix-nio's last sync, where the Rust client's first sync continues, so that the messages sent while the
+    The token of matrix-nio's last sync, where matrix-rust-sdk's first sync continues, so that the messages sent while the
     bot was down are handled once and older ones aren't handled again. Removed with forget_sync_token() once that sync
     succeeded
 
@@ -88,7 +88,7 @@ def nio_sync_token(rust_store: str) -> str | None:
 
 
 def forget_sync_token(rust_store: str) -> None:
-    """Remove matrix-nio's sync token after the Rust client's first sync"""
+    """Remove matrix-nio's sync token after matrix-rust-sdk's first sync"""
 
     path: str = os.path.join(rust_store, MIGRATION_FILE)
     with open(path) as file:
@@ -100,7 +100,7 @@ def forget_sync_token(rust_store: str) -> None:
 
 
 def pending(config: Any, rust_store: str) -> bool:
-    """Whether the bot has run on matrix-nio, and hasn't moved to the Rust client yet"""
+    """Whether the bot has run on matrix-nio, and hasn't moved to matrix-rust-sdk yet"""
     return migrated_at(rust_store) is None and nio_device(config) is not None
 
 
@@ -165,9 +165,9 @@ def cross_signing_seeds(config: Any) -> dict[str, str] | None:
 
 async def migrate(client: Any, config: Any, rust_store: str) -> None:
     """
-    Move the bot from its matrix-nio device to a new one of the Rust client
+    Move the bot from its matrix-nio device to a new one of matrix-rust-sdk
 
-    :param client: the Rust client (smith_matrix.Client), not logged in yet
+    :param client: the client of smith_matrix (smith_matrix.Client), not logged in yet
     :raises MatrixRequestError: if the new device couldn't log in, the bot tries again later
     """
 

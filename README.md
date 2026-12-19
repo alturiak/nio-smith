@@ -16,7 +16,7 @@ It will soon replace matrix-nio, which isn't well maintained and implements none
 On matrix-nio, the bot needs workarounds for cross-signing, verification, room version 12 and bugs in its device store.  
 matrix-rust-sdk is maintained by the Matrix.org Foundation and Element, and Element X is built on it.  
 
-Switching keeps the bot's identity and encrypted history, see [docs/SETUP.md](docs/SETUP.md#switching-to-the-rust-client) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).
+Switching keeps the bot's identity and encrypted history, see [docs/SETUP.md](docs/SETUP.md#switching-to-matrix-rust-sdk) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).
 
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
@@ -39,7 +39,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
   `matrix.recovery_key`)
 - ✔ recovery of the cross-signing keys: if they're lost with the store directory, the bot restores them from secret
   storage with its recovery key (`matrix.recovery_key`), instead of replacing them
-- ✔ recovery of room keys on the Rust client (`matrix.backend: rust`): if the store directory is lost, the bot restores
+- ✔ recovery of room keys on matrix-rust-sdk (`matrix.backend: rust`): if the store directory is lost, the bot restores
   them from the backup with its recovery key, and can decrypt earlier messages. matrix-nio can't
 
 ### Login
@@ -117,9 +117,9 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 - [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys and secret storage
 - [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification and the key backup (installed with `matrix-nio[e2e]`)
 - [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
-- optional: `smith_matrix`, the Rust client on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
+- optional: `smith_matrix`, nio-smith's module on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
   (`matrix.backend: rust`), installed from the release on Linux x86_64, built from source elsewhere (see
-  [SETUP.md](docs/SETUP.md#the-rust-client))
+  [SETUP.md](docs/SETUP.md#smith_matrix))
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
 - optional: [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's

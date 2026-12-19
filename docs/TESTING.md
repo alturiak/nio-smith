@@ -40,8 +40,8 @@ The tests run against both of the bot's Matrix clients ([Backends](#backends)), 
 
 ```shell
 .venv/bin/python tests/testenv.py start --backend nio                 # matrix-nio
-.venv/bin/python tests/testenv.py start --backend rust                # the Rust client
-.venv/bin/python tests/testenv.py start --backend rust --migrate      # moving from matrix-nio to the Rust client again
+.venv/bin/python tests/testenv.py start --backend rust                # matrix-rust-sdk
+.venv/bin/python tests/testenv.py start --backend rust --migrate      # moving from matrix-nio to matrix-rust-sdk again
 .venv/bin/python tests/testenv.py start --backend rust --migrate --key-backup off
 ```
 
@@ -119,7 +119,7 @@ rc_invites:
 # commands as well as the bot's answers. The release tests give the bot a rate limit in one check.
 rc_message: {per_second: 1000, burst_count: 1000}
 # by default 5 logins in a row from an address, then one every ~5 minutes, and 3 per account: the tests log in the
-# admin, the bot through the admin API, and the bot twice more when moving to the Rust client (matrix-nio's last sync
+# admin, the bot through the admin API, and the bot twice more when moving to matrix-rust-sdk (matrix-nio's last sync
 # and the new device), all from localhost. Failed logins keep their limit.
 rc_login:
   address: {per_second: 10, burst_count: 1000}
@@ -280,39 +280,39 @@ bug.
 
 ### Backends
 
-The bot runs on matrix-nio or on the Rust client (`matrix.backend`), the tests have to pass on both. A release is
+The bot runs on matrix-nio or on matrix-rust-sdk (`matrix.backend`), the tests have to pass on both. A release is
 tested with three runs, each started from the previous one's state:
 
 1. `testenv.py start --backend nio`, then the tests: on matrix-nio, which also gives the next run a populated
    matrix-nio store, with the room keys of the run's rooms.
-2. The tests with `--migrate`: the script restarts the bot on the Rust client with `testenv.py start --backend rust
-   --migrate`, after the [checks of the switch](#moving-to-the-rust-client---migrate) (before which the bot has to run on
-   matrix-nio). The other checks then run on the Rust client.
+2. The tests with `--migrate`: the script restarts the bot on matrix-rust-sdk with `testenv.py start --backend rust
+   --migrate`, after the [checks of the switch](#moving-to-matrix-rust-sdk---migrate) (before which the bot has to run
+   on matrix-nio). The other checks then run on matrix-rust-sdk.
 3. The steps above again with `--key-backup off` added to both `start`s, which turns the bot's key backup off
-   (`matrix.key_backup: false`), so that the Rust client can only read messages from before the switch with the room
+   (`matrix.key_backup: false`), so that matrix-rust-sdk can only read messages from before the switch with the room
    keys taken over from matrix-nio. Then `testenv.py start --key-backup on` again.
 
-`testenv.py start --backend rust` without `--migrate` keeps the Rust client's store and session, for runs after changes
-to the Rust client. The environment keeps both stores: the Rust client's in `store/rust/`, matrix-nio's next to it. The
+`testenv.py start --backend rust` without `--migrate` keeps matrix-rust-sdk's store and session, for runs after changes
+to `smith_matrix`. The environment keeps both stores: matrix-rust-sdk's in `store/rust/`, matrix-nio's next to it. The
 migration logs out matrix-nio's device, so when matrix-nio is started again afterwards, `testenv.py start` removes its
 store and sets `matrix.device_id` to a new device id (`matrix-nio's device {old} has been logged out by the migration to
 the Rust client, it logs in as the new device NIO{...}`), signed with the bot's cross-signing keys on start. With its
 old store, matrix-nio would use the device again without uploading its keys, so nobody could encrypt for it, and with
-a new store under the old device id, the users' clients would refuse the device's new keys. `--migrate` removes the Rust
-client's store and logs out its device (`Logged out the Rust client's device {device}`), so that the bot moves from
-matrix-nio again, as on the first start after switching. It needs matrix-nio's store to have been used since the
+a new store under the old device id, the users' clients would refuse the device's new keys. `--migrate` removes
+matrix-rust-sdk's store and logs out its device (`Logged out the Rust client's device {device}`), so that the bot moves
+from matrix-nio again, as on the first start after switching. It needs matrix-nio's store to have been used since the
 previous migration. It also removes `matrix.device_id`, as admins may do when switching (`Removed matrix.device_id from
 the bot's configuration, the migration finds matrix-nio's store by itself`), so that the migration has to find
 matrix-nio's store by itself; if there are stores of several devices, it keeps it (`Kept matrix.device_id, matrix-nio
 has stores of several devices: {stores}`). Starting matrix-nio again sets it to the device the migration moved from if
 the bot hasn't moved yet, otherwise to a new one as described above.
 
-The lines below are given as matrix-nio logs them. On the Rust client, the lines of `core.nio_backend`,
+The lines below are given as matrix-nio logs them. On matrix-rust-sdk, the lines of `core.nio_backend`,
 `core.niosend`, `core.membership`, `core.devicetrust`, `core.verification`, `core.crosssigning` and `core.keybackup` are
 logged by `core.rust_backend` instead, mostly with the same messages, except for:
 
-| matrix-nio | Rust client (`core.rust_backend`) |
-|------------|-----------------------------------|
+| matrix-nio | matrix-rust-sdk (`core.rust_backend`) |
+|------------|---------------------------------------|
 | `Ratelimit hit trying to {action}, trying again in {n.n}s (Retry-After, retry: {n}/10).` | `... (homeserver, retry: {n}/10).`: the SDK reads `Retry-After` and `retry_after_ms` alike |
 | `core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key` | none, the SDK signs its device when uploading the keys |
 | `core.crosssigning [INFO] Restored the bot's cross-signing keys from secret storage, the master key is {key}` | `Restored the bot's cross-signing keys from secret storage` |
@@ -322,7 +322,7 @@ logged by `core.rust_backend` instead, mostly with the same messages, except for
 | `core.niosend [WARNING] Not allowed to send m.room.message to {upgrade}: You don't have permission ...` | `Not allowed to send m.room.message to {upgrade}: Could not send m.room.message to {upgrade}: the server returned an error: [403 / M_FORBIDDEN] You don't have permission ...`, and the error in `core.roomupgrade`'s lines worded the same way |
 | `core.nio_backend [ERROR] Error while connected to the homeserver, logging in again in 15s` | `Error while connected to the homeserver, trying again in 15s: {error}` |
 
-On its first start without a matrix-nio store, the Rust client logs `Logged in as a new device {device}` before
+On its first start without a matrix-nio store, matrix-rust-sdk logs `Logged in as a new device {device}` before
 `Logged in as @bot:localhost:8481`, and after moving from matrix-nio the lines of
 [`command sent while the bot was down answered once`](#command-sent-while-the-bot-was-down-answered-once). matrix-nio's
 own lines (`nio.*`) don't appear.
@@ -618,7 +618,7 @@ core.callbacks [INFO] Got invite to {room} from {inviter}.
 Commands use the default prefix `!`, directly followed by the command (`!help`). Each check is listed under the name
 the script prints.
 
-### Moving to the Rust client (`--migrate`)
+### Moving to matrix-rust-sdk (`--migrate`)
 
 Only with `--migrate` (see [Backends](#backends)), before all other checks, in a room of its own: `{switch}` (`switch
 {time}`), created by alice, encrypted, with the bot invited. alice sends `Roads? Where we're going, we don't need roads.`
@@ -634,7 +634,7 @@ alice: `!echo before the switch`, still answered by matrix-nio.
 #### `command sent while the bot was down answered once`
 
 The script stops the bot (`testenv.py`), alice sends `!echo while the bot was down`, and the script starts the bot with
-`--backend rust --migrate`. matrix-nio syncs one last time for the room key of alice's message, the Rust client takes
+`--backend rust --migrate`. matrix-nio syncs one last time for the room key of alice's message, matrix-rust-sdk takes
 over the bot's cross-signing and room keys, and its first sync continues from matrix-nio's last one.
 
 - Log, before `core.rust_backend [INFO] Logged in as @bot:localhost:8481`:
