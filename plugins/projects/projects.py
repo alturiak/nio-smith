@@ -10,6 +10,7 @@ import re
 import socket
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import aiohttp
@@ -40,8 +41,6 @@ plugin = Plugin(
     config=Config,
 )
 
-MAX_POSTED: int = 500
-"""number of posted messages showing ideas, whose reactions count as votes and which commands can reply to"""
 
 FETCH_TIMEOUT_SECONDS: int = 20
 PAGE_SIZE: int = 50
@@ -70,10 +69,14 @@ def new_store() -> dict:
     :return: {"next_id": id of the next project, unique across rooms,
               "projects": {id: project},
               "defaults": {room id: id of the room's default project},
-              "posted": [{"event_id", "room", "kind", "ideas": [[project id, idea id]]}, newest first]: messages showing
-                        ideas, whose reactions count as votes and which commands can reply to. "kind" is "idea" for a
-                        message showing one idea, "list" for a list, which also has "projects": [ids of the projects
-                        listed, also those without ideas shown] and "resolved": whether it lists resolved ideas}
+              "lists": {room id: {project id: event id of the room's latest list showing the project, "": of its latest
+                        list}}: the lists numbers refer to without replying,
+              "posted": [{"event_id", "room", "kind", "ideas", ...}, newest first]: messages showing ideas posted before
+                        they carried what they show (ref=, see shown_by()), whose reactions still count as votes and which
+                        commands can still reply to; not added to anymore}
+             A message showing ideas carries {"kind", "ideas": [[project id, idea id]]}: "kind" is "idea" for a message
+             showing one idea, "list" for a list, which also has "projects": [ids of the projects listed, also those
+             without ideas shown] and "resolved": whether it lists resolved ideas
              A project: {"name", "rooms": [ids of the rooms showing it, which all work with it the same way],
                          "owner": user id, "created": {"by", "at"},
                          "repo": url or "", "label": label filter of pulled issues or "", "next_idea": id of its next idea,
@@ -84,7 +87,7 @@ def new_store() -> dict:
                                    only if it's resolved}
     """
 
-    return {"next_id": 1, "projects": {}, "defaults": {}, "posted": []}
+    return {"next_id": 1, "projects": {}, "defaults": {}, "lists": {}, "posted": []}
 
 
 def timestamp(seconds: float | None) -> str:
@@ -165,12 +168,29 @@ def update_posted(store: dict) -> bool:
     return changed
 
 
+def add_lists(store: dict) -> bool:
+    """
+    Add the rooms' latest lists, taken from the posted messages, stored before messages carried what they show
+    :return: whether they were added
+    """
+
+    if "lists" in store:
+        return False
+    store["lists"] = {}
+    for posted in store["posted"]:
+        if posted["kind"] == "list":
+            latest: dict[str, str] = store["lists"].setdefault(posted["room"], {})
+            for pid in ["", *posted["projects"]]:
+                latest.setdefault(pid, posted["event_id"])
+    return True
+
+
 async def read_store(ctx: Context) -> dict:
     store: dict | None = await ctx.data.get("store")
     if store and "next_id" not in store:
         store = migrate_store(store, ctx.bot.user_id)
         await store_store(ctx, store)
-    if store and (merge_rooms(store) | update_posted(store)):
+    if store and (merge_rooms(store) | update_posted(store) | add_lists(store)):
         await store_store(ctx, store)
     return store or new_store()
 
@@ -352,6 +372,7 @@ async def move_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) -> 
         store["defaults"].setdefault(new_room_id, store["defaults"].pop(old_room_id))
     # the old room's idea messages can't be reacted to anymore
     store["posted"] = [posted for posted in store["posted"] if posted["room"] != old_room_id]
+    store["lists"].pop(old_room_id, None)
     await store_store(ctx, store)
     return []
 
@@ -775,12 +796,13 @@ async def projects(ctx: CommandContext):
 
 
 def forget_project_in(store: dict, pid: str, rooms: list[str]):
-    """Drop the posted messages of a project in some rooms, and the project as their default"""
+    """Drop the posted messages and latest lists of a project in some rooms, and the project as their default"""
 
     store["posted"] = [posted for posted in store["posted"] if not (posted["room"] in rooms and any(entry[0] == pid for entry in posted["ideas"]))]
     for room in rooms:
         if store["defaults"].get(room) == pid:
             del store["defaults"][room]
+        store["lists"].get(room, {}).pop(pid, None)
 
 
 async def project_remove(ctx: CommandContext, words: list[str]):
@@ -1005,16 +1027,16 @@ def idea_text(prefix: str, project: dict, idea: dict) -> str:
     return f"{text}{votes_text(idea)} · react with {VOTE_REACTION} or reply `{prefix}vote` to vote."
 
 
-def remember_posted(store: dict, posted: dict):
-    store["posted"] = [posted] + store["posted"][: MAX_POSTED - 1]
+def idea_ref(pid: str, iid: str) -> dict:
+    """:return: what a message showing an idea carries (ref=), see new_store()"""
+    return {"kind": "idea", "ideas": [[pid, iid]]}
 
 
 async def reply_about(ctx: CommandContext, store: dict, pid: str, iid: str, text: str):
-    """Reply with a message about an idea, which commands can reply to and whose thumbs-up count as votes"""
+    """Store the store, and reply with a message about an idea, which commands can reply to and whose thumbs-up count as votes"""
 
-    sent = await ctx.reply(text)
-    remember_posted(store, {"event_id": sent.id, "room": ctx.room.id, "kind": "idea", "ideas": [[pid, iid]]})
     await store_store(ctx, store)
+    await ctx.reply(text, ref=idea_ref(pid, iid))
 
 
 def render_list(prefix: str, store: dict, room_id: str, posted: dict) -> str:
@@ -1099,13 +1121,15 @@ async def ideas(ctx: CommandContext, *project_and_resolved: str):
         return
     per_project: int | None = OVERVIEW_IDEAS if len(pids) > 1 else None
     entries: list[list[str]] = [[pid, iid] for pid in pids for iid, _ in sorted_ideas(shown[pid], resolved)[:per_project]]
-    posted: dict = {"room": ctx.room.id, "kind": "list", "projects": pids, "ideas": entries, "resolved": resolved}
+    posted: dict = {"kind": "list", "projects": pids, "ideas": entries, "resolved": resolved}
     # as many ideas as fit into a message
     while len(render_list(prefix, store, ctx.room.id, posted)) > MAX_MESSAGE_LENGTH and posted["ideas"]:
         posted["ideas"] = posted["ideas"][:-1]
-    sent = await ctx.reply(render_list(prefix, store, ctx.room.id, posted))
-    posted["event_id"] = sent.id
-    remember_posted(store, posted)
+    sent = await ctx.reply(render_list(prefix, store, ctx.room.id, posted), ref=posted)
+    # the room's latest list, of all its projects and of each project listed
+    latest: dict[str, str] = store["lists"].setdefault(ctx.room.id, {})
+    for pid in ["", *pids]:
+        latest[pid] = sent.id
     await store_store(ctx, store)
     if not resolved:
         for key in NUMBERS[: len(posted["ideas"])]:
@@ -1140,15 +1164,23 @@ async def idea(ctx: CommandContext, *project_and_idea: str):
     iid: str = str(found["next_idea"])
     found["next_idea"] += 1
     found["ideas"][iid] = {"text": text, "issue": issue, "by": ctx.sender.id, "at": now(), "votes": [], "repo_votes": 0}
-    sent = await ctx.reply(f"Added to {idea_text(ctx.bot.command_prefix, found, found['ideas'][iid])}")
-    remember_posted(store, {"event_id": sent.id, "room": ctx.room.id, "kind": "idea", "ideas": [[pid, iid]]})
     await store_store(ctx, store)
+    sent = await ctx.reply(f"Added to {idea_text(ctx.bot.command_prefix, found, found['ideas'][iid])}", ref=idea_ref(pid, iid))
     await sent.react(VOTE_REACTION)
 
 
-def posted_message(store: dict, room_id: str, event_id: str | None) -> dict | None:
-    """:return: the posted message showing ideas with this event id in the room, None if there's none"""
-    return next((posted for posted in store["posted"] if posted["event_id"] == event_id and posted["room"] == room_id), None) if event_id else None
+async def shown_by(ctx: CommandContext | EventContext, store: dict, event_id: str | None) -> dict | None:
+    """
+    :return: what a message of the room shows, with its "event_id" and "room" (see new_store()): what it carries, or as
+             posted before messages carried it. None if it doesn't show ideas
+    """
+
+    if not event_id:
+        return None
+    ref: Any = await ctx.room.ref_of(event_id)
+    if isinstance(ref, dict) and ref.get("kind") in ("idea", "list") and isinstance(ref.get("ideas"), list):
+        return {**ref, "event_id": event_id, "room": ctx.room.id}
+    return next((posted for posted in store["posted"] if posted["event_id"] == event_id and posted["room"] == ctx.room.id), None)
 
 
 def shown_entries(store: dict, room_id: str, entries: list[list[str]]) -> list[tuple[str, str]]:
@@ -1158,7 +1190,7 @@ def shown_entries(store: dict, room_id: str, entries: list[list[str]]) -> list[t
     ]
 
 
-def find_idea(ctx: CommandContext, store: dict, words: list[str], command: str, resolved: bool) -> tuple[str, str]:
+async def find_idea(ctx: CommandContext, store: dict, words: list[str], command: str, resolved: bool) -> tuple[str, str]:
     """
     Find the idea a command is about: the one shown by the message it replies to, the one at a number of the list it
     replies to or of the room's latest list, the one with an issue (`#42`), or the one whose text contains the words.
@@ -1170,7 +1202,7 @@ def find_idea(ctx: CommandContext, store: dict, words: list[str], command: str, 
     """
 
     prefix: str = ctx.bot.command_prefix
-    replied: dict | None = posted_message(store, ctx.room.id, ctx.event.reply_to)
+    replied: dict | None = await shown_by(ctx, store, ctx.event.reply_to)
     if not words:
         if replied and replied["kind"] == "idea" and (entries := shown_entries(store, ctx.room.id, replied["ideas"])):
             return entries[0]
@@ -1183,8 +1215,7 @@ def find_idea(ctx: CommandContext, store: dict, words: list[str], command: str, 
     reference: str = " ".join(words)
     if reference.isdigit():
         # the number of an idea in the list replied to, or in the room's latest list (of the project)
-        lists: list[dict] = [replied] if replied else [posted for posted in store["posted"] if posted["room"] == ctx.room.id and posted["kind"] == "list"]
-        listed: dict | None = next((posted for posted in lists if pid is None or any(entry[0] == pid for entry in posted["ideas"])), None)
+        listed: dict | None = replied or await shown_by(ctx, store, store["lists"].get(ctx.room.id, {}).get(pid or ""))
         if listed is None or listed["kind"] != "list":
             raise UserError(f"There's no list of ideas to take number {reference} from, `{prefix}ideas` lists them.")
         position: int = int(reference) - 1
@@ -1232,7 +1263,7 @@ async def vote(ctx: CommandContext, *idea: str):
     """
 
     store: dict = await read_store(ctx)
-    pid, iid = find_idea(ctx, store, list(idea), "vote", resolved=False)
+    pid, iid = await find_idea(ctx, store, list(idea), "vote", resolved=False)
     found: dict = store["projects"][pid]
     voted: dict = found["ideas"][iid]
     if is_resolved(voted):
@@ -1261,7 +1292,7 @@ async def resolve(ctx: CommandContext, words: list[str], command: str, outcome: 
     """Resolve an idea as done or dropped, see done() and drop()"""
 
     store: dict = await read_store(ctx)
-    pid, iid = find_idea(ctx, store, words, command, resolved=False)
+    pid, iid = await find_idea(ctx, store, words, command, resolved=False)
     found: dict = store["projects"][pid]
     resolved: dict = found["ideas"][iid]
     await require_idea_manager(ctx, found, resolved, "resolve it")
@@ -1302,7 +1333,7 @@ async def reopen(ctx: CommandContext, *idea: str):
     """
 
     store: dict = await read_store(ctx)
-    pid, iid = find_idea(ctx, store, list(idea), "reopen", resolved=True)
+    pid, iid = await find_idea(ctx, store, list(idea), "reopen", resolved=True)
     found: dict = store["projects"][pid]
     reopened: dict = found["ideas"][iid]
     await require_idea_manager(ctx, found, reopened, "reopen it")
@@ -1321,7 +1352,7 @@ async def forget(ctx: CommandContext, *idea: str):
     """
 
     store: dict = await read_store(ctx)
-    pid, iid = find_idea(ctx, store, list(idea), "forget", resolved=False)
+    pid, iid = await find_idea(ctx, store, list(idea), "forget", resolved=False)
     found: dict = store["projects"][pid]
     removed: dict = found["ideas"][iid]
     await require_idea_manager(ctx, found, removed, "remove it")
@@ -1348,8 +1379,8 @@ async def vote_by_reaction(ctx: EventContext[Reaction]):
     if not key.startswith(VOTE_REACTION) and key not in numbers:
         return
     store: dict = await read_store(ctx)
-    posted: dict | None = next((posted for posted in store["posted"] if posted["event_id"] == ctx.event.relates_to), None)
-    if posted is None or posted["room"] != ctx.event.room_id or posted["kind"] == "list" and posted["resolved"]:
+    posted: dict | None = await shown_by(ctx, store, ctx.event.relates_to)
+    if posted is None or posted["kind"] == "list" and posted["resolved"]:
         return
     if posted["kind"] == "idea" and key.startswith(VOTE_REACTION):
         entries: list[list[str]] = posted["ideas"]
