@@ -15,8 +15,9 @@ Example: post a random quote:
 > &lt;Moss&gt; I came here to drink milk and kick ass.  
 > &lt;Moss&gt; And I've just finished my milk.
 
-The bot reacts to the quote with the reactions it has received when posted before. Reactions to the last 100 quotes the
-bot has posted in the room are stored with the quote, each user's reaction with an emoji counts once.
+The bot reacts to the quote with the reactions it has received when posted before. Reactions to the quotes the bot has
+posted are stored with the quote, however old the message, each user's reaction with an emoji counts once: the message
+carries the quote's id (see [Messages showing items](../../docs/PLUGINS.md#messages-showing-items)).
 
 Example: post quote 1:  
 `!quote 1`

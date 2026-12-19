@@ -15,9 +15,6 @@ STORAGE_VERSION: int = 3
 NO_ROOM: str = ""
 """key of the quotes stored by earlier versions without a room, until they're moved to legacy_room"""
 
-MAX_POSTED: int = 100
-"""number of quotes posted last per room whose reactions are counted"""
-
 LISTED: int = 5
 """number of quotes quote_list and quote_search list with a line each"""
 
@@ -237,7 +234,7 @@ def new_store() -> dict:
 
 
 def new_room() -> dict:
-    return {"settings": {}, "quotes": {}, "posted": [], "shared_with": []}
+    return {"settings": {}, "quotes": {}, "shared_with": []}
 
 
 def sorted_ids(quote_ids) -> list[str]:
@@ -249,8 +246,12 @@ async def read_store(ctx: Context) -> dict:
     Read the quotes of all rooms
     :return: {"version": STORAGE_VERSION, "next_id": the id of the next quote, unique across rooms,
               "rooms": {room id: {"settings": {"nick_links": True, "nick_links_fuzzy": True}, only if turned on,
-                                  "quotes": {id: quote}, "posted": [{"event_id", "quote", "at"}, newest first],
+                                  "quotes": {id: quote}, "last": the id of the quote posted last in the room,
+                                  "posted": [{"event_id", "quote", "at"}, newest first]: quotes posted before the
+                                            messages carried their id (ref=), whose reactions still count; not added
+                                            to anymore,
                                   "shared_with": [ids of the rooms which show the room's quotes]}}}
+              A message posting a quote carries {"quote": its id}.
               A quote: {"lines": [line], "added": {"by", "at"}, "deleted": {"by", "at"}, "history": [{"by", "at", "lines"}],
                         "reactions": {emoji: [user id]}, "legacy": {"chan", "user", "rank", "reactions": {emoji: count}, "text"}},
                         all but lines and added only if there are any, see new_line() for the lines.
@@ -295,7 +296,10 @@ def move_room(store: dict, old_room_id: str, new_room_id: str):
         return
     room: dict = get_room(store, new_room_id)
     room["quotes"].update(old_room["quotes"])
-    room["posted"] = (room["posted"] + old_room["posted"])[:MAX_POSTED]
+    if posted := room.get("posted", []) + old_room.get("posted", []):
+        room["posted"] = posted
+    if old_room.get("last"):
+        room.setdefault("last", old_room["last"])
     for name, value in old_room["settings"].items():
         room["settings"].setdefault(name, value)
     # a room doesn't share its quotes with itself, e.g. if the old room shared them with the new one
@@ -623,7 +627,8 @@ async def quote_command(ctx: CommandContext, *search: str):
 
     elif len(search) == 1 and search[0] in ("next", "prev"):
         ids: list[int] = numbers(quotes)
-        last: str | None = next((posted["quote"] for posted in store["rooms"].get(ctx.room.id, {}).get("posted", [])), None)
+        room: dict = store["rooms"].get(ctx.room.id, {})
+        last: str | None = room.get("last") or next((posted["quote"] for posted in room.get("posted", [])), None)
         following: int | None
         if last is None or not last.isdigit():
             # nothing posted yet: the first or the last quote
@@ -991,14 +996,14 @@ async def post_quote(ctx: CommandContext, quote_id: str, quote: dict, settings: 
     text: str = await display_text(ctx, quote_id, quote, settings)
     if match_index != -1:
         text += f"  \nMatch {match_index} of {total_matches}"
-    sent = await ctx.reply(text, notice=False, mentions=False)
+    # the message carries the quote's id, for the reactions to it
+    sent = await ctx.reply(text, notice=False, mentions=False, ref={"quote": quote_id})
 
     for reaction in reaction_counts(quote):
         await sent.react(reaction)
 
     store: dict = await read_store(ctx)
-    room: dict = get_room(store, ctx.room.id)
-    room["posted"] = [{"event_id": sent.id, "quote": quote_id, "at": now()}, *room["posted"]][:MAX_POSTED]
+    get_room(store, ctx.room.id)["last"] = quote_id
     await store_store(ctx, store)
 
 
@@ -1076,15 +1081,22 @@ async def toggle_setting(ctx: CommandContext, name: str) -> bool:
 @plugin.on(Reaction)
 async def quote_add_reaction(ctx: EventContext[Reaction]):
     """
-    Count a reaction to one of the quotes posted last in the room, once per user and emoji
+    Count a reaction to a quote the bot has posted, once per user and emoji
     """
 
     reaction: Reaction = ctx.event
     if not reaction.relates_to or not reaction.key:
         return
     store: dict = await read_store(ctx)
+    # only rooms with quotes are worth reading the message reacted to, a request to the homeserver
+    if not visible_quotes(store, reaction.room_id):
+        return
     room: dict = store["rooms"].get(reaction.room_id) or new_room()
-    quote_id: str | None = next((posted["quote"] for posted in room["posted"] if posted["event_id"] == reaction.relates_to), None)
+    ref: Any = await ctx.room.ref_of(reaction.relates_to)
+    quote_id: str | None = str(ref["quote"]) if isinstance(ref, dict) and ref.get("quote") is not None else None
+    if quote_id is None:
+        # posted before messages carried their quote's id
+        quote_id = next((posted["quote"] for posted in room.get("posted", []) if posted["event_id"] == reaction.relates_to), None)
     # the reactions to quotes shared by other rooms are stored with the quote in the other room
     quote: dict | None = visible_quotes(store, reaction.room_id).get(quote_id) if quote_id else None
     if not quote:
