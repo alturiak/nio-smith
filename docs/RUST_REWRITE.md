@@ -7,8 +7,8 @@ the plugin loader directly, with the old interface running through an adapter (s
 data, dynamic registrations, scheduler, plugin folders, lifecycle and configuration and data folders, documented in
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 follow on this branch, merged
-into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, and phase 7, the builds,
-are done.
+into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
+phase 8, the tests, are done.
 
 ## Goals
 
@@ -678,7 +678,7 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    - `requirements.txt` installs the wheel on Linux x86_64 from the release's download URL, other platforms build it
      with `pip install ./rust` (`docs/SETUP.md`). Until the first release with the wheel, it has no such line.
    - `.forgejo/workflows/github-release.yml` copies the release's assets to GitHub with it.
-8. **Tests:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
+8. **Tests, done:** `tests/release_tests.py` runs against both backends, plus a migration from a populated matrix-nio store,
    with and without key backup; `tests/testenv.py` builds the module with `maturin develop`; `docs/TESTING.md` updated.
    - `tests/testenv.py start --backend nio|rust [--migrate] [--key-backup on|off]`; `setup` builds the module, `start`
      rebuilds it when `rust/` changed. Both stores are kept side by side: matrix-nio gets a new device after the
