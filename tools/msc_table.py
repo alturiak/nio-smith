@@ -268,8 +268,10 @@ SDK_PATCHES: dict[str, list[tuple[str, list[int], list[str]]]] = {
     ],
 }
 
-# the columns of all tables with their widths in pixels, the same in every table
-COLUMNS: list[tuple[str, int]] = [("MSC", 70), ("Title", 185), ("Relevancy", 75), ("matrix-nio", 105), ("matrix-rust-sdk", 125), ("Notes", 260)]
+# the columns of all tables with their widths in pixels, padding included, the same in every table: together GitHub's
+# content width of 1012 pixels (code.pack.rocks has 1214), Title and Notes at least as wide as their longest words
+# (Notes without <wbr>, which GitHub removes)
+COLUMNS: list[tuple[str, int]] = [("MSC", 97), ("Title", 233), ("Relevancy", 105), ("matrix-nio", 114), ("matrix-rust-sdk", 134), ("Notes", 328)]
 # spec versions released longer ago than this are collapsed
 COLLAPSE_AFTER: datetime.timedelta = datetime.timedelta(days=365)
 
