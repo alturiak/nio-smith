@@ -10,6 +10,9 @@ Breaking changes on the `master` branch that haven't been released yet.
 None yet.
 
 ## Recent
+### v0.1.1 (2026-12-19)
+No breaking changes.
+
 ### v0.1.0 (2026-12-14)
 #### The bot backs up its keys
 With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver (`matrix.key_backup`,
