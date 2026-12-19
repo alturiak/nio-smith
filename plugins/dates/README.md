@@ -3,7 +3,11 @@ Plugin: dates
 Add dates-plugin to store dates, recurring dates and birthdays. Post reminders/birthday wishes at the start of the day
 and at the actual time of the event. All entries and posted reminders are **room-specific**.
 
-Almost any common format (and language) may be used to enter the date:
+Numeric dates are read day first: `10.01.2027` is January 10, also `10/01/2027`, `10.01.27` and, without a year,
+`10.1.` (see `date_order` in [Configuration](#configuration)). Dates starting with a four-digit year (`2027-01-10`) are
+always read as year, month and day. Two-digit years are at most 20 years ahead: `27` is 2027, `68` is 1968.
+
+Almost any other common format (and language) may be used to enter the date:
   - Generic parsing of dates in over 200 language locales plus numerous formats in a language agnostic fashion.
   - Generic parsing of relative dates like: '1 min ago', '2 weeks ago', '3 months, 1 week and 1 day ago', 'in 2 days', 
     'tomorrow'.
@@ -12,8 +16,8 @@ Almost any common format (and language) may be used to enter the date:
 
 See [dateparser](https://pypi.org/project/dateparser/) for details.
 
-Dates entered without a time of day (`2030-05-25`, `next friday`) are stored without one, and get a reminder at the start
-of their day only. Dates entered without a year (`June 12`) are the next one to come.
+Dates entered without a time of day (`25.05.2030`, `next friday`) are stored without one, and get a reminder at the start
+of their day only. Dates entered without a year (`12.6.`, `June 12`) are the next one to come.
 
 Dates can recur yearly, monthly or weekly, from their date on. Monthly dates on a day a month doesn't have (e.g. the
 31st) occur on its last day, yearly dates and birthdays on February 29 on February 28 in other years (see
@@ -23,7 +27,9 @@ Dates are shown one per line, with an emoji (📅 dates, 🔁 recurring dates, �
 how long until them, how they recur, the age of the birthday person or the anniversary of a yearly date if its year is
 known, and their description, separated by ` · `. Dates without a time of day are shown without one, recurring dates
 and birthdays at their next occurrence, yearly ones without the year, birthdays with the birthday person's current
-display name. Dates and birthdays of today or within the next 24 hours are bold, past dates grey.
+display name. Dates are shown with their weekday, as `Sa., 25.05.2030` or `Sa., 25.05.2030, 11:00`, yearly ones as
+`Mi., 22.09.`, so that a date that has been read differently than meant stands out. Dates and birthdays of today or
+within the next 24 hours are bold, past dates grey.
 
 ## Commands
 
@@ -32,8 +38,8 @@ Usage: `!date [name or username]`
 Display the next upcoming date and birthday, or a specific date, like `date_next` and `date_show`
 
 Example: `!date`
-> 📅 **towel_day** · 2030-05-25 · in 3 years · Don't forget your towel  
-> 🎂 **marty** · June 12 · in 6 months · turns 59
+> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel  
+> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
 
 ### date_add
 Usage: `!date_add <name or username> <date in most common formats> [description] [--yearly|--monthly|--weekly]`  
@@ -48,38 +54,38 @@ The bot also reacts to the command with ✅.
 Example: `!date_add flux_capacitor "in 88 days" "Great Scott!"`  
 Add a date called "flux_capacitor" 88 days in the future at the same time of day.
 
-Example: `!date_add towel_day 2030-05-25 "Don't forget your towel"`  
-Add a date called "towel_day" for 25.05.2030, without a time of day.
-> Date towel_day added for 2030-05-25 (in 3 years).
+Example: `!date_add towel_day 25.05.2030 "Don't forget your towel"`  
+Add a date called "towel_day" for May 25, 2030, without a time of day.
+> Date towel_day added for Sa., 25.05.2030 (in 3 years).
 
 Example: `!date_add start_of_unixtime "01.01.1970 00:00:00" The dawn of time`
-Add a date called "start_of_unixtime" for 01.01.1970 at 00:00:00 with the description "The dawn of time"
+Add a date called "start_of_unixtime" for January 1, 1970 at 00:00:00 with the description "The dawn of time"
 
 Example: `!date_add hobbit_day "September 22" "Happy birthday, Bilbo and Frodo!" --yearly`  
 Add a date recurring every year, with `--monthly` every month, with `--weekly` every week. The option can be anywhere
 after the name, also with a dash (`—yearly`), as phones often replace `--`.
-> Yearly date hobbit_day added for September 22 (in 9 months).
+> Yearly date hobbit_day added for Mi., 22.09. (in 9 months).
 
 Example: `!date_add back_to_the_future_day "1985-10-26 01:21" "Doc meets Marty at Twin Pines Mall" --yearly`  
 A yearly date with a year shows its anniversary, with a time of day it's reminded of at that time each year.
-> Yearly date back_to_the_future_day added for October 26 01:21 (in 10 months, 42nd anniversary).
+> Yearly date back_to_the_future_day added for Di., 26.10., 01:21 (in 10 months, 42nd anniversary).
 
 Example: `!date_add standup "monday 09:00" "Have you tried turning it off and on again?" --weekly`
-> Weekly date standup added for 2026-12-14 09:00 (in 5 days).
+> Weekly date standup added for Mo., 14.12.2026, 09:00 (in 5 days).
 
-Example: `!date_add marty 1968-06-12`  
+Example: `!date_add marty 12.06.1968`  
 If the name is the display name of a user of the room, a birthday is stored instead. Its year is kept if it's given,
-which a birthday doesn't need (`!date_add marty "June 12"`). Birthdays recur yearly, `--monthly` and `--weekly` are
+which a birthday doesn't need (`!date_add marty 12.6.`). Birthdays recur yearly, `--monthly` and `--weekly` are
 refused for them.
-> Birthday of marty added for June 12 (in 6 months, turns 59).
+> Birthday of marty added for Sa., 12.06. (in 6 months, turns 59).
 
 If one was stored before, it's replaced:
-> Birthday of marty changed from 1968-06-11 to June 12 (in 6 months, turns 59).
+> Birthday of marty changed from 11.06.1968 to Sa., 12.06. (in 6 months, turns 59).
 
 Example: a name that is stored already  
-`!date_add towel_day 2031-05-25`
+`!date_add towel_day 25.05.2031`
 > Error: date towel_day already exists:  
-> 📅 **towel_day** · 2030-05-25 · in 3 years · Don't forget your towel
+> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
 
 A date that can't be parsed is answered with
 ``Invalid date. Usage: `date_add <name or username> <date> [description] [--yearly|--monthly|--weekly]` `` and ❌,
@@ -103,14 +109,14 @@ Change the date, description or recurrence of a date, or the date of a birthday.
 description the description, `""` removes it, a missing option the recurrence. `--once` makes a recurring date a single
 one. Who may change an entry is the same as for `date_del`.
 
-Example: `!date_edit towel_day 2031-05-25`
-> Date towel_day changed to 2031-05-25 (in 4 years).
+Example: `!date_edit towel_day 25.05.2031`
+> Date towel_day changed to So., 25.05.2031 (in 4 years).
 
 Example: `!date_edit towel_day - "So long, and thanks for all the fish" --yearly`
-> Yearly date towel_day changed to May 25 (in 4 years).
+> Yearly date towel_day changed to So., 25.05. (in 4 years).
 
-Example: `!date_edit marty 1968-06-11`
-> Birthday of marty changed to June 11 (in 6 months, turns 59).
+Example: `!date_edit marty 11.06.1968`
+> Birthday of marty changed to Fr., 11.06. (in 6 months, turns 59).
 
 An unknown name is answered with `Error: date unknown not found.`, a description or option for a birthday with
 ``Birthdays recur yearly and have no description. Usage: `date_edit <username> <date>` ``.
@@ -123,10 +129,10 @@ birthdays by their next occurrence
 Example: `!date_list`
 > **Dates of this room**  
 > 📅 **second_breakfast · tomorrow 14:03 · in 23 h**  
-> 📅 **towel_day** · 2030-05-25 · in 3 years · Don't forget your towel  
-> 🔁 **standup** · 2026-12-14 09:00 · in 5 days · weekly · Have you tried turning it off and on again?  
-> 🎂 **marty** · June 12 · in 6 months · turns 59  
-> 🔁 **hobbit_day** · September 22 · in 9 months · yearly · Happy birthday, Bilbo and Frodo!  
+> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel  
+> 🔁 **standup** · Mo., 14.12.2026, 09:00 · in 5 days · weekly · Have you tried turning it off and on again?  
+> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59  
+> 🔁 **hobbit_day** · Mi., 22.09. · in 9 months · yearly · Happy birthday, Bilbo and Frodo!  
 > *2 dates · 2 recurring dates · 1 birthday*
 
 The bot reacts with ❌ if there are no dates for the room.
@@ -137,7 +143,7 @@ Display the next upcoming date or recurring date for the current room, and the n
 
 Example: `!date_next`
 > 📅 **second_breakfast · tomorrow 14:03 · in 23 h**  
-> 🎂 **marty** · June 12 · in 6 months · turns 59
+> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
 
 The birthday person is named, not linked, so that asking doesn't notify them. A recurring date whose time has passed
 today is shown with its next occurrence. Without upcoming dates, the bot answers `No upcoming dates for this room.`,
@@ -148,11 +154,11 @@ Usage: `!date_show <name or username>`
 Display a specific date or birthday, the birthday given by the display name or user id of the birthday person
 
 Example: `!date_show towel_day`
-> 📅 **towel_day** · 2030-05-25 · in 3 years · Don't forget your towel
+> 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
 
 Example: a birthday  
 `!date_show marty`
-> 🎂 **marty** · June 12 · in 6 months · turns 59
+> 🎂 **marty** · Sa., 12.06. · in 6 months · turns 59
 
 An unknown name is answered with `Error: date unknown not found.`
 
@@ -193,6 +199,8 @@ who has the room open. Other clients, including Element X, show the emoji.
 - `power_level`: power level required to change or delete entries added by others (default: 50)
 - `celebration_interval`: minimum number of minutes between the chat effects celebrating birthday persons in a room
   (default: 60)
+- `date_order`: the order of day, month and year in numeric dates: `DMY` (`10.01.2027` is January 10), `MDY`
+  (`01/10/2027` is January 10) or `YMD` (default: `DMY`)
 
 ## Storage
 The entries are stored per room in `plugins/dates/dates.json`, as plain JSON (`dates`), the reminders posted for today's

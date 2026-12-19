@@ -1217,7 +1217,7 @@ async def run(args) -> bool:
         reactions = [e for r, e in alice.received if r == main and isinstance(e, ReactionEvent) and e.sender == bot and e.key == "✅"]
         ok = bool(reactions) and all(getattr(e, "decrypted", False) for e in reactions)
         check("bot's reactions encrypted in encrypted room", ok, f"{sum(getattr(e, 'decrypted', False) for e in reactions)}/{len(reactions)} encrypted")
-        towel_day = r"📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel"
+        towel_day = r"📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel"
         await expect("date_list", alice, main, "date_list", rf"^Dates of this room\n{towel_day}\n1 date$")
         await expect("date_show", alice, main, "date_show towel_day", rf"^{towel_day}$")
         await expect("date_next", alice, main, "date_next", rf"^{towel_day}$")
@@ -1225,12 +1225,18 @@ async def run(args) -> bool:
         today = datetime.date.today()
         in_100_days = today + datetime.timedelta(days=100)
         month_day = f"{calendar.month_name[in_100_days.month]} {in_100_days.day}"
+
+        def shown_date(day: datetime.date, year: bool = True) -> str:
+            # a date as the dates plugin shows it, with its weekday: "Sa., 25.05.2030", "Mi., 22.09." without the year
+            weekday = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."][day.weekday()]
+            return re.escape(f"{weekday}, {day:%d.%m.%Y}" if year else f"{weekday}, {day:%d.%m.}")
+
         await expect(
             "date_add --yearly",
             alice,
             main,
             f'date_add hobbit_day "{month_day}" "Happy birthday, Bilbo and Frodo!" --yearly',
-            rf"^Yearly date hobbit_day added for {month_day} \(in 3 months\)\. ‖ <reaction ✅>$",
+            rf"^Yearly date hobbit_day added for {shown_date(in_100_days, False)} \(in 3 months\)\. ‖ <reaction ✅>$",
             count=2,
         )
         await expect(
@@ -1242,7 +1248,7 @@ async def run(args) -> bool:
             count=2,
         )
         standup = r"🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?"
-        hobbit_day = rf"🔁 hobbit_day · {month_day} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!"
+        hobbit_day = rf"🔁 hobbit_day · {shown_date(in_100_days, False)} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!"
         await expect(
             "date_list with recurring dates",
             alice,
@@ -1254,7 +1260,7 @@ async def run(args) -> bool:
         def day_text(day: datetime.date, yearly: bool) -> str:
             # as the dates plugin shows an occurrence without a time of day
             names = {today: "today", today + datetime.timedelta(days=1): "tomorrow"}
-            return names.get(day, f"{calendar.month_name[day.month]} {day.day}" if yearly else day.isoformat())
+            return re.escape(names[day]) if day in names else shown_date(day, not yearly)
 
         # the next 31st of a month, the last day of shorter months. Deleted right away, it might be today
         year, month = today.year, today.month
@@ -1303,8 +1309,8 @@ async def run(args) -> bool:
             "date_edit of the date",
             alice,
             main,
-            "date_edit towel_day 2031-05-25",
-            r"^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$",
+            "date_edit towel_day 25.05.2031",
+            r"^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$",
             count=2,
         )
         await expect(
@@ -1312,7 +1318,7 @@ async def run(args) -> bool:
             alice,
             main,
             'date_edit towel_day - "So long, and thanks for all the fish"',
-            r"^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$",
+            r"^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$",
             count=2,
         )
         await expect(
@@ -1320,16 +1326,36 @@ async def run(args) -> bool:
             alice,
             main,
             "date_show towel_day",
-            r"^📅 towel_day · 2031-05-25 · in \d+ years · So long, and thanks for all the fish$",
+            r"^📅 towel_day · So\., 25\.05\.2031 · in \d+ years · So long, and thanks for all the fish$",
         )
         await expect(
             "date_edit --once",
             alice,
             main,
             "date_edit hobbit_day --once",
-            rf"^Date hobbit_day changed to {in_100_days.isoformat()} \(in 3 months\)\. ‖ <reaction ✅>$",
+            rf"^Date hobbit_day changed to {shown_date(in_100_days)} \(in 3 months\)\. ‖ <reaction ✅>$",
             count=2,
         )
+        # numeric dates are read day first (date_order: DMY): 10.01. is January 10, which month first would be October 1
+        day_first = datetime.date(today.year + 5, 1, 10)
+        await expect(
+            "date_add of a numeric date, day first",
+            alice,
+            main,
+            f'date_add day_first "{day_first:%d.%m.%Y} 19:30"',
+            rf"^Date day_first added for {shown_date(day_first)}, 19:30 \(in \d+ years\)\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect("date_del day_first", alice, main, "date_del day_first", r"<reaction ✅>")
+        await expect(
+            "date_add of a numeric date without a year",
+            alice,
+            main,
+            f"date_add no_year {in_100_days.day}.{in_100_days.month}.",
+            rf"^Date no_year added for {shown_date(in_100_days)} \(in 3 months\)\. ‖ <reaction ✅>$",
+            count=2,
+        )
+        await expect("date_del no_year", alice, main, "date_del no_year", r"<reaction ✅>")
         events = await alice.ask(plain, f"{p}date_list", wait=8)
         check("dates are room-specific", "towel_day" not in text(events), text(events))
         reminder_sent = time.monotonic()
@@ -1399,7 +1425,7 @@ async def run(args) -> bool:
             alice,
             birthdays,
             f"date_add carol 1985-{today:%m-%d}",
-            r"Birthday of carol changed from 1985-\d\d-\d\d to today \(turns \d+\)\..*<reaction ✅>",
+            r"Birthday of carol changed from \d\d\.\d\d\.1985 to today \(turns \d+\)\..*<reaction ✅>",
             count=2,
         )
         # the test environment celebrates every time (celebration_interval: 0), instead of at most once an hour

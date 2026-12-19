@@ -1230,7 +1230,7 @@ uses the sender's display name, `alice`.
 
 `!date_add towel_day 2030-05-25 "Don't forget your towel"`, a date without a time of day
 
-- Reply: `m.notice` `Date towel_day added for 2030-05-25 (in {n} years).` and reaction ✅.
+- Reply: `m.notice` `Date towel_day added for Sa., 25.05.2030 (in {n} years).` and reaction ✅.
 - Check: `Date towel_day added.*<reaction ✅>`
 
 #### `bot's reactions encrypted in encrypted room`
@@ -1243,23 +1243,23 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
 
 `!date_list`
 
-- Reply: `m.text`, a header, one line per date and a summary. Dates are shown with their emoji, name, date (without a
-  time if they have none), how long until them and their description, separated by ` · `. In the formatted version the
+- Reply: `m.text`, a header, one line per date and a summary. Dates are shown with their emoji, name, date with its
+  weekday (without a time if they have none), how long until them and their description, separated by ` · `. In the formatted version the
   header and the names are bold, the summary in italics, dates within the next 24 hours bold and past ones grey.
   ```
   Dates of this room
-  📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel
+  📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel
   1 date
   ```
-- Check: `^Dates of this room\n📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel\n1 date$`
+- Check: `^Dates of this room\n📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel\n1 date$`
 
 #### `date_show`, `date_next`
 
 `!date_show towel_day`, then `!date_next`
 
-- Reply to each: `m.text` `📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel`, the line of
+- Reply to each: `m.text` `📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel`, the line of
   [`date_list`](#date_list). There's no birthday in main, so `date_next` shows the date only.
-- Check: `^📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel$`
+- Check: `^📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel$`
 
 #### `date_add --yearly`
 
@@ -1267,8 +1267,9 @@ The bot encrypts its reactions in encrypted rooms, as clients like Element do: m
 without a year, e.g. `March 18`. The recurring dates added in main can't be today, so that the bot doesn't post their
 reminders in main while answering the following commands.
 
-- Reply: `m.notice` `Yearly date hobbit_day added for {month day} (in 3 months).` and reaction ✅.
-- Check: `^Yearly date hobbit_day added for {month day} \(in 3 months\)\. ‖ <reaction ✅>$`
+- Reply: `m.notice` `Yearly date hobbit_day added for {shown} (in 3 months).`, `{shown}` the date without the year as the
+  plugin shows it, with its weekday, e.g. `Do., 18.03.`, and reaction ✅.
+- Check: `^Yearly date hobbit_day added for {shown} \(in 3 months\)\. ‖ <reaction ✅>$`
 
 #### `date_add --weekly`
 
@@ -1286,19 +1287,19 @@ reminders in main while answering the following commands.
   one without the year:
   ```
   Dates of this room
-  📅 towel_day · 2030-05-25 · in {n} years · Don't forget your towel
+  📅 towel_day · Sa., 25.05.2030 · in {n} years · Don't forget your towel
   🔁 standup · tomorrow 09:00 · in {n} h · weekly · Have you tried turning it off and on again?
-  🔁 hobbit_day · {month day} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!
+  🔁 hobbit_day · {shown} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!
   1 date · 2 recurring dates
   ```
-- Check: `^Dates of this room\n📅 towel_day · 2030-05-25 · in \d+ years · Don't forget your towel\n🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?\n🔁 hobbit_day · {month day} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!\n1 date · 2 recurring dates$`
+- Check: `^Dates of this room\n📅 towel_day · Sa\., 25\.05\.2030 · in \d+ years · Don't forget your towel\n🔁 standup · tomorrow 09:00( · in \d+ h)? · weekly · Have you tried turning it off and on again\?\n🔁 hobbit_day · {shown} · in 3 months · yearly · Happy birthday, Bilbo and Frodo!\n1 date · 2 recurring dates$`
 
 #### `date_add —monthly`
 
 `!date_add payday 2024-01-31 —monthly`, with a dash as phones replace `--` with, a monthly date on the 31st
 
 - Reply: `m.notice` `Monthly date payday added for {day} (in {n} days).`, `{day}` the next 31st of a month, the last day of
-  shorter months, as `YYYY-MM-DD`, `today` or `tomorrow` (then without the distance), and reaction ✅.
+  shorter months, as e.g. `Sa., 31.01.2027`, `today` or `tomorrow` (then without the distance), and reaction ✅.
 - Check: `^Monthly date payday added for {day}( \(in \d+ days\))?\..*<reaction ✅>`, a reminder might come in between if
   `{day}` is today.
 
@@ -1314,7 +1315,7 @@ reminders in main while answering the following commands.
 `!date_add leap_day 2024-02-29 --yearly`. In years without February 29 it occurs on February 28 (`leap_day`).
 
 - Reply: `m.notice` `Yearly date leap_day added for {day} (in {n} months, {n}th anniversary).`, `{day}` the next
-  February 29 in leap years, February 28 in other years, as e.g. `February 28`, `today` or `tomorrow`, and reaction ✅.
+  February 29 in leap years, February 28 in other years, as e.g. `So., 28.02.`, `today` or `tomorrow`, and reaction ✅.
 - Check: `^Yearly date leap_day added for {day}( \(.*\))?\..*<reaction ✅>`
 
 #### `date_del leap_day`
@@ -1348,32 +1349,64 @@ carol in main: `!date_del fire_drill`
 
 #### `date_edit of the date`
 
-`!date_edit towel_day 2031-05-25`
+`!date_edit towel_day 25.05.2031`, day first
 
-- Reply: `m.notice` `Date towel_day changed to 2031-05-25 (in {n} years).` and reaction ✅.
-- Check: `^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$`
+- Reply: `m.notice` `Date towel_day changed to So., 25.05.2031 (in {n} years).` and reaction ✅.
+- Check: `^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$`
 
 #### `date_edit of the description`
 
 `!date_edit towel_day - "So long, and thanks for all the fish"`, `-` keeping the date
 
-- Reply: `m.notice` `Date towel_day changed to 2031-05-25 (in {n} years).` and reaction ✅.
-- Check: `^Date towel_day changed to 2031-05-25 \(in \d+ years\)\. ‖ <reaction ✅>$`
+- Reply: `m.notice` `Date towel_day changed to So., 25.05.2031 (in {n} years).` and reaction ✅.
+- Check: `^Date towel_day changed to So\., 25\.05\.2031 \(in \d+ years\)\. ‖ <reaction ✅>$`
 
 #### `date_show after date_edit`
 
 `!date_show towel_day`
 
-- Reply: `m.text` `📅 towel_day · 2031-05-25 · in {n} years · So long, and thanks for all the fish`
-- Check: `^📅 towel_day · 2031-05-25 · in \d+ years · So long, and thanks for all the fish$`
+- Reply: `m.text` `📅 towel_day · So., 25.05.2031 · in {n} years · So long, and thanks for all the fish`
+- Check: `^📅 towel_day · So\., 25\.05\.2031 · in \d+ years · So long, and thanks for all the fish$`
 
 #### `date_edit --once`
 
 `!date_edit hobbit_day --once`: the yearly date without a year becomes a single date, its next occurrence.
 
-- Reply: `m.notice` `Date hobbit_day changed to {date} (in 3 months).`, `{date}` 100 days from now as `YYYY-MM-DD`, and
-  reaction ✅.
+- Reply: `m.notice` `Date hobbit_day changed to {date} (in 3 months).`, `{date}` 100 days from now with its weekday, e.g.
+  `Do., 18.03.2027`, and reaction ✅.
 - Check: `^Date hobbit_day changed to {date} \(in 3 months\)\. ‖ <reaction ✅>$`
+
+#### `date_add of a numeric date, day first`
+
+`!date_add day_first "10.01.{year} 19:30"`, `{year}` five years from now. Numeric dates are read day first
+(`date_order: DMY`): January 10, which month first would be October 1.
+
+- Reply: `m.notice` `Date day_first added for {date}, 19:30 (in {n} years).`, `{date}` January 10 with its weekday, e.g.
+  `Do., 10.01.2031`, and reaction ✅.
+- Check: `^Date day_first added for {date}, 19:30 \(in \d+ years\)\. ‖ <reaction ✅>$`
+
+#### `date_del day_first`
+
+`!date_del day_first`
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
+
+#### `date_add of a numeric date without a year`
+
+`!date_add no_year {day}.{month}.`, 100 days from now without leading zeros or a year, e.g. `18.3.`: the next one to
+come.
+
+- Reply: `m.notice` `Date no_year added for {date} (in 3 months).`, `{date}` with its weekday and year, e.g.
+  `Do., 18.03.2027`, and reaction ✅.
+- Check: `^Date no_year added for {date} \(in 3 months\)\. ‖ <reaction ✅>$`
+
+#### `date_del no_year`
+
+`!date_del no_year`
+
+- Reply: reaction ✅.
+- Check: `<reaction ✅>`
 
 #### `dates are room-specific`
 
@@ -1452,7 +1485,7 @@ alice in birthdays, right after the announcement, while the bot may still be rea
 been posted:
 `!date_add panucci_pizza "in 3 days" "Pizza delivery for I. C. Wiener"`
 
-- Reply: `m.notice` `Date panucci_pizza added for {date} {HH:MM}.` and reaction ✅.
+- Reply: `m.notice` `Date panucci_pizza added for {date}, {HH:MM} (in 3 days).` and reaction ✅.
 - Check: `Date panucci_pizza added`
 
 That the date is kept is checked [at the end](#date-added-while-the-bot-posted-reminders-is-kept).
@@ -1461,8 +1494,9 @@ That the date is kept is checked [at the end](#date-added-while-the-bot-posted-r
 
 alice in birthdays, still while the bot waits: `!date_add carol 1985-{today}`
 
-- Reply: `m.notice` `Birthday of carol changed from 1985-{today} to today (turns {n}).` and reaction ✅.
-- Check: `Birthday of carol changed from 1985-\d\d-\d\d to today \(turns \d+\)\..*<reaction ✅>`
+- Reply: `m.notice` `Birthday of carol changed from {today}.1985 to today (turns {n}).`, `{today}` as `DD.MM`, and reaction
+  ✅.
+- Check: `Birthday of carol changed from \d\d\.\d\d\.1985 to today \(turns \d+\)\..*<reaction ✅>`
 
 That it isn't announced again is checked [at the end](#birthday-added-again-isnt-announced-again).
 

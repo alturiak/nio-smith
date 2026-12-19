@@ -16,5 +16,9 @@
 # Minimum number of minutes between the chat effects celebrating birthday persons in a room (default: 60)
 # celebration_interval: 60
 
+# The order of day, month and year in numeric dates: DMY (10.01.2027 is January 10), MDY (01/10/2027 is January 10) or
+# YMD. Dates starting with a four-digit year, like 2027-01-10, are always read as year, month and day (default: DMY)
+# date_order: DMY
+
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/dates/README.md"

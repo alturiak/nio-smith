@@ -7,7 +7,10 @@ their release, then under "Past". What counts as a breaking change is described 
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-None yet.
+### Plugin dates: numeric dates are read day first
+`10.01.2027` and `10/01/2027` are January 10, no longer October 1, and `10.1.` is the next January 10, no longer October
+1 or 10:01. Set `date_order: MDY` in `dates.yaml` to read them month first. Dates are shown as `Sa., 25.05.2030`
+instead of `2030-05-25`, yearly ones as `Mi., 22.09.` instead of `September 22`.
 
 ## Recent
 ### v0.1.1 (2026-12-19)

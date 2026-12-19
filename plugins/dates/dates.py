@@ -30,6 +30,8 @@ class Config:
     power_level: int = 50
     # minutes between two chat effects celebrating birthdays in a room at least
     celebration_interval: float = 60
+    # the order of day, month and year in numeric dates like 10.01.2027: DMY, MDY or YMD
+    date_order: str = "DMY"
 
 
 plugin = Plugin("dates", category="General", description="Stores dates and birthdays, posts reminders", config=Config, data_version=2)
@@ -89,7 +91,13 @@ REMINDER_EMOJI: str = "⏰"
 NOW_EMOJI: str = "🔔"
 # past dates, like the paused monitors of the uptimerobot plugin
 GREY_COLOR: str = "#687790"
-MONTHS: list[str] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+# weekdays as shown with dates, Monday first
+WEEKDAYS: list[str] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
+# the orders of day, month and year numeric dates can be read in, by the value of the configuration item date_order
+DATE_ORDERS: list[str] = ["DMY", "MDY", "YMD"]
+# a numeric date: 10.01.2027, 10.1., 10/01/27, 2027-01-10. Without a year, dates separated by dots need the dot after the
+# month, so that times like 10.30 aren't read as dates, and dates separated by slashes or dashes aren't read at all
+NUMERIC_DATE: re.Pattern = re.compile(r"(?<![\w.:/-])(\d{1,4})([./-])(\d{1,2})(?:\2(\d{2,4})?)?(?![\w:/-]|\.\d)")
 
 # time of the last chat effect posted for a birthday, by room
 last_tada: dict[str, datetime.datetime] = {}
@@ -105,6 +113,7 @@ async def read_settings(ctx: Context):
     settings = ctx.config
     reminder_time(warn=True)
     leap_day(warn=True)
+    date_order(warn=True)
 
 
 def reminder_time(warn: bool = False) -> datetime.time:
@@ -137,6 +146,20 @@ def leap_day(warn: bool = False) -> tuple[int, int] | None:
             logger.warning(f"dates: invalid leap_day {value!r}, using february_28 (valid: {', '.join(LEAP_DAY_OPTIONS)})")
         value = "february_28"
     return LEAP_DAY_OPTIONS[value]
+
+
+def date_order(warn: bool = False) -> str:
+    """
+    :param warn: whether to log an invalid value
+    :return: the order of day, month and year in numeric dates, from the configuration item date_order
+    """
+
+    value = str(settings.date_order).upper()
+    if value not in DATE_ORDERS:
+        if warn:
+            logger.warning(f"dates: invalid date_order {settings.date_order!r}, using DMY (valid: {', '.join(DATE_ORDERS)})")
+        value = "DMY"
+    return value
 
 
 @dataclass
@@ -357,27 +380,90 @@ def decode_date(text: str) -> tuple[datetime.date | datetime.datetime, bool]:
     return datetime.datetime.fromisoformat(text), True
 
 
-def parse_date(text: str, prefer_future: bool = True) -> datetime.date | datetime.datetime | None:
+def next_valid(year: int, month: int, day: int) -> datetime.date | None:
     """
-    Parse a date as entered by users
-    :param text: the date, in any format dateparser understands
-    :param prefer_future: whether to choose the next occurrence of dates without a year, e.g. "June 12"
-    :return: a date for dates without a time of day, a datetime with time zone otherwise: entered without one in local
-             time. None if the text isn't a date.
+    :return: the date in the year, or in the next one having it (February 29), None if no year has it
     """
 
-    settings: dict = {"RETURN_TIME_AS_PERIOD": True}
+    for candidate in range(year, year + 9):
+        try:
+            return datetime.date(candidate, month, day)
+        except ValueError:
+            if not 1 <= month <= 12 or not 1 <= day <= 31:
+                return None
+    return None
+
+
+def numeric_date(match: re.Match, prefer_future: bool) -> datetime.date | None:
+    """
+    Read a numeric date in the configured order (date_order), 4 digits first always as year-month-day
+    :param match: a match of NUMERIC_DATE
+    :param prefer_future: whether to choose the next occurrence of a date without a year, this year's otherwise
+    :return: the date, None if it isn't one
+    """
+
+    first, separator, second, third = match.group(1), match.group(2), match.group(3), match.group(4)
+    if len(first) == 4:
+        if third is None or len(third) > 2:
+            return None
+        year_text, month, day = first, int(second), int(third)
+    elif len(first) > 2 or (third is None and (separator != "." or not match.group(0).endswith("."))):
+        return None
+    elif date_order() == "YMD" and third is not None:
+        year_text, month, day = first, int(second), int(third)
+    elif date_order() == "MDY":
+        year_text, month, day = third, int(first), int(second)
+    else:
+        year_text, month, day = third, int(second), int(first)
+
+    if year_text is None:
+        today: datetime.date = datetime.date.today()
+        found: datetime.date | None = next_valid(today.year, month, day)
+        if found is not None and prefer_future and found < today:
+            found = next_valid(today.year + 1, month, day)
+        return found
+    year: int = int(year_text)
+    if len(year_text) <= 2:
+        # 27 is 2027, 68 is 1968: two-digit years are at most 20 years ahead
+        year += 2000 if 2000 + year <= datetime.date.today().year + 20 else 1900
+    try:
+        return datetime.date(year, month, day)
+    except ValueError:
+        return None
+
+
+def parse_date(text: str, prefer_future: bool = True) -> tuple[datetime.date | datetime.datetime, bool] | None:
+    """
+    Parse a date as entered by users
+    :param text: the date: numeric in the configured order (date_order) or in any format dateparser understands
+    :param prefer_future: whether to choose the next occurrence of dates without a year, e.g. "June 12"
+    :return: a date for dates without a time of day, a datetime with time zone otherwise: entered without one in local
+             time; and whether the year has been given. None if the text isn't a date.
+    """
+
+    year_given: bool | None = None
+    if match := NUMERIC_DATE.search(text):
+        day: datetime.date | None = numeric_date(match, prefer_future)
+        if day is None:
+            return None
+        year_given = match.group(4) is not None or len(match.group(1)) == 4
+        # dateparser reads the rest, e.g. the time of day, with the date as year-month-day
+        text = f"{text[:match.start()]}{day.isoformat()}{text[match.end():]}"
+
+    settings: dict = {"RETURN_TIME_AS_PERIOD": True, "DATE_ORDER": date_order()}
     if prefer_future:
         settings["PREFER_DATES_FROM"] = "future"
     data = DateDataParser(settings=settings).get_date_data(text)
     parsed: datetime.datetime | None = data.date_obj
     if parsed is None:
         return None
+    if year_given is None:
+        year_given = re.search(rf"(?<!\d){parsed.year}(?!\d)", text) is not None
     # dates entered without a time of day ("2030-05-25", "next friday") are parsed as midnight, relative ones ("tomorrow",
     # "in 88 days") at the current time of day
     if data.period != "time" and parsed.time() == datetime.time() and parsed.tzinfo is None:
-        return parsed.date()
-    return parsed.replace(microsecond=0).astimezone()
+        return parsed.date(), year_given
+    return parsed.replace(microsecond=0).astimezone(), year_given
 
 
 def entry_date(text: str, birthday: bool, repeat: str | None) -> tuple[datetime.date | datetime.datetime, bool] | None:
@@ -386,12 +472,13 @@ def entry_date(text: str, birthday: bool, repeat: str | None) -> tuple[datetime.
              without a time of day only keep their year if it has been given. None if the text isn't a date.
     """
 
-    parsed: datetime.date | datetime.datetime | None = parse_date(text, prefer_future=not (birthday or repeat))
-    if parsed is None:
+    result: tuple[datetime.date | datetime.datetime, bool] | None = parse_date(text, prefer_future=not (birthday or repeat))
+    if result is None:
         return None
+    parsed, year_given = result
     if birthday:
         parsed = day_of(parsed)
-    if repeat == "yearly" and not isinstance(parsed, datetime.datetime) and str(parsed.year) not in text:
+    if repeat == "yearly" and not isinstance(parsed, datetime.datetime) and not year_given:
         return parsed.replace(year=NO_YEAR), False
     return parsed, True
 
@@ -426,27 +513,37 @@ def localpart(user_id: str) -> str:
     return user_id[1:].split(":")[0]
 
 
-def day_name(day: datetime.date) -> str:
+def full_date(day: datetime.date) -> str:
     """
-    :return: "today", "tomorrow", "yesterday" or the date as YYYY-MM-DD
+    :return: a date with its weekday, e.g. "Sa., 25.05.2030"
     """
-
-    names: dict[int, str] = {0: "today", 1: "tomorrow", -1: "yesterday"}
-    return names.get((day - datetime.date.today()).days, day.isoformat())
+    return f"{WEEKDAYS[day.weekday()]}, {day:%d.%m.%Y}"
 
 
 def month_day(day: datetime.date) -> str:
-    return f"{MONTHS[day.month - 1]} {day.day}"
+    """
+    :return: the day and month of a date with its weekday, e.g. "Di., 22.09."
+    """
+    return f"{WEEKDAYS[day.weekday()]}, {day:%d.%m.}"
+
+
+def day_name(day: datetime.date) -> str:
+    """
+    :return: "today", "tomorrow", "yesterday" or the date with its weekday, e.g. "Sa., 25.05.2030"
+    """
+
+    names: dict[int, str] = {0: "today", 1: "tomorrow", -1: "yesterday"}
+    return names.get((day - datetime.date.today()).days, full_date(day))
 
 
 def stored_date(entry: Entry) -> str:
     """
-    :return: the date of an entry as entered: "1968-06-12", "June 12" without a year, "2030-05-25 11:00" with a time of day
+    :return: the date of an entry as entered: "12.06.1968", "12.06." without a year, "25.05.2030, 11:00" with a time of day
     """
 
     if entry.has_time:
-        return f"{entry.date.astimezone():%Y-%m-%d %H:%M}"
-    return entry.date.isoformat() if entry.year_known else month_day(entry.date)
+        return f"{entry.date.astimezone():%d.%m.%Y, %H:%M}"
+    return f"{entry.date:%d.%m.%Y}" if entry.year_known else f"{entry.date:%d.%m.}"
 
 
 def distance(days: int) -> str:
@@ -464,13 +561,18 @@ def distance(days: int) -> str:
 
 def when(entry: Entry, occurrence: datetime.date | datetime.datetime) -> str:
     """
-    :return: when an occurrence of an entry is, e.g. "2030-05-25", "today 14:03", for yearly ones without the year "June 12"
+    :return: when an occurrence of an entry is, e.g. "Sa., 25.05.2030", "Sa., 25.05.2030, 11:00", "today 14:03", for yearly
+             ones without the year "Di., 22.09."
     """
 
-    text: str = day_name(day_of(occurrence))
-    if entry.repeat == "yearly" and text not in ("today", "tomorrow"):
-        text = month_day(day_of(occurrence))
-    return f"{text} {occurrence:%H:%M}" if entry.has_time else text
+    day: datetime.date = day_of(occurrence)
+    text: str = day_name(day)
+    named: bool = text in ("today", "tomorrow", "yesterday")
+    if entry.repeat == "yearly" and not named:
+        text = month_day(day)
+    if not entry.has_time:
+        return text
+    return f"{text} {occurrence:%H:%M}" if named else f"{text}, {occurrence:%H:%M}"
 
 
 def relative(occurrence: datetime.date | datetime.datetime) -> str:
@@ -544,7 +646,7 @@ def date_line(entry: Entry, names: dict[str, str]) -> str:
 
 def summary(entry: Entry, names: dict[str, str]) -> str:
     """
-    :return: when an entry is next, for confirmations: "2030-05-25 (in 3 years)", "today (turns 59)"
+    :return: when an entry is next, for confirmations: "Sa., 25.05.2030 (in 3 years)", "today (turns 59)"
     """
 
     upcoming: datetime.date | datetime.datetime = entry.upcoming()
