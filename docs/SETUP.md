@@ -2,16 +2,14 @@ Setup
 ===
 
 ## Clone the repository
-Clone the repository to a path of your choice, e.g. `nio-smith`:
-If you're looking for a more stable experience, it's recommended to check out the latest tag:
+Clone the repository to a path of your choice, e.g. `nio-smith`. For a more stable experience, it's recommended to check
+out the latest tag:
 ```
-mkdir nio-smith
 git clone --branch v0.1.0 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 
 If you really want the latest development commits, e.g. to submit PRs, check out HEAD:
 ```
-mkdir nio-smith
 git clone https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 ## Dependencies
@@ -47,7 +45,7 @@ find plugins -name requirements.txt -exec pip install -r {} \;
 The bot's Matrix client on matrix-rust-sdk (`matrix.backend: rust` in the configuration) is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
 
-On Linux x86_64 with glibc 2.28 or later (Debian 11 and newer), `requirements.txt` (or `poetry install`) installs it from
+On Linux x86_64 with glibc 2.28 or later, `requirements.txt` (or `poetry install`) installs it from
 the release on code.pack.rocks, for the release you've checked out. If you've checked out HEAD, that's the module of the
 latest release, the bot logs a warning if its version doesn't match: build it from source then.
 
@@ -58,6 +56,27 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 pip install ./rust
 ```
 Repeat `pip install ./rust` after upgrading the bot.
+
+### Switching to the Rust client
+
+matrix-nio stays the default client for now. To switch to the Rust client:
+
+1. Back up the store (`storage.store_filepath`) and the plugins' data (`plugins/<name>/` in the data folder).
+2. Install `smith_matrix` as described above, and keep matrix-nio installed for the first start.
+3. Set `matrix.backend: rust` in `config.yaml`. Optionally, set `storage.store_passphrase` to encrypt the Rust client's
+   store (`<store_filepath>/rust/`): it can't be read without it anymore.
+4. Start the bot. On its first start, it syncs matrix-nio's device one last time, logs in as a new device signed with
+   the bot's cross-signing keys, takes over its room keys, logs out the old device and continues from matrix-nio's last
+   sync. Users don't have to verify the bot again, and commands sent while it was down are answered once. The first
+   start takes longer, as the Rust client syncs all rooms once.
+
+On that start, `matrix.device_id` names the store of matrix-nio's device to move from. Without it, the bot moves from
+the only device matrix-nio has a store of, and refuses to start if there are stores of several devices, naming them.
+Afterwards, `matrix.device_id` isn't needed anymore.
+
+Going back to matrix-nio afterwards needs a new `matrix.device_id` and the old device's store
+(`<store_filepath>/<user_id>_<device_id>.db`) removed, as the old device has been logged out. matrix-nio logs in as a
+new device then.
 
 ## Configuration
 
@@ -74,12 +93,12 @@ Edit the config file. The `matrix` section must be modified at least.
 With encryption enabled, the bot backs up its keys on the homeserver (`matrix.key_backup`), encrypted with a recovery
 key, which it creates on its first start, logs once and saves in its store as `recovery_key`:
 ```
-core.keybackup [WARNING] Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
+Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys can be restored ...
 ```
 Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
 bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
-using its backup instead of replacing it. Its room keys aren't restored yet: future versions of nio-smith, built on
-matrix-rust-sdk, restore them from the backup with the recovery key, keeping the bot's encrypted history.
+using its backup instead of replacing it. On the Rust client (`matrix.backend: rust`), it restores its room keys from the
+backup as well, keeping the bot's encrypted history. matrix-nio doesn't restore room keys.
 
 ## Running
 
@@ -154,8 +173,9 @@ to the file `BUILD` next to `main.py` when deploying:
 git describe --tags --long --dirty --match "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --abbrev=7 > BUILD
 ```
 
-In case of changed requirements, repeat "Install Python dependencies". If you've built the Rust client from source,
-build it again.
+Run `pip install -r requirements.txt` again with every upgrade: each release changes it, as it installs the Rust
+client's module of the same version. Install the plugins' requirements again if they changed. If you've built the Rust
+client from source, build it again.
 
 Proceed with "Running" as usual.
 

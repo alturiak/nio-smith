@@ -30,8 +30,8 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
   `matrix.recovery_key`)
 - ✔ recovery of the cross-signing keys: if they're lost with the store directory, the bot restores them from secret
   storage with its recovery key (`matrix.recovery_key`), instead of replacing them
-- ❌ recovery of room keys: if the store directory is lost, the bot can't decrypt earlier messages anymore. Future
-  versions built on matrix-rust-sdk restore them from the backup with the recovery key
+- ✔ recovery of room keys on the Rust client (`matrix.backend: rust`): if the store directory is lost, the bot restores
+  them from the backup with its recovery key, and can decrypt earlier messages. matrix-nio can't
 
 ### Login
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer (see

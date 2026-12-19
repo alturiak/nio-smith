@@ -51,10 +51,9 @@ matrix:
   accept_unencrypted_reactions: true
   # With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver, encrypted with a
   # recovery key. With it, the bot restores its cross-signing keys if they're lost, keeping its identity, so that users
-  # don't have to verify it again. Future versions of nio-smith (built on matrix-rust-sdk) restore its room keys as well,
-  # keeping its encrypted history. The bot creates the recovery key on its first start with this, logs it once and saves
-  # it in the store as recovery_key: keep a copy outside the store, e.g. in a password manager. Set this to false to turn
-  # the backup off.
+  # don't have to verify it again. With `rust`, it restores its room keys as well, keeping its encrypted history. The
+  # bot creates the recovery key on its first start with this, logs it once and saves it in the store as recovery_key:
+  # keep a copy outside the store, e.g. in a password manager. Set this to false to turn the backup off.
   key_backup: true
   # The recovery key, if it isn't in the store, e.g. after the store was lost, or if the account's backup has been set
   # up with another client: the bot restores its cross-signing keys with it, and keeps using that backup. If the account
