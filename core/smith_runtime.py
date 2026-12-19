@@ -1,7 +1,7 @@
 """
 Runs plugins written for the plugin interface `smith_api`: reads their configuration, creates the contexts of their
 handlers, parses the arguments of commands, and keeps the last runs of their timers and their dynamic registrations
-(core/smith_registry.py), offering their timers and scheduled calls to the scheduler (core/scheduler.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services on matrix-nio.
+(core/smith_registry.py), offering their timers and scheduled calls to the scheduler (core/scheduler.py). The plugin loader finds what to run, core/smith_host.py offers the bot's services, built on the backend.
 """
 
 import datetime
@@ -15,15 +15,15 @@ from collections.abc import Callable
 from typing import Any
 
 import yaml
-from nio import AsyncClient
 
 from core import paths, roommap
 from core.compat.legacy import PluginView
 from core.compat.state import holds_dynamic_registrations, read_old_state
-from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
+from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
 from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
-from core.smith_host import NioHost
+from core.backend import Backend
+from core.smith_host import BackendHost
 from core.smith_registry import EVENT_TYPES as REGISTRY_EVENT_TYPES
 from core.smith_registry import ButtonRecord, CommandRecord, Registry, ScheduledRecord, WatchRecord, replaced
 from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
@@ -47,11 +47,11 @@ STATE_FORMAT: str = "smith_api"
 STATE_VERSION: int = 1
 
 
-class PluginHost(NioHost):
+class PluginHost(BackendHost):
     """The services of the bot for one plugin, with its dynamic registrations"""
 
-    def __init__(self, runtime: "SmithPlugin", client: AsyncClient, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
-        super().__init__(client, command_prefix, runtime.name, config, data, tz, runtime.plugin.privileged)
+    def __init__(self, runtime: "SmithPlugin", backend: Backend, command_prefix: str, config: Any, data: Data, tz: datetime.tzinfo):
+        super().__init__(backend, command_prefix, runtime.name, config, data, tz, runtime.plugin.privileged)
         self.__runtime: SmithPlugin = runtime
         self.__registry: Registry = runtime.registry
 
@@ -196,7 +196,7 @@ def help_of(handler: Callable) -> str:
 class SmithPlugin(LoadedPlugin):
     """A plugin written for smith_api, as the plugin loader sees it"""
 
-    def __init__(self, plugin: Plugin, client: AsyncClient, command_prefix: str, tz: datetime.tzinfo = datetime.UTC):
+    def __init__(self, plugin: Plugin, backend: Backend, command_prefix: str, tz: datetime.tzinfo = datetime.UTC):
         """
         :param tz: the bot's time zone
         :raises ConfigError: if the plugin's configuration can't be read or doesn't match what it declares, e.g. a time of
@@ -233,7 +233,7 @@ class SmithPlugin(LoadedPlugin):
         self.registry: Registry = Registry(plugin, self.__registrations_changed)
         # the loaded plugins as help shows them, set by the plugin loader
         self.plugin_summaries: Callable[[], list[PluginSummary]] = lambda: []
-        self.host: PluginHost = PluginHost(self, client, command_prefix, self.config, Data(self.__store), tz)
+        self.host: PluginHost = PluginHost(self, backend, command_prefix, self.config, Data(self.__store), tz)
 
         # the options of the declarations, read from the configuration, rooms moved by room upgrades
         self.__commands: dict[str, tuple[CommandDeclaration, CommandInfo]] = {
@@ -344,7 +344,7 @@ class SmithPlugin(LoadedPlugin):
         except MatrixRequestError as err:
             logger.warning(f"Could not tell {ctx.sender.id} in {ctx.room.id}: {err}")
 
-    def command_call(self, name: str, line: str, message: Message, origin: Origin) -> Call:
+    def command_call(self, name: str, line: str, message: Message) -> Call:
         return Call(f"command {name}", functools.partial(self.__run_command, name, line.split()[1:], message))
 
     async def __run_command(self, name: str, args: list[str], message: Message) -> None:
@@ -382,7 +382,7 @@ class SmithPlugin(LoadedPlugin):
             return
         await self.__run(EventContext(self.host, event, self.host.watch_of(watch)), self.plugin.handlers[watch.handler], [], what)
 
-    def event_calls(self, event: Message | Reaction, origin: Origin) -> list[Call]:
+    def event_calls(self, event: Message | Reaction) -> list[Call]:
         calls: list[Call] = [
             Call(
                 f"{type(event).__name__} in {declaration.handler.__qualname__}",
@@ -398,7 +398,7 @@ class SmithPlugin(LoadedPlugin):
         ]
         return calls + [self.__watch_call(watch, event) for watch in self.registry.watches if watch.matches(event)]
 
-    def edit_calls(self, edit: Edit, origin: Origin, has_commands: bool) -> list[EditCall]:
+    def edit_calls(self, edit: Edit, has_commands: bool) -> list[EditCall]:
         calls: list[EditCall] = []
         for watch in self.registry.watches:
             if not watch.matches(edit):
@@ -432,7 +432,7 @@ class SmithPlugin(LoadedPlugin):
             return
         await self.__run(EventContext(self.host, edit), declaration.handler, [], f"Edit in {declaration.handler.__qualname__}")
 
-    def button_call(self, reaction: Reaction, origin: Origin) -> ButtonCall | None:
+    def button_call(self, reaction: Reaction) -> ButtonCall | None:
         button: ButtonRecord | None = self.registry.button(reaction.room_id, reaction.relates_to, reaction.key)
         if button is None or reaction.id == button.reaction_id:
             return None

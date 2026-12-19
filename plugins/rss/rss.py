@@ -215,15 +215,41 @@ def compose_item(config: Config, entry: dict[str, Any]) -> str:
         if preview != title:
             lines.append(escape(preview, line_start=True))
 
+    if details := item_details(entry):
+        lines.append(details)
+
+    return "  \n".join(lines)
+
+
+def item_details(entry: dict[str, Any]) -> str:
+    """
+    Author and date of a feed's item
+    :param entry: the item as parsed by feedparser
+    :return: the details in italics, empty if the item has neither
+    """
+
     details: list[str] = []
     if author := " ".join(str(entry.get("author") or "").split()):
         details.append(escape(author))
     if published := entry_time(entry):
         details.append(published.strftime("%Y-%m-%d %H:%M"))
-    if details:
-        lines.append(f"*{' · '.join(details)}*")
+    return f"*{' · '.join(details)}*" if details else ""
 
-    return "  \n".join(lines)
+
+def compose_title(feed: Feed, entry: dict[str, Any]) -> str:
+    """
+    Format a feed's item in one line, for feeds showing titles only: the feed's name, the item's title as a link, its author
+    and date
+    :param feed: the subscribed feed
+    :param entry: the item as parsed by feedparser
+    :return: the line
+    """
+
+    title: str = " ".join(str(entry.get("title") or "").split()) or "(untitled)"
+    line: str = f"**{link(feed_name(feed), feed.get('link'))}**: {link(title, entry.get('link'))}"
+    if details := item_details(entry):
+        line += f" · {details}"
+    return line
 
 
 def feed_name(feed: Feed) -> str:
@@ -238,8 +264,8 @@ def feed_name(feed: Feed) -> str:
 
 def compose_message(config: Config, feed: Feed, entries: list[dict[str, Any]]) -> str:
     """
-    Format a message about a feed's new items, the most recent first. If there are more than max_items or the message gets
-    too long, the oldest ones are left out
+    Format a message about a feed's new items, the most recent first, one line each for feeds showing titles only. If there
+    are more than max_items or the message gets too long, the oldest ones are left out
     :param feed: the subscribed feed
     :param entries: its new items, newest first
     :return: the message
@@ -249,9 +275,19 @@ def compose_message(config: Config, feed: Feed, entries: list[dict[str, Any]]) -
     shown: list[dict[str, Any]] = entries[:max_items]
     while True:
         count: int = len(entries)
+        hidden: int = count - len(shown)
+        if feed.get("titles_only"):
+            lines: list[str] = [compose_title(feed, entry) for entry in shown]
+            if hidden:
+                lines.append(f"*{hidden} older new item{'s' if hidden != 1 else ''} not shown*")
+            message: str = "  \n".join(lines)
+            if len(message) <= MAX_MESSAGE_LENGTH or len(shown) == 1:
+                return message[:MAX_MESSAGE_LENGTH]
+            shown = shown[:-1]
+            continue
         header: str = f"**{link(feed_name(feed), feed.get('link'))}**: {count} new item{'s' if count != 1 else ''}"
-        message: str = header + "\n\n" + "\n\n".join(compose_item(config, entry) for entry in shown)
-        if hidden := count - len(shown):
+        message = header + "\n\n" + "\n\n".join(compose_item(config, entry) for entry in shown)
+        if hidden:
             message += f"\n\n*{hidden} older new item{'s' if hidden != 1 else ''} not shown*"
         if len(message) <= MAX_MESSAGE_LENGTH or len(shown) == 1:
             return message[:MAX_MESSAGE_LENGTH]
@@ -415,19 +451,41 @@ async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) 
 
 # --- commands
 
-NO_FEEDS: str = "This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`."
+NO_FEEDS: str = "This room isn't subscribed to any feeds. Add one with `rss_add [--titles] <url> [label]`."
+TITLES_FLAG: str = "--titles"
+
+
+def find_feed(room_feeds: dict[str, Feed], url: str) -> Feed | None:
+    """
+    A feed of a room, given by its url or its number in rss_list
+    :param room_feeds: the room's feeds by url
+    :param url: the url or number
+    :return: the feed, None if the room isn't subscribed to it
+    """
+
+    urls: list[str] = list(room_feeds)
+    if url.isdigit() and 1 <= int(url) <= len(urls):
+        url = urls[int(url) - 1]
+    return room_feeds.get(url)
 
 
 @plugin.command(power_level=lambda config: config.power_level)
 async def rss_add(ctx: CommandContext, *args: str):
     """
-    `rss_add <url> [label]` - subscribe this room to a feed
+    `rss_add [--titles] <url> [label]` - subscribe this room to a feed
 
-    Its most recent item is posted, its current items are marked as seen: only items added later are posted.
+    Its most recent item is posted, its current items are marked as seen: only items added later are posted. With
+    `--titles`, new items are posted in one line each, with their title, author and date.
     """
 
+    titles_only: bool = bool(args) and args[0] == TITLES_FLAG
+    if titles_only:
+        args = args[1:]
     if not args or not urlsplit(args[0]).scheme:
-        raise UserError("Usage: `rss_add <url> [label]`, e.g. `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`")
+        raise UserError(
+            "Usage: `rss_add [--titles] <url> [label]`, e.g. `rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`, "
+            "with `--titles` to post only the titles of new items"
+        )
 
     url: str = args[0]
     label: str = " ".join(args[1:])
@@ -453,6 +511,7 @@ async def rss_add(ctx: CommandContext, *args: str):
         "seen": remember(parsed, []),
         "newest": newest_time(parsed.entries),
         "error": None,
+        "titles_only": titles_only,
     }
     update_details(feed, parsed, etag, modified)
     feeds.setdefault(room_id, {})[url] = feed
@@ -462,7 +521,7 @@ async def rss_add(ctx: CommandContext, *args: str):
     message: str = f"Subscribed to **{link(feed_name(feed), feed.get('link'))}** ({count} item{'s' if count != 1 else ''}). New items will be posted here."
     if parsed.entries:
         latest: dict[str, Any] = new_entries(parsed, [])[0]
-        message += "\n\nThe most recent item:\n\n" + compose_item(ctx.config, latest)
+        message += "\n\nThe most recent item:\n\n" + (compose_title(feed, latest) if titles_only else compose_item(ctx.config, latest))
     await ctx.reply(message[:MAX_MESSAGE_LENGTH], link_previews=False)
 
 
@@ -475,18 +534,37 @@ async def rss_remove(ctx: CommandContext, *args: str):
 
     feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
     room_feeds: dict[str, Feed] = feeds.get(ctx.room.id, {})
-    urls: list[str] = list(room_feeds)
-    url: str = args[0]
-    if url.isdigit() and 1 <= int(url) <= len(urls):
-        url = urls[int(url) - 1]
-    if url not in room_feeds:
+    if not (feed := find_feed(room_feeds, args[0])):
         raise UserError(f"This room isn't subscribed to {escape(args[0])}.")
 
-    feed: Feed = room_feeds.pop(url)
+    del room_feeds[feed["url"]]
     if not room_feeds:
         del feeds[ctx.room.id]
     await ctx.data.set("feeds", feeds)
     await ctx.reply(f"Unsubscribed from {escape(feed_name(feed))}.")
+
+
+@plugin.command(power_level=lambda config: config.power_level)
+async def rss_titles(ctx: CommandContext, *args: str):
+    """
+    `rss_titles <url or number> [on|off]` - post only the titles of a feed's new items, or with previews again
+
+    With `on`, the default, new items are posted in one line each, with the feed's name, their title, author and date.
+    """
+
+    if len(args) not in (1, 2) or (len(args) == 2 and args[1].lower() not in ("on", "off")):
+        raise UserError("Usage: `rss_titles <url or number> [on|off]`, see `rss_list` for the numbers")
+
+    feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
+    if not (feed := find_feed(feeds.get(ctx.room.id, {}), args[0])):
+        raise UserError(f"This room isn't subscribed to {escape(args[0])}.")
+
+    feed["titles_only"] = len(args) == 1 or args[1].lower() == "on"
+    await ctx.data.set("feeds", feeds)
+    if feed["titles_only"]:
+        await ctx.reply(f"New items of {escape(feed_name(feed))} are posted with their titles only.")
+    else:
+        await ctx.reply(f"New items of {escape(feed_name(feed))} are posted with previews.")
 
 
 @plugin.command()
@@ -502,6 +580,8 @@ async def rss_list(ctx: CommandContext):
     lines: list[str] = [f"**Feeds of this room** (checked every {'minute' if interval == 1 else f'{interval} minutes'})  "]
     for number, feed in enumerate(room_feeds.values(), start=1):
         line: str = f"{number}. {link(feed_name(feed), feed.get('link'))}: {escape(feed['url'])}"
+        if feed.get("titles_only"):
+            line += " (titles only)"
         if feed.get("error"):
             line += f" ⚠️ {escape(feed['error'])}"
         lines.append(line)

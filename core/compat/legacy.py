@@ -1,6 +1,7 @@
 """
 The adapter between the plugin loader and plugins of the old interface (core/compat/plugin.py): runs their commands, hooks,
-buttons and timers with matrix-nio's objects, as they expect them. Also shows plugins of the new interface to plugins of
+buttons and timers with the nio-like client, rooms and events of the compatibility layer (core/compat/client.py), built on
+the backend. Also shows plugins of the new interface to plugins of
 the old one as they know plugins, e.g. to help.
 """
 
@@ -10,10 +11,10 @@ import logging
 import time
 from typing import Any
 
-from nio import AsyncClient
-
+from core.backend import Backend
 from core.bot_commands import Command
-from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin, Origin
+from core.compat.client import CompatClient, CompatRoom, compat_event
+from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
 from core.compat.plugin import Plugin, PluginButton, PluginCommand, PluginHook
 from core.scheduler import MAX_SLEEP, Daily, Hourly, Interval, Job, Schedule
 from core.timer import Timer
@@ -45,16 +46,18 @@ def relates_to(event: Message | Reaction | Edit) -> str | None:
 class LegacyPlugin(LoadedPlugin):
     """A plugin of the old interface, as the plugin loader sees it"""
 
-    def __init__(self, plugin: Plugin, client: AsyncClient, config: Any, plugin_loader: Any):
+    def __init__(self, plugin: Plugin, backend: Backend, config: Any, plugin_loader: Any):
         self.plugin: Plugin = plugin
         self.name = plugin.name
         self.category = plugin.category
         self.description = plugin.description
         self.doc_url = plugin.doc_url
-        self.__client: AsyncClient = client
+        self.__backend: Backend = backend
+        # what the plugin gets instead of matrix-nio's client
+        self.__client: CompatClient = CompatClient(backend, plugin.name)
         self.__config: Any = config
         self.__plugin_loader: Any = plugin_loader
-        plugin._set_client(client)
+        plugin._set_client(self.__client)
         plugin.command_prefix = config.command_prefix
         # when timers which failed are tried again, by name
         self.__retries: dict[str, float] = {}
@@ -81,29 +84,30 @@ class LegacyPlugin(LoadedPlugin):
     def event_types(self) -> list[str]:
         return [event_type for event_type, hooks in self.plugin._get_hooks().items() if hooks]
 
-    def command_call(self, name: str, line: str, message: Message, origin: Origin) -> Call:
-        command: Command = Command(self.__client, self.__config, line, origin.room, origin.event, self.__plugin_loader)
+    def command_call(self, name: str, line: str, message: Message) -> Call:
+        room: CompatRoom = CompatRoom(self.__backend, message.room_id, self.name)
+        command: Command = Command(self.__client, self.__config, line, room, compat_event(message), self.__plugin_loader)
         return Call(line.split()[0].lower(), functools.partial(self.plugin.commands[name].method, command))
 
-    def event_calls(self, event: Message | Reaction, origin: Origin) -> list[Call]:
+    def event_calls(self, event: Message | Reaction) -> list[Call]:
         event_type: str = "m.reaction" if isinstance(event, Reaction) else "m.room.message"
         related: str | None = relates_to(event)
         return [
-            Call(f"hook {hook.method} on {origin.room} for {origin.event}", functools.partial(hook.method, self.__client, event.room_id, origin.event))
+            Call(f"hook {hook.method} on {event.room_id} for {event.id}", functools.partial(hook.method, self.__client, event.room_id, compat_event(event)))
             for hook in self.plugin._get_hooks().get(event_type, [])
             if (not hook.room_id_list or event.room_id in hook.room_id_list)
             and (not hook.event_ids or (related in hook.event_ids and not hook.is_expired(related)))
         ]
 
-    def edit_calls(self, edit: Edit, origin: Origin, has_commands: bool) -> list[EditCall]:
+    def edit_calls(self, edit: Edit, has_commands: bool) -> list[EditCall]:
         return [
-            EditCall(f"hook {hook.method} on {edit.room_id} for {origin.event}", hook.lifetime(), functools.partial(self.__run_edit_hook, hook, edit, origin))
+            EditCall(f"hook {hook.method} on {edit.room_id} for {edit.id}", hook.lifetime(), functools.partial(self.__run_edit_hook, hook, edit))
             for hook in self.plugin._get_hooks().get("m.replace", [])
             if (not hook.room_id_list or edit.room_id in hook.room_id_list)
             and ((edit.replaces in hook.event_ids and not hook.is_expired(edit.replaces)) if hook.event_ids else not has_commands)
         ]
 
-    async def __run_edit_hook(self, hook: PluginHook, edit: Edit, origin: Origin, latest: bool) -> None:
+    async def __run_edit_hook(self, hook: PluginHook, edit: Edit, latest: bool) -> None:
         """
         Call the method of an "m.replace"-hook with the context stored for the edited message, see Plugin.set_hook_context().
         Hooks without event ids only receive edits of messages without a context if the edited message has been the room's
@@ -118,9 +122,9 @@ class LegacyPlugin(LoadedPlugin):
         if not hook.event_ids and context is None and not latest:
             logger.debug(f"Not passing edit {edit.id} to {hook.method}: {edit.replaces} isn't the most recent message in {edit.room_id}")
             return
-        await hook.method(self.__client, edit.room_id, origin.event, context)
+        await hook.method(self.__client, edit.room_id, compat_event(edit), context)
 
-    def button_call(self, reaction: Reaction, origin: Origin) -> ButtonCall | None:
+    def button_call(self, reaction: Reaction) -> ButtonCall | None:
         button: PluginButton | None = self.plugin._get_button(reaction.room_id, reaction.relates_to, reaction.key)
         if button is None:
             return None

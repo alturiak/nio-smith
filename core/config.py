@@ -10,6 +10,9 @@ from core.scheduler import timezone
 
 logger = logging.getLogger()
 
+# the Matrix clients matrix.backend chooses from
+BACKENDS: tuple[str, ...] = ("nio", "rust")
+
 # event types whose "handling event" lines of matrix-nio are dropped, see NioLogFilter
 ROOM_MESSAGE_TYPES: tuple[str, ...] = ("RoomMessageText", "RoomMessageNotice")
 # lines matrix-nio logs at INFO that are logged at DEBUG, by logger: how they start or end
@@ -29,7 +32,7 @@ NIO_DEBUG_LINES: dict[str, tuple[str, ...]] = {
 class NioLogFilter(logging.Filter):
     """
     Logs routine lines of matrix-nio at DEBUG instead of INFO, dropping them if the bot doesn't log at DEBUG:
-    - every room event it handles, without its content. For messages and notices, core.callbacks logs them at DEBUG
+    - every room event it handles, without its content. For messages and notices, core.nio_backend logs them at DEBUG
       with their room and text, so these are dropped
     - the group sessions of encrypted rooms (NIO_DEBUG_LINES)
     """
@@ -103,6 +106,10 @@ class Config:
         self.device_id = self._get_cfg(["matrix", "device_id"], required=True)
         self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template")
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
+        # the Matrix client: matrix-nio, or the Rust module once it's available (docs/RUST_REWRITE.md on the rust-rewrite branch)
+        self.backend: str = self._get_cfg(["matrix", "backend"], default="nio", required=False)
+        if self.backend not in BACKENDS:
+            raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {self.backend}")
         self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=False)
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.exclude_insecure_devices = self._get_cfg(["matrix", "exclude_insecure_devices"], default=True, required=False)

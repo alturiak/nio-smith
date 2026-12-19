@@ -523,6 +523,60 @@ class FeedServer:
         return web.Response(text="<html><body>Not a feed</body></html>", content_type="text/html")
 
 
+class ForgejoServer:
+    """Serves the API of the Forgejo repositories the projects plugin pulls issues from"""
+
+    def __init__(self):
+        # the issues of the repository: number, title, thumbs-up reactions and labels
+        self.issues: list[dict] = [
+            {"number": 42, "title": "Find the Heart of Gold", "votes": 2, "labels": ["good-first-issue"]},
+            {"number": 43, "title": "Build a hyperdrive", "votes": 0, "labels": ["good-first-issue"]},
+            {"number": 44, "title": "Don't panic", "votes": 1, "labels": ["later"]},
+        ]
+        self.runner: web.AppRunner | None = None
+        self.port: int = 0
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/api/v1/repos/alturiak/broken/issues", self.broken)
+        # the issues as Forgejo serves them: reactions one per user, pull requests in the list
+        app.router.add_get("/api/v1/repos/alturiak/towel/issues", self.towel_issues)
+        app.router.add_get("/api/v1/repos/alturiak/towel/issues/{number}/reactions", self.towel_reactions)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        self.port = site._server.sockets[0].getsockname()[1]
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    async def towel_issues(self, request: web.Request) -> web.Response:
+        label: str = request.query.get("labels", "")
+        issues = [
+            {"number": issue["number"], "title": issue["title"], "labels": [{"name": name} for name in issue["labels"]], "pull_request": None}
+            for issue in self.issues
+            if not label or label in issue["labels"]
+        ]
+        # a pull request, which isn't an idea (Forgejo lists them with type=issues only if asked for all types)
+        issues.append({"number": 99, "title": "Improbability drive", "labels": [{"name": label}] if label else [], "pull_request": {"merged": False}})
+        return web.json_response(issues)
+
+    async def towel_reactions(self, request: web.Request) -> web.Response:
+        number: int = int(request.match_info["number"])
+        issue = next((issue for issue in self.issues if issue["number"] == number), None)
+        votes: int = issue["votes"] if issue else 0
+        return web.json_response([{"user": {"login": f"dent{n}"}, "content": "+1"} for n in range(votes)] + [{"user": {"login": "zaphod"}, "content": "heart"}])
+
+    async def broken(self, request: web.Request) -> web.Response:
+        return web.json_response({"message": "Not Found"}, status=404)
+
+
 # port of the UptimeRobot API served by the script, testenv.py configures it as the uptimerobot plugin's base_url
 UPTIMEROBOT_PORT = 8490
 
@@ -903,6 +957,8 @@ async def run(args) -> bool:
     users = (alice, bob, carol, alice_unsigned)
     feed_server = FeedServer()
     await feed_server.start()
+    forgejo_server = ForgejoServer()
+    await forgejo_server.start()
     status_server = StatusPageServer(args.uptimerobot_port)
     await status_server.start()
     frontend_server = FrontendServer(args.frontends_port)
@@ -1537,6 +1593,247 @@ async def run(args) -> bool:
         await expect("quote_unshare", alice, main, f"quote_unshare {plain}", rf"^Quotes of this room are no longer shared with plain {re.escape(stamp)}")
         await expect("unshared quotes aren't shown", alice, plain, f"quote {first_qid}", r"^Error: no quotes stored$")
 
+        # --- projects: register projects, collect and vote on ideas, share them and pull a repository's issues
+        # project A has no repository, so the pull timer leaves it alone and the checks don't race with it
+        flux: str = f"Flux Capacitor {stamp}"
+        await expect("project_list without projects", alice, main, "project_list", r"^This room has no projects\.")
+        events = await expect("project_add", alice, main, f"project_add {flux}", rf"^Project \*\*{re.escape(flux)}\*\* registered as `(\d+)`, owned by alice\.")
+        added = re.search(r"registered as `(\d+)`", text(events))
+        pid_a: str = added[1] if added else "0"
+        await expect("project_add with a number as name", alice, main, "project_add 88", rf"^Usage: `{re.escape(p)}project_add <name>.*can't be a number$")
+        await expect(
+            "project_add of a project the room has",
+            alice,
+            main,
+            f"project_add {flux.lower()}",
+            rf"^This room has a project named {re.escape(flux.lower())} already\.$",
+        )
+        await expect(
+            "idea_add",
+            carol,
+            main,
+            f"idea_add {pid_a} Needs 1.21 gigawatts #42",
+            rf"^Added\. Idea `1` of \*\*{re.escape(flux)}\*\*: Needs 1\.21 gigawatts · #42\s+0 votes · react with 👍 or send `{re.escape(p)}vote {pid_a} 1` to vote\.$",
+        )
+        # the project is found by the beginning of its name
+        events = await expect("idea_add by the project's name", alice, main, "idea_add flux Plutonium from the Libyans", r"^Added\. Idea `2` of ")
+        idea_message: str = next((e.event_id for e in events if "Plutonium" in text([e])), "")
+
+        async def idea_message_reacted() -> bool:
+            return bool(idea_message) and any(
+                isinstance(e, ReactionEvent) and e.reacts_to == idea_message and e.key == "👍" and e.sender == bot for r, e in alice.received
+            )
+
+        check("bot reacts to an idea's message with 👍", await wait_for(idea_message_reacted, wait=15))
+        await expect("vote", carol, main, f"vote {pid_a} 1", rf"^Voted: idea `1` of \*\*{re.escape(flux)}\*\* \(Needs 1\.21 gigawatts\) has 1 vote\.$")
+        await expect("vote again takes it back", carol, main, f"vote {pid_a} 1", r"^Vote taken back: idea `1` .* has 0 votes\.$")
+        await expect("vote for an unknown idea", carol, main, f"vote {pid_a} 99", rf"^{re.escape(flux)} has no idea `99`\.$")
+        # a thumbs-up to the idea's message is a vote, once per user, shown by editing the message
+        events = await bob.react(main, idea_message, "👍", wait=FEDERATION_WAIT)
+        check("reaction to an idea is a vote", any("1 vote ·" in edited for edited in edits_of(events, idea_message)), text(events))
+        await expect(
+            "idea_list",
+            alice,
+            main,
+            f"idea_list {pid_a}",
+            rf"^\*\*Ideas for {re.escape(flux)}\*\* \(`{pid_a}`\):\s+- `2` Plutonium from the Libyans · 1 vote\s+- `1` Needs 1\.21 gigawatts · 0 votes · #42\s+`{re.escape(p)}vote {pid_a} <idea>`",
+        )
+        # ideas are resolved and reopened by whoever added them, the project's owner or a moderator: carol added idea 1, alice idea 2
+        await expect(
+            "idea_resolve by someone else",
+            carol,
+            main,
+            f"idea_resolve {pid_a} 2",
+            rf"^Only whoever added idea `2`, the owner of {re.escape(flux)} or a moderator can resolve it\.$",
+        )
+        await expect("idea_resolve", carol, main, f"idea_resolve {pid_a} 1", rf"^Idea `1` of \*\*{re.escape(flux)}\*\* resolved: Needs 1\.21 gigawatts$")
+        await expect("idea_resolve of a resolved idea", carol, main, f"idea_resolve {pid_a} 1", rf"^Idea `1` of {re.escape(flux)} is resolved already\.$")
+        await expect(
+            "resolved ideas are hidden",
+            alice,
+            main,
+            f"idea_list {pid_a}",
+            rf"^\*\*Ideas for {re.escape(flux)}\*\* \(`{pid_a}`\):\s+- `2` Plutonium from the Libyans · 1 vote\s+\*1 resolved idea not shown\*",
+        )
+        await expect(
+            "vote for a resolved idea",
+            bob,
+            main,
+            f"vote {pid_a} 1",
+            rf"^Idea `1` of {re.escape(flux)} is resolved, `{re.escape(p)}idea_reopen {pid_a} 1` reopens it\.$",
+            wait=FEDERATION_WAIT,
+        )
+        await expect("idea_reopen", alice, main, f"idea_reopen {pid_a} 1", rf"^Idea `1` of \*\*{re.escape(flux)}\*\* reopened: Needs 1\.21 gigawatts$")
+        await expect("idea_reopen of an open idea", alice, main, f"idea_reopen {pid_a} 1", rf"^Idea `1` of {re.escape(flux)} isn't resolved\.$")
+        await expect(
+            "project_list",
+            alice,
+            main,
+            "project_list",
+            rf"^\*\*Projects of this room:\*\*\s+- `{pid_a}` \*\*{re.escape(flux)}\*\* · 2 ideas · owner alice$",
+        )
+        # sharing with plain: only the owner, with a room the bot and the owner are in
+        await expect("project_share by someone else than the owner", bob, main, f"project_share {pid_a} {plain}", r"^Only the owner of .*, can share it\.$")
+        await expect(
+            "project_share with a room the bot isn't in",
+            alice,
+            main,
+            f"project_share {pid_a} !doesnotexist:localhost",
+            r"^I'm not in the room `!doesnotexist:localhost`, project not shared\.$",
+        )
+        await expect(
+            "project_share",
+            alice,
+            main,
+            f"project_share {pid_a} {plain}",
+            rf"^\*\*{re.escape(flux)}\*\* is now shared with plain {re.escape(stamp)} \(`{re.escape(plain)}`\)\.$",
+        )
+
+        def posted_in(room: str, message: str):
+            # whether the bot has posted a message containing the text to the room
+            async def posted() -> bool:
+                return any(r == room and message in text([e]) for r, e in alice.received)
+
+            return posted
+
+        shared_from_main: str = f"This room now shows the project **{flux}** (`{pid_a}`), shared by {alice.user_id} from main {stamp}"
+        check("project_share announces it in the other room", await wait_for(posted_in(plain, shared_from_main), wait=15))
+        await expect(
+            "project_share lists the rooms", alice, main, f"project_share {pid_a}", rf"is shown in:\s+- main {re.escape(stamp)}.*\s+- plain {re.escape(stamp)}"
+        )
+        await expect("shared project is shown", alice, plain, "project_list", rf"`{pid_a}` \*\*{re.escape(flux)}\*\* .* · also in main {re.escape(stamp)}")
+        await expect(
+            "ideas are added in a shared room", alice, plain, f"idea_add {pid_a} Hoverboard", rf"^Added\. Idea `3` of \*\*{re.escape(flux)}\*\*: Hoverboard"
+        )
+        # all rooms showing a project work with it the same way: plain unshares it from main, where it was registered, and
+        # shares it with main again
+        await expect(
+            "project_unshare of the room it was registered in",
+            alice,
+            plain,
+            f"project_unshare {pid_a} {main}",
+            rf"^\*\*{re.escape(flux)}\*\* is no longer shown in main {re.escape(stamp)} \(`{re.escape(main)}`\)\.$",
+        )
+        unshared_from_plain: str = f"This room no longer shows the project **{flux}** (`{pid_a}`), unshared by {alice.user_id} from plain {stamp}"
+        check("project_unshare tells the other room", await wait_for(posted_in(main, unshared_from_plain), wait=15))
+        await expect("an unshared project isn't shown in the room it was registered in", alice, main, "project_list", r"^This room has no projects\.")
+        await expect(
+            "project_unshare of the last room",
+            alice,
+            plain,
+            f"project_unshare {pid_a} {plain}",
+            rf"^plain {re.escape(stamp)} \(`{re.escape(plain)}`\) is the only room showing {re.escape(flux)}, `{re.escape(p)}project_remove {pid_a}` removes it\.$",
+        )
+        await expect(
+            "project_share from a room it was shared with",
+            alice,
+            plain,
+            f"project_share {pid_a} {main}",
+            rf"^\*\*{re.escape(flux)}\*\* is now shared with main",
+        )
+        shared_from_plain: str = f"This room now shows the project **{flux}** (`{pid_a}`), shared by {alice.user_id} from plain {stamp}"
+        check("project_share from a room it was shared with announces it", await wait_for(posted_in(main, shared_from_plain), wait=15))
+        await expect(
+            "project_unshare",
+            alice,
+            main,
+            f"project_unshare {pid_a} {plain}",
+            rf"^\*\*{re.escape(flux)}\*\* is no longer shown in plain {re.escape(stamp)} \(`{re.escape(plain)}`\)\.$",
+        )
+        unshared_from_main: str = f"This room no longer shows the project **{flux}** (`{pid_a}`), unshared by {alice.user_id} from main {stamp}"
+        check("project_unshare tells the room", await wait_for(posted_in(plain, unshared_from_main), wait=15))
+        await expect("an unshared project isn't shown", alice, plain, "project_list", r"^This room has no projects\.")
+        # the owner is changed by moderators: bob has power level 50 in main, carol none
+        await expect(
+            "project_owner by a non-moderator",
+            carol,
+            main,
+            f"project_owner {pid_a} carol",
+            r"^Only moderators \(power level 50\) can change the owner of a project\.$",
+        )
+        await expect("project_owner", bob, main, f"project_owner {pid_a} carol", rf"^\*\*{re.escape(flux)}\*\* is now owned by carol\.$", wait=FEDERATION_WAIT)
+        await expect(
+            "former owner can't share",
+            alice,
+            main,
+            f"project_share {pid_a} {plain}",
+            rf"^Only the owner of {re.escape(flux)}, {re.escape(carol.user_id)}, can share it\.$",
+        )
+        await expect("idea_remove", carol, main, f"idea_remove {pid_a} 1", rf"^Idea `1` of \*\*{re.escape(flux)}\*\* removed\.$")
+        await expect(
+            "project_remove by its owner",
+            carol,
+            main,
+            f"project_remove {pid_a}",
+            rf"^Project \*\*{re.escape(flux)}\*\* \(`{pid_a}`\) removed, with its 2 ideas\.$",
+        )
+
+        # project B pulls the issues labelled good-first-issue of a Forgejo repository, with their thumbs-up
+        heart: str = f"Heart {stamp}"
+        towel_url: str = f"{forgejo_server.url}/alturiak/towel"
+        events = await expect(
+            "project_add with a repository",
+            alice,
+            main,
+            f"project_add {heart} {towel_url} good-first-issue",
+            r"registered as `(\d+)`, owned by alice\.\s+Pulled 2 open issues labelled good-first-issue as ideas\.",
+        )
+        added = re.search(r"registered as `(\d+)`", text(events))
+        pid_towel = added[1] if added else "0"
+        await expect(
+            "pulled ideas with their repository votes",
+            alice,
+            main,
+            f"idea_list {pid_towel}",
+            rf"- `1` Find the Heart of Gold · 2 votes \(0 here, 2 on the repo\) · \[#42\]\({re.escape(towel_url)}/issues/42\)\s+- `2` Build a hyperdrive · 0 votes · \[#43\]",
+        )
+        await expect("project_pull by someone else than the owner", bob, main, f"project_pull {pid_towel}", r"^Only the owner of .*, can pull its issues\.$")
+        await expect(
+            "project_pull with another label",
+            alice,
+            main,
+            f"project_pull {pid_towel} later",
+            rf"^Pulled 1 open issue of \*\*{re.escape(heart)}\*\*: 1 new idea, 0 updated\.$",
+        )
+        await expect(
+            "vote for a pulled idea", carol, main, f"vote {pid_towel} 3", r"^Voted: idea `3` .* \(Don't panic\) has 2 votes \(1 here, 1 on the repo\)\.$"
+        )
+        # issue 43 stays open, its idea stays resolved when the timer pulls it again
+        await expect(
+            "idea_resolve of a pulled idea",
+            alice,
+            main,
+            f"idea_resolve {pid_towel} 2",
+            rf"^Idea `2` of \*\*{re.escape(heart)}\*\* resolved: Build a hyperdrive$",
+        )
+        await expect(
+            "idea",
+            alice,
+            main,
+            "idea heart 1",
+            rf"^Idea `1` of \*\*{re.escape(heart)}\*\*: Find the Heart of Gold · \[#42\]\([^)]+\)\s+2 votes \(0 here, 2 on the repo\)",
+        )
+        events = await expect(
+            "project_add with a broken repository",
+            alice,
+            main,
+            f"project_add Broken {stamp} {forgejo_server.url}/alturiak/broken",
+            r"registered as `(\d+)`.*⚠️ Couldn't pull the issues of .*/alturiak/broken: repository not found",
+        )
+        added = re.search(r"registered as `(\d+)`", text(events))
+        pid_broken = added[1] if added else "0"
+        await expect(
+            "project_list shows the failed pull", alice, main, "project_list", rf"Broken {re.escape(stamp)}.*\s+⚠️ last pull failed: repository not found"
+        )
+        await expect(
+            "project_pull of a broken repository",
+            alice,
+            main,
+            f"project_pull {pid_broken}",
+            rf"^Couldn't pull the issues of \*\*Broken {re.escape(stamp)}\*\*: repository not found$",
+        )
+        await expect("project_remove", alice, main, f"project_remove {pid_broken}", rf"^Project \*\*Broken {re.escape(stamp)}\*\* \(`{pid_broken}`\) removed")
+
         # the servers are checked right away, instead of by the timer, which checks only those with outdated data
         hs1_name, hs2_name = re.escape(args.hs1_name), re.escape(args.hs2_name)
         federation_tester.asked.clear()
@@ -1842,6 +2139,10 @@ async def run(args) -> bool:
         events = await expect("quote_add before upgrade", alice, upgrade, f"quote_add <Doc> Great Scott! {stamp}", r"Quote (\d+) added")
         added = re.search(r"Quote (\d+) added", text(events))
         upgrade_qid: str = added[1] if added else "0"
+        events = await expect("project_add before upgrade", alice, upgrade, f"project_add Upgrade {stamp}", r"registered as `(\d+)`")
+        added = re.search(r"registered as `(\d+)`", text(events))
+        upgrade_pid: str = added[1] if added else "0"
+        await expect("idea_add before upgrade", alice, upgrade, f"idea_add {upgrade_pid} Great Scott! {stamp}", rf"Great Scott! {re.escape(stamp)}")
         try:
             replacement = await alice.upgrade_room(upgrade, "12")
         except RuntimeError as err:
@@ -1860,6 +2161,8 @@ async def run(args) -> bool:
             check("bot leaves the old room", await wait_for(lambda: alice.is_member(upgrade, bot, "leave"), wait=30))
             await expect("dates moved to the replacement room", alice, replacement, "date_list", r"upgrade_test")
             await expect("quotes moved to the replacement room", alice, replacement, f"quote {upgrade_qid}", rf"Great Scott! {re.escape(stamp)}")
+            await expect("projects moved to the replacement room", alice, replacement, "project_list", rf"Upgrade {re.escape(stamp)}")
+            await expect("ideas moved to the replacement room", alice, replacement, f"idea_list {upgrade_pid}", rf"Great Scott! {re.escape(stamp)}")
             events = await alice.ask(replacement, f"{p}quote_del x")
             ok = f"Usage: `{p}quote_del <quote_id>`" in text(events) and "Required power level" not in text(events)
             check("creator of a version 12 room has full power", ok, text(events))
@@ -1953,7 +2256,21 @@ async def run(args) -> bool:
                 rf"\*\*\[Checked item 1 {re.escape(stamp)}\]\(.*\)\*\*  \nThe first checked item{date} ‖ Checked 1 feed: 2 new items\.$",
                 count=2,
             )
+            await expect("rss_titles", alice, feeds, "rss_titles 1", r"^New items of Test feed are posted with their titles only\.$")
+            feed_server.items.insert(0, (f"Title item {stamp}", "<p>The title item</p>", time.time() + 2))
+            title_line = rf"\*\*\[Test feed\]\(.*\)\*\*: \[Title item {re.escape(stamp)}\]\(.*\) · \*[\d: -]+\*"
+            await expect("rss_check posts titles only", alice, feeds, "rss_check", rf"^{title_line} ‖ Checked 1 feed: 1 new item\.$", count=2)
+            await expect("rss_list with titles only", alice, feeds, "rss_list", rf"^\*\*Feeds of this room\*\*.*: {re.escape(feed_url)} \(titles only\)$")
+            await expect("rss_titles off", alice, feeds, "rss_titles 1 off", r"^New items of Test feed are posted with previews\.$")
             await expect("rss_remove", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
+            await expect(
+                "rss_add with titles only",
+                alice,
+                feeds,
+                f"rss_add --titles {feed_url} Test feed",
+                rf"^Subscribed to \*\*\[Test feed\]\(.*\)\*\* \(\d+ items\)\. New items will be posted here\.\n\nThe most recent item:\n\n{title_line}$",
+            )
+            await expect("rss_remove of the feed with titles only", alice, feeds, "rss_remove 1", r"^Unsubscribed from Test feed\.$")
             await expect("rss_list without feeds", alice, feeds, "rss_list", r"^This room isn't subscribed to any feeds\.")
 
         async def late_uptimerobot():
@@ -1997,7 +2314,30 @@ async def run(args) -> bool:
             await expect("uptime without status pages", alice, status, "uptime", r"^This room doesn't monitor any status pages\.")
             await expect("uptime_list without status pages", alice, status, "uptime_list", r"^This room doesn't monitor any status pages\.")
 
-        await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot())
+        async def late_projects():
+            # a new issue and more thumbs-up on a known one, pulled silently by the timer within its interval
+            forgejo_server.issues.append({"number": 45, "title": f"Mostly harmless {stamp}", "votes": 3, "labels": ["good-first-issue"]})
+            forgejo_server.issues[0]["votes"] = 5
+            events: list = []
+
+            async def pulled() -> bool:
+                nonlocal events
+                events = await alice.ask(main, f"{p}idea_list {pid_towel}", wait=5)
+                return bool(re.search(rf"Mostly harmless {re.escape(stamp)}", text(events)))
+
+            ok = await wait_for(pulled, wait=150)
+            check("projects pulls new issues silently", ok, text(events))
+            events = await expect(
+                "pulled ideas' repository votes are updated by the timer",
+                alice,
+                main,
+                f"idea_list {pid_towel}",
+                rf"- `1` Find the Heart of Gold · 5 votes \(0 here, 5 on the repo\) · .*- `4` Mostly harmless {re.escape(stamp)} · 3 votes \(0 here, 3 on the repo\)",
+            )
+            ok = "Build a hyperdrive" not in text(events) and "*1 resolved idea not shown*" in text(events)
+            check("resolved pulled ideas stay resolved", ok, text(events))
+
+        await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects())
 
         # alice-unsigned doesn't get the room keys (MSC4153)
         undecryptable = [
@@ -2010,6 +2350,7 @@ async def run(args) -> bool:
         for user in users:
             await user.stop()
         await feed_server.stop()
+        await forgejo_server.stop()
         await status_server.stop()
         await frontend_server.stop()
         await federation_tester.stop()

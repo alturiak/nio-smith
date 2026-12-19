@@ -186,6 +186,8 @@ The plugins' sample configurations are used as they are, except for:
   without a room planted by `testenv.py start` are moved to (see [Bot start](#bot-start)).
 - `plugins/rss/rss.yaml`: `check_interval: 1`, so that new items are posted within a minute, and
   `allow_private_addresses: true`, as the script serves the feed on `127.0.0.1`.
+- `plugins/projects/projects.yaml`: `check_interval: 1`, so that issues are pulled within a minute, and `allow_private_addresses: true`, as the script
+  serves a Forgejo API on `127.0.0.1`.
 - `plugins/uptimerobot/uptimerobot.yaml`: `base_url: http://127.0.0.1:8490`, where the script serves the API of
   UptimeRobot's status pages (`--uptimerobot-port`, the port has to be free while the tests run), and
   `check_interval: 0.5`, the shortest interval the plugin allows, so that outages and recoveries are posted within 30
@@ -257,7 +259,7 @@ bug.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `228/228 passed in <m:ss>`.
+1. All checks print `PASS`, and the summary says `223/223 passed in <m:ss>`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -308,28 +310,35 @@ sessions of encrypted rooms (`Sharing group session for room {room}`, `Creating 
 `logging.level: DEBUG`:
 
 ```
-core.callbacks [DEBUG] Message in {room} ({room name}) from {sender}: {body}
-core.callbacks [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
+core.nio_backend [DEBUG] Message in {room} ({room name}) from {sender}: {body}
+core.nio_backend [DEBUG] Notice in {room} ({room name}) from {sender}: {body}
+```
+
+The projects plugin's timer pulls the repositories of the projects of earlier runs every minute, served by the script
+on other ports then, and logs that it couldn't:
+
+```
+plugins.projects [INFO] couldn't pull the repository of project {n}: connection failed (ClientConnectorError)
 ```
 
 ### Log lines that mean a failure
 
-- `core.chat_functions [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a
+- `core.niosend [WARNING] Could not send {type} to {room}, giving up: {error}. The event is lost!`: a
   message has been lost, e.g. rate-limited more than 10 times in a row
-- `core.chat_functions [WARNING] Could not redact {event} in {room}: {error}`: the bot couldn't redact an event, e.g.
+- `core.niosend [WARNING] Could not redact {event} in {room}: {error}`: the bot couldn't redact an event, e.g.
   remove the click on a button
-- `core.chat_functions [WARNING] Not sending {type} to {room}: the event is too large ({n} bytes of content). The event is lost!`:
+- `core.niosend [WARNING] Not sending {type} to {room}: the event is too large ({n} bytes of content). The event is lost!`:
   a message has been rejected by the homeserver as larger than it accepts, a plugin has to send less
-- `[ERROR]` and `[CRITICAL]` lines after `__main__ [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
+- `[ERROR]` and `[CRITICAL]` lines after `core.nio_backend [INFO] Logged in as @bot:localhost:8481`. An exception in a plugin is
   logged as `core.pluginloader [CRITICAL] Plugin failed to catch exception caused by {command}:` with its traceback
 - `core.callbacks [ERROR] Error joining room {room}: {error}` and `core.membership [ERROR] Could not leave {room}: {error}`
-- `__main__ [ERROR] Error while connected to the homeserver, logging in again in 15s` with a traceback, and
-  `__main__ [WARNING] Unable to connect to homeserver, retrying in 15s...` while the homeservers are running: the bot
+- `core.nio_backend [ERROR] Error while connected to the homeserver, logging in again in 15s` with a traceback, and
+  `core.nio_backend [WARNING] Unable to connect to homeserver, retrying in 15s...` while the homeservers are running: the bot
   lost its connection, if it logs in again repeatedly the homeserver blocks its logins (`Failed to login: Too Many Requests`)
 
 ## Bot start
 
-`testenv.py start` waits for `__main__ [INFO] Logged in as @bot:localhost:8481`. Before that the bot logs which plugins
+`testenv.py start` waits for `core.nio_backend [INFO] Logged in as @bot:localhost:8481`. Before that the bot logs which plugins
 it loaded. The tests need these lines:
 
 ```
@@ -361,13 +370,17 @@ core.pluginloader [INFO] Loaded plugin oracle:
 core.pluginloader [INFO]   Commands: oracle
 core.pluginloader [INFO] Loaded plugin pick:
 core.pluginloader [INFO]   Commands: pick
+core.pluginloader [INFO] Loaded plugin projects:
+core.pluginloader [INFO]   Commands: project_add, project_list, project_remove, project_owner, project_repo, project_pull, project_share, project_unshare, idea_add, idea, idea_list, idea_remove, idea_resolve, idea_reopen, vote
+core.pluginloader [INFO]   Hooks:    m.reaction
+core.pluginloader [INFO]   Timers:   projects.pull_repositories (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin quote:
 core.pluginloader [INFO]   Commands: quote, quote_add, quote_list, quote_search, quote_stats, quote_del, quote_restore, quote_replace, quote_undo, quote_replace_nick, quote_del_annotations, quote_share, quote_unshare, quote_links, quote_links_fuzzy
 core.pluginloader [INFO]   Hooks:    m.reaction
 core.pluginloader [INFO] Loaded plugin roll:
 core.pluginloader [INFO]   Commands: roll
 core.pluginloader [INFO] Loaded plugin rss:
-core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_list, rss_check
+core.pluginloader [INFO]   Commands: rss_add, rss_remove, rss_titles, rss_list, rss_check
 core.pluginloader [INFO]   Timers:   rss.check_all_feeds (every 0:01:00)
 core.pluginloader [INFO] Loaded plugin sample:
 core.pluginloader [INFO]   Commands: sample, sample_store, sample_read, sample_clear, sample_link_user, sample_user, sample_profile, sample_room, sample_bot, sample_reaction_test, sample_react, sample_buttons, sample_watch_edits, sample_notices, sample_replace, sample_add_command, sample_schedule, sample_sleep, sample_expandable_message, sample_expandable_notice, sample_send_image, sample_fetch_image, sample_list_servers_on_room, sample_count_rooms_for_server, sample_link_users_per_server, sample_test_message_delay, sample_read_config, sample_markdown
@@ -517,7 +530,7 @@ alice and bob query the bot's keys from their homeservers, as their clients woul
 aren't cross-signed by their owner ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)), not
 showing their messages in encrypted rooms.
 
-- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+- Log, on the first start in a new environment, before `core.nio_backend [INFO] Logged in as @bot:localhost:8481`:
   ```
   core.crosssigning [INFO] Uploaded new cross-signing keys, the master key is {key}
   core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key
@@ -546,7 +559,7 @@ verifying the new session), and start the bot again:
 Restoring the keys from secret storage needs restarts as well, so it isn't scripted either. To check it manually, stop
 the bot, delete `store/cross_signing.json` and start the bot again. Then once more, with `store/cross_signing.json` and
 `store/recovery_key` deleted, and the recovery key set as `matrix.recovery_key` (copy it before):
-- Log, both times, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+- Log, both times, before `core.nio_backend [INFO] Logged in as @bot:localhost:8481`:
   `core.crosssigning [INFO] Restored the bot's cross-signing keys from secret storage, the master key is {key}`, with
   the master key the bot had before, and nothing about replacing keys or the key backup.
 - The check above passes, with the same master key as before. Afterwards, put back
@@ -561,7 +574,7 @@ script reads them as the bot, logged in through the admin API (the device Synaps
 as the bot replaces secret storage it can't read only if it's the account's only session), with the recovery key from
 the bot's store (`--bot-store`, default `store`), as a client restoring the bot would.
 
-- Log, on the first start in a new environment, before `__main__ [INFO] Logged in as @bot:localhost:8481`:
+- Log, on the first start in a new environment, before `core.nio_backend [INFO] Logged in as @bot:localhost:8481`:
   ```
   core.keybackup [WARNING] Created the recovery key of @bot:localhost:8481: {recovery key} - with it, the bot's keys can be restored from its key backup, keeping its identity and its encrypted history if its store is lost. ...
   core.keybackup [INFO] Set up secret storage for @bot:localhost:8481 with the key {key id}
@@ -592,6 +605,14 @@ token of the bot, and start the bot again:
   ```
 - With another recovery key set as `matrix.recovery_key`, it doesn't back up its keys:
   `core.keybackup [ERROR] Not backing up the bot's keys: matrix.recovery_key doesn't match the secret storage of @bot:localhost:8481.`
+
+#### `matrix.backend` (manual)
+
+Not scripted, as the bot doesn't start. With `matrix.backend: rust`, until the Rust client is available, the bot exits
+before loading plugins with `__main__ [CRITICAL] matrix.backend: the Rust client isn't available in this version yet, use `nio`.`
+With another value, e.g. `matrix.backend: libolm`, it exits with
+`core.errors.ConfigError: matrix.backend must be one of nio, rust, not libolm`. Without the option, and with
+`matrix.backend: nio`, it starts as described above.
 
 ### Invites
 
@@ -852,6 +873,7 @@ if the plugin logs more.
   `meter`: Plugin to provide a simple, randomized !meter  
   `oracle`: Plugin to provide a simple, randomized !oracle  
   `pick`: Plugin to provide a simple, randomized !pick  
+  `projects`: Register projects, collect ideas for them and vote on the ideas, synced with a repository's issues  
   `quote`: Store (more or less) funny quotes and access them randomly or by search term  
   `roll`: Plugin to provide a simple, randomized !roll of dice  
   `rss`: Subscribe to RSS and Atom feeds and post their new items  
@@ -1863,6 +1885,329 @@ alice in plain: `!quote {n}`
 - Reply: `m.notice` `Error: no quotes stored`
 - Check: `^Error: no quotes stored$`
 
+#### `project_list without projects`
+
+The checks of the projects plugin run all by alice in main unless noted. Project A has no repository, so the pull timer
+leaves it alone and the checks don't race with it. {pa} is project A's id, {pb} project B's, {pc} project C's.
+
+`!project_list`
+
+- Reply: `m.notice` ``This room has no projects. Register one with `!project_add <name> [<repository url> [<label>]]`.``
+- Check: `^This room has no projects\.`
+
+#### `project_add`
+
+`!project_add Flux Capacitor {time}`
+
+- Reply: `m.notice`
+  ```
+  Project **Flux Capacitor {time}** registered as `{pa}`, owned by alice.  
+  Add ideas with `!idea_add {pa} <idea>`.
+  ```
+- Check: ``^Project \*\*Flux Capacitor {time}\*\* registered as `(\d+)`, owned by alice\.``, {pa} is kept
+
+#### `project_add with a number as name`
+
+`!project_add 88`
+
+- Reply: `m.notice` ``Usage: `!project_add <name> [<repository url> [<label>]]`, the name can't be a number``
+- Check: ``^Usage: `!project_add <name>.*can't be a number$``
+
+#### `project_add of a project the room has`
+
+`!project_add flux capacitor {time}`
+
+- Reply: `m.notice` `This room has a project named flux capacitor {time} already.`
+- Check: the same, as a regular expression
+
+#### `idea_add`
+
+carol: `!idea_add {pa} Needs 1.21 gigawatts #42`
+
+- Reply: `m.notice`
+  ```
+  Added. Idea `1` of **Flux Capacitor {time}**: Needs 1.21 gigawatts · #42  
+  0 votes · react with 👍 or send `!vote {pa} 1` to vote.
+  ```
+- Check: the same, as a regular expression
+
+#### `idea_add by the project's name`
+
+`!idea_add flux Plutonium from the Libyans`, the project given by the beginning of its name
+
+- Reply: `m.notice`, as above, ``Added. Idea `2` of **Flux Capacitor {time}**: Plutonium from the Libyans``; its event
+  id is kept for the reaction below
+- Check: ``^Added\. Idea `2` of ``
+
+#### `bot reacts to an idea's message with 👍`
+
+The bot reacts to the message of idea 2 with 👍, for others to click on; its own reaction isn't a vote.
+
+- Check: the bot's 👍 reaction to the message, within 15s
+
+#### `vote`, `vote again takes it back`, `vote for an unknown idea`
+
+carol: `!vote {pa} 1` twice, then `!vote {pa} 99`
+
+- Replies: `m.notice`
+  ``Voted: idea `1` of **Flux Capacitor {time}** (Needs 1.21 gigawatts) has 1 vote.``,
+  ``Vote taken back: idea `1` of **Flux Capacitor {time}** (Needs 1.21 gigawatts) has 0 votes.`` and
+  `` Flux Capacitor {time} has no idea `99`. ``
+- Checks: the first and the last as regular expressions, ``^Vote taken back: idea `1` .* has 0 votes\.$``
+
+#### `reaction to an idea is a vote`
+
+bob reacts with 👍 to the message of idea 2
+
+- Edit of that message: ``Idea `2` of **Flux Capacitor {time}**: Plutonium from the Libyans`` and
+  ``1 vote · react with 👍 or send `!vote {pa} 2` to vote.``
+- Check: `1 vote ·` in an edit of the message, within 6s
+
+#### `idea_list`
+
+`!idea_list {pa}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas for Flux Capacitor {time}** (`{pa}`):  
+  - `2` Plutonium from the Libyans · 1 vote  
+  - `1` Needs 1.21 gigawatts · 0 votes · #42
+
+  `!vote {pa} <idea>` votes for an idea.
+  ```
+- Check: the same, as a regular expression
+
+#### `idea_resolve by someone else`, `idea_resolve`, `idea_resolve of a resolved idea`
+
+Ideas are resolved by whoever added them, the project's owner or a moderator. carol: `!idea_resolve {pa} 2` (added by
+alice), then `!idea_resolve {pa} 1` (added by carol) twice
+
+- Replies: `m.notice` ``Only whoever added idea `2`, the owner of Flux Capacitor {time} or a moderator can resolve it.``,
+  ``Idea `1` of **Flux Capacitor {time}** resolved: Needs 1.21 gigawatts`` and
+  ``Idea `1` of Flux Capacitor {time} is resolved already.``
+- Checks: the same, as regular expressions
+
+#### `resolved ideas are hidden`
+
+`!idea_list {pa}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas for Flux Capacitor {time}** (`{pa}`):  
+  - `2` Plutonium from the Libyans · 1 vote
+
+  *1 resolved idea not shown*
+
+  `!vote {pa} <idea>` votes for an idea.
+  ```
+- Check: the list and the note, as a regular expression
+
+#### `vote for a resolved idea`, `idea_reopen`, `idea_reopen of an open idea`
+
+bob: `!vote {pa} 1`, then alice (the owner): `!idea_reopen {pa} 1` twice
+
+- Replies: `m.notice` ``Idea `1` of Flux Capacitor {time} is resolved, `!idea_reopen {pa} 1` reopens it.`` (within
+  6s, over the other server), ``Idea `1` of **Flux Capacitor {time}** reopened: Needs 1.21 gigawatts`` and
+  ``Idea `1` of Flux Capacitor {time} isn't resolved.``
+- Checks: the same, as regular expressions
+
+#### `project_list`
+
+`!project_list`
+
+- Reply: `m.notice`
+  ```
+  **Projects of this room:**  
+  - `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice
+  ```
+- Check: the same, as a regular expression
+
+#### `project_share by someone else than the owner`
+
+bob: `!project_share {pa} {plain}`
+
+- Reply: `m.notice` `Only the owner of Flux Capacitor {time}, @alice:localhost:8481, can share it.`
+- Check: `^Only the owner of .*, can share it\.$`
+
+#### `project_share with a room the bot isn't in`
+
+`!project_share {pa} !doesnotexist:localhost`
+
+- Reply: `m.notice` ``I'm not in the room `!doesnotexist:localhost`, project not shared.``
+- Check: the same, as a regular expression
+
+#### `project_share`, `project_share announces it in the other room`, `project_share lists the rooms`
+
+`!project_share {pa} {plain}`, then `!project_share {pa}`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with plain {time} (`{plain}`).``
+- In plain: `m.notice`
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from main {time} (`{main}`): `!idea_list {pa}` lists its ideas.``
+- Reply to the second: `m.notice`
+  ```
+  **Flux Capacitor {time}** is shown in:  
+  - main {time} (`{main}`)  
+  - plain {time} (`{plain}`)  
+  ```
+- Checks: the first reply, the message in plain within 15s, and `is shown in:\s+- main {time}.*\s+- plain {time}`
+
+#### `shared project is shown`, `ideas are added in a shared room`
+
+alice in plain: `!project_list` and `!idea_add {pa} Hoverboard`
+
+- Replies: `m.notice`
+  ``**Projects of this room:**`` with ``- `{pa}` **Flux Capacitor {time}** · 2 ideas · owner alice · also in main {time} (`{main}`)``
+  and ``Added. Idea `3` of **Flux Capacitor {time}**: Hoverboard`` (as above)
+- Checks: the parts given, as regular expressions
+
+#### `project_unshare of the room it was registered in`, `project_unshare tells the other room`, `an unshared project isn't shown in the room it was registered in`
+
+All rooms showing a project work with it the same way, there's no room it belongs to. alice in plain:
+`!project_unshare {pa} {main}`, then alice in main: `!project_list`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is no longer shown in main {time} (`{main}`).``
+- In main: `m.notice`
+  ``This room no longer shows the project **Flux Capacitor {time}** (`{pa}`), unshared by @alice:localhost:8481 from plain {time} (`{plain}`).``
+- Reply to `!project_list`: the reply of [`project_list without projects`](#project_list-without-projects)
+- Checks: the first reply, as a regular expression, the message in main within 15s, and `^This room has no projects\.`
+
+#### `project_unshare of the last room`
+
+alice in plain: `!project_unshare {pa} {plain}`, the only room showing the project now
+
+- Reply: `m.notice` ``plain {time} (`{plain}`) is the only room showing Flux Capacitor {time}, `!project_remove {pa}` removes it.``
+- Check: the same, as a regular expression
+
+#### `project_share from a room it was shared with`, `project_share from a room it was shared with announces it`
+
+alice in plain: `!project_share {pa} {main}`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is now shared with main {time} (`{main}`).``
+- In main: `m.notice`
+  ``This room now shows the project **Flux Capacitor {time}** (`{pa}`), shared by @alice:localhost:8481 from plain {time} (`{plain}`): `!idea_list {pa}` lists its ideas.``
+- Checks: `^\*\*Flux Capacitor {time}\*\* is now shared with main` and the message in main within 15s
+
+#### `project_unshare`, `project_unshare tells the room`, `an unshared project isn't shown`
+
+`!project_unshare {pa} {plain}`, then alice in plain: `!project_list`
+
+- Reply: `m.notice` ``**Flux Capacitor {time}** is no longer shown in plain {time} (`{plain}`).``
+- In plain: `m.notice`
+  ``This room no longer shows the project **Flux Capacitor {time}** (`{pa}`), unshared by @alice:localhost:8481 from main {time} (`{main}`).``
+- Reply to `!project_list`: the reply of [`project_list without projects`](#project_list-without-projects)
+- Checks: the first reply, as a regular expression, the message in plain within 15s, and `^This room has no projects\.`
+
+#### `project_owner by a non-moderator`, `project_owner`, `former owner can't share`
+
+carol: `!project_owner {pa} carol`, bob (power level 50 in main): `!project_owner {pa} carol`, alice:
+`!project_share {pa} {plain}`
+
+- Replies: `m.notice` `Only moderators (power level 50) can change the owner of a project.`,
+  `**Flux Capacitor {time}** is now owned by carol.` (within 6s, over the other server) and
+  `Only the owner of Flux Capacitor {time}, @carol:localhost:8481, can share it.`
+- Checks: the same, as regular expressions
+
+#### `idea_remove`, `project_remove by its owner`
+
+carol: `!idea_remove {pa} 1`, then `!project_remove {pa}`
+
+- Replies: `m.notice` ``Idea `1` of **Flux Capacitor {time}** removed.`` and
+  ``Project **Flux Capacitor {time}** (`{pa}`) removed, with its 2 ideas.``
+- Checks: the same, as regular expressions
+
+#### `project_add with a repository`
+
+`!project_add Heart {time} {forgejo}/alturiak/towel good-first-issue`. The script serves the issues of
+`alturiak/towel` as Forgejo does: the list with a pull request (99, not an idea), the reactions per issue, one per user,
+and a ❤️ which isn't a vote. Issues 42 (2 👍) and 43 (none) are labelled `good-first-issue`, 44 (1 👍) `later`.
+
+- Reply: `m.notice`
+  ```
+  Project **Heart {time}** registered as `{pb}`, owned by alice.  
+  Pulled 2 open issues labelled good-first-issue as ideas.  
+  Add ideas with `!idea_add {pb} <idea>`.
+  ```
+- Check: ``registered as `(\d+)`, owned by alice\.\s+Pulled 2 open issues labelled good-first-issue as ideas\.``, {pb}
+  is kept
+
+#### `pulled ideas with their repository votes`
+
+`!idea_list {pb}`
+
+- Reply: `m.notice`
+  ```
+  **Ideas for Heart {time}** (`{pb}`):  
+  - `1` Find the Heart of Gold · 2 votes (0 here, 2 on the repo) · [#42]({forgejo}/alturiak/towel/issues/42)  
+  - `2` Build a hyperdrive · 0 votes · [#43]({forgejo}/alturiak/towel/issues/43)
+
+  `!vote {pb} <idea>` votes for an idea.
+  ```
+- Check: the two ideas, as a regular expression
+
+#### `project_pull by someone else than the owner`, `project_pull with another label`
+
+bob: `!project_pull {pb}`, then alice: `!project_pull {pb} later`
+
+- Replies: `m.notice` `Only the owner of Heart {time}, @alice:localhost:8481, can pull its issues.` and
+  `Pulled 1 open issue of **Heart {time}**: 1 new idea, 0 updated.`
+- Checks: `^Only the owner of .*, can pull its issues\.$` and the second, as a regular expression
+
+#### `vote for a pulled idea`
+
+carol: `!vote {pb} 3`
+
+- Reply: `m.notice` ``Voted: idea `3` of **Heart {time}** (Don't panic) has 2 votes (1 here, 1 on the repo).``
+- Check: ``^Voted: idea `3` .* \(Don't panic\) has 2 votes \(1 here, 1 on the repo\)\.$``
+
+#### `idea_resolve of a pulled idea`
+
+`!idea_resolve {pb} 2`: issue 43 stays open, its idea stays resolved when the timer pulls it again (see
+[`resolved pulled ideas stay resolved`](#resolved-pulled-ideas-stay-resolved))
+
+- Reply: `m.notice` ``Idea `2` of **Heart {time}** resolved: Build a hyperdrive``
+- Check: the same, as a regular expression
+
+#### `idea`
+
+`!idea heart 1`
+
+- Reply: `m.notice`
+  ```
+  Idea `1` of **Heart {time}**: Find the Heart of Gold · [#42]({forgejo}/alturiak/towel/issues/42)  
+  2 votes (0 here, 2 on the repo) · react with 👍 or send `!vote {pb} 1` to vote.
+  ```
+- Check: the first line and the votes, as a regular expression
+
+#### `project_add with a broken repository`, `project_list shows the failed pull`, `project_pull of a broken repository`, `project_remove`
+
+`!project_add Broken {time} {forgejo}/alturiak/broken`, whose API answers 404, `!project_list`, `!project_pull {pc}` and
+`!project_remove {pc}`
+
+- Replies: `m.notice`
+  ```
+  Project **Broken {time}** registered as `{pc}`, owned by alice.  
+  ⚠️ Couldn't pull the issues of {forgejo}/alturiak/broken: repository not found  
+  Add ideas with `!idea_add {pc} <idea>`.
+  ```
+  the projects with `- `{pc}` **Broken {time}** · 0 ideas · owner alice · [repository]({forgejo}/alturiak/broken)` and
+  below it `  ⚠️ last pull failed: repository not found`,
+  `Couldn't pull the issues of **Broken {time}**: repository not found` and
+  ``Project **Broken {time}** (`{pc}`) removed, with its 0 ideas.``
+- Checks: `⚠️ Couldn't pull the issues of .*/alturiak/broken: repository not found`,
+  `Broken {time}.*\s+⚠️ last pull failed: repository not found` and the last two, as regular expressions
+
+#### `project_add before upgrade` and `idea_add before upgrade`
+
+alice in the room upgrade: `!project_add Upgrade {time}` and `!idea_add {n} Great Scott! {time}`
+
+- Checks: `registered as `(\d+)`` and `Great Scott! {time}`, the project's id is kept
+
+#### `projects moved to the replacement room` and `ideas moved to the replacement room`
+
+After the upgrade, alice in the replacement room: `!project_list` and `!idea_list {n}`
+
+- Checks: `Upgrade {time}` and `Great Scott! {time}`
+
 #### `federation lists both servers with their certificates`
 
 The bot checks the servers itself: their server names have a port, so it connects to `localhost` on that port, over
@@ -2554,7 +2899,7 @@ alice upgrades upgrade to version 12 using the server's upgrade API, then invite
   ```
   and after it:
   ```
-  core.chat_functions [WARNING] Not allowed to send m.room.message to {upgrade}: You don't have permission to post that to the room. user_level (0) < send_level (50)
+  core.niosend [WARNING] Not allowed to send m.room.message to {upgrade}: You don't have permission to post that to the room. user_level (0) < send_level (50)
   core.roomupgrade [WARNING] Could not post to {upgrade}: RoomSendError: M_FORBIDDEN You don't have permission to post that to the room. user_level (0) < send_level (50). The message was:
   I couldn't join the new room `{replacement}`. Please invite me to it.
   ```
@@ -2664,8 +3009,8 @@ carol in main: `!bot_rooms_list`
 
 ### Timers and end of run
 
-The checks of this section wait for timers of different plugins, so the script runs four groups of them at the same time:
-the dates reminders, the rejection of carol's invite, rss and uptimerobot. Within a group, the checks run in the order
+The checks of this section wait for timers of different plugins, so the script runs five groups of them at the same time:
+the dates reminders, the rejection of carol's invite, rss, uptimerobot and the projects pull. Within a group, the checks run in the order
 listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
 The last check, `all of the bot's messages could be decrypted`, runs after all of them.
 
@@ -2787,7 +3132,70 @@ alice in feeds: `!rss_check`
   ```
 - Check: both replies, in this order.
 
+#### `rss_titles`
+
+alice in feeds: `!rss_titles 1`
+
+- Reply: `m.notice` `New items of Test feed are posted with their titles only.`
+- Check: `^New items of Test feed are posted with their titles only\.$`
+
+#### `rss_check posts titles only`
+
+The script adds the item `Title item {time}`, published two seconds from now, at the top of the feed.
+
+alice in feeds: `!rss_check`
+
+- Replies: the new item in one line, `m.notice`, then the result, `m.notice`:
+  ```
+  **[Test feed](<http://127.0.0.1:{port}/>)**: [Title item {time}](<http://127.0.0.1:{port}/item/Title%20item%20{time}>) · *{date}*
+  ```
+  ```
+  Checked 1 feed: 1 new item.
+  ```
+- Check: both replies, in this order, the first matching
+  ``\*\*\[Test feed\]\(.*\)\*\*: \[Title item {time}\]\(.*\) · \*[\d: -]+\*``.
+
+#### `rss_list with titles only`
+
+alice in feeds: `!rss_list`
+
+- Reply: `m.notice`, the feed marked `(titles only)`:
+  ```
+  **Feeds of this room** (checked every minute)  
+  1. [Test feed](<http://127.0.0.1:{port}/>): http://127.0.0.1:{port}/feed.xml (titles only)
+  ```
+- Check: `^\*\*Feeds of this room\*\*.*: {feed_url} \(titles only\)$`
+
+#### `rss_titles off`
+
+alice in feeds: `!rss_titles 1 off`
+
+- Reply: `m.notice` `New items of Test feed are posted with previews.`
+- Check: `^New items of Test feed are posted with previews\.$`
+
 #### `rss_remove`
+
+alice in feeds: `!rss_remove 1`
+
+- Reply: `m.notice` `Unsubscribed from Test feed.`
+- Check: `^Unsubscribed from Test feed\.$`
+
+#### `rss_add with titles only`
+
+alice in feeds: `!rss_add --titles {feed_url} Test feed`
+
+- Reply: `m.notice`, with the feed's most recent item in one line:
+  ```
+  Subscribed to **[Test feed](<http://127.0.0.1:{port}/>)** (8 items). New items will be posted here.
+
+  The most recent item:
+
+  **[Test feed](<http://127.0.0.1:{port}/>)**: [Title item {time}](<http://127.0.0.1:{port}/item/Title%20item%20{time}>) · *{date}*
+  ```
+- Check: `^Subscribed to \*\*\[Test feed\]\(.*\)\*\* \(\d+ items\)\. New items will be posted here\.\n\nThe most recent item:\n\n`, followed by
+  the line of [`rss_check posts titles only`](#rss_check-posts-titles-only).
+
+#### `rss_remove of the feed with titles only`
 
 alice in feeds: `!rss_remove 1`
 
@@ -2798,7 +3206,7 @@ alice in feeds: `!rss_remove 1`
 
 alice in feeds: `!rss_list`
 
-- Reply: `m.notice` ``This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.``
+- Reply: `m.notice` ``This room isn't subscribed to any feeds. Add one with `rss_add [--titles] <url> [label]`.``
 - Check: `^This room isn't subscribed to any feeds\.`
 
 #### `uptimerobot posts outages`
@@ -2914,6 +3322,28 @@ alice in status: `!uptime_list`
 
 - Reply: `m.notice`, the same as for [`uptime without status pages`](#uptime-without-status-pages).
 - Check: `^This room doesn't monitor any status pages\.`
+
+#### `projects pulls new issues silently`
+
+The script adds issue 45, `Mostly harmless {time}`, labelled
+`good-first-issue`, and raises issue 42's 👍 to 5. The timer pulls them within its interval (`check_interval: 1`),
+without posting anything; the script polls `!idea_list {pb}` until the new idea shows up:
+
+- Check: `Mostly harmless {time}` in the replies, within 150s
+
+#### `pulled ideas' repository votes are updated by the timer`
+
+alice in main: `!idea_list {pb}`
+
+- Reply: `m.notice`, with the ideas
+  ``- `1` Find the Heart of Gold · 5 votes (0 here, 5 on the repo) · [#42](...)`` first and
+  ``- `4` Mostly harmless {time} · 3 votes (0 here, 3 on the repo) · [#45](...)``, and below them
+  `*1 resolved idea not shown*`
+- Check: both ideas, as a regular expression
+
+#### `resolved pulled ideas stay resolved`
+
+- Check: the reply above doesn't show idea 2, `Build a hyperdrive`, and notes `*1 resolved idea not shown*`
 
 #### `all of the bot's messages could be decrypted`
 

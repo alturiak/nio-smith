@@ -1,15 +1,10 @@
 import asyncio
-
-from nio import JoinError, MatrixRoom, RoomGetStateResponse, ReactionEvent, InviteEvent, InviteMemberEvent, RoomMessageNotice, RoomMessageText
-
 import logging
-
-from core import smith_host
-from core.chat_functions import get_new_content, is_replacement
-from core.loadedplugin import Origin
-from core.membership import join, leave
+from core import events
+from core.backend import Backend, EventSink
 from core.pluginloader import PluginLoader
-from core.roomsummary import get_joined_member_count
+from smith_api.errors import MatrixRequestError
+from smith_api.types import Message, Reaction
 
 logger = logging.getLogger(__name__)
 
@@ -17,78 +12,60 @@ logger = logging.getLogger(__name__)
 DIRECT_CHAT_RECHECK_SECONDS = 10
 
 
-class Callbacks:
-    def __init__(self, client, config, plugin_loader):
-        """
-        Args:
-            client (nio.AsyncClient): nio client used to interact with matrix
+class Callbacks(EventSink):
+    """Receives the events from the backend and dispatches them to the plugin loader, decides about invites"""
 
-            config (Config): Bot configuration parameters
+    def __init__(self, backend: Backend, config, plugin_loader: PluginLoader):
         """
-        self.client = client
+        :param backend: the bot's Matrix client
+        :param config: the bot's configuration (core.config.Config)
+        """
+        self.backend: Backend = backend
         self.config = config
         self.command_prefix = config.command_prefix
         self.plugin_loader: PluginLoader = plugin_loader
-        # set if devices that aren't cross-signed are excluded (core.devicetrust)
-        self.device_trust = None
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
 
-    @staticmethod
-    def __log_message(room: MatrixRoom, event: RoomMessageText | RoomMessageNotice):
-        """Log a message or notice at DEBUG, replacing matrix-nio's line about handling it (see core.config.NioLogFilter)"""
-        kind: str = "Notice" if isinstance(event, RoomMessageNotice) else "Message"
-        logger.debug(f"{kind} in {room.room_id} ({room.display_name}) from {event.sender}: {event.body}")
+    async def on_sync(self) -> None:
+        # the plugins' timers start after the first sync, once the bot is connected
+        self.plugin_loader.start_scheduler()
+        if self.plugin_loader.room_upgrader:
+            await self.plugin_loader.room_upgrader.on_sync()
 
-    async def notice(self, room: MatrixRoom, event: RoomMessageNotice):
-        """Callback for notices, which are only logged and counted for expiring hooks: commands and hooks are only run for messages"""
-        self.__log_message(room, event)
-        self.plugin_loader.count_message(room.room_id, event.event_id, event.sender, is_replacement(event))
+    async def on_notice(self, notice: Message) -> None:
+        """Notices are only counted for expiring hooks: commands and hooks are only run for messages"""
+        self.plugin_loader.count_message(notice.room_id, notice.id, notice.sender, events.is_replacement(notice.source))
 
-    async def message(self, room: MatrixRoom, event: RoomMessageText):
-        """Callback for when a message event is received
-
-        Args:
-            room (nio.rooms.MatrixRoom): The room the event came from
-
-            event (nio.events.room_events.RoomMessageText): The event defining the message
-
-        """
-        # Extract the message text
-        msg: str = event.body
-        self.__log_message(room, event)
+    async def on_message(self, message: Message) -> None:
         # before running the hooks, so that a message doesn't count towards the expiration of hooks it adds itself
-        self.plugin_loader.count_message(room.room_id, event.event_id, event.sender, is_replacement(event))
+        is_edit: bool = events.is_replacement(message.source)
+        self.plugin_loader.count_message(message.room_id, message.id, message.sender, is_edit)
 
         # Ignore messages from ourselves
-        if event.sender == self.client.user:
-            return
-        if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
+        if message.sender == self.backend.user_id:
             return
         # edits (MSC2676) are only passed to the hooks for them: they would run commands a second time
-        if is_replacement(event):
-            has_commands: bool = bool(self.__command_lines(get_new_content(event).get("body") or ""))
-            self.plugin_loader.run_replace_hooks(smith_host.edit(room.room_id, event), Origin(room, event), has_commands)
+        if is_edit:
+            has_commands: bool = bool(self.__command_lines(events.new_content(message.source).get("body") or ""))
+            self.plugin_loader.run_replace_hooks(events.edit(message.room_id, message.source), has_commands)
             return
 
         # check if the whole message contains a line with a command
         # if so, run all lines with commands
         # otherwise, pass the message as a whole to the hooks
-        command_lines: list[str] = self.__command_lines(msg)
-        message = smith_host.message(room.room_id, event)
-        origin = Origin(room, event)
-
+        command_lines: list[str] = self.__command_lines(message.body)
         if command_lines:
             # we actually found lines containing commands
             for line in command_lines:
                 line = line[len(self.command_prefix) :]
                 line = line.lstrip()
                 if line != "":
-                    await self.plugin_loader.run_command(line, message, origin)
+                    await self.plugin_loader.run_command(line, message)
 
         else:
             # no commands found, pass the message to the hooks
-            await self.plugin_loader.run_hooks(message, origin)
+            await self.plugin_loader.run_hooks(message)
 
     def __command_lines(self, msg: str) -> list[str]:
         """
@@ -98,56 +75,40 @@ class Callbacks:
 
         return [line for line in msg.split("\n\n") if line.startswith(self.command_prefix)]
 
-    async def reaction(self, room: MatrixRoom, event: ReactionEvent):
-        """
-        Callback for when a reaction is received
-        :param room: nio.rooms.MatrixRoom: the room the event came from
-        :param event: nio.events.room_events.ReactionEvent: the event defining the reaction
-        :return:
-        """
-
+    async def on_reaction(self, reaction: Reaction) -> None:
         # Ignore reactions from ourselves
-        if event.sender == self.client.user:
+        if reaction.sender == self.backend.user_id:
             return
-        if self.device_trust and not await self.device_trust.sender_is_cross_signed(room, event):
-            return
+        await self.plugin_loader.run_hooks(reaction)
+        await self.plugin_loader.run_buttons(reaction)
 
-        reaction = smith_host.reaction(room.room_id, event)
-        origin = Origin(room, event)
-        await self.plugin_loader.run_hooks(reaction, origin)
-        await self.plugin_loader.run_buttons(reaction, origin)
-
-    async def invite(self, room: MatrixRoom, event: InviteEvent):
+    async def on_invite(self, room_id: str, inviter: str, is_direct: bool) -> None:
         """
-        Callback for when an invite is received. Decides whether to join the room, which is only done if
+        Decides whether to join the room, which is only done if
         - the room is the replacement of an upgraded room,
         - the inviter is a botmaster or no botmasters are configured, or
         - it is an invite to a direct chat with the inviter.
         Unauthorised invites are rejected without joining the room.
         """
 
-        # an invite consists of several events with different senders, only the invitation of the bot itself matters
-        if not isinstance(event, InviteMemberEvent) or event.state_key != self.client.user_id or event.membership != "invite":
-            return
-
-        logger.info(f"Got invite to {room.room_id} from {event.sender}.")
+        logger.info(f"Got invite to {room_id} from {inviter}.")
         upgrader = self.plugin_loader.room_upgrader
 
-        if upgrader and upgrader.is_replacement(room.room_id):
+        if upgrader and upgrader.is_replacement(room_id):
             # joined and verified by the upgrader
-            upgrader.invited(room.room_id)
+            upgrader.invited(room_id)
 
         # joining and leaving may have to wait for the homeserver's rate limits, which must not delay the processing of the
         # sync response
-        elif not self.config.botmasters or event.sender in self.config.botmasters:
-            self.__run_in_background(self.join_room(room.room_id))
+        elif not self.config.botmasters or inviter in self.config.botmasters:
+            self.__run_in_background(self.join_room(room_id))
 
-        elif event.content.get("is_direct") is True:
+        elif is_direct:
             # also needs requests to check the room
-            self.__run_in_background(self.handle_direct_invite(room.room_id, event.sender))
+            self.__run_in_background(self.handle_direct_invite(room_id, inviter))
 
         else:
-            self.__run_in_background(self.reject_invite(room.room_id, event.sender))
+            self.__run_in_background(self.reject_invite(room_id, inviter))
 
     def __run_in_background(self, coroutine):
         task: asyncio.Task = asyncio.create_task(coroutine)
@@ -167,7 +128,7 @@ class Callbacks:
         :return:
         """
 
-        member_count: int | None = await get_joined_member_count(self.client, room_id, inviter)
+        member_count: int | None = await self.backend.joined_member_count(room_id, inviter)
         if member_count is not None and member_count != 1:
             logger.warning(f"{room_id} is not a direct chat, it has {member_count} members.")
             await self.reject_invite(room_id, inviter)
@@ -189,19 +150,20 @@ class Callbacks:
         again later
         """
 
-        response = await self.client.room_get_state(room_id)
-        if not isinstance(response, RoomGetStateResponse):
-            logger.warning(f"Leaving {room_id}, as its members couldn't be checked: {response}")
-            return await leave(self.client, room_id)
+        try:
+            state: list[dict] = await self.backend.room_state(room_id)
+        except MatrixRequestError as err:
+            logger.warning(f"Leaving {room_id}, as its members couldn't be checked: {err}")
+            return await self.backend.leave(room_id)
 
         members: set[str] = {
             event.get("state_key")
-            for event in response.events
+            for event in state
             if event.get("type") == "m.room.member" and event.get("content", {}).get("membership") in ["join", "invite"]
         }
         if len(members) > 2:
             logger.warning(f"Leaving {room_id} due to unauthorised invite, it is not a direct chat ({len(members)} joined or invited members).")
-            return await leave(self.client, room_id)
+            return await self.backend.leave(room_id)
         return False
 
     async def join_room(self, room_id: str) -> bool:
@@ -214,9 +176,10 @@ class Callbacks:
             # an earlier invite to the room may have been unauthorised
             self.plugin_loader.room_upgrader.cancel_rejection(room_id)
 
-        result = await join(self.client, room_id)
-        if isinstance(result, JoinError):
-            logger.error(f"Error joining room {room_id}: {result.message}")
+        try:
+            await self.backend.join(room_id)
+        except MatrixRequestError as err:
+            logger.error(f"Error joining room {room_id}: {err}")
             return False
         logger.info(f"Joined {room_id}")
         return True
@@ -228,4 +191,4 @@ class Callbacks:
             upgrader.defer_rejection(room_id)
         else:
             logger.warning(f"Rejecting invite to {room_id} from {inviter} due to unauthorised invite.")
-            await leave(self.client, room_id)
+            await self.backend.leave(room_id)

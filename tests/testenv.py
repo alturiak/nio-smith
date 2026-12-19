@@ -62,6 +62,7 @@ PLUGIN_MODULES = {
     "federation_status": ["aiohttp", "dns", "cryptography", "Crypto"],
     "friendly_frontends": ["yarl", "urlextract"],
     "gamedetails": ["requests", "howlongtobeatpy"],
+    "projects": ["aiohttp"],
     "rss": ["feedparser"],
     "songlinks": ["requests", "yarl", "urlextract"],
     "sonarr": ["requests", "humanize", "dateutil"],
@@ -345,8 +346,9 @@ class Environment:
         config["storage"].pop("database_filepath", None)
         # checked by the room upgrade tests, environments set up before it became the default have it disabled
         config.setdefault("room_upgrades", {})["leave_old_room"] = True
-        # the tests use the sample plugin, which checks the parts of smith_api other plugins don't use yet
-        config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name != "sample"]
+        # the tests use the sample plugin, which checks the parts of smith_api other plugins don't use yet. projects_new,
+        # which replaced projects, was denied by environments set up with the projects plugin
+        config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name not in ("sample", "projects", "projects_new")]
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
@@ -368,6 +370,15 @@ class Environment:
             with open(config_path, "w") as f:
                 yaml.safe_dump(config, f, sort_keys=False)
 
+        def drop(plugin: str, names: list[str]):
+            # remove items the plugin doesn't have anymore
+            config_path = os.path.join(self.dir, "plugins", plugin, f"{plugin}.yaml")
+            with open(config_path) as f:
+                config: dict = yaml.safe_load(f) or {}
+            if any(name in config for name in names):
+                with open(config_path, "w") as f:
+                    yaml.safe_dump({key: value for key, value in config.items() if key not in names}, f, sort_keys=False)
+
         # the rooms are created by each run, so the commands aren't restricted to any room. They still need power level
         # 100, which alice has as the creator of the rooms
         configure("manage_bot", {"manage_bot_rooms": []})
@@ -380,6 +391,10 @@ class Environment:
         configure("quote", {"legacy_room": LEGACY_QUOTES_TARGET})
         # the tests serve the feed from localhost, and wait for its new item for at most two minutes
         configure("rss", {"check_interval": 1, "allow_private_addresses": True})
+        # the tests serve a Forgejo API from localhost, and wait for its pulled issues for at most two minutes
+        # items of the projects plugin before projects_new replaced it are renamed or dropped
+        configure("projects", {"check_interval": 1, "allow_private_addresses": True}, renamed={"power_level": "moderator_level"})
+        drop("projects", ["github_token", "forgejo_token"])
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         # checked every 30 seconds, the shortest interval the plugin loader runs timers at, so the checks of outages and
         # recoveries wait less
@@ -428,6 +443,9 @@ class Environment:
             for name in files:
                 if not kept(name):
                     shutil.copy2(os.path.join(source_dir, name), os.path.join(target_dir, name))
+
+        # projects_new replaced the projects plugin, its configuration and data aren't used anymore
+        shutil.rmtree(os.path.join(target_root, "projects_new"), ignore_errors=True)
 
         # remove code that has been removed from the repository
         for target_dir, dirs, files in os.walk(target_root, topdown=False):

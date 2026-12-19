@@ -1,0 +1,22 @@
+# Sample configuration of the projects plugin. Rename to projects.yaml to use, all items are optional.
+
+# Minutes between automatic pulls of the projects' repositories, at least 1, 0 to pull only with project_pull (default: 60)
+# check_interval: 60
+
+# Power level of moderators, who can change a project's owner and remove any project or idea (default: 50)
+# moderator_level: 50
+
+# Most open issues pulled per repository (default: 100)
+# max_issues: 100
+
+# Access tokens by host name, for private repositories and GitHub's rate limits
+# tokens:
+#   github.com: "ghp_..."
+#   code.example.org: "..."
+
+# Allow repositories on loopback, private and other non-public addresses, e.g. in the bot's own network. Their issues
+# would be posted to the rooms, so only enable this if everyone allowed to register projects may see them (default: false)
+# allow_private_addresses: false
+
+# Optional documentation url
+# doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/projects/README.md"

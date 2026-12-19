@@ -12,6 +12,7 @@ It's starting point was the lovely [nio-template](https://github.com/anoadragon4
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
 ## Features
+Compatible with [Matrix 1.20](https://spec.matrix.org/v1.20/), the current version of the specification.  
 All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md).
 
 ### Encryption and trust

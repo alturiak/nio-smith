@@ -16,6 +16,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `meter`: Plugin to provide a simple, randomized meter ([README.md](meter/README.md))
 - `oracle`: predicts the inevitable future (german, sorry) ([README.md](oracle/README.md))
 - `pick`: Pick a random item from a given list of items. ([README.md](pick/README.md))
+- `projects`: Register projects, collect ideas for them and vote on the ideas, synced with a repository's issues ([README.md](projects/README.md))
 - `quote`: Store conversations as quotes to be displayed later. ([README.md](quote/README.md))
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
 - `rss`: Subscribe rooms to RSS and Atom feeds and post their new items. ([README.md](rss/README.md))
@@ -44,6 +45,8 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
   - [requests](https://pypi.org/project/requests/) to query game databases
   - [howlongtobeatpy](https://pypi.org/project/howlongtobeatpy/) for HowLongToBeat (optional, without it these
     details show n/a)
+- `projects`:
+  - [aiohttp](https://pypi.org/project/aiohttp/) to query the repositories' APIs
 - `rss`:
   - [feedparser](https://pypi.org/project/feedparser/) to read RSS and Atom feeds
 - `sonarr`:

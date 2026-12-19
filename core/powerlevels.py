@@ -8,10 +8,14 @@ matrix-nio's objects are not modified. Rooms of a matrix-nio version containing 
 in which case matrix-nio's own result is used. Remove this file once such a version is required.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
-from nio import AsyncClient, MatrixRoom, RoomGetStateResponse
+if TYPE_CHECKING:
+    from nio import AsyncClient, MatrixRoom
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +55,9 @@ async def get_room_creators(client: AsyncClient, room_id: str) -> set[str]:
     except Exception as err:
         logger.warning(f"Could not get the creators of {room_id}: {err!r}")
         return set()
+
+    # imported here, as room upgrades use this module's constants with any backend
+    from nio import RoomGetStateResponse
 
     if not isinstance(response, RoomGetStateResponse):
         logger.warning(f"Could not get the creators of {room_id}: {response}")

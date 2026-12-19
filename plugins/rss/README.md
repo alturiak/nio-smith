@@ -1,7 +1,7 @@
 Plugin: rss
 ===
 Subscribe rooms to RSS and Atom feeds. The bot checks the feeds every 5 minutes and posts their new items, with a link,
-a preview of their summary, their author and date. Moderators (power level 50) add and remove feeds, everyone can list
+a preview of their summary, their author and date, or with their titles only, in one line each. Moderators (power level 50) add and remove feeds, everyone can list
 them.
 
 When a feed is added, the bot posts its most recent item. Its other current items are taken as seen, only items added
@@ -18,9 +18,9 @@ changed (`ETag`, `Last-Modified`). Subscriptions move to the replacement of an u
 ## Commands
 
 ### rss_add (Power Level: 50)
-Usage: `!rss_add <url> [label]`  
+Usage: `!rss_add [--titles] <url> [label]`  
 Subscribe the room to a feed, optionally with a label shown instead of the feed's title, and post its most recent
-item.
+item. With `--titles`, its new items are posted with their titles only, see [rss_titles](#rss_titles-power-level-50).
 
 Example: `!rss_add https://blackmesa.example.org/feed.xml Black Mesa blog`
 > Subscribed to **[Black Mesa blog](https://blackmesa.example.org/)** (10 items). New items will be posted here.
@@ -48,6 +48,20 @@ Example: `!rss_remove 1`
 
 A feed the room isn't subscribed to is answered with `This room isn't subscribed to 3.`
 
+### rss_titles (Power Level: 50)
+Usage: `!rss_titles <url or number> [on|off]`  
+Post only the titles of a feed's new items, one line each with the feed's name and the item's author and date, or with
+`off` with previews again. Works for feeds the room is subscribed to already, given by their url or their number in
+`rss_list`.
+
+Example: `!rss_titles 1`
+> New items of Black Mesa blog are posted with their titles only.
+
+Example: `!rss_titles 1 off`
+> New items of Black Mesa blog are posted with previews.
+
+A feed the room isn't subscribed to is answered with `This room isn't subscribed to 3.`
+
 ### rss_check (Power Level: 50)
 Usage: `!rss_check`  
 Check the room's feeds now instead of waiting for the next check, post their new items and report how many there were,
@@ -59,16 +73,17 @@ The new items are posted as described in [New items](#new-items), then the resul
 > ⚠️ Aperture Science blog: HTTP status 503
 
 Without new items, it reads `Checked 2 feeds: no new items.`, without feeds
-``This room isn't subscribed to any feeds. Add one with `rss_add <url> [label]`.``
+``This room isn't subscribed to any feeds. Add one with `rss_add [--titles] <url> [label]`.``
 
 ### rss_list
 Usage: `!rss_list`  
-List the room's feeds, numbered, with a warning for feeds that couldn't be checked the last time.
+List the room's feeds, numbered, with a warning for feeds that couldn't be checked the last time, and feeds posting
+titles only marked `(titles only)`.
 
 Example: `!rss_list`
 > **Feeds of this room** (checked every 5 minutes)  
 > 1. [Black Mesa blog](https://blackmesa.example.org/): https://blackmesa.example.org/feed.xml  
-> 2. [Aperture Science blog](https://aperture.example.org/): https://aperture.example.org/atom.xml ⚠️ HTTP status 503
+> 2. [Aperture Science blog](https://aperture.example.org/): https://aperture.example.org/atom.xml (titles only) ⚠️ HTTP status 503
 
 ## Automatic messages
 
@@ -87,10 +102,14 @@ previews:
 
 If there are more new items than `max_items`, the message ends with e.g. `*3 older new items not shown*`.
 
+Feeds set to titles only (`rss_titles`, `rss_add --titles`) post one line per item:
+> **[Aperture Science blog](https://aperture.example.org/)**: [The cake is a lie](https://aperture.example.org/2026/12/cake) · *GLaDOS · 2026-12-08 10:00*  
+> **[Aperture Science blog](https://aperture.example.org/)**: [Portal gun recall](https://aperture.example.org/2026/12/recall) · *Cave Johnson · 2026-12-05 16:45*
+
 ## Configuration
 `rss.yaml`, all items are optional:
 - `check_interval`: minutes between checks of the feeds, at least 1 (default: 5)
-- `power_level`: power level required for `rss_add`, `rss_remove` and `rss_check` (default: 50)
+- `power_level`: power level required for `rss_add`, `rss_remove`, `rss_titles` and `rss_check` (default: 50)
 - `max_items`: maximum number of new items posted per feed and check (default: 5)
 - `preview_length`: maximum length of an item's preview, in characters (default: 300)
 - `max_feeds`: maximum number of feeds per room (default: 20)

@@ -14,14 +14,12 @@ import logging
 import os
 from time import time
 
-from nio import AsyncClient, JoinResponse, RoomGetStateResponse, RoomSendResponse, SyncResponse
-from nio.api import Api
-
 from core import roommap
-from core.chat_functions import send_text_to_room
-from core.membership import leave, with_retries
+from core.backend import Backend, RoomInfo
 from core.files import preserve_damaged_file, write_file_atomically
+from core.messages import send_text
 from core.powerlevels import CREATOR_POWER_LEVEL, has_privileged_creators
+from smith_api.errors import MatrixRequestError
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +72,12 @@ class RoomState:
 
 
 class RoomUpgrader:
-    def __init__(self, client: AsyncClient, store_dir: str, follow: bool = True, leave_old_room: bool = True):
+    def __init__(self, backend: Backend, store_dir: str, follow: bool = True, leave_old_room: bool = True):
         """
         Loads the known upgrades, so this has to be instantiated before the plugins are loaded.
 
         Args:
-            client (nio.AsyncClient): the bot's client
+            backend (Backend): the bot's Matrix client
 
             store_dir (str): directory the known upgrades are saved to
 
@@ -87,7 +85,7 @@ class RoomUpgrader:
 
             leave_old_room (bool): whether to leave the old room after a successful upgrade
         """
-        self.client: AsyncClient = client
+        self.backend: Backend = backend
         self.follow: bool = follow
         self.leave_old_room: bool = leave_old_room
         self.path: str = os.path.join(store_dir, "room_upgrades.json")
@@ -138,7 +136,11 @@ class RoomUpgrader:
             if upgrade["new"] == room_id and upgrade["status"] == WAITING and (self.follow or upgrade.get("manual")):
                 return True
         # upgrades which haven't been recorded yet
-        return self.follow and any(room.replacement_room == room_id and room.room_id not in self.upgrades for room in self.client.rooms.values())
+        return self.follow and any(room.replacement_room == room_id and room.room_id not in self.upgrades for room in self.__rooms())
+
+    def __rooms(self) -> list[RoomInfo]:
+        """The rooms the bot has joined"""
+        return [room for room_id in self.backend.rooms() if (room := self.backend.room(room_id))]
 
     def invited(self, room_id: str):
         """
@@ -148,7 +150,7 @@ class RoomUpgrader:
         """
 
         # upgrades which haven't been recorded yet are started by on_sync() at the end of this sync
-        for room in self.client.rooms.values():
+        for room in self.__rooms():
             if room.replacement_room == room_id:
                 self.__next_attempt.pop(room.room_id, None)
         for old_room_id, upgrade in list(self.upgrades.items()):
@@ -186,16 +188,16 @@ class RoomUpgrader:
         self.__next_attempt.pop(old_room_id, None)
         self.__start(old_room_id)
 
-    async def on_sync(self, response: SyncResponse):
+    async def on_sync(self):
         """
-        Response callback: look for upgraded rooms and continue unfinished upgrades. The tasks run in the background, as
+        Called after each sync: look for upgraded rooms and continue unfinished upgrades. The tasks run in the background, as
         their requests must not delay the processing of the sync responses they depend on.
         :param response:
         :return:
         """
 
         if self.follow:
-            for room in list(self.client.rooms.values()):
+            for room in self.__rooms():
                 new_room_id: str | None = room.replacement_room
                 if not new_room_id or new_room_id == room.room_id:
                     continue
@@ -221,9 +223,9 @@ class RoomUpgrader:
                 self.invited(room_id)
             elif time() - since >= INVITE_GRACE_SECONDS:
                 del self.__deferred_invites[room_id]
-                if room_id not in self.client.rooms:
+                if room_id not in self.backend.rooms():
                     logger.warning(f"Rejecting invite to {room_id} due to unauthorised invite.")
-                    self.__run_in_background(leave(self.client, room_id))
+                    self.__run_in_background(self.backend.leave(room_id))
 
     def __run_in_background(self, coroutine):
         task: asyncio.Task = asyncio.create_task(coroutine)
@@ -263,7 +265,7 @@ class RoomUpgrader:
                 await self.__refuse(old_room_id, upgrade, "the new room has been replaced by the old one before")
                 return
 
-            if new_room_id not in self.client.rooms:
+            if new_room_id not in self.backend.rooms():
                 if await self.__join(old_room_id, new_room_id):
                     # continue as soon as the room is part of a sync response
                     upgrade["joined"] = True
@@ -294,7 +296,7 @@ class RoomUpgrader:
 
         target: str = roommap.resolve(new_room_id)
         notes: list[str] = await self.plugin_loader.migrate_room(old_room_id, target)
-        upgrade["notice"] = self.__compose_notice(old_room_id, target, notes)
+        upgrade["notice"] = await self.__compose_notice(old_room_id, target, notes)
         upgrade["status"] = DONE
         self.__save()
         logger.info(f"Moved settings of room {old_room_id} to {target}")
@@ -317,7 +319,7 @@ class RoomUpgrader:
         )
         if leave:
             self.__save()
-            await leave(self.client, new_room_id)
+            await self.backend.leave(new_room_id)
             await self.__post(old_room_id, message)
         else:
             upgrade["notice"] = message
@@ -325,39 +327,34 @@ class RoomUpgrader:
 
     async def __join(self, old_room_id: str, new_room_id: str) -> bool:
         try:
-            response = await with_retries(lambda: asyncio.wait_for(self.client.join(new_room_id), REQUEST_TIMEOUT), f"join {new_room_id}", "join")
-            if isinstance(response, JoinResponse):
+            try:
+                await asyncio.wait_for(self.backend.join(new_room_id), REQUEST_TIMEOUT)
                 return True
+            except MatrixRequestError as err:
+                error: MatrixRequestError = err
 
-            # ids of newer rooms don't contain a server name, so our homeserver may need to be told whom to ask. matrix-nio's
-            # join() doesn't support this, so the request is built here.
+            # ids of newer rooms don't contain a server name, so our homeserver may need to be told whom to ask
             state: RoomState | None = await self.__get_state(old_room_id)
             sender: str = state.events.get("m.room.tombstone", {}).get("sender", "") if state else ""
             if ":" in sender:
-                server: str = sender.split(":", 1)[1]
-                path: str = Api._build_path(["join", new_room_id], {"access_token": self.client.access_token, "via": server, "server_name": server})
-                response = await with_retries(
-                    lambda: asyncio.wait_for(self.client._send(JoinResponse, "POST", path, "{}"), REQUEST_TIMEOUT),
-                    f"join {new_room_id} via {server}",
-                    "join",
-                )
-                if isinstance(response, JoinResponse):
+                try:
+                    await self.backend.join(new_room_id, via=[sender.split(":", 1)[1]])
                     return True
-            logger.warning(f"Could not join {new_room_id}, the replacement of {old_room_id}: {response}")
+                except MatrixRequestError as err:
+                    error = err
+            logger.warning(f"Could not join {new_room_id}, the replacement of {old_room_id}: {error}")
         except Exception as err:
             logger.warning(f"Could not join {new_room_id}, the replacement of {old_room_id}: {err!r}")
         return False
 
     async def __get_state(self, room_id: str) -> RoomState | None:
         try:
-            response = await asyncio.wait_for(self.client.room_get_state(room_id), REQUEST_TIMEOUT)
+            return RoomState(await asyncio.wait_for(self.backend.room_state(room_id), REQUEST_TIMEOUT))
+        except MatrixRequestError as err:
+            logger.warning(f"Could not get the state of {room_id}: {err}")
         except Exception as err:
             logger.warning(f"Could not get the state of {room_id}: {err!r}")
-            return None
-        if not isinstance(response, RoomGetStateResponse):
-            logger.warning(f"Could not get the state of {room_id}: {response}")
-            return None
-        return RoomState(response.events)
+        return None
 
     async def __verify(self, old_room_id: str, new_room_id: str) -> tuple[bool, str] | None:
         """
@@ -397,12 +394,12 @@ class RoomUpgrader:
         for required in required_levels:
             if new.default_level >= required > old.default_level:
                 return True, f"everybody would get power level {required}, which is required for commands restricted to this room"
-            for user_id in sorted(new.listed_users - {self.client.user}):
+            for user_id in sorted(new.listed_users - {self.backend.user_id}):
                 if new.level(user_id) >= required > old.level(user_id):
                     return True, f"{user_id} would gain power level {required}, which is required for commands restricted to this room"
         return True, ""
 
-    def __compose_notice(self, old_room_id: str, new_room_id: str, notes: list[str]) -> str:
+    async def __compose_notice(self, old_room_id: str, new_room_id: str, notes: list[str]) -> str:
         message: str = f"This room replaces `{old_room_id}`. I've moved my settings for it here.\n\n"
 
         references: list[tuple[str, str]] = self.plugin_loader.find_config_references(new_room_id)
@@ -413,13 +410,13 @@ class RoomUpgrader:
         else:
             message += "No configuration files need to be changed.\n\n"
 
-        old = self.client.rooms.get(old_room_id)
-        new = self.client.rooms.get(new_room_id)
+        old: RoomInfo | None = self.backend.room(old_room_id)
+        new: RoomInfo | None = self.backend.room(new_room_id)
         if old and new:
             if old.encrypted and not new.encrypted:
                 notes = notes + ["The old room was encrypted, this one **isn't**."]
-            old_level: int = old.power_levels.get_user_level(self.client.user)
-            if new.power_levels.get_user_level(self.client.user) < old_level:
+            old_level: int = await self.backend.power_level(old_room_id, self.backend.user_id)
+            if await self.backend.power_level(new_room_id, self.backend.user_id) < old_level:
                 notes = notes + [f"My power level was {old_level} in the old room and is lower here."]
         if notes:
             message += "**Please check:**\n\n" + "".join(f"- {note}\n" for note in notes) + "\n"
@@ -435,26 +432,19 @@ class RoomUpgrader:
             del upgrade["notice"]
             self.__save()
             # only leave once the room has been told about the upgrade
-            if upgrade["status"] == DONE and self.leave_old_room and old_room_id in self.client.rooms:
-                await leave(self.client, old_room_id)
+            if upgrade["status"] == DONE and self.leave_old_room and old_room_id in self.backend.rooms():
+                await self.backend.leave(old_room_id)
         else:
             self.__next_attempt[old_room_id] = time() + RETRY_SECONDS
 
     async def __post(self, room_id: str, message: str) -> bool:
         try:
-            room = self.client.rooms.get(room_id)
-            if room and room.encrypted and self.client.olm:
-                # make sure the members' devices are known, so that they're able to decrypt the message
-                await self.client.joined_members(room_id)
-                if self.client.should_query_keys:
-                    try:
-                        await self.client.keys_query()
-                    except Exception as err:
-                        logger.debug(f"Key query before posting to {room_id} failed: {err!r}")
-            response = await asyncio.wait_for(send_text_to_room(self.client, room_id, message), REQUEST_TIMEOUT)
-            if isinstance(response, RoomSendResponse):
-                return True
-            error = response
+            # make sure the members' devices are known, so that they're able to decrypt the message
+            await self.backend.refresh_members(room_id)
+            await asyncio.wait_for(send_text(self.backend, room_id, message), REQUEST_TIMEOUT)
+            return True
+        except MatrixRequestError as err:
+            error = str(err)
         except Exception as err:
             error = repr(err)
         # e.g. upgraded rooms usually require a higher power level for posting, so keep the message in the log at least
