@@ -107,8 +107,14 @@ MONTH_WORDS: set[str] = {
 }
 # words after a time that belong to it without changing it
 TIME_WORDS: set[str] = {"uhr", "h", "o'clock", "oclock"}
-# the most messages showing entries remembered, which commands can reply to
-MAX_POSTED: int = 200
+# the bot's wording naming the entries a message shows, for messages from before they carried them (ref=): confirmations,
+# and the lines showing entries
+SHOWN_NAMES: list[re.Pattern] = [
+    re.compile(r"^(?:Yearly |Monthly |Weekly )?Date (.+?) (?:added for|changed to) "),
+    re.compile(r"^Birthday of (.+?) (?:added for|changed (?:from|to)) "),
+    re.compile(r"^Error: date (.+?) already exists"),
+    re.compile(r"^(?:\d+\. )?(?:📅|🔁|🎂) (.+?)(?: · |$)", re.MULTILINE),
+]
 # the usage of adding and changing entries
 ADD_USAGE: str = "date <name or username> <date> [description] [--yearly|--monthly|--weekly]"
 EDIT_USAGE: str = "date_edit [<name or number>] <date or -> [description] [--yearly|--monthly|--weekly|--once]"
@@ -180,6 +186,8 @@ async def read_settings(ctx: Context):
     leap_day(warn=True)
     date_order(warn=True)
     languages(warn=True)
+    # the messages showing entries, as remembered before they carried them themselves (ref=), unreleased
+    await ctx.data.delete("posted")
 
 
 def reminder_time(warn: bool = False) -> datetime.time:
@@ -907,26 +915,11 @@ async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) 
             await ctx.data.set("reminded", {room_id: room for room_id, room in data.items() if room})
     if old_room_id in last_tada:
         last_tada.setdefault(new_room_id, last_tada.pop(old_room_id))
+    # the old room's latest list can't be replied to in the new one
+    lists: dict[str, str] = await ctx.data.get("lists") or {}
+    if lists.pop(old_room_id, None):
+        await ctx.data.set("lists", lists)
     return notes
-
-
-async def reply_invalid_date(ctx: CommandContext, text: str):
-    """Answer a command with a date that can't be read, with examples of dates in the configured order"""
-
-    await ctx.reply(f"Couldn't read `{text.replace('`', '')}` as a date. Dates look like {DATE_EXAMPLES[date_order()]}.")
-    await react(ctx, "❌")
-
-
-def past_note(entry: Entry) -> str:
-    """:return: a note for confirmations of a single date that has passed, which is kept but not reminded of"""
-    return " It's in the past, there won't be a reminder." if entry.is_past() else ""
-
-
-async def skip_past_reminders(ctx: Context, entry: Entry):
-    """Keep the reminders of a date added or changed to a time of today that has passed from being posted"""
-
-    if entry.is_past() and entry.is_today():
-        await set_reminded(ctx, entry, "now")
 
 
 @dataclass
@@ -1006,33 +999,37 @@ def code(text: str) -> str:
     return f"`{text.replace('`', '')}`"
 
 
-async def remember_posted(ctx: CommandContext, sent: Any, entries: list[Entry], numbered: bool = False):
+def entries_ref(entries: list[Entry], numbered: bool = False) -> dict:
     """
-    Remember a message showing entries, so that commands can reply to it
-    :param sent: the message
-    :param numbered: whether it's a list whose numbers commands can refer to
+    :param numbered: whether the message is a list whose numbers commands can refer to
+    :return: what a message showing entries carries (ref=), for commands replying to it
     """
-
-    posted: list[dict] = await ctx.data.get("posted") or []
-    message: dict = {"event_id": sent.id, "room": ctx.room.id, "entries": [[entry.kind, entry.key] for entry in entries], "numbered": numbered}
-    await ctx.data.set("posted", [message] + posted[: MAX_POSTED - 1])
+    return {"entries": [[entry.kind, entry.key] for entry in entries], "numbered": numbered}
 
 
 async def replied_message(ctx: CommandContext) -> tuple[dict | None, list[Entry]]:
     """
-    :return: the message showing entries a command replies to, None if it doesn't reply to one, and the entries it shows
-             that still exist
+    :return: what the message showing entries a command replies to carries (see entries_ref()), None if it doesn't reply
+             to one, and the entries it shows that still exist. Messages from before they carried it are read by the
+             bot's wording, not numbered.
     """
 
     if not ctx.event.reply_to:
         return None, []
-    posted: list[dict] = await ctx.data.get("posted") or []
-    message: dict | None = next((item for item in posted if item["room"] == ctx.room.id and item["event_id"] == ctx.event.reply_to), None)
-    if message is None:
+    rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
+    room: dict[str, dict[str, dict]] = rooms.get(ctx.room.id, {})
+    ref: Any = await ctx.room.ref_of(ctx.event.reply_to)
+    if isinstance(ref, dict) and isinstance(ref.get("entries"), list):
+        shown: list[Entry] = [Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) for kind, key in ref["entries"] if key in room.get(kind, {})]
+        return ref, shown
+
+    message: Message | None = await ctx.room.read_message(ctx.event.reply_to)
+    if message is None or message.sender != ctx.bot.user_id:
         return None, []
-    room: dict[str, dict[str, dict]] = (await read_rooms(ctx)).get(ctx.room.id, {})
-    shown: list[Entry] = [Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) for kind, key in message["entries"] if key in room.get(kind, {})]
-    return message, shown
+    named: set[str] = {name for pattern in SHOWN_NAMES for name in pattern.findall(message.body)}
+    names: dict[str, str] = await display_names(ctx.room)
+    shown = [entry for entry in room_entries(rooms, ctx.room.id) if entry.key in named or entry_name(entry, names) in named]
+    return (entries_ref(shown) if shown else None), shown
 
 
 async def find_entry(ctx: CommandContext, reference: str | None) -> Entry:
@@ -1050,7 +1047,9 @@ async def find_entry(ctx: CommandContext, reference: str | None) -> Entry:
         if len(shown) == 1:
             return shown[0]
         if shown:
-            raise UserError("Which one? Add its name" + (" or number." if replied and replied["numbered"] else "."))
+            raise UserError("Which one? Add its name" + (" or number." if replied and replied.get("numbered") else "."))
+        if ctx.event.reply_to:
+            raise UserError(f"I can't tell which date that message shows. Add its name, `{prefix}dates` lists them.")
         raise UserError(f"Which date? Give its name, or reply to a message showing it. `{prefix}dates` lists them.")
 
     rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
@@ -1069,9 +1068,10 @@ async def find_entry(ctx: CommandContext, reference: str | None) -> Entry:
 
     if reference.isdigit():
         # the number of an entry in the list replied to, or in the room's latest list
-        posted: list[dict] = await ctx.data.get("posted") or []
-        listed: dict | None = replied or next((item for item in posted if item["room"] == ctx.room.id and item["numbered"]), None)
-        if listed is None or not listed["numbered"]:
+        listed: Any = replied
+        if not ctx.event.reply_to:
+            listed = await ctx.room.ref_of((await ctx.data.get("lists") or {}).get(ctx.room.id))
+        if not isinstance(listed, dict) or not listed.get("numbered"):
             raise UserError(f"There's no list of dates to take number {reference} from, `{prefix}dates` lists them.")
         position: int = int(reference) - 1
         if not 0 <= position < len(listed["entries"]):
@@ -1173,8 +1173,7 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
         (stored for stored in room_entries(await read_rooms(ctx), room_id) if (stored.kind, stored.key) == (entry.kind, entry.key)), None
     )
     if existing and not entry.birthday:
-        sent = await ctx.reply(f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown=False)
-        await remember_posted(ctx, sent, [existing])
+        await ctx.reply(f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown=False, ref=entries_ref([existing]))
         return
     await store_entry(ctx, entry)
 
@@ -1188,8 +1187,7 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
         kind: str = f"{entry.repeat.capitalize()} date" if entry.repeat else "Date"
         message = f"{kind} {entry.key} added for {summary(entry, {})}.{past_note(entry)}"
     await skip_past_reminders(ctx, entry)
-    sent = await ctx.reply(message)
-    await remember_posted(ctx, sent, [entry])
+    await ctx.reply(message, ref=entries_ref([entry]))
     await react(ctx, "✅")
     # a date of today is reminded of right away
     await post_reminders(ctx)
@@ -1200,8 +1198,7 @@ async def show_entry(ctx: CommandContext, reference: str):
 
     entry: Entry | None = await target(ctx, reference)
     if entry:
-        sent = await ctx.reply(date_line(entry, await display_names(ctx.room)), notice=False, markdown=False)
-        await remember_posted(ctx, sent, [entry])
+        await ctx.reply(date_line(entry, await display_names(ctx.room)), notice=False, markdown=False, ref=entries_ref([entry]))
 
 
 async def show_next(ctx: CommandContext):
@@ -1224,8 +1221,7 @@ async def show_next(ctx: CommandContext):
     lines: list[str] = [date_line(next_date, names) if next_date else color("No upcoming dates for this room.", GREY_COLOR)]
     if next_birthday:
         lines.append(date_line(next_birthday, names))
-    sent = await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
-    await remember_posted(ctx, sent, [entry for entry in (next_date, next_birthday) if entry])
+    await ctx.reply("<br>\n".join(lines), notice=False, markdown=False, ref=entries_ref([entry for entry in (next_date, next_birthday) if entry]))
 
 
 @plugin.command()
@@ -1268,8 +1264,10 @@ async def dates(ctx: CommandContext, *args: str):
     lines: list[str] = ["<b>Dates of this room</b>"]
     lines += [f"{number}. {date_line(entry, names)}" for number, entry in enumerate(listed, 1)]
     lines.append(f"<i>{' · '.join(totals)}</i>")
-    sent = await ctx.reply("<br>\n".join(lines), notice=False, markdown=False)
-    await remember_posted(ctx, sent, listed, numbered=True)
+    sent = await ctx.reply("<br>\n".join(lines), notice=False, markdown=False, ref=entries_ref(listed, numbered=True))
+    # the room's latest list, whose numbers commands refer to without replying
+    lists: dict[str, str] = await ctx.data.get("lists") or {}
+    await ctx.data.set("lists", lists | {ctx.room.id: sent.id})
 
 
 @plugin.command()
@@ -1293,9 +1291,19 @@ async def date_edit(ctx: CommandContext, *args: str):
         if not words:
             await ctx.reply(usage)
             return
-        entry = await target(ctx, words[0].text)
-        if entry is None:
-            return
+        if ctx.event.reply_to and not shown:
+            # replying to a message that shows no date: the first word may still name one, but probably is the date
+            try:
+                entry = await find_entry(ctx, words[0].text)
+            except UserError:
+                given: str = " ".join(word.text for word in words) + "".join(f" --{option}" for option in options)
+                await ctx.reply(f"I can't tell which date that message shows. Add its name: `{ctx.bot.command_prefix}date_edit <name> {given}`")
+                await react(ctx, "❌")
+                return
+        else:
+            entry = await target(ctx, words[0].text)
+            if entry is None:
+                return
         words = words[1:]
     if not (words or options):
         await ctx.reply(usage)
@@ -1339,8 +1347,7 @@ async def date_edit(ctx: CommandContext, *args: str):
         else f"{entry.repeat.capitalize()} date {entry.key}" if entry.repeat else f"Date {entry.key}"
     )
     await skip_past_reminders(ctx, entry)
-    sent = await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}")
-    await remember_posted(ctx, sent, [entry])
+    await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}", ref=entries_ref([entry]))
     await react(ctx, "✅")
     # a date changed to today is reminded of right away
     await post_reminders(ctx)

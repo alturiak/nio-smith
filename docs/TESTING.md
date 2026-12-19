@@ -332,8 +332,8 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `379/379 passed in <m:ss>`, with `--migrate` `383/383`, with the key
-   backup off one less (`378/378`, `382/382`).
+1. All checks print `PASS`, and the summary says `380/380 passed in <m:ss>`, with `--migrate` `384/384`, with the key
+   backup off one less (`379/379`, `383/383`).
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -1446,10 +1446,21 @@ come.
 
 #### `date_del replying to its confirmation`
 
-`!date_del`, without a name, replying to the answer to `date of a numeric date without a year`.
+`!date_del`, without a name, replying to the answer to `date of a numeric date without a year`: the answer carries the
+date it shows (`ref=`).
 
 - Reply: reaction ✅.
 - Check: `^<reaction ✅>$`
+
+#### `date_edit replying to a message showing no date`
+
+alice sends `Who you gonna call?`, then `!date_edit 10.01. 19:30` replying to it: `10.01.` isn't the name of a date, so
+the bot doesn't take it for one.
+
+- Reply: `m.notice` ``I can't tell which date that message shows. Add its name: `!date_edit <name> 10.01. 19:30` `` and
+  reaction ❌.
+- Check: ``^I can't tell which date that message shows\. Add its name: `!date_edit <name> 10\.01\. 19:30` ‖ <reaction ❌>$``, with
+  the prefix the script has been given
 
 #### `date with German words`
 

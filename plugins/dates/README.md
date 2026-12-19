@@ -44,7 +44,9 @@ within the next 24 hours are bold, past dates grey.
   by words the date would take: `!date "launch day" "in 3 days" 42 rockets`.
 - Commands about a date (`!date <name>`, `!date_edit`, `!date_del`) find it:
   - by replying to a message showing it, e.g. the confirmation of `!date` or the answer to `!date <name>`, without the
-    name: replying `!date_edit 11.01.2027 19:30` corrects a date that has been read differently than meant
+    name: replying `!date_edit 11.01.2027 19:30` corrects a date that has been read differently than meant. Messages
+    from earlier versions are read by their wording. Replying to a message that shows no date is answered with
+    ``I can't tell which date that message shows. Add its name: `!date_edit <name> 11.01.2027 19:30` `` and ❌.
   - by its number in `!dates`, replying to the list (`!date_del 2`) or in the room's latest list without replying
   - by its name, in any case, or the beginning of it if only one date begins like that (`!date tow`)
   - birthdays by the display name or user id of the birthday person
@@ -220,8 +222,9 @@ who has the room open. Other clients, including Element X, show the emoji.
 
 ## Storage
 The entries are stored per room in `plugins/dates/dates.json`, as plain JSON (`dates`), the reminders posted for today's
-entries separately (`reminded`), and the bot's last 200 messages showing entries, which commands can reply to and whose
-numbers they can refer to (`posted`, newest first):
+entries separately (`reminded`), and the room's latest list of `!dates`, whose numbers commands refer to without
+replying (`lists`). The bot's messages showing entries carry which ones they show themselves, in their content, for
+commands replying to them (see [Messages showing items](../../docs/PLUGINS.md#messages-showing-items)).
 ```json
 {
   "dates": {
@@ -243,9 +246,7 @@ numbers they can refer to (`posted`, newest first):
   "reminded": {
     "!room:example.org": {"dates": {"elevenses": {"occurrence": "2030-05-25T11:00:00+02:00", "stage": "day"}}}
   },
-  "posted": [
-    {"event_id": "$list", "room": "!room:example.org", "entries": [["dates", "towel_day"], ["birthdays", "@marty:example.org"]], "numbered": true}
-  ]
+  "lists": {"!room:example.org": "$list"}
 }
 ```
 Dates are stored as `YYYY-MM-DD` without a time of day, with one as ISO 8601 with their UTC offset, yearly dates and

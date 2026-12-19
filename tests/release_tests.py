@@ -1389,6 +1389,15 @@ async def run(args) -> bool:
             count=2,
         )
         await expect_reply("date_del replying to its confirmation", alice, main, "date_del", sent_with(events, "no_year added"), r"^<reaction ✅>$")
+        unrelated: str = await alice.send(main, "Who you gonna call?")
+        await expect_reply(
+            "date_edit replying to a message showing no date",
+            alice,
+            main,
+            "date_edit 10.01. 19:30",
+            unrelated,
+            rf"^I can't tell which date that message shows\. Add its name: `{re.escape(p)}date_edit <name> 10\.01\. 19:30` ‖ <reaction ❌>$",
+        )
         await expect(
             "date with German words",
             alice,
