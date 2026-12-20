@@ -973,7 +973,7 @@ class Plugin:
 
         return list(self.buttons.get(event_id, {}))
 
-    def _get_button(self, room_id: str, event_id: str, key: str) -> PluginButton | None:
+    def _get_button(self, room_id: str, event_id: str, key: str) -> "PluginButton | None":
         """
         :return: the button clicked by reacting with key to event_id in room_id, or None if there's none
         """
