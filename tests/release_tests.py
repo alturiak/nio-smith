@@ -6,7 +6,7 @@ and checks the bot's reactions to them. The bot has to be running with the test 
 Each run creates new rooms, so runs don't influence each other. The users' devices and keys are kept in --store-dir.
 
 Run from the test environment's directory, with the bot's virtualenv:
-    ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
+    ~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/tests/release_tests.py
 
 With --migrate, the bot has to run on matrix-nio: the script restarts it with tests/testenv.py, moving it to
 matrix-rust-sdk, before the other checks, which then run on matrix-rust-sdk.

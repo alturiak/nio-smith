@@ -159,7 +159,7 @@ The bot's virtualenv needs `requirements.txt` and the requirements of all plugin
 possible, and the Rust module `smith_matrix` built from the working tree, optimized as it's released:
 
 ```shell
-cd ~/PycharmProjects/nio-smith
+cd ~/claude/nio-smith
 .venv/bin/pip install -r requirements.txt
 for f in plugins/*/requirements.txt; do .venv/bin/pip install -r $f; done
 .venv/bin/pip install maturin
@@ -176,9 +176,9 @@ plugins directory, so that test data and configuration don't end up in the worki
 ```shell
 cd ~/nio-smith-test
 rsync -a --delete --exclude .git --include '*.sample.yaml' --exclude '*.json' --exclude '*.json.bak.*' --exclude '*.yaml' \
-  ~/PycharmProjects/nio-smith/plugins/ plugins/
+  ~/claude/nio-smith/plugins/ plugins/
 for f in plugins/*/*.sample.yaml; do cp -n "$f" "${f%.sample.yaml}.yaml"; done
-cp ~/PycharmProjects/nio-smith/sample.config.yaml config.yaml
+cp ~/claude/nio-smith/sample.config.yaml config.yaml
 ```
 
 `.git` is excluded for plugins developed in their own repositories inside `plugins/`. Run the rsync again after every
@@ -243,8 +243,8 @@ e.g. `rss` uses, to certifi's CA certificates: Python's installers for macOS don
 
 ```shell
 cd ~/nio-smith-test
-SSL_CERT_FILE=$(~/PycharmProjects/nio-smith/.venv/bin/python -m certifi) \
-  ~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/main.py config.yaml
+SSL_CERT_FILE=$(~/claude/nio-smith/.venv/bin/python -m certifi) \
+  ~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/main.py config.yaml
 ```
 
 The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `testenv.py start`
@@ -257,7 +257,7 @@ environment's ports. With the defaults:
 
 ```shell
 cd ~/nio-smith-test
-~/PycharmProjects/nio-smith/.venv/bin/python ~/PycharmProjects/nio-smith/tests/release_tests.py
+~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/tests/release_tests.py
 ```
 
 The script logs in alice, carol and bob as encrypted clients (their stores and sessions are kept in `clients/`, so that
