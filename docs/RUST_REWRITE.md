@@ -9,7 +9,8 @@ data, dynamic registrations, scheduler, plugin folders, lifecycle and configurat
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
-phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 adds matrix-rust-sdk as an optional backend.
+phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 adds matrix-rust-sdk as an optional backend,
+v0.2.0 makes it the default.
 
 ## Goals
 
@@ -557,7 +558,7 @@ expect. Once the bot runs on matrix-rust-sdk, it continues the same backup and s
   store (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)).
 - New, optional: `timezone`, the time zone of daily and weekly timers (`at=`), the system's if not set, see
   [Timers](#timers).
-- New, during the transition only: `matrix.backend: nio|rust`, see [Phases](#phases).
+- New, during the transition only: `matrix.backend: nio|rust`, `rust` by default since v0.2.0, see [Phases](#phases).
 - New: further plugin folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), see
   [Where plugins keep their files](#where-plugins-keep-their-files).
 - New: the configuration and data folders (`--config-dir`/`--data-dir`, `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`),
@@ -717,7 +718,9 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    (decided 2026-12-13, see "Versions" in `README.md`): the one removing matrix-nio is 1.0.0, the one before it changes
    a default (`matrix.backend: rust`) and is a minor release of 0.x. The first one, v0.1.1 (2026-12-19), is done: a
    patch release, as adding matrix-rust-sdk as an option broke nothing, with the wheel attached and the release tests
-   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The old plugin interface keeps working through the compatibility layer then; removing it later
+   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The second one, v0.2.0, makes
+   matrix-rust-sdk the default (prepared on the branch `rust-default`, 2026-12-20), with the warning below and the
+   upgrade path in `docs/SETUP.md` for bots kept on matrix-nio. The old plugin interface keeps working through the compatibility layer then; removing it later
    is a major release.
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
    matrix-rust-sdk before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages

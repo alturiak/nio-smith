@@ -368,6 +368,11 @@ class Environment:
                 "botmasters": [f"@alice:{self.server_name(1)}"],
             }
         )
+        # the tests start on matrix-nio, then move the bot to matrix-rust-sdk (--migrate), which is the bot's default since
+        # the release after v0.1.1: environments set up before ran on matrix-nio without setting it. matrix-nio needs a device
+        config["matrix"].setdefault("backend", "nio")
+        if config["matrix"]["backend"] == "nio":
+            config["matrix"].setdefault("device_id", "ABCDEFGHIJ")
         # the tests' default, environments set up before it became the bot's default use "!c"
         config["command_prefix"] = "!"
         # relative to the environment's directory, in which the bot is started
@@ -589,7 +594,7 @@ class Environment:
             config["matrix"]["key_backup"] = key_backup
         with open(os.path.join(self.dir, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
-        return config["matrix"].get("backend") or "nio"
+        return config["matrix"].get("backend") or "rust"
 
     def __migration(self) -> dict | None:
         """

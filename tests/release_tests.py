@@ -984,10 +984,10 @@ async def run(args) -> bool:
     users = (alice, bob, carol, alice_unsigned)
     environment = testenv.Environment.load(args.testenv)
     config: dict = environment.bot_config()
-    backend: str = config["matrix"].get("backend") or "nio"
+    backend: str = config["matrix"].get("backend") or "rust"
     key_backup: bool = config["matrix"].get("key_backup", True) is not False
     if args.migrate and backend != "nio":
-        sys.exit(f"--migrate moves the bot from matrix-nio to the Rust client, but it runs on {backend}: start it with `testenv.py start --backend nio` first.")
+        sys.exit(f"--migrate moves the bot from matrix-nio to matrix-rust-sdk, but it runs on {backend}: start it with `testenv.py start --backend nio` first.")
     feed_server = FeedServer()
     await feed_server.start()
     forgejo_server = ForgejoServer()

@@ -503,6 +503,11 @@ core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface
 Without these lines, plugins of the old interface would stop working when it's removed without their admins having been
 warned.
 
+On matrix-nio, the bot warns before loading the plugins, at every start, that matrix-nio is removed in 1.0.0:
+`__main__ [WARNING] The bot runs on matrix-nio (matrix.backend: nio), which is removed in 1.0.0. 1.0.0 can't take over the room keys of matrix-nio's store: switch the bot to matrix-rust-sdk before, see "Switching to matrix-rust-sdk" in docs/SETUP.md.`
+Without this line, a bot kept on matrix-nio with `matrix.backend: nio` could reach 1.0.0 unmigrated, losing the room keys
+of its store. matrix-rust-sdk doesn't log it.
+
 `sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
 first:
 
@@ -562,7 +567,8 @@ Without this line, the rooms songlinks were turned on in would be lost when upgr
 replaced without being taken over, if `core.smith_runtime [WARNING] plugins/songlinks/songlinks_state.json is the state of the old plugin interface, which plugin songlinks doesn't use anymore.` is logged instead.
 
 Right before `Logged in as`, the bot repeats the warnings and errors of its own loggers (`core`, `plugins`, `smith_api`,
-`__main__`) since it read its configuration, the first line of each, with repeated ones counted. With the lines above:
+`__main__`) since it read its configuration, the first line of each, with repeated ones counted. With the lines above,
+on matrix-rust-sdk (on matrix-nio, its warning comes first, and it counts 13 warnings):
 ```
 core.startuplog [ERROR] Started with 1 error and 12 warnings, repeated here in case they've scrolled by:
 core.startuplog [WARNING]   plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release
@@ -639,7 +645,7 @@ over the bot's cross-signing and room keys, and its first sync continues from ma
 
 - Log, before `core.rust_backend [INFO] Logged in as @bot:localhost:8481`:
   ```
-  core.rust_migration [WARNING] Moving the bot from its matrix-nio session {device_id} to a new session of the Rust client. This happens only once.
+  core.rust_migration [WARNING] Moving the bot from its matrix-nio session {device_id} to a new session of matrix-rust-sdk. This happens only once.
   core.rust_migration [INFO] Logged in as the new session {device}
   core.rust_migration [INFO] Took over the bot's cross-signing keys, its new session is signed with them
   core.rust_migration [INFO] Took over {n} of {n} room keys of the matrix-nio session
@@ -751,9 +757,14 @@ token of the bot, and start the bot again:
 
 Not scripted, as the bot doesn't start or the module would have to be replaced. With another value, e.g.
 `matrix.backend: libolm`, the bot exits with `core.errors.ConfigError: matrix.backend must be one of nio, rust, not libolm`.
-Without the option, and with `matrix.backend: nio`, it starts on matrix-nio. With `matrix.backend: rust`:
+With `matrix.backend: nio`, it starts on matrix-nio. Without the option, and with `matrix.backend: rust`, it starts on
+matrix-rust-sdk (`testenv.py setup` sets `matrix.backend: nio` in environments that don't set it, so that the tests
+start on matrix-nio as before). With `matrix.backend: rust`:
 - Without the module `smith_matrix` (`pip uninstall smith_matrix`), the bot exits before loading plugins with
-  `__main__ [CRITICAL] matrix.backend: rust needs the module smith_matrix, which isn't installed. See docs/SETUP.md, or use `nio`.`
+  `__main__ [CRITICAL] matrix.backend: rust needs the module smith_matrix, which isn't installed: see "smith_matrix" in docs/SETUP.md. Until 1.0.0, `matrix.backend: nio` keeps the bot on matrix-nio.`,
+  without the option with `__main__ [CRITICAL] matrix-rust-sdk, the default client (matrix.backend: rust), needs the module smith_matrix, ...`.
+  Without this line, a bot on a platform without the prebuilt module would fail after the change of the default without
+  saying how to keep it running.
 - With a module of another version than the bot's, e.g. built before raising the version, it starts after
   `core.rust_backend [WARNING] The module smith_matrix has version {version}, the bot {version}: install the matching one with `pip install -r requirements.txt`, or build it from rust/ (see docs/SETUP.md)`.
   `testenv.py start` builds it again in that case, so try it by starting the bot by hand.

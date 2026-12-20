@@ -108,8 +108,9 @@ class Config:
 
         self.user_password = self._get_cfg(["matrix", "user_password"], required=True)
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
-        # the Matrix client: matrix-nio, or the Rust module (core/rust_backend.py)
-        self.backend: str = self._get_cfg(["matrix", "backend"], default="nio", required=False)
+        # the Matrix client: the Rust module on matrix-rust-sdk (core/rust_backend.py), or matrix-nio until 1.0.0
+        self.backend_configured: bool = self._get_cfg(["matrix", "backend"], default=None, required=False) is not None
+        self.backend: str = self._get_cfg(["matrix", "backend"], default="rust", required=False)
         if self.backend not in BACKENDS:
             raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {self.backend}")
         # matrix-nio's device. matrix-rust-sdk creates its own device on its first start, moving from this one if there is one

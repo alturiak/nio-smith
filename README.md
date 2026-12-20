@@ -9,9 +9,10 @@ A plugin-based bot for [@matrix-org](https://github.com/matrix-org), supporting 
 Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) (and [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453)) now with 
 lots of improvements on top.  
 
-Since v0.1.1, the bot can optionally run on a new Matrix client built on the official
-[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`).  
-It will soon replace matrix-nio, which isn't well maintained and implements none of Matrix 2.0.  
+Since v0.2.0, the bot runs by default on a new Matrix client built on the official
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`, optional since v0.1.1).  
+It replaces matrix-nio, which isn't well maintained and implements none of Matrix 2.0: `matrix.backend: nio` keeps the
+bot on matrix-nio until 1.0.0, which removes it.  
 
 On matrix-nio, the bot needs workarounds for cross-signing, verification, room version 12 and bugs in its device store.  
 matrix-rust-sdk is maintained by the Matrix.org Foundation and Element, and Element X is built on it.  
@@ -106,8 +107,12 @@ allows. Python packages installed with `pip install -r requirements.txt` aren't 
 Debian's own packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
 
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
+- `smith_matrix`, nio-smith's module on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), the bot's
+  Matrix client (`matrix.backend: rust`, the default), installed from the release on Linux x86_64, built from source
+  elsewhere (see [SETUP.md](docs/SETUP.md#smith_matrix))
 - [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) 0.26.x with end-to-end-encryption enabled
-  (`matrix-nio[e2e]`). Newer versions need checking first, as the bot relies on some of its internals.
+  (`matrix-nio[e2e]`), until 1.0.0: for `matrix.backend: nio`, and on matrix-rust-sdk to take over the room keys of
+  matrix-nio's store on the first start. Newer versions need checking first, as the bot relies on some of its internals.
 - [PyYAML](https://pypi.org/project/PyYAML/) for the configuration of the bot and its plugins
 - [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)
 - [commonmark](https://pypi.org/project/commonmark/) for formatting messages written in Markdown
@@ -117,9 +122,6 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 - [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys and secret storage
 - [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification and the key backup (installed with `matrix-nio[e2e]`)
 - [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
-- optional: `smith_matrix`, nio-smith's module on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
-  (`matrix.backend: rust`), installed from the release on Linux x86_64, built from source elsewhere (see
-  [SETUP.md](docs/SETUP.md#smith_matrix))
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
 - optional: [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's

@@ -65,12 +65,15 @@ Repeat `pip install ./rust` after upgrading the bot.
 
 ### Switching to matrix-rust-sdk
 
-matrix-nio stays the default client for now. To switch to matrix-rust-sdk:
+Since v0.2.0, matrix-rust-sdk is the default client. A bot without `matrix.backend` in `config.yaml` moves to it on its
+first start after upgrading, one with `matrix.backend: nio` stays on matrix-nio and warns at every start: 1.0.0 removes
+matrix-nio, and can't take over the room keys of its store anymore (see [Upgrade paths](#upgrade-paths)). To switch:
 
 1. Back up the store (`storage.store_filepath`) and the plugins' data (`plugins/<name>/` in the data folder).
 2. Install `smith_matrix` as described above, and keep matrix-nio installed for the first start.
-3. Set `matrix.backend: rust` in `config.yaml`. Optionally, set `storage.store_passphrase` to encrypt matrix-rust-sdk's
-   store (`<store_filepath>/rust/`): it can't be read without it anymore.
+3. Remove `matrix.backend: nio` from `config.yaml`, or set `matrix.backend: rust`. Optionally, set
+   `storage.store_passphrase` to encrypt matrix-rust-sdk's store (`<store_filepath>/rust/`): it can't be read without it
+   anymore.
 4. Start the bot. On its first start, it syncs matrix-nio's device one last time, logs in as a new device signed with
    the bot's cross-signing keys, takes over its room keys, logs out the old device and continues from matrix-nio's last
    sync. Users don't have to verify the bot again, and commands sent while it was down are answered once. The first
@@ -79,6 +82,8 @@ matrix-nio stays the default client for now. To switch to matrix-rust-sdk:
 On that start, `matrix.device_id` names the store of matrix-nio's device to move from. Without it, the bot moves from
 the only device matrix-nio has a store of, and refuses to start if there are stores of several devices, naming them.
 Afterwards, `matrix.device_id` isn't needed anymore.
+
+To stay on matrix-nio until you're ready to switch, set `matrix.backend: nio` before upgrading to v0.2.0 or later.
 
 Going back to matrix-nio afterwards needs a new `matrix.device_id` and the old device's store
 (`<store_filepath>/<user_id>_<device_id>.db`) removed, as the old device has been logged out. matrix-nio logs in as a
@@ -198,6 +203,11 @@ starting the bot until it has logged in, before moving on to the next one:
   `plugins/<name>/<name>.json` (see [BREAKING.md](BREAKING.md#plugin-data-from-before-v003)).
 - **From v0.0.11 or later:** upgrade directly. The current release converts everything since, e.g. the data of dates and
   quote (v0.0.14) and the plugins' state of the old plugin interface (v0.1.0).
+- **On matrix-nio (`matrix.backend: nio`), before 1.0.0:** switch to matrix-rust-sdk with a release from v0.2.0 on
+  first (see [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk)). 1.0.0 removes matrix-nio, and with it the
+  migration's access to the room keys of matrix-nio's store: messages from before the switch could only be decrypted if
+  their keys are in the key backup, those sent while the bot was down not at all. The last release with matrix-nio is
+  named here when 1.0.0 is released.
 
 Back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder) before upgrading: earlier versions
 can't read converted data, see [BREAKING.md](BREAKING.md) for what each release changes.

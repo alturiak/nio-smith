@@ -177,7 +177,8 @@ async def migrate(client: Any, config: Any, rust_store: str) -> None:
     device: str | None = nio_device(config)
     if device is None:
         raise RuntimeError("There's no matrix-nio store to move from, check pending() first")
-    logger.warning(f"Moving the bot from its matrix-nio session {device} to a new session of the Rust client. This happens only once.")
+    reason: str = "" if getattr(config, "backend_configured", True) else " matrix-rust-sdk is the default client now, as matrix.backend isn't set."
+    logger.warning(f"Moving the bot from its matrix-nio session {device} to a new session of matrix-rust-sdk. This happens only once.{reason}")
     export_path: str = os.path.join(rust_store, EXPORT_FILE)
     passphrase: str = secrets.token_urlsafe(32)
     exported, token = await export_from_nio(config, device, export_path, passphrase) if config.enable_encryption else (False, None)
