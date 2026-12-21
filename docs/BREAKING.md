@@ -7,7 +7,11 @@ their release, then under "Past". What counts as a breaking change is described 
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### matrix-rust-sdk is the default client
+None yet.
+
+## Recent
+### v0.2.0 (2026-12-21)
+#### matrix-rust-sdk is the default client
 Without `matrix.backend` in `config.yaml`, the bot runs on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
 (`rust`) instead of matrix-nio. On its first start after upgrading, it moves from its matrix-nio device to a new one,
 once: it takes over the bot's cross-signing keys and room keys and logs out the old device, so users don't have to
@@ -24,16 +28,15 @@ To stay on matrix-nio for now, set `matrix.backend: nio`. The bot then warns at 
 in 1.0.0, which can't take over the room keys of its store anymore: switch before upgrading to 1.0.0, see
 [Upgrade paths](SETUP.md#upgrade-paths).
 
-### Plugin dates: numeric dates are read day first
+#### Plugin dates: numeric dates are read day first
 `10.01.2027` and `10/01/2027` are January 10, no longer October 1, and `10.1.` is the next January 10, no longer October
 1 or 10:01. Set `date_order: MDY` in `dates.yaml` to read them month first. Dates are shown as `Sa., 25.05.2030`
 instead of `2030-05-25`, yearly ones as `Mi., 22.09.` instead of `September 22`.
 
-### Deprecations
+#### Deprecations
 - Plugin dates: `!date_add`, `!date_list`, `!date_next` and `!date_show` are replaced by `!date <name> <date>`,
   `!dates`, `!date` and `!date <name>`, and will be removed in a later release.
 
-## Recent
 ### v0.1.2 (2026-12-21)
 No breaking changes.
 
