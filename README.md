@@ -46,12 +46,14 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 ### Login
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer (see
   [Compatibility](#compatibility))
-- ❌ OAuth login, Matrix 2.0's next-generation authentication (e.g. the device authorization grant for clients without a
-  browser), not supported by matrix-nio
-- ❌ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)): servers using
-  matrix-authentication-service require approving it in a browser
-  ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)), the bot can only confirm it with its
-  password. Creating the first keys of an account isn't affected.
+- ✔ OAuth login, Matrix 2.0's next-generation authentication, with the device authorization grant for clients without
+  a browser ([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341), `matrix.login: device_code`): the
+  bot logs a URL and a code, an admin approves the login in a browser. matrix-rust-sdk only, matrix-nio doesn't support it
+- ✔ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)) after logging in with a
+  device code: the bot logs where to approve it in a browser
+  ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)) and tries again. With a password login on
+  servers using matrix-authentication-service, the bot can only confirm it with its password, which they don't accept.
+  Creating the first keys of an account isn't affected.
 
 ### Commands
 - ✔ configurable command prefix
@@ -131,8 +133,9 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.
 
 ## Compatibility
-The bot logs in with the user name and password of its account (`m.login.password`). OAuth login isn't supported (see
-[Login](#login)), so the homeserver has to offer password login:
+The bot logs in with the user name and password of its account (`m.login.password`), or with a device code on
+homeservers using OAuth 2.0 (`matrix.login: device_code`, see "Homeservers using OAuth 2.0" in
+[docs/SETUP.md](docs/SETUP.md)). For the password login, the homeserver has to offer it:
 - the homeserver lists `m.login.password` among its login flows: check with
   `curl https://<homeserver>/_matrix/client/v3/login`
 - the bot's account has a password on the homeserver: accounts created through single sign-on (SSO) often have none

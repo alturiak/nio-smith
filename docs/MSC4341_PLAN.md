@@ -1,7 +1,7 @@
 # Plan: logging in with the device authorization grant (MSC4341)
 
-Draft, on the branch `msc4341-device-code-login`, based on `rust-default` (matrix-rust-sdk as the default client).
-Nothing here is implemented yet. Ships with v0.2.0.
+On the branch `msc4341-device-code-login`, based on `rust-default` (matrix-rust-sdk as the default client). Implemented,
+ships with v0.2.0; see [Implementation notes](#implementation-notes) for what turned out differently from the plan.
 
 ## Goal
 
@@ -138,3 +138,31 @@ on an OAuth homeserver isn't supported yet, reset them in the account management
 3. Only the URL and the code, in the log: no QR code (a bot running as a service has no terminal to show it), no
    pending-login file.
 4. Ships with v0.2.0.
+
+## Implementation notes
+
+- **As planned:** `matrix.login`, the Rust module's `device_login_supported()`, `start_device_login()`,
+  `finish_device_login()`, `set_device_name()`, the OAuth session in `session.json` (`{"auth": "oauth", ...}`), refreshed
+  tokens saved by the SDK's session callback, the client ID kept per issuer in `oauth_client.json`, growing pauses
+  between expired codes, re-login as the same device, the migration from matrix-nio skipped.
+- **MSC4312 done right away:** without a password, `bootstrap_cross_signing()` returns the approval URL from the
+  homeserver's user-interactive authentication (`m.oauth`, `org.matrix.cross_signing_reset`); the bot logs it and tries
+  again every 15 seconds for 30 minutes.
+- **Refresh failures:** a rejected refresh token (`invalid_grant`) is reported as `M_UNKNOWN_TOKEN`, so the existing
+  re-login path runs; the SDK's own check for it isn't public.
+- **Switching `matrix.login`:** the SDK can't switch a client between a password and an OAuth session (it panics), so
+  `Client.open(..., oauth)` only restores a session of the configured kind and offers the other's device as
+  `previous_device_id`, which the bot logs in as again.
+- **Device keys after the session ended:** ending a session deletes the device on the homeserver with its keys, and
+  logging in again as the same device doesn't make the SDK upload them again. `restore_device_keys()` uploads them
+  again and signs the device; it runs after every re-login as the same device, also with a password, which had the same
+  gap. matrix-rust-sdk clients pick the device up again, matrix-nio keeps it marked deleted (the release tests work
+  around it in alice's client).
+- **Existing bug found on the way:** `reset_recovery()` failed with a new store ("backups are not enabled"), as the
+  SDK's `Recovery::disable()` only deletes a backup the bot has enabled; it now deletes the server's backups itself.
+- **Tests:** PostgreSQL from Debian's package (its service disabled), MAS 1.31.1 downloaded and checksum-checked by
+  `testenv.py setup`; hs3 on `8083`/`8483`, MAS on `8493`, PostgreSQL on `8494` (Unix socket only). The script approves
+  logins over HTTP on MAS's pages (`/login`, `/link`, the consent form) and allows replacing cross-signing keys through
+  MAS's GraphQL API (`allowUserCrossSigningReset`, with same-origin headers). Not scripted: codes expiring (MAS's
+  20 minutes).
+

@@ -6,6 +6,10 @@ a restart. Each sync returns its events with how the bot can trust their senders
 `matrix.exclude_insecure_devices`, and the rooms that changed, which are kept here for the backend's synchronous methods.
 Sending, redacting, joining and leaving are retried here while the homeserver rate-limits them, like on matrix-nio. On
 the first start, the bot moves from its matrix-nio device to a new one (core/rust_migration.py).
+
+With `matrix.login: device_code`, the bot logs in to homeservers using OAuth 2.0 with the device authorization grant
+(MSC4341): it logs a URL and a code, an admin opens the URL in a browser, logs in as the bot's account and approves.
+The access token is short-lived then, the module refreshes it and saves the session each time.
 """
 
 import asyncio
@@ -42,6 +46,13 @@ RECONNECT_SECONDS = 15
 # failed logins, e.g. while the homeserver restarts, are tried again this often, this many seconds apart
 LOGIN_RETRIES = 5
 LOGIN_RETRY_SECONDS = 60
+# pauses before requesting new codes for a login with the device authorization grant, after the last ones expired
+# without approval: growing, so an unattended bot doesn't keep asking every few minutes, the last one repeated
+DEVICE_LOGIN_PAUSES: tuple[int, ...] = (0, 60, 300, 900, 3600)  # seconds
+# how long to wait for the approval to replace the cross-signing keys on homeservers using OAuth 2.0, and how often to
+# try again meanwhile
+CROSS_SIGNING_APPROVAL_SECONDS = 1800
+CROSS_SIGNING_APPROVAL_RETRY_SECONDS = 15
 # retries of an event as long as the homeserver rate-limits it, see core/niosend.py
 SEND_RATELIMIT_RETRIES = 10
 # retries of an event after other errors
@@ -130,9 +141,13 @@ class RustBackend(Backend):
         smith_matrix.set_log_level(logging.getLogger().getEffectiveLevel())
         self.__run_in_background(self.__forward_logs())
         config = self.__config
-        self.client = await call(smith_matrix.Client.open(config.homeserver_url, self.store_path, config.store_passphrase, config.exclude_insecure_devices))
+        self.client = await call(
+            smith_matrix.Client.open(
+                config.homeserver_url, self.store_path, config.store_passphrase, config.exclude_insecure_devices, config.login_method == "device_code"
+            )
+        )
         self.__migrated_at = rust_migration.migrated_at(self.store_path)
-        if not self.client.logged_in and self.__migrated_at is None:
+        if not self.client.logged_in and self.__migrated_at is None and config.login_method == "password" and not self.client.previous_device_id:
             # before logging in as a new device: raises ConfigError if it isn't clear which of matrix-nio's stores to move from
             rust_migration.nio_device(config)
         if self.client.logged_in:
@@ -541,7 +556,8 @@ class RustBackend(Backend):
         if not complete:
             if status["identity_on_server"] and not await self.__may_replace("cross-signing keys"):
                 return
-            await call(client.bootstrap_cross_signing(self.__config.user_password))
+            if not await self.__bootstrap_cross_signing():
+                return
             status = await call(client.encryption_status())
             logger.info(f"Uploaded new cross-signing keys, the master key is {status['master_key']}")
         try:
@@ -551,6 +567,38 @@ class RustBackend(Backend):
             logger.error(f"The bot's device {self.device_id} isn't signed with its cross-signing keys: {err}")
         if self.__config.key_backup:
             await self.__setup_backup(recovery_key)
+
+    async def __bootstrap_cross_signing(self) -> bool:
+        """
+        Upload new cross-signing keys: with the bot's password, or after logging in with a device code, without it if the
+        account has none yet, else once an admin approved replacing them in the account's settings (MSC4312)
+
+        :return: whether the keys have been uploaded
+        """
+
+        client = self.client
+        if not client.oauth_session:
+            await call(client.bootstrap_cross_signing(self.__config.user_password))
+            return True
+        waited: int = 0
+        logged_url: str | None = None
+        while True:
+            url: str | None = await call(client.bootstrap_cross_signing())
+            if url is None:
+                return True
+            if waited >= CROSS_SIGNING_APPROVAL_SECONDS:
+                logger.error(f"Replacing the cross-signing keys of {self.user_id} hasn't been approved in time, the bot's device isn't cross-signed")
+                return False
+            if url != logged_url:
+                logged_url = url
+                where: str = f"at {url}" if url else "in the account's settings on the homeserver's login page"
+                logger.warning(
+                    f"Replacing the cross-signing keys of {self.user_id} needs an admin's approval: log in as {self.user_id} {where} and allow "
+                    f"resetting the cross-signing keys, the bot tries again every {CROSS_SIGNING_APPROVAL_RETRY_SECONDS}s for "
+                    f"{CROSS_SIGNING_APPROVAL_SECONDS // 60} minutes"
+                )
+            await asyncio.sleep(CROSS_SIGNING_APPROVAL_RETRY_SECONDS)
+            waited += CROSS_SIGNING_APPROVAL_RETRY_SECONDS
 
     async def __setup_backup(self, recovery_key: str | None) -> None:
         """Make sure secret storage holds the bot's keys and its room keys are backed up, with a recovery key"""
@@ -664,21 +712,100 @@ class RustBackend(Backend):
 
     # running
 
+    async def __device_login(self, device_id: str | None = None) -> bool:
+        """
+        Log in with the device authorization grant (MSC4341): log a URL and a code, wait until an admin approved the login
+        in a browser, requesting new codes when they expire
+
+        :param device_id: log in as this device, keeping its keys, instead of as a new one
+        :return: False if the homeserver doesn't offer it, or the login was denied
+        """
+
+        config = self.__config
+        if not await call(self.client.device_login_supported()):
+            logger.error(
+                f"{config.homeserver_url} doesn't offer logging in with a device code (the OAuth 2.0 device authorization grant), "
+                f"set matrix.login: password if it accepts the bot's password"
+            )
+            return False
+        expired: int = 0
+        while True:
+            codes: dict = await call(self.client.start_device_login(config.device_name, device_id))
+            complete: str | None = codes.get("verification_uri_complete")
+            minutes: int = max(1, round(codes["expires_in"] / 60))
+            logger.warning(
+                f"Log in the bot as {config.user_id}: open {codes['verification_uri']} in a browser, log in as {config.user_id} and enter the code "
+                f"{codes['user_code']}"
+                + (f" (or open {complete}, which includes the code)" if complete else "")
+                + f", within {minutes} minute{'' if minutes == 1 else 's'}"
+            )
+            try:
+                await call(self.client.finish_device_login())
+                break
+            except MatrixRequestError as err:
+                if err.errcode == "access_denied":
+                    logger.error(f"The login of the bot as {config.user_id} has been denied")
+                    return False
+                if err.errcode != "expired_token":
+                    raise
+            pause: int = DEVICE_LOGIN_PAUSES[min(expired, len(DEVICE_LOGIN_PAUSES) - 1)]
+            expired += 1
+            pause_minutes: int = pause // 60
+            later: str = f" in {pause_minutes} minute{'' if pause_minutes == 1 else 's'}" if pause else ""
+            logger.warning(f"The code expired without approval, the bot requests a new one{later}")
+            await asyncio.sleep(pause)
+        try:
+            # named after the client registered with the OAuth 2.0 server otherwise
+            await call(self.client.set_device_name(self.device_id, config.device_name))
+        except MatrixRequestError as err:
+            logger.warning(f"Could not rename the bot's device {self.device_id} to {config.device_name}: {err}")
+        return True
+
+    async def __restore_device_keys(self) -> None:
+        """After logging in again as the same device: upload its keys again if the homeserver deleted them with the session"""
+        try:
+            if await call(self.client.restore_device_keys()):
+                logger.warning(f"The homeserver had deleted the keys of the bot's device {self.device_id} with its session, uploaded them again")
+        except MatrixRequestError as err:
+            logger.error(f"Could not check or upload the keys of the bot's device {self.device_id}, others may not be able to encrypt for it: {err}")
+
     async def __login(self) -> bool:
         """Log in, moving the bot from matrix-nio on the first start: False if it couldn't"""
 
         config = self.__config
         retries: int = 0
+        # the device of the bot's session before matrix.login changed: logged in as again, keeping its keys
+        previous_device: str | None = self.client.previous_device_id
         while not self.client.logged_in:
             try:
-                if rust_migration.pending(config, self.store_path):
+                if previous_device:
+                    before: str = "password" if config.login_method == "device_code" else "device code"
+                    logger.warning(f"The bot's session has been a {before} login: logging in again as {previous_device}, as matrix.login changed")
+                    if config.login_method == "device_code":
+                        if not await self.__device_login(previous_device):
+                            return False
+                    else:
+                        await call(self.client.login(config.user_id, config.user_password, config.device_name, previous_device))
+                    logger.info(f"Logged in as {self.device_id}")
+                    await self.__restore_device_keys()
+                elif config.login_method == "device_code":
+                    if rust_migration.pending(config, self.store_path):
+                        logger.info(
+                            "Not moving from matrix-nio's device, which needs a password login: the bot logs in as a new device, its keys come from "
+                            "the key backup if there is one"
+                        )
+                    if not await self.__device_login():
+                        return False
+                    logger.info(f"Logged in as a new device {self.device_id}")
+                elif rust_migration.pending(config, self.store_path):
                     await rust_migration.migrate(self.client, config, self.store_path)
                     self.__migrated_at = rust_migration.migrated_at(self.store_path)
                 else:
                     await call(self.client.login(config.user_id, config.user_password, config.device_name))
                     logger.info(f"Logged in as a new device {self.device_id}")
-                # after moving from matrix-nio, the first sync continues from matrix-nio's last one instead
-                self.__initial_sync = rust_migration.nio_sync_token(self.store_path) is None
+                # after moving from matrix-nio, the first sync continues from matrix-nio's last one instead, as the same device
+                # from the store's last one
+                self.__initial_sync = rust_migration.nio_sync_token(self.store_path) is None and not previous_device
             except MatrixConnectionError:
                 raise
             except MatrixRequestError as err:
@@ -717,10 +844,15 @@ class RustBackend(Backend):
                     # e.g. the session has been logged out by an admin: log in again as the same device, keeping its keys
                     logger.warning(f"The homeserver doesn't accept the bot's access token anymore, logging in again as {self.device_id}: {err}")
                     try:
-                        await call(self.client.login(config.user_id, config.user_password, config.device_name, self.device_id))
+                        if config.login_method == "device_code":
+                            if not await self.__device_login(self.device_id):
+                                return False
+                        else:
+                            await call(self.client.login(config.user_id, config.user_password, config.device_name, self.device_id))
                     except MatrixRequestError as login_error:
                         logger.error(f"Could not log in again: {login_error}")
                         return False
+                    await self.__restore_device_keys()
                     continue
                 logger.error(f"Error while connected to the homeserver, trying again in {RECONNECT_SECONDS}s: {err}")
                 await asyncio.sleep(RECONNECT_SECONDS)

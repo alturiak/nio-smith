@@ -20,6 +20,16 @@ where the room summary isn't available, and room upgrades of rooms created on an
 |------------|------------------|-------------------------|-------------------|--------------------------------------------|
 | hs1        | `localhost:8481` | `http://localhost:8081` | `localhost:8481`  | `@bot`, `@alice` (botmaster), `@carol`     |
 | hs2        | `localhost:8482` | `http://localhost:8082` | `localhost:8482`  | `@bob`                                     |
+| hs3        | `localhost:8483` | `http://localhost:8083` | `localhost:8483`  | `@bot` (in MAS, logging in with a device code) |
+
+hs3 is the OAuth 2.0 part of the environment: it delegates its accounts to the
+[Matrix Authentication Service](https://github.com/element-hq/matrix-authentication-service) (MAS, `http://localhost:8493`),
+which keeps them in a PostgreSQL cluster of the environment's own (port `8494`, only on a Unix socket in the environment).
+A second bot instance in `~/nio-smith-test/oauth-bot/` logs in to it with a device code (`matrix.login: device_code`,
+MSC4341), for the [checks of the device code login](#device-code-login). The part needs Linux, as MAS is only released
+for it, and PostgreSQL's server programs (`initdb`, `pg_ctl`, `psql`, `createdb`; on Debian and Ubuntu the package
+`postgresql`, whose own service isn't needed and can be disabled). Without them, `testenv.py setup` leaves it out and
+the script skips these checks.
 
 Everything lives outside the repository, in `~/nio-smith-test/` (adjust as needed).
 
@@ -51,6 +61,11 @@ anything: Python 3.13 or later, matrix-nio with encryption, a Rust toolchain ([r
 matching), `openssl`, `localhost` resolving to `127.0.0.1`, the IPv6 loopback `::1` and free ports. The requirements of
 all plugins are installed by `setup` into the virtualenv it's run with, if any are missing, `start` only checks them. If no prebuilt Synapse package is available for the system, pip builds it from
 source, which needs a Rust toolchain.
+
+With the OAuth 2.0 part, `setup` also downloads MAS (`MAS_VERSION` in the script, or `--mas-version`, its checksum
+checked against the release's), creates its PostgreSQL cluster in `postgres/`, generates its configuration and hs3's,
+and registers its account; `start` and `stop` start and stop PostgreSQL, MAS and hs3 with the other homeservers. The
+second bot instance is started and stopped by the script, not by `start`.
 
 `setup` keeps existing accounts, rooms, plugin data and sessions, and can be run on an environment set up manually.
 `--dir` and the port options (`--help`) allow several environments side by side, e.g. to try a setup from scratch
@@ -152,6 +167,102 @@ The admin gives the bot a rate limit for messages in
 
 To reset, stop the servers and delete `hs1/` and `hs2/` (except `homeserver.yaml`, the signing key and the TLS files),
 plus the bot's `store/`.
+
+### OAuth 2.0 setup (hs3 with MAS)
+
+PostgreSQL's server programs are in `/usr/lib/postgresql/<version>/bin/` on Debian and Ubuntu. A cluster of the
+environment's own, listening only on a Unix socket in the environment:
+
+```shell
+cd ~/nio-smith-test
+initdb -D postgres -U postgres --auth=trust --no-locale -E UTF8
+mkdir -p postgres-socket
+pg_ctl start -w -D postgres -o "-p 8494 -k $PWD/postgres-socket -c listen_addresses=''" -l postgres.log
+createdb -h $PWD/postgres-socket -p 8494 -U postgres mas
+```
+
+MAS, the release for the machine (`x86_64` or `aarch64`), in `mas-<version>/`, and its configuration with generated
+secrets and keys:
+
+```shell
+mkdir -p mas-1.31.1 && curl -L https://github.com/element-hq/matrix-authentication-service/releases/download/v1.31.1/mas-cli-x86_64-linux.tar.gz | tar xz -C mas-1.31.1
+mas-1.31.1/mas-cli config generate > mas.yaml
+```
+
+In `mas.yaml`, replace `http`, `database` and `matrix`, keep `secrets` and `passwords`, and add the rest (`{share}` is
+the absolute path of `mas-1.31.1/share`, `{secret}` the generated `matrix.secret`):
+
+```yaml
+http:
+  listeners:
+    - name: web
+      resources: [{name: discovery}, {name: human}, {name: oauth}, {name: compat}, {name: graphql}, {name: health},
+                  {name: assets, path: "{share}/assets"}]
+      binds: [{host: localhost, port: 8493}]
+  public_base: http://localhost:8493/
+  issuer: http://localhost:8493/
+database:
+  uri: postgresql:///mas?host=/home/{user}/nio-smith-test/postgres-socket&port=8494&user=postgres
+matrix:
+  kind: synapse
+  homeserver: localhost:8483
+  secret: "{secret}"
+  endpoint: http://localhost:8083/
+templates:
+  path: "{share}/templates"
+  assets_manifest: "{share}/manifest.json"
+  translations_path: "{share}/translations"
+policy:
+  wasm_module: "{share}/policy.wasm"
+  # the bot registers itself as a client, with http://localhost URIs
+  data: {client_registration: {allow_insecure_uris: true}}
+# the script logs in to MAS's pages several times from localhost, to approve the bot's logins
+rate_limiting:
+  login:
+    per_ip: {burst: 1000, per_second: 10}
+    per_account: {burst: 1000, per_second: 10}
+  device_code_link: {burst: 1000, per_second: 10}
+# a minute instead of 5, so the checks see the bot refresh its access token
+experimental:
+  access_token_ttl: 60
+```
+
+hs3 is set up like hs1 and hs2 (`localhost:8483`, client API on `8083`), all three servers' `federation_domain_whitelist`
+lists all three, and hs3's `homeserver.yaml` delegates its accounts to MAS, without `enable_registration`:
+
+```yaml
+public_baseurl: http://localhost:8083/
+matrix_authentication_service:
+  enabled: true
+  endpoint: http://localhost:8493/
+  secret: "{secret}"
+```
+
+Start MAS before hs3 (it applies its database migrations on start), and register the bot's account in MAS:
+
+```shell
+mas-1.31.1/mas-cli -c mas.yaml server
+mas-1.31.1/mas-cli -c mas.yaml manage register-user --yes --ignore-password-complexity --password bot bot
+```
+
+The second bot instance runs in `oauth-bot/` with a copy of the bot's configuration, its `matrix` section replaced:
+
+```yaml
+matrix:
+  user_id: '@bot:localhost:8483'
+  login: device_code
+  homeserver_url: http://localhost:8083
+  backend: rust
+  device_name: nio-smith-oauth
+  enable_encryption: true
+  # the script starts it with a new store, its cross-signing keys of the previous run can't be read anymore
+  replace_cross_signing_keys: true
+  botmasters: ['@alice:localhost:8481']
+plugins:
+  allowlist: [echo]
+storage:
+  store_filepath: ./store
+```
 
 ### Bot setup
 
@@ -273,6 +384,11 @@ for timers and for the time checks of missing answers allow: 3s for an answer th
 the other server, longer for answers it would only send after fetching something. Options
 (`--help`) allow other server names, ports and command prefixes.
 
+With the OAuth 2.0 part, the script runs the [checks of the device code login](#device-code-login) after the timers'
+ones, starting and stopping the second bot instance itself and approving its logins as an admin would, over HTTP on
+MAS's pages. Without it, it prints `Skipping the checks of the device code login: the test environment has no OAuth 2.0
+part (hs3 with MAS), see docs/TESTING.md` instead.
+
 The script matches replies by time, as the bot doesn't mark its answers as replies: a reply arriving late, after the
 next command, is counted for that one. A check of a reply waits until the reply matches, or its time is up, so messages
 the bot posts in between, e.g. reminders, don't end it early. Run the tests again before treating a single failure as a
@@ -332,8 +448,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `380/380 passed in <m:ss>`, with `--migrate` `384/384`, with the key
-   backup off one less (`379/379`, `383/383`).
+1. All checks print `PASS`, and the summary says `394/394 passed in <m:ss>`, with `--migrate` `398/398`, with the key
+   backup off one less (`393/393`, `397/397`). Without the OAuth 2.0 part, the 14 checks of the
+   [device code login](#device-code-login) are skipped: `380/380`, `384/384`, `379/379`, `383/383`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -3453,7 +3570,8 @@ carol in main: `!bot_rooms_list`
 The checks of this section wait for timers of different plugins, so the script runs five groups of them at the same time:
 the dates reminders, the rejection of carol's invite, rss, uptimerobot and the projects pull. Within a group, the checks run in the order
 listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
-The last check, `all of the bot's messages could be decrypted`, runs after all of them.
+The last check, `all of the bot's messages could be decrypted`, runs after all of them and the
+[checks of the device code login](#device-code-login).
 
 #### `date reminder posted for a date today`
 
@@ -3786,7 +3904,153 @@ alice in main: `!ideas {pb}`
 
 - Check: the reply above doesn't show the idea `Build a hyperdrive`, and notes `*1 resolved idea not shown`
 
+### Device code login
+
+Only with the OAuth 2.0 part of the environment, after the timers' checks. The script runs the second bot instance,
+`@bot:localhost:8483` in `oauth-bot/` (`matrix.login: device_code`, see [OAuth 2.0 setup](#oauth-20-setup-hs3-with-mas)),
+and reads its output in `oauth-bot/bot.out`, which each start overwrites. It approves the bot's logins as an admin
+would: it logs in to MAS's pages as `bot` (password `bot`), enters the code the bot logged at `/link` and consents.
+First it ends the sessions of earlier runs (`mas-cli manage kill-sessions bot`), so the bot is the account's only
+session.
+
+#### `device code login: bot logs the URL and the code`
+
+The bot is started with a new store.
+
+- Log:
+  ```
+  core.rust_backend [WARNING] Log in the bot as @bot:localhost:8483: open http://localhost:8493/link in a browser, log in as @bot:localhost:8483 and enter the code {code}, within 20 minutes
+  ```
+  MAS leaves out `verification_uri_complete` by default, with it the line adds ` (or open {url}, which includes the code)`.
+- Check: the line, with MAS's `/link` page.
+
+#### `device code login denied: bot stops`
+
+The script denies the login with the code (`reject` on MAS's consent page).
+
+- Log: `core.rust_backend [ERROR] The login of the bot as @bot:localhost:8483 has been denied`, then the bot exits.
+- Check: the line, and the bot's process ends within 30s.
+
+#### `device code login: bot logs in once approved`
+
+The bot is started with a new store again, logs a new code, and the script approves it. The bot registered itself as a
+client of MAS on the first start, and uses the same client (`store/oauth_client.json`). Its cross-signing keys of the
+earlier run can't be read with the new store, so it replaces them (`replace_cross_signing_keys`). Without a password,
+hs3 asks for the admin's approval (MSC4312), unless the keys were replaced less than 10 minutes ago:
+
+- Log:
+  ```
+  core.rust_backend [INFO] Logged in as a new device {device}
+  core.rust_backend [WARNING] Replacing the cross-signing keys of @bot:localhost:8483, which the bot can't read, as replace_cross_signing_keys is set.
+  core.rust_backend [WARNING] Replacing the cross-signing keys of @bot:localhost:8483 needs an admin's approval: log in as @bot:localhost:8483 at http://localhost:8493/account/?action=org.matrix.cross_signing_reset and allow resetting the cross-signing keys, the bot tries again every 15s for 30 minutes
+  core.rust_backend [INFO] Uploaded new cross-signing keys, the master key is {key}
+  core.rust_backend [WARNING] Replacing the secret storage and key backup of @bot:localhost:8483, which the bot can't read, as replace_cross_signing_keys is set.
+  core.rust_backend [WARNING] Created the recovery key of @bot:localhost:8483: {key} - ...
+  core.rust_backend [INFO] Logged in as @bot:localhost:8483
+  ```
+  When the approval is asked for, the script allows the reset as the admin would in the account's settings (MAS's
+  GraphQL mutation `allowUserCrossSigningReset`), and the bot uploads its keys with its next try.
+- Check: `Logged in as a new device {device}` and `Logged in as @bot:localhost:8483` within 120s.
+
+#### `device code login: bot names its device`
+
+- Check: the bot doesn't log `core.rust_backend [WARNING] Could not rename the bot's device {device} to nio-smith-oauth: {error}`,
+  i.e. it renamed its device, which MAS names after the client, to `matrix.device_name`.
+
+#### `device code login: bot's device is cross-signed`
+
+- Check: alice's client sees the bot's device signed by its self-signing key.
+
+#### `device code login: bot answers`
+
+alice creates the encrypted room `device code {time}` and invites `@bot:localhost:8483`, which joins (alice is its
+botmaster). alice in it: `!echo So long, and thanks for all the fish`
+
+- Reply: `m.text` `So long, and thanks for all the fish`
+- Check: `^So long, and thanks for all the fish$`
+
+#### `device code login: session restored after a restart`
+
+The bot is restarted with its store.
+
+- Log: `core.rust_backend [INFO] Logged in as @bot:localhost:8483`, without a new code: the bot restores its OAuth 2.0
+  session from `store/rust/session.json`.
+- Check: the line within 60s, no code logged.
+
+#### `device code login: bot answers after a restart`
+
+alice in device code: `!echo Don't panic`
+
+- Reply: `m.text` `Don't panic`
+- Check: `^Don't panic$`
+
+#### `device code login: bot answers after its access token expired`
+
+The script waits 70s, longer than the access tokens' lifetime in the environment (60s). The SDK refreshes the bot's
+access token with its refresh token when the homeserver rejects it. alice in device code: `!echo Mostly harmless`
+
+- Reply: `m.text` `Mostly harmless`
+- Check: `^Mostly harmless$`
+
+#### `device code login: refreshed access token saved`
+
+- Check: `store/rust/session.json` has been written since the restart: the bot saves the session with each refreshed
+  token, otherwise it couldn't restore it after the next restart.
+
+#### `device code login: bot logs in again as the same device after its session ended`
+
+The script ends the bot's session in MAS (`mas-cli manage kill-sessions bot`), as an admin revoking its access would.
+The bot's next request fails, refreshing its token too:
+
+- Log:
+  ```
+  core.rust_backend [WARNING] The homeserver doesn't accept the bot's access token anymore, logging in again as {device}: Sync failed: failed to refresh token: Server returned error response: invalid_grant: ...
+  core.rust_backend [WARNING] Log in the bot as @bot:localhost:8483: open http://localhost:8493/link in a browser, log in as @bot:localhost:8483 and enter the code {code}, within 20 minutes
+  core.rust_backend [WARNING] The homeserver had deleted the keys of the bot's device {device} with its session, uploaded them again
+  core.rust_backend [INFO] Logged in as @bot:localhost:8483
+  ```
+  The SDK also logs `matrix_sdk.authentication.oauth [WARNING] error refreshing an OAuth 2.0 token: ...` and
+  `matrix_sdk.client.futures [ERROR] Token refresh: the refresh token was rejected: ...`, several times, before.
+- Check: the script approves the new code, the device in `logging in again as {device}` is the one the bot logged in
+  as, and `Logged in as @bot:localhost:8483` follows within 120s.
+
+#### `device code login: bot's device keys restored after logging in again`
+
+Ending the session deleted the bot's device on hs3, with its keys: logging in again as the same device creates it
+again without keys, and the SDK, which uploaded them before, doesn't notice. The bot uploads them again and signs the
+device with its self-signing key.
+
+- Check: within 25s, alice's client finds the device's keys on the homeserver, signed by the bot's self-signing key.
+
+matrix-nio keeps a device marked deleted when it reappears with the same keys, and wouldn't share room keys with it
+anymore (matrix-rust-sdk adds it again as a new device): the script takes the device back in alice's client before the
+next check.
+
+#### `device code login: bot answers after logging in again`
+
+alice in device code: `!echo Share and enjoy`
+
+- Reply: `m.text` `Share and enjoy`
+- Check: `^Share and enjoy$`
+
+#### Expired code (manual)
+
+Not scripted, as MAS's codes expire after 20 minutes. Start the second bot instance with a new store
+(`rm -rf ~/nio-smith-test/oauth-bot/store`, then `main.py config.yaml` in `oauth-bot/`) and don't approve: after 20
+minutes it logs `core.rust_backend [WARNING] The code expired without approval, the bot requests a new one` and a new
+code right away, after the next 20 minutes `... requests a new one in 1 minute`, then in 5, 15 and 60 minutes, and
+every 60 minutes after that. Approving one of the later codes logs the bot in as usual.
+
+#### `matrix.login: device_code refused with matrix-nio`
+
+The script starts the bot with a copy of the second instance's configuration in `oauth-bot/nio-config/`, with
+`matrix.backend: nio`.
+
+- Log: the bot exits with `core.errors.ConfigError: matrix.login: device_code needs matrix.backend: rust, matrix-nio can only log in with a password`
+- Check: the message, and an exit code other than 0.
+
 #### `all of the bot's messages could be decrypted`
 
-- Check: none of the events the bot sent to alice, bob and carol during the run is undecryptable (`MegolmEvent`).
-  `alice-unsigned` isn't checked, as it doesn't get the room keys.
+- Check: none of the events the bot sent to alice, bob and carol during the run is undecryptable (`MegolmEvent`), nor
+  those the bot logging in with a device code sent to alice. `alice-unsigned` isn't checked, as it doesn't get the room
+  keys.

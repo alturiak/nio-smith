@@ -1,17 +1,24 @@
 //! The bot's client: login, sync, rooms, sending and reading, membership and the bot's encryption.
 
-use std::{io::Cursor, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, io::Cursor, path::PathBuf, sync::Arc, time::Duration};
 
 use matrix_sdk::{
-    Client as SdkClient, RoomMemberships,
-    authentication::matrix::MatrixSession,
+    AuthSession, Client as SdkClient, RoomMemberships,
+    authentication::{
+        matrix::MatrixSession,
+        oauth::{
+            ClientId, ClientRegistrationData, DeviceCodeLogin, DeviceCodeLoginError, OAuthSession,
+            registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
+        },
+    },
     config::{RequestConfig, SyncSettings},
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     room::{IncludeRelations, RelationsOptions, Room},
     ruma::{
-        OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, RoomId, UserId,
+        OwnedDeviceId, OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, RoomId, UserId,
         api::{Direction, client::uiaa},
         events::{relation::RelationType, room::power_levels::UserPowerLevel},
+        serde::Raw,
     },
 };
 use matrix_sdk_base::crypto::{
@@ -36,6 +43,11 @@ use crate::{
 
 /// the session of the client (access token, device), next to the SDK's store
 const SESSION_FILE: &str = "session.json";
+/// the client ID the bot registered with the homeserver's OAuth 2.0 server, by the server's issuer: kept across logins,
+/// so logging in again doesn't register another client
+const OAUTH_CLIENT_FILE: &str = "oauth_client.json";
+/// the client's URI registered with the OAuth 2.0 server, shown to the user approving the login
+const CLIENT_URI: &str = "https://code.pack.rocks/alturiak/nio-smith";
 /// timeout of requests made without the SDK
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// the endpoints of room summaries: the specification's (v1.15) and the one servers have offered before
@@ -47,6 +59,10 @@ pub struct Inner {
     http: reqwest::Client,
     pub reports: UnboundedSender<Value>,
     report_receiver: Mutex<UnboundedReceiver<Value>>,
+    /// a login with the device authorization grant waiting for the user's approval, see start_device_login()
+    device_login: Mutex<Option<DeviceCodeLogin>>,
+    /// the device of a saved session that wasn't restored, being of the other kind of login, see open()
+    previous_device_id: Option<String>,
 }
 
 #[pyclass(frozen)]
@@ -146,10 +162,7 @@ impl Inner {
     }
 
     fn save_session(&self) -> PyResult<()> {
-        let session = self.sdk.matrix_auth().session().ok_or_else(|| error("no session after login"))?;
-        let path = self.store.join(SESSION_FILE);
-        let text = serde_json::to_string(&session).map_err(error)?;
-        write_private(&path, &text)
+        save_session(&self.sdk, &self.store).map_err(error)
     }
 
     /// Ask for the password once the homeserver requires user-interactive authentication
@@ -173,15 +186,57 @@ impl Inner {
 
 /// Write a file only the bot's user may read, e.g. with an access token
 fn write_private(path: &std::path::Path, text: &str) -> PyResult<()> {
+    write_private_file(path, text).map_err(error)
+}
+
+fn write_private_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(error)?;
-    file.write_all(text.as_bytes()).map_err(error)
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+/// Save the client's session: a password login's as the SDK serializes it (the format of earlier versions), an
+/// OAuth 2.0 login's as {"auth": "oauth", "session": ...}. Also called by the SDK after refreshing the access token.
+fn save_session(sdk: &SdkClient, store: &std::path::Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let text = match sdk.session() {
+        Some(AuthSession::Matrix(session)) => serde_json::to_string(&session)?,
+        Some(AuthSession::OAuth(session)) => serde_json::to_string(&json!({"auth": "oauth", "session": *session}))?,
+        Some(_) => return Err("unknown kind of session".into()),
+        None => return Err("no session after login".into()),
+    };
+    write_private_file(&store.join(SESSION_FILE), &text)?;
+    Ok(())
+}
+
+/// A saved session, see save_session()
+fn saved_session(text: &str) -> Result<AuthSession, serde_json::Error> {
+    let value: Value = serde_json::from_str(text)?;
+    if value.get("auth").and_then(Value::as_str) == Some("oauth") {
+        let session: OAuthSession = serde_json::from_value(value.get("session").cloned().unwrap_or(Value::Null))?;
+        return Ok(AuthSession::OAuth(Box::new(session)));
+    }
+    Ok(AuthSession::Matrix(serde_json::from_value::<MatrixSession>(value)?))
+}
+
+/// The client metadata registered with the OAuth 2.0 server: a native client using the device authorization grant,
+/// named after the bot's device
+fn client_metadata(device_name: &str) -> PyResult<Raw<ClientMetadata>> {
+    let uri = url::Url::parse(CLIENT_URI).map_err(error)?;
+    let mut metadata = ClientMetadata::new(ApplicationType::Native, vec![OAuthGrantType::DeviceCode], Localized::new(uri, None));
+    metadata.client_name = Some(Localized::new(device_name.to_owned(), None));
+    Raw::new(&metadata).map_err(error)
+}
+
+/// A failed login with the device authorization grant as `RequestError`, its Matrix error code `access_denied` or
+/// `expired_token` (the OAuth 2.0 error codes) when the user denied the login or didn't approve it in time
+fn device_login_error(context: &str, err: &DeviceCodeLoginError) -> PyErr {
+    let message = format!("{context}: {err}");
+    let errcode = match err {
+        DeviceCodeLoginError::AccessDenied => "access_denied",
+        DeviceCodeLoginError::ExpiredToken => "expired_token",
+        _ => return error(message),
+    };
+    RequestError::new_err((message, None::<u16>, Some(errcode.to_owned()), None::<u64>))
 }
 
 macro_rules! run {
@@ -197,9 +252,20 @@ impl Client {
     ///
     /// `exclude_insecure_devices`: share room keys only with devices cross-signed by their owners (MSC4153). Events
     /// are decrypted from every device anyway, each comes with how the bot can trust its sender, see convert::verification().
+    ///
+    /// `oauth`: whether the bot logs in with OAuth 2.0 (start_device_login()) or a password (login()). A saved session of
+    /// the other kind isn't restored, as the SDK can't switch a client between them: its device is `previous_device_id`
+    /// then, to log in as again, keeping its keys.
     #[staticmethod]
-    #[pyo3(signature = (homeserver, store_path, passphrase=None, exclude_insecure_devices=true))]
-    fn open(py: Python<'_>, homeserver: String, store_path: String, passphrase: Option<String>, exclude_insecure_devices: bool) -> PyResult<Bound<'_, PyAny>> {
+    #[pyo3(signature = (homeserver, store_path, passphrase=None, exclude_insecure_devices=true, oauth=false))]
+    fn open(
+        py: Python<'_>,
+        homeserver: String,
+        store_path: String,
+        passphrase: Option<String>,
+        exclude_insecure_devices: bool,
+        oauth: bool,
+    ) -> PyResult<Bound<'_, PyAny>> {
         future_into_py(py, async move {
             let store = PathBuf::from(&store_path);
             std::fs::create_dir_all(&store).map_err(error)?;
@@ -213,6 +279,8 @@ impl Client {
                 // requests are retried a few times by the SDK, e.g. while the homeserver rate-limits them; sending, joining
                 // and leaving are retried by the bot itself (core/rust_backend.py)
                 .request_config(RequestConfig::new().retry_limit(3))
+                // OAuth 2.0 logins get short-lived access tokens, refreshed by the SDK with the refresh token
+                .handle_refresh_tokens()
                 .with_encryption_settings(EncryptionSettings {
                     auto_enable_cross_signing: false,
                     auto_enable_backups: false,
@@ -226,10 +294,28 @@ impl Client {
                 builder = builder.with_room_key_recipient_strategy(CollectStrategy::IdentityBasedStrategy);
             }
             let sdk = builder.build().await.map_err(error)?;
+            let saving_store = store.clone();
+            sdk.set_session_callbacks(
+                // only needed when several processes share the store
+                Box::new(|_| Err("reloading the session isn't supported".into())),
+                // the refreshed tokens of an OAuth 2.0 login
+                Box::new(move |client| save_session(&client, &saving_store)),
+            )
+            .map_err(error)?;
             let session_file = store.join(SESSION_FILE);
+            let mut previous_device_id = None;
             if let Ok(saved) = std::fs::read_to_string(&session_file) {
-                let session: MatrixSession = serde_json::from_str(&saved).map_err(error)?;
-                sdk.restore_session(session).await.map_err(error)?;
+                let session = saved_session(&saved).map_err(error)?;
+                let device_id = match &session {
+                    AuthSession::OAuth(oauth_session) => Some(oauth_session.user.meta.device_id.to_string()),
+                    AuthSession::Matrix(matrix_session) => Some(matrix_session.meta.device_id.to_string()),
+                    _ => None,
+                };
+                if matches!(session, AuthSession::OAuth(_)) == oauth {
+                    sdk.restore_session(session).await.map_err(error)?;
+                } else {
+                    previous_device_id = device_id;
+                }
             }
             let (reports, report_receiver) = unbounded_channel();
             Ok(Client {
@@ -239,6 +325,8 @@ impl Client {
                     http: reqwest::Client::new(),
                     reports,
                     report_receiver: Mutex::new(report_receiver),
+                    device_login: Mutex::new(None),
+                    previous_device_id,
                 }),
             })
         })
@@ -272,6 +360,130 @@ impl Client {
             }
             login.await.map_err(|e| sdk_error("Could not log in", &e))?;
             inner.save_session()?;
+            Ok(())
+        })
+    }
+
+    /// Whether the homeserver offers logging in with the device authorization grant (MSC4341): False if it has no
+    /// OAuth 2.0 server, or its server doesn't support the grant
+    fn device_login_supported<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            Ok(match inner.sdk.oauth().server_metadata().await {
+                Ok(metadata) => metadata.device_authorization_endpoint.is_some(),
+                Err(e) => {
+                    log::info!(target: "smith_matrix::client", "No OAuth 2.0 server metadata: {e}");
+                    false
+                }
+            })
+        })
+    }
+
+    /// Start logging in with the device authorization grant (MSC4341), as a new device or as `device_id` (keeping the
+    /// device and its keys): registers the bot as a client of the homeserver's OAuth 2.0 server if it isn't yet, and
+    /// requests the codes. Returns {"verification_uri", "verification_uri_complete", "user_code", "expires_in" (seconds),
+    /// "device_id"}: the user opens the URI, enters the code and approves, while finish_device_login() waits for it
+    #[pyo3(signature = (device_name, device_id=None))]
+    fn start_device_login<'py>(&self, py: Python<'py>, device_name: String, device_id: Option<String>) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            let oauth = inner.sdk.oauth();
+            let metadata = oauth
+                .server_metadata()
+                .await
+                .map_err(|e| error(format!("The homeserver has no OAuth 2.0 server to log in with: {e}")))?;
+            let client_file = inner.store.join(OAUTH_CLIENT_FILE);
+            let saved_client: Option<String> = std::fs::read_to_string(&client_file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|clients| clients.get(metadata.issuer.as_str()).and_then(Value::as_str).map(str::to_owned));
+            let mut registration = ClientRegistrationData::new(client_metadata(&device_name)?);
+            if let Some(client_id) = &saved_client {
+                registration.static_registrations = Some(HashMap::from([(metadata.issuer.clone(), ClientId::new(client_id.clone()))]));
+            }
+            let device_id = device_id.map(OwnedDeviceId::from);
+            let login = match oauth.login_with_device_code(device_id, Some(registration), None).await {
+                Ok(login) => login,
+                Err(e) => {
+                    // e.g. the OAuth 2.0 server was reset and doesn't know the client anymore: registers again next time
+                    if saved_client.is_some() {
+                        let _ = std::fs::remove_file(&client_file);
+                    }
+                    return Err(device_login_error("Could not start logging in", &e));
+                }
+            };
+            if saved_client.is_none()
+                && let Some(client_id) = oauth.client_id()
+            {
+                write_private(&client_file, &json!({metadata.issuer.as_str(): client_id.as_str()}).to_string())?;
+            }
+            let result = json!({
+                "verification_uri": login.verification_uri().as_str(),
+                "verification_uri_complete": login.verification_uri_complete().map(|uri| uri.as_str()),
+                "user_code": login.user_code(),
+                "expires_in": login.expires_in().as_secs(),
+                "device_id": login.device_id().as_str(),
+            });
+            *inner.device_login.lock().await = Some(login);
+            Ok(Json(result))
+        })
+    }
+
+    /// Wait until the user approves the login started with start_device_login(), and save the session. Fails with the
+    /// error code `access_denied` if the user denied it, `expired_token` if the codes expired first
+    fn finish_device_login<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            let login = inner.device_login.lock().await.take().ok_or_else(|| error("no login started"))?;
+            login.finish().await.map_err(|e| device_login_error("Could not log in", &e))?;
+            inner.save_session()?;
+            Ok(())
+        })
+    }
+
+    /// The device of a saved session of the other kind of login, which open() didn't restore
+    #[getter]
+    fn previous_device_id(&self) -> Option<String> {
+        self.inner.previous_device_id.clone()
+    }
+
+    /// Whether the session is an OAuth 2.0 login (see start_device_login()), not a password login
+    #[getter]
+    fn oauth_session(&self) -> bool {
+        matches!(self.inner.sdk.session(), Some(AuthSession::OAuth(_)))
+    }
+
+    /// Upload the bot's device keys again if the homeserver doesn't have them anymore, and sign the device with the
+    /// bot's self-signing key: logging out a session deletes its device with its keys, which the SDK doesn't notice when
+    /// logging in again as the same device. Returns whether they were missing
+    fn restore_device_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            let user_id = inner.sdk.user_id().ok_or_else(|| error("not logged in"))?.to_string();
+            let device_id = inner.sdk.device_id().ok_or_else(|| error("not logged in"))?.to_string();
+            let query = json!({"device_keys": {&user_id: [&device_id]}});
+            let keys = inner.request(Method::POST, "/_matrix/client/v3/keys/query", Some(query)).await?;
+            if keys["device_keys"][&user_id].get(&device_id).is_some() {
+                return Ok(false);
+            }
+            let encryption = inner.sdk.encryption();
+            let device = encryption
+                .get_own_device()
+                .await
+                .map_err(error)?
+                .ok_or_else(|| error("the bot's device isn't known yet"))?;
+            let device_keys = serde_json::to_value(device.as_device_keys()).map_err(error)?;
+            inner
+                .request(Method::POST, "/_matrix/client/v3/keys/upload", Some(json!({"device_keys": device_keys})))
+                .await?;
+            if encryption.cross_signing_status().await.is_some_and(|status| status.has_self_signing) {
+                device.verify().await.map_err(|e| error(format!("Could not sign the bot's device: {e}")))?;
+            }
+            Ok(true)
+        })
+    }
+
+    /// Rename one of the account's devices, e.g. the bot's own after logging in
+    fn set_device_name<'py>(&self, py: Python<'py>, device_id: String, name: String) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            let path = format!("/_matrix/client/v3/devices/{}", encode(&device_id));
+            inner.request(Method::PUT, &path, Some(json!({"display_name": name}))).await?;
             Ok(())
         })
     }
@@ -618,10 +830,24 @@ impl Client {
         })
     }
 
-    /// Create new cross-signing keys, replacing those on the server, authenticating with the password
-    fn bootstrap_cross_signing<'py>(&self, py: Python<'py>, password: String) -> PyResult<Bound<'py, PyAny>> {
+    /// Create new cross-signing keys, replacing those on the server, authenticating with the password.
+    ///
+    /// Without a password (an OAuth 2.0 login), the homeserver accepts new keys if the account has none yet, or if the
+    /// user approved replacing them in their account settings (MSC4312). Returns None once the keys are uploaded, else
+    /// the URL where the user approves it ("" if the homeserver didn't name one), to try again after approving.
+    #[pyo3(signature = (password=None))]
+    fn bootstrap_cross_signing<'py>(&self, py: Python<'py>, password: Option<String>) -> PyResult<Bound<'py, PyAny>> {
         run!(self, py, |inner| {
             let encryption = inner.sdk.encryption();
+            let Some(password) = password else {
+                return match encryption.bootstrap_cross_signing(None).await {
+                    Ok(()) => Ok(None),
+                    Err(e) => match e.as_uiaa_response() {
+                        Some(response) => Ok(Some(approval_url(response).unwrap_or_default())),
+                        None => Err(sdk_error("Could not create cross-signing keys", &e)),
+                    },
+                };
+            };
             inner
                 .with_password(&password, |auth| {
                     let encryption = encryption.clone();
@@ -629,7 +855,7 @@ impl Client {
                 })
                 .await
                 .map_err(|e| sdk_error("Could not create cross-signing keys", &e))?;
-            Ok(())
+            Ok(None::<String>)
         })
     }
 
@@ -765,6 +991,15 @@ impl Client {
             Ok(Json(report.unwrap_or(Value::Null)))
         })
     }
+}
+
+/// Where the user approves replacing the cross-signing keys, from the homeserver's user-interactive authentication
+/// (MSC4312: the stage `m.oauth`, before `org.matrix.cross_signing_reset`)
+fn approval_url(response: &uiaa::UiaaInfo) -> Option<String> {
+    let params: Value = serde_json::from_str(response.params.as_ref()?.get()).ok()?;
+    ["m.oauth", "org.matrix.cross_signing_reset"]
+        .iter()
+        .find_map(|stage| params.get(stage)?.get("url")?.as_str().map(str::to_owned))
 }
 
 async fn sign_own_device(sdk: &SdkClient) -> PyResult<()> {

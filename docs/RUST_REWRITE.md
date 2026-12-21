@@ -591,7 +591,8 @@ expect. Once the bot runs on matrix-rust-sdk, it continues the same backup and s
 - **Resources:** less CPU for encryption, faster restarts thanks to the persistent room state, a larger store on disk.
 - **Service setup:** unchanged, the bot is still started with `python main.py`.
 - **Later:** Matrix 2.0 features (OAuth login on homeservers using Matrix Authentication Service, Sliding Sync) become
-  possible without further rewrites.
+  possible without further rewrites. OAuth login with a device code (MSC4341, `matrix.login: device_code`) came with
+  v0.2.0.
 
 ## Phases
 

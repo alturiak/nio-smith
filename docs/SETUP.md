@@ -111,6 +111,44 @@ bot restores its cross-signing keys from secret storage with it, so that users d
 using its backup instead of replacing it. On matrix-rust-sdk (`matrix.backend: rust`), it restores its room keys from
 the backup as well, keeping the bot's encrypted history. matrix-nio doesn't restore room keys.
 
+### Homeservers using OAuth 2.0
+
+Homeservers delegating their accounts to an OAuth 2.0 server, e.g. Synapse with the
+[Matrix Authentication Service](https://github.com/element-hq/matrix-authentication-service) (MAS), don't accept
+the bot's password. The bot logs in to them with the device authorization grant
+([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341)), which needs matrix-rust-sdk
+(`matrix.backend: rust`, the default):
+
+```yaml
+matrix:
+  user_id: "@bot:example.org"
+  login: device_code
+  homeserver_url: https://example.org
+```
+
+`user_password` isn't needed then. On its first start, the bot registers itself as a client of the homeserver's OAuth
+2.0 server and logs a URL and a code:
+```
+Log in the bot as @bot:example.org: open https://auth.example.org/link in a browser, log in as @bot:example.org and enter the code 42XB7K, within 20 minutes
+```
+Open the URL on any device, log in as the bot's account, enter the code and allow the login. The bot then continues
+starting. If nobody approves in time, it requests a new code and logs it again, waiting longer each time (up to an
+hour) so an unattended bot doesn't keep asking; if the login is denied, it exits. Later starts restore the session from
+the store without a new code. The access token is short-lived, the bot refreshes it and saves it in its store.
+
+- **Session ended**: if the bot's session is ended on the OAuth 2.0 server (e.g. revoked by an admin, or the refresh
+  token expired), the bot logs a new code and waits for the approval again, logging in as the same device and keeping its
+  keys. Ending the session deletes the device on the homeserver with its keys, which the bot uploads again. Messages
+  sent to encrypted rooms before the bot is back can't be read by it.
+- **Cross-signing**: on an account without cross-signing keys, the bot uploads its new keys without a password. To
+  replace existing ones (see `replace_cross_signing_keys`), the homeserver asks for approval: the bot logs a URL of the
+  account's settings, where the account's owner allows resetting the cross-signing keys; the bot tries again every 15
+  seconds for 30 minutes.
+- **Switching**: changing `matrix.login` of a bot that has been running keeps its device: the bot logs in again as the
+  same device with the new method. A bot that hasn't moved from matrix-nio yet doesn't take over matrix-nio's device
+  with `device_code`, as the move needs a password login: it logs in as a new device, its keys come from the key backup
+  if a recovery key is set.
+
 ## Running
 
 Change to the bots directory if you haven't already:

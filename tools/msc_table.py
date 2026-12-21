@@ -128,7 +128,7 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     3939: (L, X, ""),
     2666: (L, X, ""),
     # Matrix 2.0: authentication and sync
-    3861: (H, X, "password login only, which homeservers using OAuth 2.0 don't offer"),
+    3861: (H, X, "matrix-nio logs in with a password only, which homeservers using OAuth 2.0 don't offer"),
     2964: (H, X, ""),
     2965: (H, X, ""),
     2966: (H, X, ""),
@@ -138,7 +138,7 @@ CLASSIFICATION: dict[int, tuple[str, str, str]] = {
     3824: (M, X, ""),
     4191: (L, X, ""),
     4254: (L, X, ""),
-    4312: (M, X, "the bot's cross-signing keys are uploaded with its password"),
+    4312: (M, X, "on matrix-nio, the bot's cross-signing keys are uploaded with its password"),
     4186: (M, X, "matrix-nio uses `/sync`, which is still supported"),
     4508: (M, X, ""),
     4538: (M, X, ""),
@@ -228,8 +228,12 @@ RUST: dict[int, tuple[str, str, str]] = {
     4127: (Y, SDK, ""),
     3916: (Y, SDK, ""),
     # Matrix 2.0: authentication and sync
-    3861: (X, "", "matrix-rust-sdk supports it, the bot doesn't use it yet"),
-    4341: (X, "", "matrix-rust-sdk supports it, the bot doesn't use it yet"),
+    3861: (P, SDK_NS, "with `matrix.login: device_code`, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341), not in a browser"),
+    4341: (Y, SDK_NS, "`matrix.login: device_code`: the bot logs a URL and a code, an admin approves the login in a browser"),
+    2964: (P, SDK, "the refresh token grant, the bot logs in with a device code instead of the authorization code grant"),
+    2965: (Y, SDK, ""),
+    2966: (Y, SDK_NS, "the bot registers itself as a native client, once per OAuth 2.0 server"),
+    4312: (Y, SDK_NS, "after logging in with a device code, the bot logs the URL to approve replacing its keys and tries again"),
     2918: (X, "", "matrix-rust-sdk supports them, the bot doesn't request them"),
     4186: (X, "", "matrix-rust-sdk supports it, the bot uses `/sync`"),
 }
