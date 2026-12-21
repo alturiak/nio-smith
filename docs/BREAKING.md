@@ -10,6 +10,9 @@ Breaking changes on the `master` branch that haven't been released yet.
 None yet.
 
 ## Recent
+### v0.1.2 (2026-12-21)
+No breaking changes.
+
 ### v0.1.1 (2026-12-19)
 No breaking changes.
 
