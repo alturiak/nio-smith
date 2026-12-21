@@ -3,7 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use matrix_sdk::{
-    HttpError,
+    HttpError, RefreshTokenError,
+    authentication::oauth::{
+        OAuthError,
+        error::{BasicErrorResponseType, RequestTokenError},
+    },
     deserialized_responses::{TimelineEvent, TimelineEventKind},
     ruma::api::error::{ErrorBody, ErrorKind, RetryAfter},
 };
@@ -78,6 +82,13 @@ pub fn http_error(context: &str, err: &HttpError) -> PyErr {
     if let HttpError::Reqwest(_) = err {
         return ConnectionError::new_err((message, None::<u16>, None::<String>, None::<u64>));
     }
+    if let HttpError::RefreshToken(refresh) = err
+        && session_rejected(refresh)
+    {
+        // the access token expired and the refresh token isn't accepted anymore: the session has ended, as for an
+        // access token rejected with M_UNKNOWN_TOKEN, so the bot logs in again
+        return RequestError::new_err((message, Some(401u16), Some("M_UNKNOWN_TOKEN".to_owned()), None::<u64>));
+    }
     let Some(client_error) = err.as_client_api_error() else {
         return error(message);
     };
@@ -87,6 +98,18 @@ pub fn http_error(context: &str, err: &HttpError) -> PyErr {
         _ => (None, None),
     };
     RequestError::new_err((message, Some(client_error.status_code.as_u16()), errcode, retry))
+}
+
+/// Whether refreshing the access token failed because the session has ended (the SDK's own check isn't public)
+fn session_rejected(err: &RefreshTokenError) -> bool {
+    match err {
+        RefreshTokenError::RefreshTokenRequired => true,
+        RefreshTokenError::MatrixAuth(http) => matches!(http.client_api_error_kind(), Some(ErrorKind::UnknownToken(_))),
+        RefreshTokenError::OAuth(oauth) => matches!(
+            &**oauth,
+            OAuthError::RefreshToken(RequestTokenError::ServerResponse(response)) if *response.error() == BasicErrorResponseType::InvalidGrant
+        ),
+    }
 }
 
 /// An error of the SDK as `RequestError`, see http_error()

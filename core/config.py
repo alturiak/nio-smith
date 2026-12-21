@@ -12,6 +12,8 @@ logger = logging.getLogger()
 
 # the Matrix clients matrix.backend chooses from
 BACKENDS: tuple[str, ...] = ("nio", "rust")
+# how the bot logs in (matrix.login): with its password, or with the device authorization grant (MSC4341)
+LOGIN_METHODS: tuple[str, ...] = ("password", "device_code")
 
 # event types whose "handling event" lines of matrix-nio are dropped, see NioLogFilter
 ROOM_MESSAGE_TYPES: tuple[str, ...] = ("RoomMessageText", "RoomMessageNotice")
@@ -106,12 +108,20 @@ class Config:
         if not re.match("@.*:.*", self.user_id):
             raise ConfigError("matrix.user_id must be in the form @name:domain")
 
-        self.user_password = self._get_cfg(["matrix", "user_password"], required=True)
+        # how the bot logs in: with its password, or with the device authorization grant (MSC4341) on homeservers using
+        # OAuth 2.0, where an admin approves the login in a browser
+        self.login_method: str = self._get_cfg(["matrix", "login"], default="password", required=False)
+        if self.login_method not in LOGIN_METHODS:
+            raise ConfigError(f"matrix.login must be one of {', '.join(LOGIN_METHODS)}, not {self.login_method}")
+        self.user_password: str | None = self._get_cfg(["matrix", "user_password"], required=self.login_method == "password")
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
-        # the Matrix client: matrix-nio, or the Rust module (core/rust_backend.py)
-        self.backend: str = self._get_cfg(["matrix", "backend"], default="nio", required=False)
+        # the Matrix client: the Rust module on matrix-rust-sdk (core/rust_backend.py), or matrix-nio until 1.0.0
+        self.backend_configured: bool = self._get_cfg(["matrix", "backend"], default=None, required=False) is not None
+        self.backend: str = self._get_cfg(["matrix", "backend"], default="rust", required=False)
         if self.backend not in BACKENDS:
             raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {self.backend}")
+        if self.login_method == "device_code" and self.backend == "nio":
+            raise ConfigError("matrix.login: device_code needs matrix.backend: rust, matrix-nio can only log in with a password")
         # matrix-nio's device. matrix-rust-sdk creates its own device on its first start, moving from this one if there is one
         self.device_id: str | None = self._get_cfg(["matrix", "device_id"], required=self.backend == "nio")
         self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template" if self.backend == "nio" else "nio-smith")

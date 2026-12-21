@@ -333,7 +333,9 @@ The new plugin interface, independent of matrix-nio and the core, which implemen
 
 The Python module `smith_matrix` on matrix-sdk, built with maturin (`maturin develop -m rust/Cargo.toml`), which
 `core/rust_backend.py` builds on. `src/client.rs` offers the client's operations: opening the SQLite store in
-`<store_filepath>/rust/` (encrypted with `storage.store_passphrase`) and restoring the session, login, syncs returning
+`<store_filepath>/rust/` (encrypted with `storage.store_passphrase`) and restoring the session (`session.json`, a
+password login's or an OAuth 2.0 login's, whose refreshed tokens the SDK saves there), login with a password or with a
+device code (MSC4341, registering the bot as a client of the OAuth 2.0 server, `oauth_client.json`), syncs returning
 the events with how the bot can trust their senders and the rooms that changed, sending, reading, membership, and the
 bot's cross-signing, recovery and key backup. Requests the SDK has no method for, e.g. room summaries, are sent
 directly with the bot's access token. `src/verification.rs` answers emoji verification requests in direct chats and

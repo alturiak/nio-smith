@@ -1,6 +1,8 @@
 """
 Sets up, starts and stops the test environment of the release tests (docs/TESTING.md): two Synapse homeservers
-federating over localhost, the test accounts and a bot instance using a copy of the plugins.
+federating over localhost, the test accounts and a bot instance using a copy of the plugins. On Linux with PostgreSQL
+installed, also a third homeserver using OAuth 2.0 through the Matrix Authentication Service (MAS) and a second bot
+instance logging in to it with a device code (MSC4341).
 
 Run with the bot's virtualenv, which provides PyYAML:
     .venv/bin/python tests/testenv.py setup     # create the environment, or complete and update an existing one
@@ -17,15 +19,19 @@ environment, start and stop use them from there. Delete the directory to start o
 setup builds the Rust module smith_matrix into the virtualenv it's run with (maturin develop), start builds it again
 when rust/ has changed since, so that both backends are tested with the current code.
 
-Needs Linux or macOS, Python 3.13 or later, a Rust toolchain, openssl and internet access (installing Synapse and the plugins' requirements,
-some plugins query online services). setup and start check these first and list everything missing, except for the
+Needs Linux or macOS, Python 3.13 or later, a Rust toolchain, openssl and internet access (installing Synapse, MAS and the plugins'
+requirements, some plugins query online services). The OAuth 2.0 part needs Linux (MAS is released for it only) and PostgreSQL's
+server programs (initdb, pg_ctl, e.g. Debian's package postgresql), without them it's left out. setup and start check these first and list everything missing, except for the
 plugins' requirements, which setup installs into the virtualenv it's run with.
 docs/TESTING.md describes the same setup step by step: keep both in line when changing one of them.
 """
 
 import argparse
 import base64
+import contextlib
 import datetime
+import hashlib
+import http.cookiejar
 import errno
 import fnmatch
 import glob
@@ -33,14 +39,17 @@ import importlib.util
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import socket
 import string
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 MIN_PYTHON = (3, 13)
@@ -62,6 +71,20 @@ USERS = {1: ["bot", "alice", "carol"], 2: ["bob"]}
 # Like the test users, its password is its name
 ADMIN = "admin"
 START_TIMEOUT = 90  # seconds
+
+# the OAuth 2.0 part: hs3 delegates its accounts to the Matrix Authentication Service (MAS), which keeps them in its own
+# PostgreSQL cluster. The version of MAS is pinned like Synapse's, the archives' checksums are those of its release
+MAS_VERSION = "1.31.1"
+MAS_SHA256 = {
+    "x86_64": "8eb7dfbcffa88eeaabec0210a6280c736d5f8bad169eb36ac3e9251a3fb9692d",
+    "aarch64": "e049fab16cd56bc6d57622becc9b1f8278b4582b8a898f58d0da2d42724f9333",
+}
+MAS_URL = "https://github.com/element-hq/matrix-authentication-service/releases/download/v{version}/mas-cli-{machine}-linux.tar.gz"
+# the account of the second bot instance on hs3, in MAS: its password is its name, the tests log in with it to approve
+OAUTH_BOT = "bot"
+OAUTH_BOT_DIR = "oauth-bot"
+# lifetime of MAS's access tokens, short so the release tests see the bot refresh its token
+MAS_ACCESS_TOKEN_TTL = 60  # seconds
 
 # plugins which need further packages, listed in their requirements.txt, and the modules these provide
 PLUGIN_MODULES = {
@@ -141,6 +164,35 @@ def bot_version() -> str:
         return tomllib.load(f)["tool"]["poetry"]["version"]
 
 
+def postgres_program(name: str) -> str | None:
+    """A program of PostgreSQL's server, e.g. initdb: from the PATH, or where Debian and Ubuntu install it (newest version)"""
+    found: str | None = shutil.which(name)
+    if found:
+        return found
+    candidates: list[str] = glob.glob(f"/usr/lib/postgresql/*/bin/{name}")
+    return max(candidates, key=lambda path: int(path.split("/")[4]) if path.split("/")[4].isdigit() else 0) if candidates else None
+
+
+def csrf_token(page: str) -> str:
+    """The CSRF token in a form of MAS's web pages"""
+    found = re.search(r'name="csrf" value="([^"]+)"', page)
+    if not found:
+        raise RuntimeError("No CSRF token in MAS's page")
+    return found.group(1)
+
+
+def oauth_unavailable() -> str | None:
+    """Why the environment can't have the OAuth 2.0 part on this machine, None if it can"""
+    if sys.platform != "linux":
+        return "MAS is only released for Linux"
+    if os.uname().machine not in MAS_SHA256:
+        return f"MAS isn't released for {os.uname().machine}"
+    missing: list[str] = [name for name in ("initdb", "pg_ctl", "psql", "createdb") if not postgres_program(name)]
+    if missing:
+        return f"PostgreSQL's {', '.join(missing)} not found, install PostgreSQL (e.g. Debian's package postgresql) and run setup again"
+    return None
+
+
 def bot_environment() -> dict[str, str]:
     """
     The bot's environment: plugins using aiohttp (e.g. rss) rely on the system's CA certificates, which Python's
@@ -163,6 +215,9 @@ class Environment:
         self.dir = os.path.abspath(os.path.expanduser(directory))
         self.settings = settings
         self.synapse_python = os.path.join(self.dir, "synapse-venv", "bin", "python")
+        # the bot logging in with a device code, if started by this process: waited for, so it doesn't linger as a zombie
+        self.__oauth_bot: subprocess.Popen | None = None
+        self.mas_cli = os.path.join(self.dir, f"mas-{settings.get('mas_version', MAS_VERSION)}", "mas-cli")
 
     # --- settings
 
@@ -195,28 +250,69 @@ class Environment:
     def bot_id(self) -> str:
         return f"@bot:{self.server_name(1)}"
 
+    @property
+    def oauth(self) -> bool:
+        """Whether the environment has the OAuth 2.0 part: hs3 with MAS, and the bot logging in with a device code"""
+        return bool(self.settings.get("oauth"))
+
+    @property
+    def homeservers(self) -> list[int]:
+        return [1, 2, 3] if self.oauth else [1, 2]
+
+    @property
+    def oauth_bot_id(self) -> str:
+        return f"@{OAUTH_BOT}:{self.server_name(3)}"
+
+    @property
+    def oauth_bot_dir(self) -> str:
+        return os.path.join(self.dir, OAUTH_BOT_DIR)
+
+    @property
+    def mas_url(self) -> str:
+        return f"http://localhost:{self.settings['mas_port']}"
+
+    @property
+    def postgres_dir(self) -> str:
+        return os.path.join(self.dir, "postgres")
+
+    @property
+    def postgres_socket_dir(self) -> str:
+        return os.path.join(self.dir, "postgres-socket")
+
     # --- setup
 
     def setup(self):
+        unavailable: str | None = oauth_unavailable()
+        self.settings["oauth"] = unavailable is None
+        if unavailable:
+            log(f"Leaving out the OAuth 2.0 part (hs3 with MAS, the bot logging in with a device code): {unavailable}")
         self.check_prerequisites(setup=True)
         os.makedirs(self.dir, exist_ok=True)
         self.save()
         self.__install_plugin_requirements()
         self.build_module()
         self.__install_synapse()
-        for i in (1, 2):
+        if self.oauth:
+            self.__install_mas()
+            self.__setup_postgres()
+            self.__configure_mas()
+        for i in self.homeservers:
             self.__configure_homeserver(i)
         self.__configure_bot()
+        if self.oauth:
+            self.__configure_oauth_bot()
         self.sync_plugins()
         self.__configure_plugins()
 
-        started: bool = not all(self.__homeserver_running(i) for i in (1, 2))
+        started: bool = not all(self.__homeserver_running(i) for i in self.homeservers)
         self.start_homeservers()
         try:
             for i, names in USERS.items():
                 for name in names:
                     self.__register(i, name)
             self.__register(1, ADMIN, admin=True)
+            if self.oauth:
+                self.__register_mas_user(OAUTH_BOT)
         finally:
             if started:
                 self.stop_homeservers()
@@ -259,6 +355,129 @@ class Environment:
         check = subprocess.run([self.synapse_python, "-c", "import synapse.synapse_rust"], capture_output=True, text=True)
         if check.returncode != 0:
             sys.exit(f"Synapse is installed, but its compiled part can't be loaded:\n{check.stderr.strip()}")
+
+    def __install_mas(self):
+        """Download MAS's release for this machine into the environment, checking its checksum"""
+
+        if os.path.exists(self.mas_cli):
+            return
+        version: str = self.settings["mas_version"]
+        machine: str = os.uname().machine
+        url: str = MAS_URL.format(version=version, machine=machine)
+        log(f"Downloading MAS {version}")
+        archive: str = os.path.join(self.dir, f"mas-{version}.tar.gz")
+        try:
+            urllib.request.urlretrieve(url, archive)
+        except OSError as err:
+            sys.exit(f"Downloading MAS from {url} failed: {err}")
+        with open(archive, "rb") as f:
+            digest: str = hashlib.sha256(f.read()).hexdigest()
+        if version == MAS_VERSION and digest != MAS_SHA256[machine]:
+            os.remove(archive)
+            sys.exit(f"The download of MAS {version} has the checksum {digest}, not {MAS_SHA256[machine]} as released: not using it.")
+        target: str = os.path.dirname(self.mas_cli)
+        with tarfile.open(archive) as tar:
+            tar.extractall(target, filter="data")
+        os.remove(archive)
+
+    def __postgres(self, *arguments: str) -> list[str]:
+        """A command of PostgreSQL's server programs, see postgres_program()"""
+        program: str | None = postgres_program(arguments[0])
+        assert program, f"PostgreSQL's {arguments[0]} is missing"
+        return [program, *arguments[1:]]
+
+    def __setup_postgres(self):
+        """A PostgreSQL cluster of the environment's own for MAS, reachable through a Unix socket in the environment"""
+
+        if not os.path.exists(self.postgres_dir):
+            log("Creating the PostgreSQL cluster of MAS")
+            run(self.__postgres("initdb", "-D", self.postgres_dir, "-U", "postgres", "--auth=trust", "--no-locale", "-E", "UTF8"), stdout=subprocess.DEVNULL)
+        os.makedirs(self.postgres_socket_dir, exist_ok=True)
+        started: bool = self.start_postgres()
+        try:
+            exists = subprocess.run(
+                self.__postgres("psql", *self.__postgres_connection(), "-tAc", "SELECT 1 FROM pg_database WHERE datname = 'mas'"),
+                capture_output=True,
+                text=True,
+            )
+            if exists.stdout.strip() != "1":
+                run(self.__postgres("createdb", *self.__postgres_connection(), "mas"))
+        finally:
+            if started:
+                self.stop_postgres()
+
+    def __postgres_connection(self) -> list[str]:
+        return ["-h", self.postgres_socket_dir, "-p", str(self.settings["postgres_port"]), "-U", "postgres"]
+
+    def __configure_mas(self):
+        """MAS's configuration: generated once with its secrets and keys, the rest applied again by every setup"""
+
+        path: str = os.path.join(self.dir, "mas.yaml")
+        if not os.path.exists(path):
+            log("Generating the configuration of MAS")
+            generated = subprocess.run([self.mas_cli, "config", "generate"], capture_output=True, text=True, check=True)
+            with open(path, "w") as f:
+                f.write(generated.stdout)
+            os.chmod(path, 0o600)
+        with open(path) as f:
+            config: dict = yaml.safe_load(f)
+        share: str = os.path.join(os.path.dirname(self.mas_cli), "share")
+        port: int = self.settings["mas_port"]
+        config["http"].update(
+            {
+                "listeners": [
+                    {
+                        "name": "web",
+                        "resources": [{"name": name} for name in ("discovery", "human", "oauth", "compat", "graphql", "health")]
+                        + [{"name": "assets", "path": os.path.join(share, "assets")}],
+                        "binds": [{"host": "localhost", "port": port}],
+                    }
+                ],
+                "public_base": f"{self.mas_url}/",
+                "issuer": f"{self.mas_url}/",
+            }
+        )
+        config["database"] = {"uri": f"postgresql:///mas?host={self.postgres_socket_dir}&port={self.settings['postgres_port']}&user=postgres"}
+        config["matrix"] = {
+            "kind": "synapse",
+            "homeserver": self.server_name(3),
+            # generated by MAS, Synapse is configured with the same one
+            "secret": config["matrix"]["secret"],
+            "endpoint": f"{self.client_url(3)}/",
+        }
+        config["templates"] = {
+            "path": os.path.join(share, "templates"),
+            "assets_manifest": os.path.join(share, "manifest.json"),
+            "translations_path": os.path.join(share, "translations"),
+        }
+        # clients registering themselves, like the bot, may use http://localhost URIs
+        config["policy"] = {"wasm_module": os.path.join(share, "policy.wasm"), "data": {"client_registration": {"allow_insecure_uris": True}}}
+        # the tests log in to MAS's web pages several times from localhost, to approve the bot's logins
+        config["rate_limiting"] = {
+            "login": {"per_ip": {"burst": 1000, "per_second": 10}, "per_account": {"burst": 1000, "per_second": 10}},
+            "device_code_link": {"burst": 1000, "per_second": 10},
+        }
+        config["experimental"] = {"access_token_ttl": MAS_ACCESS_TOKEN_TTL}
+        with open(path, "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+
+    def __mas_config(self) -> dict:
+        with open(os.path.join(self.dir, "mas.yaml")) as f:
+            return yaml.safe_load(f)
+
+    def mas(self, *arguments: str, check: bool = True) -> subprocess.CompletedProcess:
+        """Run mas-cli with the environment's configuration, e.g. `manage kill-sessions bot`"""
+        return subprocess.run([self.mas_cli, "-c", os.path.join(self.dir, "mas.yaml"), *arguments], capture_output=True, text=True, check=check)
+
+    def __register_mas_user(self, name: str):
+        user_id: str = f"@{name}:{self.server_name(3)}"
+        result = self.mas("manage", "register-user", "--yes", "--ignore-password-complexity", "--password", name, name, check=False)
+        if result.returncode == 0:
+            log(f"Registered {user_id}")
+        elif "already" in (result.stdout + result.stderr).lower():
+            log(f"{user_id} exists already")
+        else:
+            raise RuntimeError(f"Could not register {user_id}: {result.stdout}{result.stderr}")
 
     def __configure_homeserver(self, i: int):
         hs_dir = self.hs_dir(i)
@@ -324,7 +543,7 @@ class Environment:
                 "federation_verify_certificates": False,
                 # localhost resolves to both addresses, Synapse drops any not allowed here ("DNS lookup failed")
                 "ip_range_whitelist": addresses,
-                "federation_domain_whitelist": [self.server_name(1), self.server_name(2)],
+                "federation_domain_whitelist": [self.server_name(j) for j in self.homeservers],
                 "trusted_key_servers": [],
                 "suppress_key_server_warning": True,
                 # each run of the release tests invites the test users again. Joins (rc_joins) keep their defaults: the bot
@@ -340,10 +559,19 @@ class Environment:
                 "rc_login": {kind: {"per_second": 10, "burst_count": 1000} for kind in ("address", "account")},
             }
         )
+        if i == 3:
+            # the accounts are MAS's: logins, registrations and the access tokens
+            config.update(
+                {
+                    "public_baseurl": f"{self.client_url(3)}/",
+                    "matrix_authentication_service": {"enabled": True, "endpoint": f"{self.mas_url}/", "secret": self.__mas_config()["matrix"]["secret"]},
+                }
+            )
+            config.pop("enable_registration", None)
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
-        # the generated log configurations of both servers write to the same file
+        # the generated log configurations of the servers write to the same file
         log_config_path: str = config["log_config"]
         with open(log_config_path) as f:
             log_config: dict = yaml.safe_load(f)
@@ -368,6 +596,11 @@ class Environment:
                 "botmasters": [f"@alice:{self.server_name(1)}"],
             }
         )
+        # the tests start on matrix-nio, then move the bot to matrix-rust-sdk (--migrate), which is the bot's default since
+        # the release after v0.1.1: environments set up before ran on matrix-nio without setting it. matrix-nio needs a device
+        config["matrix"].setdefault("backend", "nio")
+        if config["matrix"]["backend"] == "nio":
+            config["matrix"].setdefault("device_id", "ABCDEFGHIJ")
         # the tests' default, environments set up before it became the bot's default use "!c"
         config["command_prefix"] = "!"
         # relative to the environment's directory, in which the bot is started
@@ -380,6 +613,30 @@ class Environment:
         # which replaced projects, was denied by environments set up with the projects plugin
         config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name not in ("sample", "projects", "projects_new")]
         with open(config_path, "w") as f:
+            yaml.safe_dump(config, f, sort_keys=False)
+
+    def __configure_oauth_bot(self):
+        """
+        The second bot instance, on hs3, logging in with a device code: botmaster alice, only the echo plugin, replacing
+        its cross-signing keys, as the release tests start it with a new store each time
+        """
+
+        os.makedirs(self.oauth_bot_dir, exist_ok=True)
+        config: dict = self.bot_config()
+        config["matrix"] = {
+            "user_id": self.oauth_bot_id,
+            "login": "device_code",
+            "homeserver_url": self.client_url(3),
+            "backend": "rust",
+            "device_name": "nio-smith-oauth",
+            "enable_encryption": True,
+            "replace_cross_signing_keys": True,
+            "botmasters": [f"@alice:{self.server_name(1)}"],
+        }
+        config["plugins"] = {"allowlist": ["echo"]}
+        config["storage"] = {"store_filepath": "./store"}
+        config["logging"] = {"level": "INFO", "file_logging": {"enabled": False}, "console_logging": {"enabled": True}}
+        with open(os.path.join(self.oauth_bot_dir, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
     def __configure_plugins(self):
@@ -589,7 +846,7 @@ class Environment:
             config["matrix"]["key_backup"] = key_backup
         with open(os.path.join(self.dir, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
-        return config["matrix"].get("backend") or "nio"
+        return config["matrix"].get("backend") or "rust"
 
     def __migration(self) -> dict | None:
         """
@@ -776,13 +1033,22 @@ class Environment:
             problems.append("The IPv6 loopback address ::1 isn't available, the homeservers listen on it too.")
 
         # ports of homeservers which aren't running already have to be free
-        for i in (1, 2):
+        for i in self.homeservers:
             if self.__homeserver_running(i):
                 continue
             for kind in ("client", "federation"):
                 port: int = self.settings[f"hs{i}_{kind}_port"]
                 if self.__port_in_use(port):
                     problems.append(f"Port {port} ({kind} API of hs{i}) is in use by another program: stop it, or choose other ports with `setup`.")
+        if self.oauth:
+            if not self.__mas_running() and self.__port_in_use(self.settings["mas_port"]):
+                problems.append(f"Port {self.settings['mas_port']} (MAS) is in use by another program: stop it, or choose another one with `setup`.")
+            if not self.__postgres_running() and self.__port_in_use(self.settings["postgres_port"]):
+                problems.append(
+                    f"Port {self.settings['postgres_port']} (PostgreSQL) is in use by another program: stop it, or choose another one with `setup`."
+                )
+            if not setup and oauth_unavailable():
+                problems.append(f"The environment has the OAuth 2.0 part, but {oauth_unavailable()}.")
 
         if problems:
             sys.exit("The test environment can't be set up or started:\n- " + "\n- ".join(problems))
@@ -830,15 +1096,90 @@ class Environment:
         except OSError:
             return False
 
+    def __postgres_running(self) -> bool:
+        return subprocess.run(self.__postgres("pg_ctl", "status", "-D", self.postgres_dir), capture_output=True).returncode == 0
+
+    def start_postgres(self) -> bool:
+        """:return: whether it has been started, False if it was running already"""
+        if self.__postgres_running():
+            return False
+        log(f"Starting PostgreSQL (port {self.settings['postgres_port']}, socket in {self.postgres_socket_dir})")
+        options: str = f"-p {self.settings['postgres_port']} -k {self.postgres_socket_dir} -c listen_addresses=''"
+        run(
+            self.__postgres("pg_ctl", "start", "-w", "-D", self.postgres_dir, "-o", options, "-l", os.path.join(self.dir, "postgres.log")),
+            stdout=subprocess.DEVNULL,
+        )
+        return True
+
+    def stop_postgres(self):
+        if self.__postgres_running():
+            log("Stopping PostgreSQL")
+            subprocess.run(self.__postgres("pg_ctl", "stop", "-w", "-D", self.postgres_dir), stdout=subprocess.DEVNULL)
+
+    def __mas_running(self) -> bool:
+        try:
+            with urllib.request.urlopen(f"{self.mas_url}/health", timeout=2):
+                return True
+        except OSError:
+            return False
+
+    def __mas_pid(self) -> int | None:
+        return self.__running_pid(os.path.join(self.dir, "mas.pid"))
+
+    @staticmethod
+    def __running_pid(pid_file: str) -> int | None:
+        try:
+            with open(pid_file) as f:
+                pid = int(f.read())
+            os.kill(pid, 0)
+            return pid
+        except (OSError, ValueError):
+            return None
+
+    def start_mas(self):
+        if self.__mas_running():
+            log("MAS is running already")
+            return
+        output: str = os.path.join(self.dir, "mas.log")
+        log(f"Starting MAS ({self.mas_url}), its output goes to {output}")
+        with open(output, "a") as out:
+            process = subprocess.Popen(
+                [self.mas_cli, "-c", os.path.join(self.dir, "mas.yaml"), "server"], cwd=self.dir, stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+            )
+        with open(os.path.join(self.dir, "mas.pid"), "w") as f:
+            f.write(str(process.pid))
+        deadline = time.monotonic() + START_TIMEOUT
+        while not self.__mas_running():
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"MAS didn't start, see {output}")
+            time.sleep(1)
+
+    def stop_mas(self):
+        self.__stop_process(os.path.join(self.dir, "mas.pid"), "MAS")
+
+    def __stop_process(self, pid_file: str, name: str):
+        pid = self.__running_pid(pid_file)
+        if not pid:
+            return
+        log(f"Stopping {name}")
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 30
+        while self.__running_pid(pid_file) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        os.remove(pid_file)
+
     def start_homeservers(self):
         synctl = os.path.join(self.dir, "synapse-venv", "bin", "synctl")
-        for i in (1, 2):
+        if self.oauth:
+            self.start_postgres()
+            self.start_mas()
+        for i in self.homeservers:
             if self.__homeserver_running(i):
                 log(f"hs{i} is running already")
                 continue
             log(f"Starting hs{i} ({self.server_name(i)}, client API {self.client_url(i)})")
             run([synctl, "start", self.hs_config(i)], cwd=self.dir, stdout=subprocess.DEVNULL)
-        for i in (1, 2):
+        for i in self.homeservers:
             deadline = time.monotonic() + START_TIMEOUT
             while not self.__homeserver_running(i):
                 if time.monotonic() > deadline:
@@ -847,9 +1188,12 @@ class Environment:
 
     def stop_homeservers(self):
         synctl = os.path.join(self.dir, "synapse-venv", "bin", "synctl")
-        for i in (1, 2):
+        for i in self.homeservers:
             log(f"Stopping hs{i}")
             subprocess.run([synctl, "stop", self.hs_config(i)], cwd=self.dir, stdout=subprocess.DEVNULL)
+        if self.oauth:
+            self.stop_mas()
+            self.stop_postgres()
 
     def __bot_pid(self) -> int | None:
         try:
@@ -1072,8 +1416,111 @@ class Environment:
         log(f"Running on the backend {backend}. Run the tests with: {self.test_command()}")
 
     def stop(self):
+        if self.oauth:
+            self.stop_oauth_bot()
         self.stop_bot()
         self.stop_homeservers()
+
+    # --- the bot logging in with a device code, started and stopped by the release tests
+
+    @property
+    def oauth_bot_output(self) -> str:
+        return os.path.join(self.oauth_bot_dir, "bot.out")
+
+    def start_oauth_bot(self, new_store: bool = False):
+        """
+        Start the second bot instance, without waiting for it to log in: on its first start it waits for the login's
+        approval, see approve_device_login()
+        :param new_store: start with a new store, so the bot logs in as a new device
+        """
+
+        self.stop_oauth_bot()
+        if new_store:
+            shutil.rmtree(os.path.join(self.oauth_bot_dir, "store"), ignore_errors=True)
+        with open(self.oauth_bot_output, "w") as out:
+            process = subprocess.Popen(
+                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml"],
+                cwd=self.oauth_bot_dir,
+                env=bot_environment(),
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        with open(os.path.join(self.oauth_bot_dir, "bot.pid"), "w") as f:
+            f.write(str(process.pid))
+        self.__oauth_bot = process
+
+    def oauth_bot_running(self) -> bool:
+        if self.__oauth_bot:
+            return self.__oauth_bot.poll() is None
+        return self.__running_pid(os.path.join(self.oauth_bot_dir, "bot.pid")) is not None
+
+    def stop_oauth_bot(self):
+        if self.__oauth_bot:
+            if self.__oauth_bot.poll() is None:
+                log("Stopping the bot logging in with a device code")
+                self.__oauth_bot.terminate()
+                try:
+                    self.__oauth_bot.wait(30)
+                except subprocess.TimeoutExpired:
+                    self.__oauth_bot.kill()
+                    self.__oauth_bot.wait()
+            self.__oauth_bot = None
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(self.oauth_bot_dir, "bot.pid"))
+            return
+        self.__stop_process(os.path.join(self.oauth_bot_dir, "bot.pid"), "the bot logging in with a device code")
+
+    def __mas_web_session(self, user: str) -> urllib.request.OpenerDirector:
+        """A browser's session on MAS's web pages, logged in as user with their password (their name)"""
+
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        with opener.open(f"{self.mas_url}/login", timeout=30) as response:
+            page: str = response.read().decode()
+        form = {"csrf": csrf_token(page), "username": user, "password": user}
+        with opener.open(f"{self.mas_url}/login", urllib.parse.urlencode(form).encode(), timeout=30) as response:
+            if urllib.parse.urlparse(response.geturl()).path.startswith("/login"):
+                raise RuntimeError(f"Could not log in to MAS as {user}")
+        return opener
+
+    def approve_device_login(self, user_code: str, deny: bool = False):
+        """Approve (or deny) the login with a device code as the admin would: log in to MAS as the bot, enter the code"""
+
+        opener = self.__mas_web_session(OAUTH_BOT)
+        with opener.open(f"{self.mas_url}/link", timeout=30) as response:
+            page: str = response.read().decode()
+        with opener.open(f"{self.mas_url}/link", urllib.parse.urlencode({"csrf": csrf_token(page), "code": user_code}).encode(), timeout=30) as response:
+            consent_url: str = response.geturl()
+            page = response.read().decode()
+        if "/device/" not in consent_url:
+            raise RuntimeError(f"MAS didn't accept the code {user_code} (at {consent_url})")
+        form: dict[str, str] = {"csrf": csrf_token(page), "action": "reject" if deny else "consent"}
+        if not deny:
+            form["confirm_device"] = "on"
+        with opener.open(consent_url, urllib.parse.urlencode(form).encode(), timeout=30):
+            pass
+
+    def allow_cross_signing_reset(self):
+        """Allow replacing the bot's cross-signing keys, as the admin would in the account's settings (MSC4312)"""
+
+        opener = self.__mas_web_session(OAUTH_BOT)
+
+        def graphql(query: str, variables: dict) -> dict:
+            # MAS refuses requests from other sites, its pages send these headers
+            headers = {"Content-Type": "application/json", "Origin": self.mas_url, "Sec-Fetch-Site": "same-origin"}
+            request = urllib.request.Request(f"{self.mas_url}/graphql", json.dumps({"query": query, "variables": variables}).encode(), headers)
+            with opener.open(request, timeout=30) as response:
+                result: dict = json.load(response)
+            if result.get("errors"):
+                raise RuntimeError(f"MAS refused {query}: {result['errors']}")
+            return result["data"]
+
+        user_id: str = graphql("query { viewer { ... on User { id } } }", {})["viewer"]["id"]
+        graphql("mutation($id: ID!) { allowUserCrossSigningReset(input: {userId: $id}) { user { id } } }", {"id": user_id})
+
+    def end_oauth_bot_sessions(self):
+        """End all sessions of the bot on hs3, as an admin would, e.g. when the bot's access was revoked"""
+        self.mas("manage", "kill-sessions", OAUTH_BOT)
 
     def test_command(self) -> str:
         return " ".join(
@@ -1098,6 +1545,11 @@ def main():
     group.add_argument("--hs1-federation-port", type=int, default=8481, help="also part of hs1's server name (default: %(default)s)")
     group.add_argument("--hs2-client-port", type=int, default=8082, help="(default: %(default)s)")
     group.add_argument("--hs2-federation-port", type=int, default=8482, help="also part of hs2's server name (default: %(default)s)")
+    group.add_argument("--hs3-client-port", type=int, default=8083, help="hs3 uses OAuth 2.0 through MAS (default: %(default)s)")
+    group.add_argument("--hs3-federation-port", type=int, default=8483, help="also part of hs3's server name (default: %(default)s)")
+    group.add_argument("--mas-port", type=int, default=8493, help="MAS, hs3's OAuth 2.0 server (default: %(default)s)")
+    group.add_argument("--postgres-port", type=int, default=8494, help="MAS's PostgreSQL cluster, only on its Unix socket (default: %(default)s)")
+    group.add_argument("--mas-version", default=MAS_VERSION, help="MAS version to download (default: %(default)s)")
     group = parser.add_argument_group("start only, kept in the bot's configuration for later starts")
     group.add_argument("--backend", choices=BACKENDS, help="matrix.backend, the bot's Matrix client (default: as before, initially nio)")
     group.add_argument("--key-backup", choices=["on", "off"], help="matrix.key_backup (default: as before, initially on)")
@@ -1118,9 +1570,14 @@ def main():
             "hs1_federation_port": args.hs1_federation_port,
             "hs2_client_port": args.hs2_client_port,
             "hs2_federation_port": args.hs2_federation_port,
+            "hs3_client_port": args.hs3_client_port,
+            "hs3_federation_port": args.hs3_federation_port,
+            "mas_port": args.mas_port,
+            "postgres_port": args.postgres_port,
+            "mas_version": args.mas_version,
         }
         # the server names are part of all ids and can't be changed once the servers have been created
-        for key in ("hs1_federation_port", "hs2_federation_port"):
+        for key in ("hs1_federation_port", "hs2_federation_port", "hs3_federation_port"):
             if key in settings and settings[key] != new_settings[key]:
                 sys.exit(f"{key} is {settings[key]} in the existing environment and can't be changed, delete {args.dir} to start over.")
         Environment(args.dir, new_settings).setup()

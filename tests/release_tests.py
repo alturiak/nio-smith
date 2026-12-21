@@ -11,6 +11,9 @@ Run from the test environment's directory, with the bot's virtualenv:
 With --migrate, the bot has to run on matrix-nio: the script restarts it with tests/testenv.py, moving it to
 matrix-rust-sdk, before the other checks, which then run on matrix-rust-sdk.
 
+If the environment has the OAuth 2.0 part (hs3 with MAS), the script also starts the second bot instance logging in to
+hs3 with a device code (MSC4341), approves its logins as an admin would, and checks it after the other checks.
+
 Exits with 1 if any check failed. Everything not covered here (e.g. emoji verification, restarts, outages) has to be
 tested manually.
 """
@@ -24,6 +27,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -44,6 +48,7 @@ from nio import (
     RoomSendResponse,
     WhoamiResponse,
 )
+import yaml
 from aiohttp import ClientSession, web
 from xml.sax.saxutils import escape as xml_escape
 from email.utils import formatdate
@@ -128,6 +133,8 @@ class User:
         self.cross_signed: bool = cross_signed
         self.user_id = user_id
         self.bot = bot
+        # the bots whose events are recorded: the bot, and the one logging in with a device code once its checks start
+        self.bots: set[str] = {bot}
         self.remote: bool = user_id.split(":", 1)[1] != bot.split(":", 1)[1]
         store_path = os.path.join(store_dir, name)
         os.makedirs(store_path, exist_ok=True)
@@ -165,7 +172,7 @@ class User:
         return client
 
     async def __on_event(self, room: MatrixRoom, event):
-        if event.sender == self.bot:
+        if event.sender in self.bots:
             self.received.append((room.room_id, event))
 
     async def start(self, password: str):
@@ -330,6 +337,29 @@ class User:
             return None
         devices: dict = keys.get("device_keys", {}).get(user_id, {})
         return [device_id for device_id, device in devices.items() if self_signing_id not in device.get("signatures", {}).get(user_id, {})]
+
+    def readd_device(self, user_id: str, device_id: str):
+        """
+        Take back a device that has been deleted and reappeared with the same keys, e.g. after logging in again as the same
+        device. matrix-rust-sdk adds it again as a new device, matrix-nio keeps it marked deleted and wouldn't share room
+        keys with it anymore
+        """
+        device = self.client.device_store[user_id].get(device_id)
+        if device is not None and device.deleted:
+            device.deleted = False
+
+    async def has_device(self, user_id: str, device_id: str) -> bool:
+        """Whether the homeserver has keys of a user's device, as the user's client sees them"""
+
+        response = await self.client.send(
+            "POST",
+            "/_matrix/client/v3/keys/query",
+            data=json.dumps({"device_keys": {user_id: [device_id]}}),
+            headers={"Authorization": f"Bearer {self.client.access_token}", "Content-Type": "application/json"},
+        )
+        async with response:
+            keys: dict = await response.json()
+        return device_id in keys.get("device_keys", {}).get(user_id, {})
 
     async def send_reaction(self, room_id: str, content: dict, encrypt: bool = True):
         """
@@ -972,6 +1002,147 @@ class BotReader:
         return decrypt_session(backup_key, backed_up["session_data"]) if backed_up else None
 
 
+class OAuthBotOutput:
+    """The output of the bot logging in with a device code, read as it grows"""
+
+    def __init__(self, environment: testenv.Environment):
+        self.path: str = environment.oauth_bot_output
+
+    def text(self) -> str:
+        try:
+            with open(self.path) as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def tail(self, lines: int = 6) -> str:
+        return " ⏎ ".join(self.text().strip().splitlines()[-lines:])
+
+    async def wait(self, pattern: str, after: int = 0, wait: float = 60) -> re.Match | None:
+        """
+        Wait for a line matching pattern
+        :param after: only in the output after this many characters
+        """
+
+        deadline = time.monotonic() + wait
+        while True:
+            found = re.search(pattern, self.text()[after:], re.M)
+            if found or time.monotonic() > deadline:
+                return found
+            await asyncio.sleep(0.5)
+
+
+async def device_code_login(check: "Check", environment: testenv.Environment, alice: "User", p: str, stamp: str):
+    """
+    Checks of the bot logging in to hs3 with a device code (MSC4341): denied, approved, restored after a restart,
+    refreshing its access token, logging in again as the same device after its session ended
+    """
+
+    bot: str = environment.oauth_bot_id
+    output = OAuthBotOutput(environment)
+    alice.bots.add(bot)
+    code_line: str = rf"Log in the bot as {re.escape(bot)}: open (\S+) in a browser, log in as {re.escape(bot)} and enter the code (\w+)"
+    logged_in: str = rf"Logged in as {re.escape(bot)}$"
+    session_file: str = os.path.join(environment.oauth_bot_dir, "store", "rust", "session.json")
+
+    async def echo(name: str, room: str, words: str):
+        events = await alice.ask(room, f"{p}echo {words}", wait=FEDERATION_WAIT, until=lambda events: words in text(events))
+        check(name, bool(re.search(rf"^{re.escape(words)}$", text(events), re.M)), text(events))
+
+    async def log_in(approve: bool = True, after: int = 0) -> str | None:
+        """:return: the URL the bot logged, after approving or denying the login with the code it logged"""
+        found = await output.wait(code_line, after=after, wait=240)
+        if not found:
+            return None
+        await asyncio.to_thread(environment.approve_device_login, found.group(2), not approve)
+        return found.group(1)
+
+    try:
+        # sessions of earlier runs end, so the bot is the account's only session
+        await asyncio.to_thread(environment.stop_oauth_bot)
+        await asyncio.to_thread(environment.end_oauth_bot_sessions)
+
+        # denied
+        await asyncio.to_thread(environment.start_oauth_bot, True)
+        url: str | None = await log_in(approve=False)
+        check("device code login: bot logs the URL and the code", url == f"{environment.mas_url}/link", output.tail())
+        denied = await output.wait(r"The login of the bot as .* has been denied", wait=30)
+        stopped: bool = await wait_for(lambda: as_awaitable(not environment.oauth_bot_running()), wait=30)
+        check("device code login denied: bot stops", bool(denied) and stopped, output.tail())
+
+        # approved, as a new device, uploading cross-signing keys without a password. Replacing those of an earlier run needs
+        # the admin's approval (MSC4312), unless the last replacement was less than 10 minutes ago
+        await asyncio.to_thread(environment.start_oauth_bot, True)
+        await log_in()
+        approval_needed = await output.wait(rf"{logged_in}|needs an admin's approval", wait=120)
+        if approval_needed and "approval" in approval_needed.group(0):
+            await asyncio.to_thread(environment.allow_cross_signing_reset)
+        ok = await output.wait(logged_in, wait=120)
+        device = re.search(r"Logged in as a new device (\S+)", output.text())
+        check("device code login: bot logs in once approved", bool(ok) and bool(device), output.tail())
+        check("device code login: bot names its device", "Could not rename the bot's device" not in output.text(), output.tail())
+        unsigned: list[str] | None = await alice.unsigned_devices(bot)
+        check("device code login: bot's device is cross-signed", unsigned == [], str(unsigned))
+        room: str = await alice.create_room(f"device code {stamp}", [bot])
+        await wait_for(lambda: alice.is_member(room, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await echo("device code login: bot answers", room, "So long, and thanks for all the fish")
+
+        # restarted: the session is restored, without a new login
+        await asyncio.to_thread(environment.start_oauth_bot)
+        ok = await output.wait(logged_in, wait=60)
+        check("device code login: session restored after a restart", bool(ok) and not re.search(code_line, output.text()), output.tail())
+        await echo("device code login: bot answers after a restart", room, "Don't panic")
+
+        # the access token expires: the bot refreshes it and saves the session
+        saved: float = os.path.getmtime(session_file)
+        await asyncio.sleep(testenv.MAS_ACCESS_TOKEN_TTL + 10)
+        await echo("device code login: bot answers after its access token expired", room, "Mostly harmless")
+        check("device code login: refreshed access token saved", os.path.getmtime(session_file) > saved, session_file)
+
+        # the session ends, e.g. revoked by an admin: the bot logs in again as the same device, keeping its keys
+        after: int = len(output.text())
+        await asyncio.to_thread(environment.end_oauth_bot_sessions)
+        url = await log_in(after=after)
+        again = await output.wait(r"logging in again as (\S+):", after=after, wait=10)
+        ok = await output.wait(logged_in, after=after, wait=120)
+        same: bool = bool(again and device and again.group(1) == device.group(1))
+        check("device code login: bot logs in again as the same device after its session ended", bool(url and ok) and same, output.tail())
+
+        # logging out deleted the device with its keys on the homeserver: the bot uploads them again, cross-signed
+        async def device_restored() -> bool:
+            unsigned: list[str] | None = await alice.unsigned_devices(bot)
+            return unsigned == [] and device is not None and await alice.has_device(bot, device.group(1))
+
+        restored: bool = await wait_for(device_restored, wait=FEDERATION_WAIT)
+        check("device code login: bot's device keys restored after logging in again", restored, output.tail())
+        if device:
+            alice.readd_device(bot, device.group(1))
+        await echo("device code login: bot answers after logging in again", room, "Share and enjoy")
+    finally:
+        await asyncio.to_thread(environment.stop_oauth_bot)
+        alice.bots.discard(bot)
+
+    # matrix-nio can't log in with a device code: the configuration is refused
+    config_dir: str = os.path.join(environment.oauth_bot_dir, "nio-config")
+    os.makedirs(config_dir, exist_ok=True)
+    with open(os.path.join(environment.oauth_bot_dir, "config.yaml")) as f:
+        config: dict = yaml.safe_load(f)
+    config["matrix"]["backend"] = "nio"
+    config["matrix"]["device_id"] = "DEEPTHOUGHT"
+    with open(os.path.join(config_dir, "config.yaml"), "w") as f:
+        yaml.safe_dump(config, f)
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
+        cwd=config_dir,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    refused: bool = result.returncode != 0 and "matrix.login: device_code needs matrix.backend: rust" in result.stdout + result.stderr
+    check("matrix.login: device_code refused with matrix-nio", refused, (result.stdout + result.stderr).strip()[-300:])
+
+
 async def run(args) -> bool:
     check = Check()
     p = args.prefix
@@ -984,10 +1155,10 @@ async def run(args) -> bool:
     users = (alice, bob, carol, alice_unsigned)
     environment = testenv.Environment.load(args.testenv)
     config: dict = environment.bot_config()
-    backend: str = config["matrix"].get("backend") or "nio"
+    backend: str = config["matrix"].get("backend") or "rust"
     key_backup: bool = config["matrix"].get("key_backup", True) is not False
     if args.migrate and backend != "nio":
-        sys.exit(f"--migrate moves the bot from matrix-nio to the Rust client, but it runs on {backend}: start it with `testenv.py start --backend nio` first.")
+        sys.exit(f"--migrate moves the bot from matrix-nio to matrix-rust-sdk, but it runs on {backend}: start it with `testenv.py start --backend nio` first.")
     feed_server = FeedServer()
     await feed_server.start()
     forgejo_server = ForgejoServer()
@@ -2641,6 +2812,12 @@ async def run(args) -> bool:
             check("resolved pulled ideas stay resolved", ok, text(events))
 
         await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects())
+
+        # --- the second bot instance on hs3, logging in with a device code
+        if environment.oauth:
+            await device_code_login(check, environment, alice, p, stamp)
+        else:
+            print("Skipping the checks of the device code login: the test environment has no OAuth 2.0 part (hs3 with MAS), see docs/TESTING.md")
 
         # alice-unsigned doesn't get the room keys (MSC4153)
         undecryptable = [

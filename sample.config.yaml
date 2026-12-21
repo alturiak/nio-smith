@@ -12,20 +12,25 @@ command_prefix: "!"
 matrix:
   # The Matrix User ID of the bot account
   user_id: "@bot:example.com"
-  # Matrix account password
+  # How the bot logs in: `password` (with user_password), or `device_code` for homeservers using OAuth 2.0 (e.g.
+  # Synapse with the Matrix Authentication Service), which don't accept passwords. With `device_code`, the bot logs a URL
+  # and a code on its first start: open the URL in a browser, log in as the bot's account and enter the code. Needs
+  # `backend: rust`. See "Homeservers using OAuth 2.0" in docs/SETUP.md
+  #login: password
+  # Matrix account password, only with `login: password`
   user_password: ""
   # The URL of the homeserver to connect to
   homeserver_url: https://example.com
-  # The Matrix client the bot uses: `nio` (matrix-nio), or `rust` (its successor on matrix-sdk, which needs the module
-  # smith_matrix). On its first start, `rust` moves the bot from its matrix-nio device to a new one, once.
-  #backend: nio
-  # matrix-nio's device ID, of a **non pre-existing** device
+  # The Matrix client the bot uses: `rust` (matrix-rust-sdk, the default, which needs the module smith_matrix), or `nio`
+  # (matrix-nio, removed in 1.0.0). On its first start, `rust` moves the bot from its matrix-nio device to a new one, once.
+  #backend: rust
+  # Only with `nio`: matrix-nio's device ID, of a **non pre-existing** device
   # If this device ID already exists, messages will be dropped silently in encrypted rooms
-  # Not needed with `rust`, which creates its own device on its first start: it moves from matrix-nio's store of this
-  # device then, without it from the only device matrix-nio has a store of
-  device_id: ABCDEFGHIJ
-  # What to name the logged in device (default: nio-template with `nio`, nio-smith with `rust`)
-  device_name: nio-template
+  # `rust` creates its own device on its first start: it moves from matrix-nio's store of this device then, without it
+  # from the only device matrix-nio has a store of
+  #device_id: ABCDEFGHIJ
+  # What to name the logged in device (default: nio-smith with `rust`, nio-template with `nio`)
+  #device_name: nio-smith
   # End-to-end encryption support
   #
   # Enabling this requires installing the matrix-nio encryption dependencies

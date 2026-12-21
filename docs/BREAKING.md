@@ -7,6 +7,23 @@ their release, then under "Past". What counts as a breaking change is described 
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### matrix-rust-sdk is the default client
+Without `matrix.backend` in `config.yaml`, the bot runs on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
+(`rust`) instead of matrix-nio. On its first start after upgrading, it moves from its matrix-nio device to a new one,
+once: it takes over the bot's cross-signing keys and room keys and logs out the old device, so users don't have to
+verify the bot again (see [Switching to matrix-rust-sdk](SETUP.md#switching-to-matrix-rust-sdk)). Before upgrading:
+- Back up the store (`storage.store_filepath`) and the plugins' data: going back to matrix-nio afterwards needs a new
+  `matrix.device_id`.
+- Install `smith_matrix`, the module of the same version: `pip install -r requirements.txt` on Linux x86_64, built from
+  source elsewhere (see [SETUP.md](SETUP.md#smith_matrix)). Without it, the bot doesn't start. Keep matrix-nio installed
+  for the first start, which takes over the room keys of its store.
+- The new device is named `nio-smith` unless `matrix.device_name` is set (matrix-nio's default was `nio-template`).
+  `matrix.device_id` is only needed with `matrix.backend: nio`.
+
+To stay on matrix-nio for now, set `matrix.backend: nio`. The bot then warns at every start that matrix-nio is removed
+in 1.0.0, which can't take over the room keys of its store anymore: switch before upgrading to 1.0.0, see
+[Upgrade paths](SETUP.md#upgrade-paths).
+
 ### Plugin dates: numeric dates are read day first
 `10.01.2027` and `10/01/2027` are January 10, no longer October 1, and `10.1.` is the next January 10, no longer October
 1 or 10:01. Set `date_order: MDY` in `dates.yaml` to read them month first. Dates are shown as `Sa., 25.05.2030`

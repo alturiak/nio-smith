@@ -9,7 +9,8 @@ data, dynamic registrations, scheduler, plugin folders, lifecycle and configurat
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
-phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 adds matrix-rust-sdk as an optional backend.
+phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 adds matrix-rust-sdk as an optional backend,
+v0.2.0 makes it the default. What 1.0.0 removes is listed in [Removing matrix-nio (1.0.0)](#removing-matrix-nio-100).
 
 ## Goals
 
@@ -557,7 +558,7 @@ expect. Once the bot runs on matrix-rust-sdk, it continues the same backup and s
   store (see [Key backup on matrix-nio](#key-backup-on-matrix-nio)).
 - New, optional: `timezone`, the time zone of daily and weekly timers (`at=`), the system's if not set, see
   [Timers](#timers).
-- New, during the transition only: `matrix.backend: nio|rust`, see [Phases](#phases).
+- New, during the transition only: `matrix.backend: nio|rust`, `rust` by default since v0.2.0, see [Phases](#phases).
 - New: further plugin folders (`--plugin-dir`, `NIO_SMITH_PLUGIN_DIRS`), see
   [Where plugins keep their files](#where-plugins-keep-their-files).
 - New: the configuration and data folders (`--config-dir`/`--data-dir`, `NIO_SMITH_CONFIG_DIR`/`NIO_SMITH_DATA_DIR`),
@@ -590,7 +591,8 @@ expect. Once the bot runs on matrix-rust-sdk, it continues the same backup and s
 - **Resources:** less CPU for encryption, faster restarts thanks to the persistent room state, a larger store on disk.
 - **Service setup:** unchanged, the bot is still started with `python main.py`.
 - **Later:** Matrix 2.0 features (OAuth login on homeservers using Matrix Authentication Service, Sliding Sync) become
-  possible without further rewrites.
+  possible without further rewrites. OAuth login with a device code (MSC4341, `matrix.login: device_code`) came with
+  v0.2.0.
 
 ## Phases
 
@@ -717,7 +719,9 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    (decided 2026-12-13, see "Versions" in `README.md`): the one removing matrix-nio is 1.0.0, the one before it changes
    a default (`matrix.backend: rust`) and is a minor release of 0.x. The first one, v0.1.1 (2026-12-19), is done: a
    patch release, as adding matrix-rust-sdk as an option broke nothing, with the wheel attached and the release tests
-   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The old plugin interface keeps working through the compatibility layer then; removing it later
+   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The second one, v0.2.0, makes
+   matrix-rust-sdk the default (prepared on the branch `rust-default`, 2026-12-20), with the warning below and the
+   upgrade path in `docs/SETUP.md` for bots kept on matrix-nio. The old plugin interface keeps working through the compatibility layer then; removing it later
    is a major release.
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
    matrix-rust-sdk before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
@@ -732,6 +736,47 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      the last release with matrix-nio to run once on matrix-rust-sdk first. An explicit config option lets an admin
      start anyway, accepting the loss of the room keys (keeping those in the key backup); a bot without a matrix-nio
      store, or one already migrated, starts as usual.
+
+## Removing matrix-nio (1.0.0)
+
+What 1.0.0 removes or changes, from an inventory of `master` on 2026-12-20 (line counts rounded). A plan only: it's done
+after v0.2.0 has been out for a while, in one release.
+
+**Core modules only matrix-nio uses** (about 3,300 lines): `core/nio_backend.py` (420), `core/verification.py` (370,
+emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-rust-sdk uses it), `core/crosssigning.py`
+(360), `core/keybackup.py` (570), `core/devicetrust.py` (230), `core/roomcache.py` (150), `core/niosend.py` (150),
+`core/membership.py` (110), `core/roomsummary.py` (50), `core/devicestore.py` (30), `core/niofixes.py` (30).
+
+**Core modules that stay, without their matrix-nio parts:**
+- `core/powerlevels.py` (100): only `CREATOR_POWER_LEVEL` and `has_privileged_creators()` are used by
+  `core/rust_backend.py` and `core/roomupgrade.py`, the workaround for room version 12 on matrix-nio goes.
+- `core/rust_migration.py` (220): exporting the room keys from matrix-nio's store (`export_from_nio()`, which needs
+  `core/devicestore.py` and matrix-nio) goes. It's replaced by the start-up check of [Phases](#phases) (9): a matrix-nio
+  store not marked as migrated stops the start, unless the admin accepts the loss of its room keys with a new option.
+  Taking over the cross-signing keys from `cross_signing.json` stays, as it doesn't need matrix-nio.
+- `core/config.py`: `matrix.backend` is removed (a configured `rust` is accepted with a deprecation warning, `nio` stops
+  the start, naming the upgrade path), `matrix.device_id` is only read to find matrix-nio's store for the check, the
+  default of `matrix.device_name` is `nio-smith`. `main.py`: `create_backend()` and the warning on matrix-nio go.
+- `core/chat_functions.py`, `core/compat/client.py`: they build matrix-nio's responses, rooms and events through
+  `nio()`, which is always the stand-in (`core/compat/nio_standin.py`) then. Whether the stand-in stays until the old
+  plugin interface is removed, or plugins using matrix-nio's classes stop working at 1.0.0, is decided then: the
+  deprecation warnings announce the latter ("stops working first").
+
+**Plugins:**
+- `federation_status` imports `Crypto.Signature.eddsa` (pycryptodome), which only the core's `requirements.txt` installs:
+  move it to `cryptography`'s Ed25519, which its `requirements.txt` already lists, before pycryptodome goes.
+- `sonarr` imports from matrix-nio directly, `cashup` and `coingecko` use the old plugin interface: all three are
+  deprecated, and are removed rather than ported (see `docs/BREAKING.md`, v0.1.0).
+
+**Requirements:** `matrix-nio[e2e]`, `pycryptodome` and `vodozemac` leave `requirements.txt` and `pyproject.toml`.
+`aiohttp` stays where plugins need it. `smith_matrix` becomes the only Matrix client.
+
+**Tests and docs:** `tests/testenv.py` and `tests/release_tests.py` lose `--backend` and `--migrate`, and gain a check
+of the start-up check. `docs/TESTING.md` ("Backends"), `docs/SETUP.md` ("Switching to matrix-rust-sdk", "Upgrade
+paths": the last release with matrix-nio), `README.md` (requirements, the matrix-nio badge), `docs/MSCs.md` (the
+matrix-nio column) and `sample.config.yaml` follow.
+
+**Order:** the plugin fix first (a patch release), then 1.0.0 with everything else.
 
 ## Spike results
 
