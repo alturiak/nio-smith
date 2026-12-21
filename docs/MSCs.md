@@ -91,10 +91,10 @@ The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new relea
 - [MSC2677](https://github.com/matrix-org/matrix-spec-proposals/pull/2677): Annotations and reactions: [74e1c40](https://code.pack.rocks/alturiak/nio-smith/commit/74e1c40afd2d5a6a578dff1e3db2a468e60932e9), [7e9163f](https://code.pack.rocks/alturiak/nio-smith/commit/7e9163f5dcf885ad033ef536a8b9142b7d64a923), [0d7b981](https://code.pack.rocks/alturiak/nio-smith/commit/0d7b981adba456ffd9293ed23dadd492a4f19906), [6fcdb40](https://code.pack.rocks/alturiak/nio-smith/commit/6fcdb408e91b8a25209af042d1444be539527d50)
 - [MSC2781](https://github.com/matrix-org/matrix-spec-proposals/pull/2781): Remove the reply fallbacks from the specification: [c96e3d0](https://code.pack.rocks/alturiak/nio-smith/commit/c96e3d02156054d6ad4bd182d8e5d40c86a3bfa4)
 - [MSC2801](https://github.com/matrix-org/matrix-spec-proposals/pull/2801): Make it explicit that event bodies are untrusted data
-- [MSC2966](https://github.com/matrix-org/matrix-spec-proposals/pull/2966): Usage of OAuth 2.0 Dynamic Client Registration in Matrix
+- [MSC2966](https://github.com/matrix-org/matrix-spec-proposals/pull/2966): Usage of OAuth 2.0 Dynamic Client Registration in Matrix: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45)
 - [MSC3266](https://github.com/matrix-org/matrix-spec-proposals/pull/3266): Room summary API: [ecc2aa8](https://code.pack.rocks/alturiak/nio-smith/commit/ecc2aa84ed62029b985d5dfbbdf1a266b5fe340d)
 - [MSC3676](https://github.com/matrix-org/matrix-spec-proposals/pull/3676): Transitioning away from reply fallbacks: [c96e3d0](https://code.pack.rocks/alturiak/nio-smith/commit/c96e3d02156054d6ad4bd182d8e5d40c86a3bfa4)
-- [MSC3861](https://github.com/matrix-org/matrix-spec-proposals/pull/3861): Next-generation auth for Matrix, based on OAuth 2.0/OIDC
+- [MSC3861](https://github.com/matrix-org/matrix-spec-proposals/pull/3861): Next-generation auth for Matrix, based on OAuth 2.0/OIDC: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45)
 - [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952): Intentional Mentions: [9518a03](https://code.pack.rocks/alturiak/nio-smith/commit/9518a035c0619e05b3c33f8df1c40c796ee350ff)
 - [MSC4041](https://github.com/matrix-org/matrix-spec-proposals/pull/4041): Http header Retry-After for http code 429: [87d1be9](https://code.pack.rocks/alturiak/nio-smith/commit/87d1be9b484a2d8f1eca902e0e488956518fc7ad), [9dba604](https://code.pack.rocks/alturiak/nio-smith/commit/9dba604da1717505c571db41f22a61b61950a9e9), [9bb16c3](https://code.pack.rocks/alturiak/nio-smith/commit/9bb16c3cf45aa843d8607af4aa91ad1dbc6456dd)
 - [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095): Bundled URL previews: [2d9a0b1](https://code.pack.rocks/alturiak/nio-smith/commit/2d9a0b1f1de24f07345996289483b2ec60c74cd7)
@@ -103,8 +103,8 @@ The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new relea
 - [MSC4210](https://github.com/matrix-org/matrix-spec-proposals/pull/4210): Remove legacy mentions: [9518a03](https://code.pack.rocks/alturiak/nio-smith/commit/9518a035c0619e05b3c33f8df1c40c796ee350ff)
 - [MSC4213](https://github.com/matrix-org/matrix-spec-proposals/pull/4213): Remove server_name parameter from `join` and `knock` endpoints: [cf364f5](https://code.pack.rocks/alturiak/nio-smith/commit/cf364f501a0e2b56acdfd83b43b37cac000aa521)
 - [MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291): Room IDs as hashes of the create event: [cf364f5](https://code.pack.rocks/alturiak/nio-smith/commit/cf364f501a0e2b56acdfd83b43b37cac000aa521), [3bda703](https://code.pack.rocks/alturiak/nio-smith/commit/3bda703bf397f773e7f711038d89bc2e5eeef546)
-- [MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312): Resetting cross-signing keys in the OAuth world
-- [MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341): Support for RFC 8628 Device Authorization Grant
+- [MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312): Resetting cross-signing keys in the OAuth world: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45)
+- [MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341): Support for RFC 8628 Device Authorization Grant: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45)
 
 **Patches to matrix-rust-sdk**
 

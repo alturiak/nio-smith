@@ -241,6 +241,10 @@ RUST: dict[int, tuple[str, str, str]] = {
 RUST_COMMITS: dict[int, list[str]] = {
     2677: ["6fcdb40"],
     4153: ["4fb10a3", "bc13b2f"],
+    2966: ["7fb4362"],
+    3861: ["7fb4362"],
+    4312: ["7fb4362"],
+    4341: ["7fb4362"],
 }
 
 # the backends, each with its own section of what nio-smith implements and patches: (name, SDK, note on the SDK)
