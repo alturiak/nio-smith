@@ -4,6 +4,9 @@ Changes that require action when upgrading, newest first. Releases are listed un
 their release, then under "Past". What counts as a breaking change is described in
 [Versions](../README.md#versions).
 
+Since v0.1.0, nio-smith follows semantic versioning: patch releases (e.g. v0.1.2) never contain breaking changes, so
+they aren't listed here.
+
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
@@ -36,12 +39,6 @@ instead of `2030-05-25`, yearly ones as `Mi., 22.09.` instead of `September 22`.
 #### Deprecations
 - Plugin dates: `!date_add`, `!date_list`, `!date_next` and `!date_show` are replaced by `!date <name> <date>`,
   `!dates`, `!date` and `!date <name>`, and will be removed in a later release.
-
-### v0.1.2 (2026-12-21)
-No breaking changes.
-
-### v0.1.1 (2026-12-19)
-No breaking changes.
 
 ### v0.1.0 (2026-12-14)
 #### The bot backs up its keys

@@ -128,7 +128,7 @@
     grouped in one entry `Plugin <name>`, with a heading one level down each (`#### Reminders are posted at 08:00`).
     Deprecations are grouped in one entry `Deprecations`, as a list with the same prefixes.
   - "Recent": releases of the last two months, as `### v<version> (<release date>)` with their entries as
-    `#### <title>`, "No breaking changes." if a release has none. With each release, the entries of "Unreleased" move
-    there under the new version's heading, one level down.
+    `#### <title>`. With each release, the entries of "Unreleased" move there under the new version's heading, one
+    level down. Patch releases aren't listed, as they never contain breaking changes (a note at the top says so).
   - "Past": older releases. Move releases from "Recent" to "Past" once they're older than two months, e.g. when
     preparing a release.
