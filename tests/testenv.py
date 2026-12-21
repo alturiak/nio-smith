@@ -88,7 +88,6 @@ MAS_ACCESS_TOKEN_TTL = 60  # seconds
 
 # plugins which need further packages, listed in their requirements.txt, and the modules these provide
 PLUGIN_MODULES = {
-    "coingecko": ["pycoingecko"],
     "dates": ["dateparser"],
     "federation_status": ["aiohttp", "dns", "cryptography", "Crypto"],
     "friendly_frontends": ["yarl", "urlextract"],
@@ -96,7 +95,6 @@ PLUGIN_MODULES = {
     "projects": ["aiohttp"],
     "rss": ["feedparser"],
     "songlinks": ["requests", "yarl", "urlextract"],
-    "sonarr": ["requests", "humanize", "dateutil"],
     "translate": ["aiohttp"],
     "wiki": ["wikipedia"],
     "xkcd": ["requests"],
@@ -117,9 +115,6 @@ DUMMY_CREDENTIAL = "release-tests"
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
 # not copied to the environment: caches, and the repositories of plugins developed in their own
 SKIPPED_DIRS = {"__pycache__", ".git"}
-# a dynamic timer of the coingecko plugin, which still uses the old plugin interface, whose method doesn't exist, which the
-# bot drops when it starts
-STALE_TIMER = "coingecko.removed_method"
 # the room of the dates in the dates plugin's data format before version 2, which the plugin converts
 LEGACY_DATES_ROOM = "!legacy:localhost"
 # the room of a quote in the quote plugin's data format before version 3, and its legacy_room for the quotes without a room
@@ -1245,35 +1240,6 @@ class Environment:
             time.sleep(0.5)
         os.remove(os.path.join(self.dir, "bot.pid"))
 
-    def plant_stale_timer(self):
-        """
-        Add a dynamic timer to the coingecko plugin's state whose method the plugin doesn't define: the bot drops it when it
-        loads the plugin, and logs that (docs/TESTING.md, "Bot start")
-        """
-
-        path = os.path.join(self.dir, "plugins", "coingecko", "coingecko_state.json")
-        try:
-            with open(path) as f:
-                state = json.load(f)
-        except (OSError, ValueError):
-            # dynamic commands, dynamic hooks, timers and buttons
-            state = {"py/tuple": [{}, {}, [], {}]}
-        timers = state["py/tuple"][2]
-        if not any(timer.get("name") == STALE_TIMER for timer in timers):
-            timers.append(
-                {
-                    "py/object": "core.timer.Timer",
-                    "name": STALE_TIMER,
-                    "method": {"py/function": f"plugins.coingecko.coingecko.{STALE_TIMER.split('.')[1]}"},
-                    "last_execution": None,
-                    "timer_type": "dynamic",
-                    "valid_frequencies": ["weekly", "daily", "hourly"],
-                    "frequency": None,
-                }
-            )
-            with open(path, "w") as f:
-                json.dump(state, f)
-
     def plant_legacy_dates(self):
         """
         Add dates in the dates plugin's data format before version 2 (jsonpickle objects in stored_dates) to its data, replacing
@@ -1412,7 +1378,6 @@ class Environment:
             self.stop_bot()
         backend = self.configure_backend(backend, key_backup)
         self.sync_plugins()
-        self.plant_stale_timer()
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
         self.plant_old_songlinks_state()

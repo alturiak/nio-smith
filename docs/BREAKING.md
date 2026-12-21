@@ -10,6 +10,13 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### Plugins cashup, coingecko and sonarr are removed
+Deprecated since v0.1.0, they're removed rather than ported to `smith_api`: `sonarr` used matrix-nio directly, `cashup`
+and `coingecko` the old plugin interface, both removed in 1.0.0. Their configuration and data in `plugins/cashup/`,
+`plugins/coingecko/` and `plugins/sonarr/` are left as they are, delete them when you don't need them anymore. A copy
+of the plugin kept in a plugin folder of your own (`--plugin-dir`) won't load anymore, as the old plugin interface is
+removed.
+
 ### Deprecations
 - The old plugin interface (`core.plugin.Plugin` and everything listed under v0.1.0's deprecations), deprecated since
   v0.1.0, is removed in 1.0.0, together with matrix-nio. Plugins using it keep working until then; their warning now

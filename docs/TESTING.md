@@ -350,8 +350,6 @@ The plugins' sample configurations are used as they are, except for:
   without. The tests only check what works without an account. `testenv.py` keeps real credentials entered there, and
   renames songlinks' earlier item `API-key` to `api_key`.
 
-`sonarr` needs a server and a room id, so it isn't loaded, which the tests don't need.
-
 Start the bot from the repository with the test configuration and plugins. `SSL_CERT_FILE` points `aiohttp`, which
 e.g. `rss` uses, to certifi's CA certificates: Python's installers for macOS don't set up the system's.
 
@@ -536,10 +534,6 @@ plugins.projects [INFO] couldn't pull the repository of project {n}: connection 
 it loaded. The tests need these lines:
 
 ```
-core.pluginloader [INFO] Loaded plugin cashup:
-core.pluginloader [INFO]   Commands: cashup-register, cashup-add-expense, cashup-print, cashup, cashup-ae, cashup-p
-core.pluginloader [INFO] Loaded plugin coingecko:
-core.pluginloader [INFO]   Commands: cgprice, cgdetails
 core.pluginloader [INFO] Loaded plugin dates:
 core.pluginloader [INFO]   Commands: date, dates, date_edit, date_del, date_add, date_list, date_next, date_show
 core.pluginloader [INFO]   Hooks:    m.room.message
@@ -606,45 +600,13 @@ After the first sync, following `Logged in as`, the bot starts the plugins' time
 `core/scheduler.py`), which run from then on when they're due, instead of being checked with each sync:
 `core.pluginloader [INFO] Starting the timers of the plugins`.
 
-`cashup` and `coingecko` are deprecated and log a warning before their `Loaded plugin` line:
-`plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in 1.0.0`,
-`plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in 1.0.0`.
-They still use the old plugin interface, which is deprecated as well, and log that too, `cashup` also the parts of
-matrix-nio it uses:
-
-```
-core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
-core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working when the old plugin interface is removed in 1.0.0.
-core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working when the old plugin interface is removed in 1.0.0.
-core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working when the old plugin interface is removed in 1.0.0.
-core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
-```
-
-Without these lines, plugins of the old interface would stop working when it's removed without their admins having been
-warned.
-
 On matrix-nio, the bot warns before loading the plugins, at every start, that matrix-nio is removed in 1.0.0:
 `__main__ [WARNING] The bot runs on matrix-nio (matrix.backend: nio), which is removed in 1.0.0. 1.0.0 can't take over the room keys of matrix-nio's store: switch the bot to matrix-rust-sdk before, see "Switching to matrix-rust-sdk" in docs/SETUP.md.`
 Without this line, a bot kept on matrix-nio with `matrix.backend: nio` could reach 1.0.0 unmigrated, losing the room keys
 of its store. matrix-rust-sdk doesn't log it.
 
-`sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
-first:
-
-```
-plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in 1.0.0
-core.plugin [WARNING] Required configuration item api_base for plugin sonarr could not be found
-core.pluginloader [ERROR] Error importing sonarr due to missing configuration items. Skipping.
-```
-
 A plugin whose requirements aren't installed would be skipped with
 `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
-
-Before `Logged in as`, the bot logs that it drops a dynamic timer whose method the plugin doesn't define anymore:
-`core.plugin [WARNING] Dropping dynamic timer coingecko.removed_method of plugin coingecko: its method doesn't exist anymore`.
-`testenv.py start` adds this timer to the state of `coingecko` (`plugins/coingecko/coingecko_state.json`), one of the
-plugins still using the old plugin interface, each time, so that the bot
-drops it at every start. Without this line, a timer of a removed method would be restored, and fail whenever it fires.
 
 `testenv.py start` also adds three entries in the data format of the dates plugin before version 2 to its data
 (`stored_dates` in `plugins/dates/dates.json`, jsonpickle objects of `plugins.dates.dates.StoreDate`), for the room
@@ -688,20 +650,9 @@ replaced without being taken over, if `core.smith_runtime [WARNING] plugins/song
 
 Right before `Logged in as`, the bot repeats the warnings and errors of its own loggers (`core`, `plugins`, `smith_api`,
 `__main__`) since it read its configuration, the first line of each, with repeated ones counted. With the lines above,
-on matrix-rust-sdk (on matrix-nio, its warning comes first, and it counts 13 warnings):
+on matrix-rust-sdk (on matrix-nio, its warning comes first, and it counts 3 warnings):
 ```
-core.startuplog [ERROR] Started with 1 error and 12 warnings, repeated here in case they've scrolled by:
-core.startuplog [WARNING]   plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in 1.0.0
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working when the old plugin interface is removed in 1.0.0.
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working when the old plugin interface is removed in 1.0.0.
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working when the old plugin interface is removed in 1.0.0.
-core.startuplog [WARNING]   plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in 1.0.0
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
-core.startuplog [WARNING]   plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in 1.0.0
-core.startuplog [WARNING]   core.plugin [WARNING] Required configuration item api_base for plugin sonarr could not be found
-core.startuplog [ERROR]   core.pluginloader [ERROR] Error importing sonarr due to missing configuration items. Skipping.
-core.startuplog [WARNING]   core.plugin [WARNING] Dropping dynamic timer coingecko.removed_method of plugin coingecko: its method doesn't exist anymore
+core.startuplog [WARNING] Started with 2 warnings, repeated here in case they've scrolled by:
 core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin dates from version 1 to 2, the previous version is kept as plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}
 core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin quote from version 1 to 2, the previous version is kept as plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}
 ```
@@ -1136,8 +1087,6 @@ if the plugin logs more.
   **Available Plugins in this room**  
   use `!help <pluginname>` to get detailed help  
   
-  `cashup`: A very simple cashup plugin to share expenses in a group  
-  `coingecko`: Get data from the Coingecko API  
   `dates`: Stores dates and birthdays, posts reminders  
   `echo`: A very simple Echo plugin  
   `federation_status`: Keeps track of federation status with all homeservers in the bot's rooms  
@@ -1306,56 +1255,6 @@ for display names. Plugins mentioning the users they link are checked with the b
 
 - Reply: `m.notice` `Weihnachten wurde 1647 vom englischen Parlament offiziell abgeschafft. (1/273)`
 - Check: `\(1/\d+\)`
-
-#### `cashup-register`
-
-`!cashup-register alice; bob;`
-
-- Log: `plugins.cashup.cashup [DEBUG] cashup-register called with ['alice;', 'bob;']`
-- Reply: two `m.text` messages:
-  ```
-  Successfully registered a new group:
-  ```
-  ```
-  **Group**: splits_evenly: True,  
-  alice spend 0.00€  
-  bob spend 0.00€  
-  ```
-- Check: `registered a new group`
-
-#### `cashup-ae <user> <value>`, `cashup-add-expense <user> <value>`, `cashup-ae <value> for sender`
-
-| Check                               | Message                       | Reply (`m.text`)                                |
-|-------------------------------------|-------------------------------|-------------------------------------------------|
-| `cashup-ae <user> <value>`          | `!cashup-ae alice 10€`        | `Successfully added 10.00€ expense for alice!`  |
-| `cashup-add-expense <user> <value>` | `!cashup-add-expense bob 4`   | `Successfully added 4.00€ expense for bob!`     |
-| `cashup-ae <value> for sender`      | `!cashup-ae 2`                | `Successfully added 2.00€ expense for alice!`   |
-
-Check: `added 10\.00€ expense for alice`, `added 4\.00€ expense for bob`, `added 2\.00€ expense for alice`. The last one
-uses the sender's display name, `alice`.
-
-#### `cashup-p`
-
-`!cashup-p`
-
-- Reply: `m.text`
-  ```
-  **Group**: splits_evenly: True,  
-  alice spend 12.00€  
-  bob spend 4.00€  
-  ```
-- Check: `alice.*bob|bob.*alice`
-
-#### `cashup settles evenly`
-
-`!cashup`
-
-- Reply: `m.text`
-  ```
-  **Result of group cashup**:  
-  bob owes alice 4.00€  
-  ```
-- Check: `4\.00`
 
 #### `date adds a date`
 

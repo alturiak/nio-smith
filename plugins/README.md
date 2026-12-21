@@ -5,8 +5,6 @@ matrix-nio, announced in [docs/BREAKING.md](../docs/BREAKING.md), and plugins us
 
 ## Included Plugins
 Note: automatic loading of plugins can be configured by allow- and denylist in the bot's configuration.  
-- `cashup`: settle expenses among a group ([README.md](cashup/README.md)) (Contributed by [JimmyPesto](https://github.com/JimmyPesto/nio-smith)) **Deprecated**, will be removed in 1.0.0.
-- `coingecko`: fetch market data for crypto currencies ([README.md](coingecko/README.md)) (Contributed by [Eulentier161](https://github.com/Eulentier161)) **Deprecated**, will be removed in 1.0.0.
 - `dates`: stores dates and birthdays, posts reminders ([README.md](dates/README.md))
 - `echo`: echoes back text following the command. ([README.md](echo/README.md))
 - `federation_status`: Checks federation-status of all connected homeservers ([README.md](federation_status/README.md))
@@ -21,7 +19,6 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
 - `rss`: Subscribe rooms to RSS and Atom feeds and post their new items. ([README.md](rss/README.md))
 - `sample`: Collection of several sample commands showing the plugin interface `smith_api`, also a plugin template. ([README.md](sample/README.md)) Not loaded with the sample configuration, remove it from `plugins.denylist` to try it.
-- `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md)) **Deprecated**, will be removed in 1.0.0.
 - `spruch`: Posts a random quote by more or less famous persons. (german, sorry) ([README.md](spruch/README.md))
 - `translate`: Provide translations of all room-messages via Google Translate ([README.md](translate/README.md))
 - `uptimerobot`: Monitor UptimeRobot status pages, post outages and recoveries and an overview of their status. ([README.md](uptimerobot/README.md))
@@ -31,8 +28,6 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 
 ## Included plugins' 3rd party requirements
 Each plugin lists them in its `requirements.txt`. Plugins whose requirements aren't installed are skipped on start.
-- `coingecko`:
-  - [pycoingecko](https://pypi.org/project/pycoingecko/)
 - `dates`:
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
 - `federation_status`:
@@ -49,10 +44,6 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
   - [aiohttp](https://pypi.org/project/aiohttp/) to query the repositories' APIs
 - `rss`:
   - [feedparser](https://pypi.org/project/feedparser/) to read RSS and Atom feeds
-- `sonarr`:
-  - [requests](https://pypi.org/project/requests/) to query sonarr's API
-  - [humanize](https://pypi.org/project/humanize/)
-  - [python-dateutil](https://pypi.org/project/python-dateutil/)
 - `songlinks`:
   - [requests](https://pypi.org/project/requests/) to query musiclink.one
   - [yarl](https://pypi.org/project/yarl/)

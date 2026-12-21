@@ -1377,13 +1377,6 @@ async def run(args) -> bool:
         await expect("wissen", alice, main, "wissen", r"\(\d+/\d+\)")
         await expect("wissen <index>", alice, main, "wissen 1", r"\(1/\d+\)")
 
-        await expect("cashup-register", alice, main, "cashup-register alice; bob;", r"registered a new group", count=2)
-        await expect("cashup-ae <user> <value>", alice, main, "cashup-ae alice 10€", r"added 10\.00€ expense for alice")
-        await expect("cashup-add-expense <user> <value>", alice, main, "cashup-add-expense bob 4", r"added 4\.00€ expense for bob")
-        await expect("cashup-ae <value> for sender", alice, main, "cashup-ae 2", r"added 2\.00€ expense for alice")
-        await expect("cashup-p", alice, main, "cashup-p", r"alice.*bob|bob.*alice")
-        await expect("cashup settles evenly", alice, main, "cashup", r"4\.00")
-
         async def expect_reply(name: str, user: User, room: str, command: str, event_id: str, pattern: str, wait: float = 15) -> list:
             # a command replying to a message
             content: dict = {"msgtype": "m.text", "body": f"{p}{command}", "m.relates_to": {"m.in_reply_to": {"event_id": event_id}}}
