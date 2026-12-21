@@ -17,6 +17,9 @@ instead of `2030-05-25`, yearly ones as `Mi., 22.09.` instead of `September 22`.
   `!dates`, `!date` and `!date <name>`, and will be removed in a later release.
 
 ## Recent
+### v0.1.2 (2026-12-21)
+No breaking changes.
+
 ### v0.1.1 (2026-12-19)
 No breaking changes.
 
