@@ -1,6 +1,7 @@
 # Plan: logging in with the device authorization grant (MSC4341)
 
-Draft, on the branch `msc4341-device-code-login`. Nothing here is implemented yet.
+Draft, on the branch `msc4341-device-code-login`, based on `rust-default` (matrix-rust-sdk as the default client).
+Nothing here is implemented yet. Ships with v0.2.0.
 
 ## Goal
 
@@ -18,11 +19,12 @@ today with its password.
 
 ## Scope
 
-- **matrix-rust-sdk backend only** (`matrix.backend: rust`). matrix-sdk 0.21 (pinned, vendored) has
+- **matrix-rust-sdk backend only** (`matrix.backend: rust`, the default from v0.2.0). matrix-sdk 0.21 (pinned, vendored) has
   `OAuth::login_with_device_code()` and `DeviceCodeLogin` (`authentication/oauth/device_code.rs`), discovery,
   registration and token refresh. matrix-nio has no OAuth support; with `backend: nio` the new login method is
   refused with a config error.
-- Password login stays the default, nothing changes for existing setups (no breaking change, minor version bump).
+- Password login stays the default, nothing changes for existing setups. No breaking change of its own; it ships in
+  v0.2.0, which is a minor release anyway because of the switch to matrix-rust-sdk.
 - Out of scope: QR code login (MSC4108), account management links (MSC4191), the authorization code grant with a
   browser redirect.
 
@@ -30,8 +32,8 @@ today with its password.
 
 ```yaml
 matrix:
-  # How the bot logs in: `password` (default) or `device_code` (OAuth 2.0 homeservers, needs `backend: rust`):
-  # on its first start the bot logs a URL and a code, open it and approve the login as the bot's account
+  # How the bot logs in: `password` (default) or `device_code` (OAuth 2.0 homeservers, not with `backend: nio`):
+  # on its first start the bot shows a URL, a code and a QR code, open it and approve the login as the bot's account
   #login: password
   user_password: ...      # only required with `login: password`
 ```
@@ -52,6 +54,9 @@ matrix:
   - `start_device_login(device_name, device_id=None)` → registers the client if needed and requests the codes;
     returns `{verification_uri, verification_uri_complete, user_code, expires_in}`. `device_id` re-uses the bot's
     device (and its keys) when logging in again.
+  - `qr_code(text)` → the QR code of a text as a string of Unicode half blocks (`▀▄█`, two modules per character, so
+    it stays square in a terminal), with the `qrcode` crate (`default-features = false`, no image support). Added
+    dependency: `qrcode` in `rust/Cargo.toml`, nothing on the Python side.
   - `finish_device_login()` → polls until approved; errors for `access_denied` and `expired_token` mapped to
     distinct Python exceptions, so the caller can retry with a new code.
 - **Client registration** (MSC2966): metadata with `client_name` "nio-smith", `client_uri` the project page,
@@ -73,8 +78,10 @@ matrix:
   level (so it shows in the journal / docker logs even with quiet logging), then `finish_device_login`. On expiry,
   request a new code and log it again, with a growing pause between rounds so an unattended bot doesn't spin; on
   `access_denied` stop with an error.
-- Optionally also write the pending URL and code to a file in the store (e.g. `login_pending.txt`, removed after
-  login) for setups where the log is hard to reach. Decide in review.
+- **QR code**: when stderr is a terminal (`sys.stderr.isatty()`), print the QR code of `verification_uri_complete`
+  (falling back to `verification_uri` if the server doesn't send it) to stderr below the log line, with a blank line
+  and a quiet zone around it, so it can be scanned with a phone. Not in the log itself: log files and the journal get
+  only the URL and the code, as a QR code made of block characters is unreadable there. Redrawn with each new code.
 - `M_UNKNOWN_TOKEN` (session logged out by an admin, refresh token revoked): run the device code flow again with the
   bot's `device_id`, keeping its keys, instead of the password login.
 - `rust_migration`: moving from matrix-nio needs a password login on both sides, which OAuth homeservers don't offer.
@@ -95,9 +102,16 @@ on an OAuth homeserver isn't supported yet, reset them in the account management
 ### 4. Tests (`tests/testenv.py`, `tests/release_tests.py`, `docs/TESTING.md`)
 
 - The test environment needs a MAS instance next to one of the two Synapses (Synapse's
-  `matrix_authentication_service` setting), and MAS needs PostgreSQL. **This means installing MAS and PostgreSQL
-  (or running them in a container): to be decided with the user before anything is installed.** A third homeserver
-  keeps the existing two untouched.
+  `matrix_authentication_service` setting), and MAS needs PostgreSQL. Both are installed natively (decided
+  2026-12-21); a third homeserver keeps the existing two untouched.
+  - PostgreSQL: Debian's `postgresql` package (17). `testenv.py setup` doesn't touch the system cluster: it creates
+    its own cluster in the environment directory with `initdb`, on its own port and Unix socket, started and stopped
+    with the environment (`pg_ctl`), so no root is needed after the package is installed.
+  - MAS: the release binary `mas-cli` (pinned version, like `SYNAPSE_VERSION`, e.g. `MAS_VERSION = "1.31.1"`),
+    downloaded by `testenv.py setup` into the environment directory, checksum checked, with its config generated by
+    `mas-cli config generate` and adjusted (Synapse homeserver, short access token lifetime, password login enabled
+    so the test can log in as the bot).
+  - `docs/TESTING.md` lists the PostgreSQL package as a new requirement, next to `openssl`.
 - Approving the login without a browser: script the MAS web flow over HTTP (log in, consent form with CSRF token),
   or use MAS's admin API / `mas-cli` if it can approve a device code. To research; MAS ships `misc/device-code-grant.sh`
   as a reference for the client side.
@@ -121,14 +135,12 @@ on an OAuth homeserver isn't supported yet, reset them in the account management
 2. Config option + login flow + re-login + migration skip.
 3. Cross-signing without password (fresh accounts), clear stop for replacements.
 4. Test environment with MAS, release test checks, `docs/TESTING.md`.
-5. Docs (setup, sample config, MSCs, BREAKING).
+5. Docs (setup, sample config, MSCs).
 6. Later, separately: MSC4312 cross-signing reset.
 
-## Open questions
+## Decisions (2026-12-21)
 
-1. Base branch: `master`, or `rust-default` (v0.2.0, not merged yet)? This plan only touches the Rust backend, so
-   building on `rust-default` avoids conflicts if v0.2.0 goes first.
-2. MAS + PostgreSQL for the test environment: native install, container, or a MAS instance on another host?
-3. Besides the log: write the pending code to a file in the store, or print a QR code of `verification_uri_complete`
-   in the terminal?
-4. Version: ship with v0.2.0 or as v0.3.0?
+1. Based on `rust-default`; merged together with it.
+2. MAS and PostgreSQL installed natively for the test environment.
+3. A QR code in the terminal when there is one; no pending-login file.
+4. Ships with v0.2.0.
