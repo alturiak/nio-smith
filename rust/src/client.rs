@@ -676,11 +676,16 @@ impl Client {
     /// Replace secret storage and the key backup with new ones the bot can read, returning the new recovery key
     fn reset_recovery<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         run!(self, py, |inner| {
-            let recovery = inner.sdk.encryption().recovery();
-            recovery
-                .disable()
+            let encryption = inner.sdk.encryption();
+            // the backups on the server, also those the bot never had the key of, e.g. with a new store: the SDK's
+            // Recovery::disable() only deletes a backup the bot has enabled. Enabling recovery then replaces the default
+            // key of secret storage
+            encryption
+                .backups()
+                .disable_and_delete()
                 .await
-                .map_err(|e| error(format!("Could not remove secret storage and the key backup: {e}")))?;
+                .map_err(|e| error(format!("Could not remove the key backup: {e}")))?;
+            let recovery = encryption.recovery();
             let key = recovery
                 .enable()
                 .await
