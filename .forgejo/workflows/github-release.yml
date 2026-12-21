@@ -7,7 +7,10 @@ name: Copy release to GitHub
 
 on:
   release:
-    types: [published]
+    # Publishing a draft whose tag was pushed before (the release flow in CLAUDE.md) sends "updated", not "published":
+    # Forgejo only sends "published" when the release is created published or creates its tag. "updated" also comes
+    # with edits of a published release, which updates the copy.
+    types: [published, updated]
   # run by hand (Actions → "Copy release to GitHub" → Run workflow), e.g. for older releases or after editing one
   workflow_dispatch:
     inputs:

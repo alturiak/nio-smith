@@ -101,8 +101,8 @@
   alphabetically. Commits only changing instructions for contributors (CLAUDE.md) or formatting aren't listed, and
   nothing about plugins developed in their own repositories.
 - Publishing a release on code.pack.rocks copies it to the GitHub mirror (https://github.com/alturiak/nio-smith)
-  through the workflow `.forgejo/workflows/github-release.yml`, don't create releases there by hand. After editing a
-  release's notes, run the workflow by hand with its tag to update the copy.
+  through the workflow `.forgejo/workflows/github-release.yml`, don't create releases there by hand. Editing a
+  published release's notes updates the copy too. If no run of the workflow appears, run it by hand with the tag.
 - Versions follow semantic versioning, see "Versions" in `README.md` for the public interface it covers. Before
   1.0.0, a release with entries under "Unreleased" in `docs/BREAKING.md` raises the minor version (v0.1.0 → v0.2.0),
   others the patch version (v0.1.0 → v0.1.1). 1.0.0 is the release completing the Rust rewrite, removing matrix-nio; from then on, breaking changes raise
@@ -112,9 +112,10 @@
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
   (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and
   `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.
-- After tagging the release commit, build the wheel of `smith_matrix` from the tag on parzival with
-  `tools/release.py wheel`, create the release on code.pack.rocks as a draft, attach the wheel with
-  `tools/release.py upload v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.
+- After tagging the release commit, build the wheel of `smith_matrix` from the tag on dev, the only build
+  environment, with `tools/release.py wheel` in a clean checkout of the tag (`git worktree add --detach <dir>
+  v<version>`), create the release on code.pack.rocks as a draft, attach the wheel with `tools/release.py upload
+  v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.
 - `docs/SETUP.md` ("Upgrade paths") lists, by the release someone comes from, which releases they have to run at least
   once to have their data converted. Keep it up to date with each release: when a release drops the conversion of an
   old format of the bot's or a bundled plugin's data, state or store (e.g. matrix-nio's store with matrix-nio's
