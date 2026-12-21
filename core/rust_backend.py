@@ -147,9 +147,10 @@ class RustBackend(Backend):
             )
         )
         self.__migrated_at = rust_migration.migrated_at(self.store_path)
-        if not self.client.logged_in and self.__migrated_at is None and config.login_method == "password" and not self.client.previous_device_id:
-            # before logging in as a new device: raises ConfigError if it isn't clear which of matrix-nio's stores to move from
-            rust_migration.nio_device(config)
+        if not self.client.logged_in and not self.client.previous_device_id:
+            # before logging in as a new device: raises ConfigError if there's a matrix-nio store the bot hasn't moved from, or
+            # it isn't clear which of matrix-nio's stores to move from
+            rust_migration.check(config, self.store_path)
         if self.client.logged_in:
             self.__rooms = await call(self.client.room_snapshots())
 

@@ -14,27 +14,24 @@ matrix:
   user_id: "@bot:example.com"
   # How the bot logs in: `password` (with user_password), or `device_code` for homeservers using OAuth 2.0 (e.g.
   # Synapse with the Matrix Authentication Service), which don't accept passwords. With `device_code`, the bot logs a URL
-  # and a code on its first start: open the URL in a browser, log in as the bot's account and enter the code. Needs
-  # `backend: rust`. See "Homeservers using OAuth 2.0" in docs/SETUP.md
+  # and a code on its first start: open the URL in a browser, log in as the bot's account and enter the code. See
+  # "Homeservers using OAuth 2.0" in docs/SETUP.md
   #login: password
   # Matrix account password, only with `login: password`
   user_password: ""
   # The URL of the homeserver to connect to
   homeserver_url: https://example.com
-  # The Matrix client the bot uses: `rust` (matrix-rust-sdk, the default, which needs the module smith_matrix), or `nio`
-  # (matrix-nio, removed in 1.0.0). On its first start, `rust` moves the bot from its matrix-nio device to a new one, once.
-  #backend: rust
-  # Only with `nio`: matrix-nio's device ID, of a **non pre-existing** device
-  # If this device ID already exists, messages will be dropped silently in encrypted rooms
-  # `rust` creates its own device on its first start: it moves from matrix-nio's store of this device then, without it
-  # from the only device matrix-nio has a store of
+  # Only to find the store of a bot that ran on matrix-nio before 1.0.0: matrix-nio's device ID. The bot creates a
+  # device of its own on its first start, moving from matrix-nio's store of this device, without it from the only device
+  # matrix-nio has a store of
   #device_id: ABCDEFGHIJ
-  # What to name the logged in device (default: nio-smith with `rust`, nio-template with `nio`)
+  # Since 1.0.0, the bot refuses to start on a matrix-nio store it hasn't moved from, as it can't take over the room keys
+  # in it anymore: run the last release with matrix-nio (v0.3) once first, see "Upgrade paths" in docs/SETUP.md. Set this
+  # to start anyway, keeping only the room keys in the key backup
+  #accept_nio_room_key_loss: false
+  # What to name the logged in device (default: nio-smith)
   #device_name: nio-smith
-  # End-to-end encryption support
-  #
-  # Enabling this requires installing the matrix-nio encryption dependencies
-  # as described here: https://github.com/poljar/matrix-nio#installation
+  # End-to-end encryption support, by matrix-rust-sdk.
   # Without encryption, the bot doesn't post to encrypted rooms (or rooms it hasn't synced yet), as its messages
   # wouldn't be encrypted.
   enable_encryption: true

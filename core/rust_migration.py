@@ -1,7 +1,8 @@
 """
 Moving the bot from matrix-nio to matrix-rust-sdk (see "Migration" in docs/RUST_REWRITE.md). Since 1.0.0, without
 matrix-nio, the room keys of its store can't be taken over anymore: the last release with matrix-nio does that, and
-1.0.0 refuses to start on a matrix-nio store it hasn't moved from (see check()). Moving on 1.0.0:
+1.0.0 refuses to start on a matrix-nio store it hasn't moved from (see check()), unless the admin accepts the loss of
+its room keys (`matrix.accept_nio_room_key_loss`). Moving on 1.0.0:
 
 1. matrix-rust-sdk logs in as a new device: matrix-nio's encryption state can't be imported.
 2. It imports the cross-signing keys (`<store>/cross_signing.json`), signing the new device: users who verified the bot
@@ -90,6 +91,33 @@ def forget_sync_token(rust_store: str) -> None:
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as file:
         json.dump(state, file)
+
+
+def check(config: Any, rust_store: str) -> None:
+    """
+    The start-up check of 1.0.0, before the bot logs in as a new device: a matrix-nio store the bot hasn't moved from stops
+    the start, as the room keys only in it would be lost, unless matrix.accept_nio_room_key_loss accepts that
+
+    :raises ConfigError: if there's such a store and the loss isn't accepted, or it isn't clear which of several stores to
+                         move from (see nio_device())
+    """
+
+    if migrated_at(rust_store) is not None:
+        return
+    device: str | None = nio_device(config)
+    if device is None:
+        return
+    if getattr(config, "accept_nio_room_key_loss", False):
+        logger.warning(
+            f"Starting with the matrix-nio store of device {device} in {config.store_filepath}, which the bot hasn't moved from "
+            "(matrix.accept_nio_room_key_loss): its room keys are lost, only those in the key backup are kept"
+        )
+        return
+    raise ConfigError(
+        f"Found the matrix-nio store of device {device} in {config.store_filepath}, which the bot hasn't moved to matrix-rust-sdk from: since 1.0.0 "
+        "the room keys in it can't be taken over anymore. Run the last release with matrix-nio (v0.3) once on matrix-rust-sdk first, see "
+        '"Upgrade paths" in docs/SETUP.md, or set matrix.accept_nio_room_key_loss: true to start anyway, keeping only the room keys in the key backup'
+    )
 
 
 def pending(config: Any, rust_store: str) -> bool:
