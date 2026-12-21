@@ -114,7 +114,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.config` | the plugin's configuration, an instance of its `Config` |
 | `ctx.data` | the plugin's data, see [Data](#data) |
 | `ctx.files` | the plugin's folder in the data folder (a `pathlib.Path`), for caches, downloads and other files it writes |
-| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `build` (the commits since the release of the version, e.g. `+5 (cf8b1f2)`, "" for a release), `backend` (the Matrix client, as `matrix.backend` selects it: `nio` or `rust`), `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help), `resolve_room(room_id)` (the room replacing a room after room upgrades), `await find_room(address)` (a room given by its id, address or matrix.to link, as users give rooms in commands, None if it isn't one) |
+| `ctx.bot` | `user_id`, `server_name`, `command_prefix`, `version`, `build` (the commits since the release of the version, e.g. `+5 (cf8b1f2)`, "" for a release), `backend` (the Matrix client: `rust`, `nio` before 1.0.0), `timezone`, `rooms()`, `is_in_room(room_id)`, `rate_limited` (the homeserver has rate-limited the bot's messages within the last minute, e.g. to leave out optional edits), `plugins()` (the loaded plugins with their commands and usage lines, e.g. for help), `resolve_room(room_id)` (the room replacing a room after room upgrades), `await find_room(address)` (a room given by its id, address or matrix.to link, as users give rooms in commands, None if it isn't one) |
 | `ctx.users` | `await find(room_id, name, strictness=, fuzziness=)`: a member of a room by display name (`strict`, `loose` ignoring case, or `fuzzy`), `await profile(user_id)`: a user's global profile |
 | `ctx.federation` | `servers(room_ids)`: the servers of the members of rooms (all rooms of the bot if none are given), `users_on(servers, room_ids)`: their members on given servers, `rooms_on(server)`: the rooms the bot shares with users of a server, as of the last sync |
 | `ctx.log` | the plugin's logger |
@@ -398,7 +398,7 @@ async def test_cake():
 ## Moving from the old interface
 
 The old interface was removed in 1.0.0, and the bot doesn't run on matrix-nio anymore: a plugin importing `core.plugin`
-(or `core.bot_commands`, `core.chat_functions`, `core.timer`) or matrix-nio (`nio`) is skipped with
+(or `core.bot_commands`, `core.chat_functions`, `core.timer`, `core.membership`) or matrix-nio (`nio`) is skipped with
 `Skipping plugin {name} in {folder}: it imports {module}, it's written for ...`. To update it, replace what it uses
 with its counterpart in `smith_api`; the bundled plugins rewritten for v0.1.0 (e.g. [songlinks](../plugins/songlinks/songlinks.py),
 [dates](../plugins/dates/dates.py)) are examples. The rewritten plugin can take over its data and the state of its dynamic

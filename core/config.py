@@ -10,45 +10,8 @@ from core.scheduler import timezone
 
 logger = logging.getLogger()
 
-# the Matrix clients matrix.backend chooses from
-BACKENDS: tuple[str, ...] = ("nio", "rust")
 # how the bot logs in (matrix.login): with its password, or with the device authorization grant (MSC4341)
 LOGIN_METHODS: tuple[str, ...] = ("password", "device_code")
-
-# event types whose "handling event" lines of matrix-nio are dropped, see NioLogFilter
-ROOM_MESSAGE_TYPES: tuple[str, ...] = ("RoomMessageText", "RoomMessageNotice")
-# lines matrix-nio logs at INFO that are logged at DEBUG, by logger: how they start or end
-NIO_DEBUG_LINES: dict[str, tuple[str, ...]] = {
-    # the group sessions of encrypted rooms, created and shared whenever the bot sends to a room after its members changed
-    "nio.crypto.log": (
-        "Sharing group session for room ",
-        "Creating outbound group session for ",
-        "Creating inbound group session for ",
-        "Created outbound group session for ",
-        "Received new group session key for room ",
-    ),
-    "nio.client.base_client": ("Marking outbound group session for room ",),
-}
-
-
-class NioLogFilter(logging.Filter):
-    """
-    Logs routine lines of matrix-nio at DEBUG instead of INFO, dropping them if the bot doesn't log at DEBUG:
-    - every room event it handles, without its content. For messages and notices, core.nio_backend logs them at DEBUG
-      with their room and text, so these are dropped
-    - the group sessions of encrypted rooms (NIO_DEBUG_LINES)
-    """
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        message: str = record.getMessage()
-        if record.name == "nio.rooms" and " handling event of type " in message:
-            if message.endswith(tuple(f"handling event of type {event_type}" for event_type in ROOM_MESSAGE_TYPES)):
-                return False
-        elif not message.startswith(NIO_DEBUG_LINES.get(record.name, ())):
-            return True
-        if record.levelno > logging.DEBUG:
-            record.levelno, record.levelname = logging.DEBUG, logging.getLevelName(logging.DEBUG)
-        return logging.getLogger().isEnabledFor(logging.DEBUG)
 
 
 class Config:
@@ -69,8 +32,6 @@ class Config:
 
         log_level = self._get_cfg(["logging", "level"], default="INFO")
         logger.setLevel(log_level)
-        for name in ("nio.rooms", *NIO_DEBUG_LINES):
-            logging.getLogger(name).addFilter(NioLogFilter())
 
         file_logging_enabled = self._get_cfg(["logging", "file_logging", "enabled"], default=False)
         file_logging_filepath = self._get_cfg(["logging", "file_logging", "filepath"], default="bot.log")
@@ -89,7 +50,7 @@ class Config:
 
         # Storage setup
         self.store_filepath = paths.data_path(self._get_cfg(["storage", "store_filepath"], required=True))
-        # encrypts matrix-rust-sdk's store, not used by matrix-nio
+        # encrypts matrix-rust-sdk's store
         self.store_passphrase: str | None = self._get_cfg(["storage", "store_passphrase"], default=None, required=False)
 
         # Create the store folder if it doesn't exist
@@ -115,16 +76,23 @@ class Config:
             raise ConfigError(f"matrix.login must be one of {', '.join(LOGIN_METHODS)}, not {self.login_method}")
         self.user_password: str | None = self._get_cfg(["matrix", "user_password"], required=self.login_method == "password")
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
-        # the Matrix client: the Rust module on matrix-rust-sdk (core/rust_backend.py), or matrix-nio until 1.0.0
-        self.backend_configured: bool = self._get_cfg(["matrix", "backend"], default=None, required=False) is not None
-        self.backend: str = self._get_cfg(["matrix", "backend"], default="rust", required=False)
-        if self.backend not in BACKENDS:
-            raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {self.backend}")
-        if self.login_method == "device_code" and self.backend == "nio":
-            raise ConfigError("matrix.login: device_code needs matrix.backend: rust, matrix-nio can only log in with a password")
-        # matrix-nio's device. matrix-rust-sdk creates its own device on its first start, moving from this one if there is one
-        self.device_id: str | None = self._get_cfg(["matrix", "device_id"], required=self.backend == "nio")
-        self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template" if self.backend == "nio" else "nio-smith")
+        # the Matrix client, which is always the Rust module on matrix-rust-sdk (core/rust_backend.py) since 1.0.0 removed matrix-nio
+        self.backend: str = "rust"
+        configured_backend: Any = self._get_cfg(["matrix", "backend"], default=None, required=False)
+        if configured_backend == "nio":
+            raise ConfigError(
+                "matrix.backend: nio: matrix-nio has been removed in 1.0.0. Switch the bot to matrix-rust-sdk with the last release with matrix-nio "
+                '(v0.3) first, which takes over the room keys of its store, see "Upgrade paths" in docs/SETUP.md'
+            )
+        if configured_backend == "rust":
+            logging.getLogger(__name__).warning(
+                "matrix.backend is deprecated, as the bot always runs on matrix-rust-sdk since 1.0.0: remove it from config.yaml"
+            )
+        elif configured_backend is not None:
+            raise ConfigError(f"matrix.backend must be left out, the bot always runs on matrix-rust-sdk since 1.0.0, not {configured_backend}")
+        # matrix-nio's device, only read to find its store (core/rust_migration.py). matrix-rust-sdk creates its own device
+        self.device_id: str | None = self._get_cfg(["matrix", "device_id"], required=False)
+        self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-smith")
         self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=False)
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.exclude_insecure_devices = self._get_cfg(["matrix", "exclude_insecure_devices"], default=True, required=False)

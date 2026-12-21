@@ -1,6 +1,6 @@
 """
-What the core sees of the Matrix client: one instance for the bot, implemented with matrix-nio (core/nio_backend.py) and
-with the Rust module (core/rust_backend.py), chosen by `matrix.backend`. The plugin loader, the callbacks,
+What the core sees of the Matrix client: one instance for the bot, implemented with the Rust module
+(core/rust_backend.py). The plugin loader, the callbacks,
 room upgrades and the services of plugins (core/smith_host.py) are built on it, none of them talks to the client directly.
 
 Events cross the boundary once, converted to the types of `smith_api` (core/events.py), and are handed to an `EventSink`.
@@ -73,7 +73,7 @@ class EventSink(ABC):
 class Backend(ABC):
     """The Matrix client of the bot"""
 
-    # the client's name, as matrix.backend selects it: nio or rust
+    # the client's name: rust (matrix-nio's was nio, until 1.0.0)
     name: str
 
     @property

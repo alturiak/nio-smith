@@ -1,11 +1,11 @@
 """
-The backend (core/backend.py) on the Rust module `smith_matrix` (rust/, on matrix-sdk), chosen by `matrix.backend: rust`.
+The backend (core/backend.py) on the Rust module `smith_matrix` (rust/, on matrix-sdk), the bot's Matrix client.
 
 The module keeps the client's state and keys in an SQLite store in `<store>/rust/`, so the rooms are known right after
 a restart. Each sync returns its events with how the bot can trust their senders, which this module decides by
 `matrix.exclude_insecure_devices`, and the rooms that changed, which are kept here for the backend's synchronous methods.
-Sending, redacting, joining and leaving are retried here while the homeserver rate-limits them, like on matrix-nio. On
-the first start, the bot moves from its matrix-nio device to a new one (core/rust_migration.py).
+Sending, redacting, joining and leaving are retried here while the homeserver rate-limits them. On the first start
+after running on matrix-nio, the bot moves from its matrix-nio device to a new one (core/rust_migration.py).
 
 With `matrix.login: device_code`, the bot logs in to homeservers using OAuth 2.0 with the device authorization grant
 (MSC4341): it logs a URL and a code, an admin opens the URL in a browser, logs in as the bot's account and approves.
@@ -53,7 +53,7 @@ DEVICE_LOGIN_PAUSES: tuple[int, ...] = (0, 60, 300, 900, 3600)  # seconds
 # try again meanwhile
 CROSS_SIGNING_APPROVAL_SECONDS = 1800
 CROSS_SIGNING_APPROVAL_RETRY_SECONDS = 15
-# retries of an event as long as the homeserver rate-limits it, see core/niosend.py
+# retries of an event as long as the homeserver rate-limits it
 SEND_RATELIMIT_RETRIES = 10
 # retries of an event after other errors
 SEND_ERROR_RETRIES = 3

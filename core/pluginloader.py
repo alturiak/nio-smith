@@ -42,7 +42,7 @@ PLUGIN_DIRS_VARIABLE: str = "NIO_SMITH_PLUGIN_DIRS"
 
 # the modules of the old plugin interface, removed in 1.0.0, and matrix-nio, which plugins of it used: plugins importing
 # them are skipped
-OLD_INTERFACE_MODULES: tuple[str, ...] = ("core.plugin", "core.bot_commands", "core.chat_functions", "core.timer", "core.compat")
+OLD_INTERFACE_MODULES: tuple[str, ...] = ("core.plugin", "core.bot_commands", "core.chat_functions", "core.timer", "core.compat", "core.membership")
 MATRIX_NIO: str = "nio"
 
 

@@ -157,7 +157,7 @@ class Host(ABC):
     @property
     @abstractmethod
     def backend(self) -> str:
-        """The bot's Matrix client, as `matrix.backend` selects it: `nio` (matrix-nio) or `rust` (matrix-rust-sdk)"""
+        """The bot's Matrix client: `rust` (matrix-rust-sdk), since 1.0.0 removed `nio` (matrix-nio)"""
 
     @property
     @abstractmethod

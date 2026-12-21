@@ -3,7 +3,7 @@ Project structure
 
 #### `main.py`
 
-Reads the configuration, creates the backend chosen by `matrix.backend` (`core/backend.py`), the room upgrader and the
+Reads the configuration, creates the backend (`core/backend.py`, on the Rust module), the room upgrader and the
 plugin loader, and runs the backend with `core/callbacks.py` receiving its events: it logs in and syncs indefinitely.
 It runs the plugins through their lifecycle: `PluginLoader.load()`
 (find and import them), `start()` (data, state, start handlers), `start_scheduler()` after the first sync, and `stop()`
@@ -23,19 +23,12 @@ What the core sees of the Matrix client (`Backend`): rooms as of the last sync (
 redacting, uploading, fetching events, edits, state, members and profiles, joining and leaving rooms, and running the
 sync loop. Failed requests raise `smith_api.errors.MatrixRequestError`. Events reach the core once, as the types of
 `smith_api`, through an `EventSink`. The plugin loader, the callbacks, room upgrades and the services of plugins are
-built on it, so the Rust module can replace matrix-nio behind it. `open()` restores the client's state before the
+built on it, none of them talks to the client directly. `open()` restores the client's state before the
 plugins are loaded.
-
-#### `core/nio_backend.py`
-
-The backend on matrix-nio (`NioBackend`): creates the client, restores its room state (`core/roomcache.py`), converts
-its events, sets up cross-signing, verification, key backup and excluding insecure devices, logs in and syncs, logging
-in again after connection errors. The other matrix-nio specific modules (`core/niosend.py`, `core/membership.py`,
-`core/powerlevels.py`, `core/roomsummary.py`, `core/niofixes.py`, `core/devicestore.py`) are only used behind it.
 
 #### `core/rust_backend.py`
 
-The backend on the Rust module `smith_matrix` (`RustBackend`, `matrix.backend: rust`, see `rust/` below): keeps
+The backend on the Rust module `smith_matrix` (`RustBackend`, see `rust/` below): keeps
 the joined rooms as each sync returns them, decides by `matrix.exclude_insecure_devices` whose events to hand over from
 the trust each event comes with, retries sending, redacting, joining and leaving while the homeserver rate-limits them
 (`core/ratelimit.py`), sets up cross-signing, secret storage and key backup with the module, posts the verification
@@ -44,20 +37,14 @@ of the SDK's routine loggers at DEBUG.
 
 #### `core/rust_migration.py`
 
-Moves the bot from its matrix-nio device to a new one of matrix-rust-sdk on its first start: a last sync of the old
-device and an export of its room keys (if matrix-nio is installed), a login as a new device, importing the cross-signing
-and room keys, and logging out the old device. The switch and matrix-nio's last sync token, where the first sync of
-matrix-rust-sdk continues, are kept in `<store_filepath>/rust/migration.json`.
+Moves the bot from its matrix-nio device to a new one of matrix-rust-sdk on its first start after running on matrix-nio:
+a login as a new device, importing the cross-signing keys, and logging out the old device, noted in
+`<store_filepath>/rust/migration.json`. Since 1.0.0 it can't take over the room keys of matrix-nio's store anymore.
 
 #### `core/ratelimit.py`
 
-What both backends share about rate limits: one queue per kind of request, so that retries don't compete, and whether a
+What the backend keeps about rate limits: one queue per kind of request, so that retries don't compete, and whether a
 kind has been rate-limited within the last minute (`Backend.rate_limited`).
-
-#### `core/niosend.py`
-
-Sending on matrix-nio, behind the nio backend: `room_send` tries again while the homeserver rate-limits events, sends
-reactions encrypted, and refuses to send unencrypted events to encrypted rooms. `redact_event` redacts events.
 
 #### `core/events.py`
 
@@ -106,39 +93,6 @@ Otherwise the bot can't function.
 Collects the warnings and errors of the bot's own loggers from when `core/config.py` has set up the logging, and
 repeats them right before the backend logs `Logged in as` the first time, so that those logged while the plugins are
 loaded don't scroll by unnoticed.
-
-#### `core/crosssigning.py`
-
-Creates the bot's cross-signing keys, uploads them and signs the bot's device with them, which matrix-nio doesn't
-support. The private keys are kept in `<store_filepath>/cross_signing.json`. If the account already has cross-signing
-keys the bot doesn't have, it restores them from secret storage with its recovery key (`core/keybackup.py`), otherwise
-they're only replaced if `matrix.replace_cross_signing_keys` is set. Its encrypted to-device messages carry its signed
-device keys (MSC4147), added to matrix-nio's Olm machine.
-
-#### `core/keybackup.py`
-
-Backs up the bot's keys on the homeserver, which matrix-nio doesn't support, unless `matrix.key_backup` is false: a
-recovery key (`<store_filepath>/recovery_key`, or `matrix.recovery_key`), secret storage in the bot's account data
-holding the cross-signing private keys and the backup key, and a server-side key backup signed by the bot's device and
-master key, to which every room key in matrix-nio's store is uploaded after the sync that brought it. Which keys are
-backed up is kept in `<store_filepath>/key_backup.json`. Secret storage or a backup the bot can't read is replaced under
-the same conditions as cross-signing keys. It reads the room keys from matrix-nio's Olm machine
-(`inbound_group_store`): check it before upgrading matrix-nio. With the recovery key, it restores the cross-signing keys from
-secret storage for `core/crosssigning.py` if they're missing or don't match the server's, also with `matrix.key_backup`
-off. Restoring room keys from the backup is left to matrix-rust-sdk.
-
-#### `core/devicetrust.py`
-
-Excludes devices that aren't cross-signed by their owner (MSC4153), unless `matrix.exclude_insecure_devices` is false:
-queries the users' cross-signing keys, which matrix-nio doesn't know, checks the signatures, makes matrix-nio skip these
-devices when sharing room keys and lets the backend drop messages and reactions sent from them in encrypted rooms.
-Both nio patches rely on matrix-nio internals: check them before upgrading matrix-nio.
-
-#### `core/devicestore.py`
-
-A subclass of matrix-nio's default encryption store that also saves changed device display names. matrix-nio does not
-persist them, so the same changes would be applied and logged again after every start. It relies on matrix-nio
-internals: check it before upgrading matrix-nio, and remove it once the bug has been fixed there.
 
 #### `core/errors.py`
 
@@ -205,16 +159,7 @@ otherwise with an info line, as the last runs of static timers aren't worth one.
 
 #### `core/powerlevels.py`
 
-Determines the power level of users. matrix-nio doesn't know yet that the creators of version 12 rooms have an infinite
-power level, so their creators are requested from the homeserver if needed. Remove it once matrix-nio supports this
-([matrix-nio#546](https://github.com/matrix-nio/matrix-nio/pull/546)).
-
-#### `core/roomcache.py`
-
-Saves matrix-nio's in-memory room state (`client.rooms`) and the matching sync token to
-`<store_filepath>/room_state.json` after each sync that changed something, and restores it on startup.
-Without it, the bot has to request the full state of all rooms from the homeserver on every start.
-If the file is missing, corrupt or from a different matrix-nio version, the bot falls back to a full state sync.
+Whether the creators of a room have an infinite power level (room version 12, MSC4289), and the level they're given.
 
 #### `core/smith_host.py`
 
@@ -229,18 +174,6 @@ Knows which rooms have been replaced by which, to translate old room ids in plug
 
 Follows room upgrades: joins the replacement, verifies that settings may be moved to it, moves them and posts a notice
 listing necessary manual changes. Known upgrades are saved in `<store_filepath>/room_upgrades.json`.
-
-#### `core/roomsummary.py`
-
-Requests the number of members of a room the bot isn't in, to check invites to direct chats.
-
-#### `core/verification.py`
-
-Lets users verify the bot by comparing emoji, as clients offer it in direct chats (verification by room events, which
-matrix-nio doesn't support). Requests in rooms with other members and those sent as to-device messages, e.g. from a
-client's device list, are refused. The bot posts the emoji it calculated and confirms the match from its side, the user
-compares them with their client. Clients may still start the verification in the old room of an upgraded direct chat,
-so the emoji are also posted in its replacement.
 
 #### `core/paths.py`
 
@@ -260,7 +193,7 @@ removes the expired hooks and watches of the plugins.
 
 #### `smith_api/`
 
-The new plugin interface, independent of matrix-nio and the core, which implement the services it offers
+The plugin interface, independent of the Matrix client and the core, which implement the services it offers
 (`smith_api/host.py`):
 
 - `smith_api/plugin.py`: `Plugin` and its declarations: `command`, `on` (`Message`, `Reaction`, `Edit`), `every`,

@@ -10,6 +10,16 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### matrix-nio is removed
+The bot always runs on matrix-rust-sdk, through the module `smith_matrix` of the same version (see
+[SETUP.md](SETUP.md#smith_matrix)). Without matrix-nio, the room keys of its store can't be taken over anymore: a bot
+still on matrix-nio has to run the last release with matrix-nio (v0.3) once on matrix-rust-sdk first, see
+[Upgrade paths](SETUP.md#upgrade-paths).
+- `matrix.backend`: `nio` stops the start, naming the upgrade path. `rust` is accepted with a warning that the option is
+  deprecated: remove it.
+- `matrix.device_id` is only read to find matrix-nio's store, `matrix.device_name` defaults to `nio-smith`.
+- `smith_api`: `ctx.bot.backend` is always `rust`, as is `FakeBot.backend` in tests (it was `nio`).
+
 ### The old plugin interface is removed
 The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, `core.chat_functions`, `core.timer`, and
 the nio-like clients, rooms and events its plugins got), deprecated since v0.1.0, is removed together with matrix-nio. A

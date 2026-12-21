@@ -1,6 +1,6 @@
 """
-What the bot posts while users verify it with emoji, on either backend (core/verification.py on matrix-nio, the Rust
-module's verification in core/rust_backend.py).
+What the bot posts while users verify it with emoji, as the Rust module's verification reports its steps
+(core/rust_backend.py).
 """
 
 # sent unencrypted to devices requesting verification which can't read the bot's encrypted answers (MSC4153)

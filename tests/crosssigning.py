@@ -1,7 +1,8 @@
 """
-Cross-signing keys of the bot (https://spec.matrix.org/latest/client-server-api/#cross-signing), which matrix-nio doesn't
-support. Clients only show the bot as verified if it has a master key, which signs the self-signing key, which in turn
-signs the bot's device. Users verifying the bot sign its master key.
+Cross-signing keys (https://spec.matrix.org/latest/client-server-api/#cross-signing) for the release tests' users on
+matrix-nio, which doesn't support them, and checking the bot's signatures. Kept from the bot's own implementation on
+matrix-nio, removed in 1.0.0. Clients only show a user's device as verified if the user has a master key, which signs the
+self-signing key, which in turn signs the device.
 """
 
 import base64
@@ -96,7 +97,7 @@ class CrossSigning:
         # the bot's device keys as on the server, signed by its device and its self-signing key, once they are
         self.device_keys: dict | None = None
         # reads the private keys from secret storage, if they're missing or don't match the server's, before replacing them:
-        # returns their seeds by usage, None if there are none (core.keybackup.KeyBackup.stored_cross_signing_keys)
+        # returns their seeds by usage, None if there are none
         self.restore_keys: Callable[[], Awaitable[dict[str, str] | None]] | None = None
 
     async def setup(self) -> bool:
