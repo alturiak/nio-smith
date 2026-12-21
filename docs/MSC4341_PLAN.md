@@ -1,7 +1,7 @@
 # Plan: logging in with the device authorization grant (MSC4341)
 
-On the branch `msc4341-device-code-login`, based on `rust-default` (matrix-rust-sdk as the default client). Implemented,
-ships with v0.2.0; see [Implementation notes](#implementation-notes) for what turned out differently from the plan.
+Developed on the branch `msc4341-device-code-login`, based on `rust-default` (matrix-rust-sdk as the default client),
+both merged into `master`. Implemented, released with v0.2.0 (2026-12-21); see [Implementation notes](#implementation-notes) for what turned out differently from the plan.
 
 ## Goal
 
@@ -129,7 +129,7 @@ on an OAuth homeserver isn't supported yet, reset them in the account management
 3. Cross-signing without password (fresh accounts), clear stop for replacements.
 4. Test environment with MAS, release test checks, `docs/TESTING.md`.
 5. Docs (setup, sample config, MSCs).
-6. Later, separately: MSC4312 cross-signing reset.
+6. Later, separately: MSC4312 cross-signing reset (done right away instead, see [Implementation notes](#implementation-notes)).
 
 ## Decisions (2026-12-21)
 
