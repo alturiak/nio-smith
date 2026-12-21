@@ -9,8 +9,9 @@
   `.git/info/exclude`. Follow the `CLAUDE.md` in their directory, and keep their code out of this repository.
 
 ## Examples
-- Examples in code and documentation (sample messages, names, quotes, test data) use iconic references to these, or
-  similarly nerdy works of fiction and fantasy:
+- Examples in code and documentation (sample messages, names, quotes, test data) and release titles
+  (`v<version> – <title>`, e.g. `v0.2.0 – Where we're going, we don't need passwords`) use iconic references to these,
+  or similarly nerdy works of fiction and fantasy:
   - Alien
   - Avatar
   - Back to the Future
