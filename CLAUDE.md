@@ -104,12 +104,12 @@
 - Publishing a release on code.pack.rocks copies it to the GitHub mirror (https://github.com/alturiak/nio-smith)
   through the workflow `.forgejo/workflows/github-release.yml`, don't create releases there by hand. Editing a
   published release's notes updates the copy too. If no run of the workflow appears, run it by hand with the tag.
-- Versions follow semantic versioning, see "Versions" in `README.md` for the public interface it covers. Before
-  1.0.0, a release with entries under "Unreleased" in `docs/BREAKING.md` raises the minor version (v0.1.0 → v0.2.0),
-  others the patch version (v0.1.0 → v0.1.1). 1.0.0 is the release completing the Rust rewrite, removing matrix-nio; from then on, breaking changes raise
-  the major version, deprecations and new features the minor version, fixes alone the patch version. A release adding
-  to `smith_api` raises `smith_api.API_VERSION` by one, however many additions it has, and `docs/PLUGINS.md` (`api`)
-  lists what it added.
+- Versions follow semantic versioning, see "Versions" in `README.md` for the public interface it covers. Before 1.0.0, a
+  release with entries under "Unreleased" in `docs/BREAKING.md` raises the minor version (v0.1.0 → v0.2.0), others the
+  patch version (v0.1.0 → v0.1.1). 1.0.0 is the release completing the Rust rewrite, removing matrix-nio and the old
+  plugin interface; from then on, breaking changes raise the major version, deprecations and new features the minor
+  version, fixes alone the patch version. A release adding to `smith_api` raises `smith_api.API_VERSION` by one, however
+  many additions it has, and `docs/PLUGINS.md` (`api`) lists what it added.
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
   (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and
   `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.

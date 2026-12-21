@@ -10,7 +10,8 @@ data, dynamic registrations, scheduler, plugin folders, lifecycle and configurat
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
 phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 added matrix-rust-sdk as an optional backend,
-v0.2.0 (2026-12-21) made it the default. What 1.0.0 removes is listed in [Removing matrix-nio (1.0.0)](#removing-matrix-nio-100).
+v0.2.0 (2026-12-21) made it the default. What 1.0.0 removes is listed in
+[Removing matrix-nio and the old plugin interface (1.0.0)](#removing-matrix-nio-and-the-old-plugin-interface-100).
 
 ## Goals
 
@@ -19,7 +20,7 @@ v0.2.0 (2026-12-21) made it the default. What 1.0.0 removes is listed in [Removi
 - A new plugin interface (`smith_api`): typed, declarative and independent of the core and the SDK, covering everything
   plugins use today.
 - Keep the current plugin interface working: every plugin, bundled or not, keeps working without changes, on a
-  compatibility layer, until the old interface is removed in a later release.
+  compatibility layer, until the old interface is removed in 1.0.0, together with matrix-nio (decided 2026-12-21).
 - Switch existing installations without breaking the bot's encryption: users don't have to verify it again, and its
   rooms stay as they are.
 
@@ -329,8 +330,8 @@ plugins requiring a newer one with a clear message.
 
 ### Deprecations
 
-The current interface is deprecated as a whole once the new one is released, and keeps working until it's removed in a
-later release announced in `docs/BREAKING.md`:
+The current interface is deprecated as a whole once the new one is released, and keeps working until it's removed in
+1.0.0, together with matrix-nio (decided 2026-12-21), announced in `docs/BREAKING.md`:
 
 - `core.plugin.Plugin`, `PluginCommand`, `core.bot_commands.Command` and every method and attribute listed under
   [What plugins use today](#what-plugins-use-today)
@@ -340,7 +341,9 @@ later release announced in `docs/BREAKING.md`:
 
 A plugin using the old interface is loaded with one warning naming the plugin, the interface and
 `docs/PLUGINS.md` (new: the guide to the new interface, with a table from each old call to its replacement). Uses of
-matrix-nio are logged once per plugin and part, as they stop working first when the compatibility layer goes. The
+matrix-nio are logged once per plugin and part, as they would stop working first if the compatibility layer went
+before the interface (both go in 1.0.0, see
+[Removing matrix-nio and the old plugin interface](#removing-matrix-nio-and-the-old-plugin-interface-100)). The
 deprecations get an entry in `docs/BREAKING.md`, and the sample plugin is rewritten for the new interface.
 
 ### Compatibility
@@ -719,10 +722,11 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    (decided 2026-12-13, see "Versions" in `README.md`): the one removing matrix-nio is 1.0.0, the one before it changes
    a default (`matrix.backend: rust`) and is a minor release of 0.x. The first one, v0.1.1 (2026-12-19), is done: a
    patch release, as adding matrix-rust-sdk as an option broke nothing, with the wheel attached and the release tests
-   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The second one, v0.2.0 (2026-12-21), is
-   done: it makes matrix-rust-sdk the default, with the warning below and the upgrade path in `docs/SETUP.md` for bots
-   kept on matrix-nio, and adds the device code login (see `docs/MSC4341_PLAN.md`). The live bot runs v0.2.0. The old plugin interface keeps working through the compatibility layer then; removing it later
-   is a major release.
+   passed on both backends. The live bot has run on matrix-rust-sdk since 2026-12-19. The second one, v0.2.0
+   (2026-12-21), is done: it makes matrix-rust-sdk the default, with the warning below and the upgrade path in
+   `docs/SETUP.md` for bots kept on matrix-nio, and adds the device code login (see `docs/MSC4341_PLAN.md`). The live
+   bot runs v0.2.0. The old plugin interface keeps working through the compatibility layer until 1.0.0, which removes it
+   together with matrix-nio (decided 2026-12-21).
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
    matrix-rust-sdk before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
    from before the switch only from the key backup, those sent while the bot was down not at all).
@@ -737,11 +741,13 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
      start anyway, accepting the loss of the room keys (keeping those in the key backup); a bot without a matrix-nio
      store, or one already migrated, starts as usual.
 
-## Removing matrix-nio (1.0.0)
+## Removing matrix-nio and the old plugin interface (1.0.0)
 
 What 1.0.0 removes or changes, from an inventory of `master` on 2026-12-20 (line counts rounded). A plan only: it's done
 after v0.2.0 has been out for a while, in one release. Tracked in the milestone "1.0.0" on code.pack.rocks: #70 lists
-the steps, #64 to #69 hold them. Removing the old plugin interface isn't part of 1.0.0, it's a later major release.
+the steps, #64 to #69 and #71 hold them. The old plugin interface goes too (decided 2026-12-21): once the deprecated
+plugins are removed, no bundled plugin uses it, so its compatibility layer would stay untested, kept only for plugins
+from other sources, and removing it later would take a major release of its own.
 
 **Core modules only matrix-nio uses** (about 3,300 lines): `core/nio_backend.py` (420), `core/verification.py` (370,
 emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-rust-sdk uses it), `core/crosssigning.py`
@@ -759,9 +765,22 @@ emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-
   the start, naming the upgrade path), `matrix.device_id` is only read to find matrix-nio's store for the check, the
   default of `matrix.device_name` is `nio-smith`. `main.py`: `create_backend()` and the warning on matrix-nio go.
 - `core/chat_functions.py`, `core/compat/client.py`: they build matrix-nio's responses, rooms and events through
-  `nio()`, which is always the stand-in (`core/compat/nio_standin.py`) then. Whether the stand-in stays until the old
-  plugin interface is removed, or plugins using matrix-nio's classes stop working at 1.0.0, is decided then: the
-  deprecation warnings announce the latter ("stops working first").
+  `nio()`, which would always be the stand-in (`core/compat/nio_standin.py`) then. They go with the old plugin
+  interface, see below.
+
+**The old plugin interface** (about 2,900 lines), deprecated since v0.1.0 (#71):
+- Deleted: `core/compat/plugin.py` (1,700), `core/compat/client.py` (320), `core/compat/nio_standin.py` (320),
+  `core/compat/legacy.py` (230), `core/compat/deprecation.py` (90), `core/chat_functions.py` (150), `core/timer.py`
+  (40), `core/bot_commands.py` (30), `core/plugin.py`.
+- `core/pluginloader.py`: no `LegacyPlugin`, no stand-in installed for `nio`. A plugin importing `core.plugin` or
+  matrix-nio is skipped with an error naming "Moving from the old interface" in `docs/PLUGINS.md`. `get_plugins()` and
+  `PluginView` (`core/smith_runtime.py`) stay only as far as smith_api plugins need them.
+- Stays: converting what the old interface stored, for plugins coming from it: `core/compat/state.py` (moved out of
+  `core/compat/`), `smith_api.oldstate` and `@plugin.on_old_state`, and the jsonpickle data read as version 1 by
+  `core/smith_data.py`, so `jsonpickle` stays a requirement. State files hold objects of `core.plugin`
+  (`core.plugin.PluginHook`): they have to be read without that module.
+- Docs: the old interface's description in `plugins/README.md` goes, "Moving from the old interface" in
+  `docs/PLUGINS.md` stays for plugins from other sources.
 
 **Plugins:**
 - `federation_status` imports `Crypto.Signature.eddsa` (pycryptodome), which only the core's `requirements.txt` installs:
@@ -774,9 +793,9 @@ emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-
 `aiohttp` stays where plugins need it. `smith_matrix` becomes the only Matrix client.
 
 **Tests and docs:** `tests/testenv.py` and `tests/release_tests.py` lose `--backend` and `--migrate`, and gain a check
-of the start-up check. `docs/TESTING.md` ("Backends"), `docs/SETUP.md` ("Switching to matrix-rust-sdk", "Upgrade
-paths": the last release with matrix-nio), `README.md` (requirements, the matrix-nio badge), `docs/MSCs.md` (the
-matrix-nio column) and `sample.config.yaml` follow.
+of the start-up check and one of a plugin of the old interface being skipped. `docs/TESTING.md` ("Backends"),
+`docs/SETUP.md` ("Switching to matrix-rust-sdk", "Upgrade paths": the last release with matrix-nio), `README.md`
+(requirements, the matrix-nio badge), `docs/MSCs.md` (the matrix-nio column) and `sample.config.yaml` follow.
 
 **Order:** the plugin fix first (a patch release), then 1.0.0 with everything else.
 

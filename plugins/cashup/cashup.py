@@ -14,7 +14,7 @@ plugin = Plugin("cashup", "General", "A very simple cashup plugin to share expen
 
 
 def setup():
-    logger.warning("The cashup plugin is deprecated and will be removed in a future release")
+    logger.warning("The cashup plugin is deprecated and will be removed in 1.0.0")
 
     # first command will be called when plugin name is called
     plugin.add_command(

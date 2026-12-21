@@ -1,6 +1,6 @@
 """
-Finding the uses of matrix-nio in plugins of the old plugin interface, which is deprecated: they stop working first when
-it's removed. They're found in the plugins' source, as the compatibility layer itself hands nio's objects around.
+Finding the uses of matrix-nio in plugins of the old plugin interface, which is deprecated: they stop working when it's
+removed in 1.0.0. They're found in the plugins' source, as the compatibility layer itself hands nio's objects around.
 """
 
 import ast
@@ -70,7 +70,7 @@ def warn_deprecated(plugin_name: str, folder: str) -> None:
     """
 
     logger.warning(
-        f"Plugin {plugin_name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. "
+        f"Plugin {plugin_name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. "
         f"docs/PLUGINS.md describes smith_api, which replaces it."
     )
     uses: list[str] = []
@@ -83,4 +83,4 @@ def warn_deprecated(plugin_name: str, folder: str) -> None:
             continue
         uses += nio_uses(tree)
     for use in dict.fromkeys(uses):
-        logger.warning(f"Plugin {plugin_name} uses matrix-nio ({use}), which stops working first when the old plugin interface is removed.")
+        logger.warning(f"Plugin {plugin_name} uses matrix-nio ({use}), which stops working when the old plugin interface is removed in 1.0.0.")

@@ -1,6 +1,6 @@
 Plugin: sonarr
 ===
-**Deprecated:** this plugin is no longer developed and will be removed in a future release. It keeps working until
+**Deprecated:** this plugin is no longer developed and will be removed in 1.0.0. It keeps working until
 then, and logs a warning when it's loaded.
 
 Provides commands to query sonarr's V3 API. Posts expected episodes for the coming week and keeps posting updated with

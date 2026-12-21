@@ -165,13 +165,13 @@ nio-smith follows [semantic versioning](https://semver.org). Its public interfac
 - The requirements: raising the minimum version of Python, matrix-nio or a plugin's requirements is a breaking change.
 
 Everything else in `core/` isn't part of it, including the deprecated old plugin interface (`core.plugin`), which keeps
-working until its removal is announced in [BREAKING.md](docs/BREAKING.md). What users see of the bundled plugins'
-commands is described in the release notes.
+working until it's removed in 1.0.0, together with matrix-nio (see [BREAKING.md](docs/BREAKING.md)). What users see of
+the bundled plugins' commands is described in the release notes.
 
-Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0.2.0), others the patch version
-(0.1.0 → 0.1.1). 1.0.0 is the release completing the rewrite of the core in Rust, removing matrix-nio. From then on,
-breaking changes raise the major version, deprecations and new features the minor version, and fixes alone the patch
-version.
+Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0.2.0), others the patch version (0.1.0 →
+0.1.1). 1.0.0 is the release completing the rewrite of the core in Rust, removing matrix-nio and the old plugin
+interface. From then on, breaking changes raise the major version, deprecations and new features the minor version, and
+fixes alone the patch version.
 
 ## Breaking changes
 Please see [docs/BREAKING.md](docs/BREAKING.md) for a list of breaking changes.

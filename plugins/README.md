@@ -1,12 +1,12 @@
 # Plugins
 New plugins are written with the plugin interface `smith_api`, see [docs/PLUGINS.md](../docs/PLUGINS.md). The interface
-described below (`core.plugin.Plugin`) is deprecated: it keeps working until it's removed in a later release, announced in
-[docs/BREAKING.md](../docs/BREAKING.md), and plugins using it are loaded with a warning.
+described below (`core.plugin.Plugin`) is deprecated: it keeps working until it's removed in 1.0.0, together with
+matrix-nio, announced in [docs/BREAKING.md](../docs/BREAKING.md), and plugins using it are loaded with a warning.
 
 ## Included Plugins
 Note: automatic loading of plugins can be configured by allow- and denylist in the bot's configuration.  
-- `cashup`: settle expenses among a group ([README.md](cashup/README.md)) (Contributed by [JimmyPesto](https://github.com/JimmyPesto/nio-smith)) **Deprecated**, will be removed in a future release.
-- `coingecko`: fetch market data for crypto currencies ([README.md](coingecko/README.md)) (Contributed by [Eulentier161](https://github.com/Eulentier161)) **Deprecated**, will be removed in a future release.
+- `cashup`: settle expenses among a group ([README.md](cashup/README.md)) (Contributed by [JimmyPesto](https://github.com/JimmyPesto/nio-smith)) **Deprecated**, will be removed in 1.0.0.
+- `coingecko`: fetch market data for crypto currencies ([README.md](coingecko/README.md)) (Contributed by [Eulentier161](https://github.com/Eulentier161)) **Deprecated**, will be removed in 1.0.0.
 - `dates`: stores dates and birthdays, posts reminders ([README.md](dates/README.md))
 - `echo`: echoes back text following the command. ([README.md](echo/README.md))
 - `federation_status`: Checks federation-status of all connected homeservers ([README.md](federation_status/README.md))
@@ -21,7 +21,7 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `roll`: Roll one or more dice. The trigger is 'roll'. ([README.mde](roll/README.md))
 - `rss`: Subscribe rooms to RSS and Atom feeds and post their new items. ([README.md](rss/README.md))
 - `sample`: Collection of several sample commands showing the plugin interface `smith_api`, also a plugin template. ([README.md](sample/README.md)) Not loaded with the sample configuration, remove it from `plugins.denylist` to try it.
-- `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md)) **Deprecated**, will be removed in a future release.
+- `sonarr`: Provides commands to query sonarr's API. ([README.md](sonarr/README.md)) **Deprecated**, will be removed in 1.0.0.
 - `spruch`: Posts a random quote by more or less famous persons. (german, sorry) ([README.md](spruch/README.md))
 - `translate`: Provide translations of all room-messages via Google Translate ([README.md](translate/README.md))
 - `uptimerobot`: Monitor UptimeRobot status pages, post outages and recoveries and an overview of their status. ([README.md](uptimerobot/README.md))
@@ -132,7 +132,7 @@ Additional files may be placed in the plugin's directory (e.g. an external datab
 ## Plugin Interface
 The class `Plugin` of the old interface provides the following methods. The [sample plugin](sample/sample.py) shows the
 new interface `smith_api` instead, [docs/PLUGINS.md](../docs/PLUGINS.md) maps these methods to it.  
-Please be advised that the plugin interface is about to change in future releases.
+It's removed in 1.0.0.
 
 ### Commands
 - `add_command`: define

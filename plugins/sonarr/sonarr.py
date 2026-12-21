@@ -42,7 +42,7 @@ def setup():
     :return: -
     """
 
-    logger.warning("The sonarr plugin is deprecated and will be removed in a future release")
+    logger.warning("The sonarr plugin is deprecated and will be removed in 1.0.0")
 
     plugin.add_config("api_base", is_required=True)
     plugin.add_config("api_key", is_required=True)

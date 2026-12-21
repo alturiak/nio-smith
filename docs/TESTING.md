@@ -604,17 +604,17 @@ After the first sync, following `Logged in as`, the bot starts the plugins' time
 `core.pluginloader [INFO] Starting the timers of the plugins`.
 
 `cashup` and `coingecko` are deprecated and log a warning before their `Loaded plugin` line:
-`plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release`,
-`plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in a future release`.
+`plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in 1.0.0`,
+`plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in 1.0.0`.
 They still use the old plugin interface, which is deprecated as well, and log that too, `cashup` also the parts of
 matrix-nio it uses:
 
 ```
-core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
-core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working first when the old plugin interface is removed.
-core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working first when the old plugin interface is removed.
-core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working first when the old plugin interface is removed.
-core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
+core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working when the old plugin interface is removed in 1.0.0.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working when the old plugin interface is removed in 1.0.0.
+core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working when the old plugin interface is removed in 1.0.0.
+core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
 ```
 
 Without these lines, plugins of the old interface would stop working when it's removed without their admins having been
@@ -629,7 +629,7 @@ of its store. matrix-rust-sdk doesn't log it.
 first:
 
 ```
-plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in a future release
+plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in 1.0.0
 core.plugin [WARNING] Required configuration item api_base for plugin sonarr could not be found
 core.pluginloader [ERROR] Error importing sonarr due to missing configuration items. Skipping.
 ```
@@ -688,14 +688,14 @@ Right before `Logged in as`, the bot repeats the warnings and errors of its own 
 on matrix-rust-sdk (on matrix-nio, its warning comes first, and it counts 13 warnings):
 ```
 core.startuplog [ERROR] Started with 1 error and 12 warnings, repeated here in case they've scrolled by:
-core.startuplog [WARNING]   plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in a future release
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working first when the old plugin interface is removed.
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working first when the old plugin interface is removed.
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working first when the old plugin interface is removed.
-core.startuplog [WARNING]   plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in a future release
-core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in a future release. docs/PLUGINS.md describes smith_api, which replaces it.
-core.startuplog [WARNING]   plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in a future release
+core.startuplog [WARNING]   plugins.cashup.cashup [WARNING] The cashup plugin is deprecated and will be removed in 1.0.0
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (room upgrade handlers, which get an AsyncClient), which stops working when the old plugin interface is removed in 1.0.0.
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.room), which stops working when the old plugin interface is removed in 1.0.0.
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin cashup uses matrix-nio (command.event), which stops working when the old plugin interface is removed in 1.0.0.
+core.startuplog [WARNING]   plugins.coingecko.coingecko [WARNING] The coingecko plugin is deprecated and will be removed in 1.0.0
+core.startuplog [WARNING]   core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface (core.plugin), which is deprecated and will be removed in 1.0.0. docs/PLUGINS.md describes smith_api, which replaces it.
+core.startuplog [WARNING]   plugins.sonarr.sonarr [WARNING] The sonarr plugin is deprecated and will be removed in 1.0.0
 core.startuplog [WARNING]   core.plugin [WARNING] Required configuration item api_base for plugin sonarr could not be found
 core.startuplog [ERROR]   core.pluginloader [ERROR] Error importing sonarr due to missing configuration items. Skipping.
 core.startuplog [WARNING]   core.plugin [WARNING] Dropping dynamic timer coingecko.removed_method of plugin coingecko: its method doesn't exist anymore
