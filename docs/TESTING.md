@@ -55,6 +55,9 @@ The tests run against both of the bot's Matrix clients ([Backends](#backends)), 
 .venv/bin/python tests/testenv.py start --backend rust --migrate --key-backup off
 ```
 
+If the bot is running, `start` restarts it when `--backend` or `--key-backup` changes the configuration, or with
+`--migrate`; otherwise it leaves the running bot as it is.
+
 It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
 anything: Python 3.13 or later, matrix-nio with encryption, a Rust toolchain ([rustup](https://rustup.rs)) and maturin
 (`pip install maturin`) for the Rust module, fuzzywuzzy (optional for the bot, but the tests check fuzzy

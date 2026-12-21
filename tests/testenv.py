@@ -1399,18 +1399,29 @@ class Environment:
         self.check_prerequisites(setup=False)
         # the bot is run with the current code of the plugins, and of the Rust module
         self.build_module(changed_only=True)
-        backend = self.configure_backend(backend, key_backup)
-        if migrate and backend != "rust":
+        matrix: dict = self.bot_config()["matrix"]
+        if migrate and (backend or matrix.get("backend") or "rust") != "rust":
             sys.exit("--migrate moves the bot to the Rust client, use it with --backend rust.")
+        # a running bot keeps the backend and stores it started with: restart it for a change, and before preparing the
+        # stores, which removes files of the running bot's
+        changed: bool = (backend is not None and backend != (matrix.get("backend") or "rust")) or (
+            key_backup is not None and key_backup != matrix.get("key_backup", True)
+        )
+        if (changed or migrate) and self.__bot_pid():
+            log("Restarting the bot with the new configuration")
+            self.stop_bot()
+        backend = self.configure_backend(backend, key_backup)
         self.sync_plugins()
         self.plant_stale_timer()
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
         self.plant_old_songlinks_state()
         self.start_homeservers()
-        if backend == "nio":
+        # the stores of a bot left running are left as it uses them
+        running: bool = self.__bot_pid() is not None
+        if backend == "nio" and not running:
             self.prepare_nio()
-        elif migrate:
+        elif migrate and not running:
             self.prepare_migration()
         self.start_bot()
         log(f"Running on the backend {backend}. Run the tests with: {self.test_command()}")
