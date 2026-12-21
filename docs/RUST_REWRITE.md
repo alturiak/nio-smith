@@ -740,7 +740,8 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 ## Removing matrix-nio (1.0.0)
 
 What 1.0.0 removes or changes, from an inventory of `master` on 2026-12-20 (line counts rounded). A plan only: it's done
-after v0.2.0 has been out for a while, in one release.
+after v0.2.0 has been out for a while, in one release. Tracked in the milestone "1.0.0" on code.pack.rocks: #70 lists
+the steps, #64 to #69 hold them. Removing the old plugin interface isn't part of 1.0.0, it's a later major release.
 
 **Core modules only matrix-nio uses** (about 3,300 lines): `core/nio_backend.py` (420), `core/verification.py` (370,
 emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-rust-sdk uses it), `core/crosssigning.py`
@@ -764,7 +765,8 @@ emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-
 
 **Plugins:**
 - `federation_status` imports `Crypto.Signature.eddsa` (pycryptodome), which only the core's `requirements.txt` installs:
-  move it to `cryptography`'s Ed25519, which its `requirements.txt` already lists, before pycryptodome goes.
+  move it to `cryptography`'s Ed25519, which its `requirements.txt` already lists, before pycryptodome goes. Done on
+  `master` (#64), released with the next patch release.
 - `sonarr` imports from matrix-nio directly, `cashup` and `coingecko` use the old plugin interface: all three are
   deprecated, and are removed rather than ported (see `docs/BREAKING.md`, v0.1.0).
 

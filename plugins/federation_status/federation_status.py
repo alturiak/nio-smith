@@ -15,8 +15,9 @@ import time
 import aiohttp
 import dns.asyncresolver
 import dns.exception
-from Crypto.Signature import eddsa
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from dataclasses import dataclass, field
 import logging
 
@@ -603,9 +604,9 @@ def keys_signed(keys: dict[str, Any], server_name: str) -> bool:
         if not key_id.startswith("ed25519:") or not isinstance(key, str) or not isinstance(signature, str):
             continue
         try:
-            eddsa.new(eddsa.import_public_key(unpadded_base64_decode(key)), "rfc8032").verify(signed, unpadded_base64_decode(signature))
+            Ed25519PublicKey.from_public_bytes(unpadded_base64_decode(key)).verify(unpadded_base64_decode(signature), signed)
             return True
-        except (ValueError, TypeError):
+        except (InvalidSignature, ValueError, TypeError):
             continue
     return False
 
