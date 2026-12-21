@@ -785,7 +785,7 @@ emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-
 **Plugins:**
 - `federation_status` imports `Crypto.Signature.eddsa` (pycryptodome), which only the core's `requirements.txt` installs:
   move it to `cryptography`'s Ed25519, which its `requirements.txt` already lists, before pycryptodome goes. Done on
-  `master` (#64), released with the next patch release.
+  `master` (#64), released with v0.3.0.
 - `sonarr` imports from matrix-nio directly, `cashup` and `coingecko` use the old plugin interface: all three are
   deprecated, and are removed rather than ported (see `docs/BREAKING.md`, v0.1.0).
 
@@ -797,7 +797,8 @@ of the start-up check and one of a plugin of the old interface being skipped. `d
 `docs/SETUP.md` ("Switching to matrix-rust-sdk", "Upgrade paths": the last release with matrix-nio), `README.md`
 (requirements, the matrix-nio badge), `docs/MSCs.md` (the matrix-nio column) and `sample.config.yaml` follow.
 
-**Order:** the plugin fix first (a patch release), then 1.0.0 with everything else.
+**Order:** the plugin fix first, in v0.3.0 (a minor release, as it announces the removal of the old plugin
+interface in `docs/BREAKING.md`), then 1.0.0 with everything else.
 
 ## Spike results
 

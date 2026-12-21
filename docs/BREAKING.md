@@ -10,7 +10,12 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-None yet.
+### Deprecations
+- The old plugin interface (`core.plugin.Plugin` and everything listed under v0.1.0's deprecations), deprecated since
+  v0.1.0, is removed in 1.0.0, together with matrix-nio. Plugins using it keep working until then; their warning now
+  names 1.0.0: `Plugin {name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in
+  1.0.0.` To update a plugin of your own, see [PLUGINS.md](PLUGINS.md#moving-from-the-old-interface).
+- Plugins cashup, coingecko and sonarr: removed in 1.0.0.
 
 ## Recent
 ### v0.2.0 (2026-12-21)
