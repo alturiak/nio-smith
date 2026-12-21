@@ -33,7 +33,7 @@ today with its password.
 ```yaml
 matrix:
   # How the bot logs in: `password` (default) or `device_code` (OAuth 2.0 homeservers, not with `backend: nio`):
-  # on its first start the bot shows a URL, a code and a QR code, open it and approve the login as the bot's account
+  # on its first start the bot logs a URL and a code, open it and approve the login as the bot's account
   #login: password
   user_password: ...      # only required with `login: password`
 ```
@@ -54,9 +54,6 @@ matrix:
   - `start_device_login(device_name, device_id=None)` → registers the client if needed and requests the codes;
     returns `{verification_uri, verification_uri_complete, user_code, expires_in}`. `device_id` re-uses the bot's
     device (and its keys) when logging in again.
-  - `qr_code(text)` → the QR code of a text as a string of Unicode half blocks (`▀▄█`, two modules per character, so
-    it stays square in a terminal), with the `qrcode` crate (`default-features = false`, no image support). Added
-    dependency: `qrcode` in `rust/Cargo.toml`, nothing on the Python side.
   - `finish_device_login()` → polls until approved; errors for `access_denied` and `expired_token` mapped to
     distinct Python exceptions, so the caller can retry with a new code.
 - **Client registration** (MSC2966): metadata with `client_name` "nio-smith", `client_uri` the project page,
@@ -78,10 +75,6 @@ matrix:
   level (so it shows in the journal / docker logs even with quiet logging), then `finish_device_login`. On expiry,
   request a new code and log it again, with a growing pause between rounds so an unattended bot doesn't spin; on
   `access_denied` stop with an error.
-- **QR code**: when stderr is a terminal (`sys.stderr.isatty()`), print the QR code of `verification_uri_complete`
-  (falling back to `verification_uri` if the server doesn't send it) to stderr below the log line, with a blank line
-  and a quiet zone around it, so it can be scanned with a phone. Not in the log itself: log files and the journal get
-  only the URL and the code, as a QR code made of block characters is unreadable there. Redrawn with each new code.
 - `M_UNKNOWN_TOKEN` (session logged out by an admin, refresh token revoked): run the device code flow again with the
   bot's `device_id`, keeping its keys, instead of the password login.
 - `rust_migration`: moving from matrix-nio needs a password login on both sides, which OAuth homeservers don't offer.
@@ -142,5 +135,6 @@ on an OAuth homeserver isn't supported yet, reset them in the account management
 
 1. Based on `rust-default`; merged together with it.
 2. MAS and PostgreSQL installed natively for the test environment.
-3. A QR code in the terminal when there is one; no pending-login file.
+3. Only the URL and the code, in the log: no QR code (a bot running as a service has no terminal to show it), no
+   pending-login file.
 4. Ships with v0.2.0.
