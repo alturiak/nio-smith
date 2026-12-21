@@ -1,6 +1,7 @@
 """
 Reading the state of the old plugin interface (`<name>_state.json`, jsonpickle) for plugins rewritten for smith_api, which
-take over its dynamic registrations with a handler declared with `@plugin.on_old_state`.
+take over its dynamic registrations with a handler declared with `@plugin.on_old_state`. The old interface itself is gone
+since 1.0.0: its objects in the state (`core.plugin.PluginHook`, `core.timer.Timer`, ...) are read as OldObject.
 """
 
 import datetime
@@ -12,17 +13,36 @@ import jsonpickle
 from core import roommap
 from smith_api.oldstate import OldCommand, OldHook, OldState, OldTimer
 
+# modules of the old plugin interface whose objects its state holds, removed in 1.0.0
+OLD_INTERFACE_MODULES: tuple[str, ...] = ("core.plugin", "core.timer", "core.compat.")
+
+
+class OldObject:
+    """An object of the old plugin interface in its state, with its attributes as stored"""
+
+
+def is_old_interface_class(path: Any) -> bool:
+    """:return: whether a class named in jsonpickle's JSON (`py/object`) belongs to the old plugin interface"""
+
+    return isinstance(path, str) and any(
+        path == module or path.startswith(module if module.endswith(".") else module + ".") for module in OLD_INTERFACE_MODULES
+    )
+
 
 def function_names(value: Any) -> Any:
     """
     Replace the references to functions in decoded JSON of jsonpickle with their names: restoring them would import the
-    modules of the old plugin, and the functions may not exist anymore
+    modules of the old plugin, and the functions may not exist anymore. Objects of the old interface's classes become
+    OldObject, as their modules don't exist anymore: jsonpickle would leave them, and everything in them, undecoded
     """
 
     if isinstance(value, dict):
         if set(value) == {"py/function"}:
             return str(value["py/function"]).rsplit(".", 1)[-1]
-        return {key: function_names(item) for key, item in value.items()}
+        converted: dict = {key: function_names(item) for key, item in value.items()}
+        if is_old_interface_class(converted.get("py/object")):
+            converted["py/object"] = f"{__name__}.OldObject"
+        return converted
     if isinstance(value, list):
         return [function_names(item) for item in value]
     return value

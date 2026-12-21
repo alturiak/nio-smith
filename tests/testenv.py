@@ -120,6 +120,24 @@ LEGACY_DATES_ROOM = "!legacy:localhost"
 # the room of a quote in the quote plugin's data format before version 3, and its legacy_room for the quotes without a room
 LEGACY_QUOTES_ROOM = "!quotes:localhost"
 LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
+# a further plugin folder of the bot (--plugin-dir), with plugins written for what 1.0.0 removed, which the bot skips:
+# the old plugin interface and matrix-nio
+OLD_PLUGINS_DIR = "old-plugins"
+OLD_PLUGINS = {
+    "delorean": '''"""A plugin of the old plugin interface, removed in 1.0.0: the bot skips it (docs/TESTING.md, "Bot start")"""
+
+from core.plugin import Plugin
+
+plugin = Plugin("delorean", "General", "Roads? Where we're going, we don't need roads")
+''',
+    "wopr": '''"""A plugin importing matrix-nio, which the bot doesn't run on since 1.0.0: the bot skips it (docs/TESTING.md, "Bot start")"""
+
+from nio import AsyncClient
+from smith_api import Plugin
+
+plugin = Plugin("wopr", category="General", description="Shall we play a game?")
+''',
+}
 # the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it
 # takes over
 OLD_STATE_ROOM = "!songlinks:localhost"
@@ -1199,15 +1217,19 @@ class Environment:
         except (OSError, ValueError):
             return None
 
+    @property
+    def bot_output(self) -> str:
+        return os.path.join(self.dir, "bot.out")
+
     def start_bot(self):
         if self.__bot_pid():
             log("The bot is running already")
             return
-        output = os.path.join(self.dir, "bot.out")
+        output = self.bot_output
         log(f"Starting the bot, its output goes to {output}")
         with open(output, "w") as out:
             process = subprocess.Popen(
-                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml"],
+                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml", "--plugin-dir", OLD_PLUGINS_DIR],
                 cwd=self.dir,
                 env=bot_environment(),
                 stdout=out,
@@ -1287,6 +1309,15 @@ class Environment:
         data["stored_dates"] = {entry["id"]: entry for entry in legacy}
         with open(path, "w") as f:
             json.dump(data, f)
+
+    def plant_old_plugins(self):
+        """Write the plugins of OLD_PLUGINS to the bot's further plugin folder OLD_PLUGINS_DIR"""
+
+        for name, code in OLD_PLUGINS.items():
+            folder = os.path.join(self.dir, OLD_PLUGINS_DIR, name)
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, f"{name}.py"), "w") as f:
+                f.write(code)
 
     def plant_old_songlinks_state(self):
         """
@@ -1381,6 +1412,7 @@ class Environment:
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
         self.plant_old_songlinks_state()
+        self.plant_old_plugins()
         self.start_homeservers()
         # the stores of a bot left running are left as it uses them
         running: bool = self.__bot_pid() is not None

@@ -52,7 +52,7 @@ class CommandSummary:
     """
     A command, as help shows it
 
-    :param usage: the usage line, without the prefix, e.g. `rss_add <url> [<label>]`, the name for commands of the old interface
+    :param usage: the usage line, without the prefix, e.g. `rss_add <url> [<label>]`
     :param rooms: the rooms the command is offered in, all if empty
     :param power_level: the power level it needs, None if it's missing in the plugin's configuration
     """

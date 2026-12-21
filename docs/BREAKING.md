@@ -10,6 +10,15 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### The old plugin interface is removed
+The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, `core.chat_functions`, `core.timer`, and
+the nio-like clients, rooms and events its plugins got), deprecated since v0.1.0, is removed together with matrix-nio. A
+plugin importing `core.plugin` or matrix-nio is skipped when the bot starts, with
+`Skipping plugin {name} in {folder}: it imports {module}, it's written for ...`, also where matrix-nio is still
+installed. All bundled plugins use `smith_api`. To update a plugin of your own, see
+[Moving from the old interface](PLUGINS.md#moving-from-the-old-interface): a plugin rewritten for `smith_api` still takes
+over the data and the dynamic registrations the old interface stored, so you can rewrite it after upgrading.
+
 ### Plugins cashup, coingecko and sonarr are removed
 Deprecated since v0.1.0, they're removed rather than ported to `smith_api`: `sonarr` used matrix-nio directly, `cashup`
 and `coingecko` the old plugin interface, both removed in 1.0.0. Their configuration and data in `plugins/cashup/`,

@@ -3,13 +3,12 @@ Writing plugins with smith_api
 
 `smith_api` is the plugin interface of nio-smith: plugins declare their commands, event handlers and timers with
 decorators, and their handlers get a typed context offering what they may use. Nothing of the bot's core or its Matrix
-client is reachable from it, so plugins keep working when the bot moves from matrix-nio to the Matrix Rust SDK.
+client is reachable from it, so plugins keep working whichever Matrix client the bot runs on.
 
 The [sample plugin](../plugins/sample/sample.py) shows most of the interface, and serves as a template.
 
-The old interface (`core.plugin.Plugin`, see [plugins/README.md](../plugins/README.md)) is deprecated: it keeps working
-until it's removed in 1.0.0, together with matrix-nio, announced in [BREAKING.md](BREAKING.md). A plugin using it is
-loaded with a warning, and with one for each part of matrix-nio it uses. See
+The old interface (`core.plugin.Plugin`) was removed in 1.0.0, together with matrix-nio (see [BREAKING.md](BREAKING.md)):
+a plugin importing `core.plugin` or matrix-nio is skipped with an error. See
 [Moving from the old interface](#moving-from-the-old-interface).
 
 ## A first plugin
@@ -397,6 +396,13 @@ async def test_cake():
 - Watches end when they expire, not after a number of messages, and fuzzy matching of names isn't available.
 
 ## Moving from the old interface
+
+The old interface was removed in 1.0.0, and the bot doesn't run on matrix-nio anymore: a plugin importing `core.plugin`
+(or `core.bot_commands`, `core.chat_functions`, `core.timer`) or matrix-nio (`nio`) is skipped with
+`Skipping plugin {name} in {folder}: it imports {module}, it's written for ...`. To update it, replace what it uses
+with its counterpart in `smith_api`; the bundled plugins rewritten for v0.1.0 (e.g. [songlinks](../plugins/songlinks/songlinks.py),
+[dates](../plugins/dates/dates.py)) are examples. The rewritten plugin can take over its data and the state of its dynamic
+registrations, see below.
 
 | Old interface | smith_api |
 |---|---|

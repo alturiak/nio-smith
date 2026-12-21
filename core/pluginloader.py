@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import functools
 import importlib
+import importlib.abc
 import importlib.machinery
 import logging
 import operator
@@ -17,12 +18,8 @@ import smith_api
 from core import fuzzy, paths, roommap
 from core.backend import Backend
 from core.messages import send_text
-from core.compat import client as compat_client
-from core.compat.deprecation import warn_deprecated
-from core.compat.legacy import LegacyPlugin
 from core.config import Config
 from core.loadedplugin import ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
-from core.compat.plugin import Plugin
 from core.smith_data import DataLoadError
 from core.smith_runtime import SmithPlugin
 from core.scheduler import Job, Scheduler
@@ -42,6 +39,39 @@ BUNDLED_PLUGINS: str = os.path.join(os.path.dirname(os.path.dirname(os.path.absp
 
 # further plugin folders, separated by ":", if none are given on the command line
 PLUGIN_DIRS_VARIABLE: str = "NIO_SMITH_PLUGIN_DIRS"
+
+# the modules of the old plugin interface, removed in 1.0.0, and matrix-nio, which plugins of it used: plugins importing
+# them are skipped
+OLD_INTERFACE_MODULES: tuple[str, ...] = ("core.plugin", "core.bot_commands", "core.chat_functions", "core.timer", "core.compat")
+MATRIX_NIO: str = "nio"
+
+
+def old_interface_module(name: str | None) -> str | None:
+    """:return: the module of the old plugin interface or matrix-nio a missing module belongs to, None if it's neither"""
+
+    for module in OLD_INTERFACE_MODULES + (MATRIX_NIO,):
+        if name == module or (name or "").startswith(module + "."):
+            return module
+    return None
+
+
+class MatrixNioBlocker(importlib.abc.MetaPathFinder):
+    """
+    Keeps plugins from importing matrix-nio, even where it's installed (e.g. for the release tests' clients): the bot doesn't
+    run on it anymore, so its client, rooms and events would only be the plugin's own
+    """
+
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
+        if fullname == MATRIX_NIO or fullname.startswith(MATRIX_NIO + "."):
+            raise ModuleNotFoundError(f"No module named {fullname!r}", name=fullname)
+        return None
+
+
+def block_matrix_nio() -> None:
+    """Install MatrixNioBlocker, once"""
+
+    if not any(isinstance(finder, MatrixNioBlocker) for finder in sys.meta_path):
+        sys.meta_path.insert(0, MatrixNioBlocker())
 
 
 def plugin_folders(given: list[str], environment: dict[str, str]) -> list[str]:
@@ -103,8 +133,7 @@ def find_plugins(folders: list[str]) -> dict[str, str]:
 class PluginLoader:
     def __init__(self, config: Config, backend: Backend, plugin_dirs: list[str] | None = None):
         """
-        Imports plugins and runs them: plugins of the new interface `smith_api` directly (core/smith_runtime.py), those of the old
-        one through their adapter (core/compat/legacy.py)
+        Imports plugins of `smith_api` and runs them (core/smith_runtime.py)
         :param config (Config): Bot configuration parameters
         :param backend: the bot's Matrix client
         :param plugin_dirs: the folders plugins are searched in, in this order, see plugin_folders()
@@ -122,7 +151,7 @@ class PluginLoader:
         self.__no_redactions: dict[str, float] = {}
         # one lock per plugin, see __run_locked()
         self.__plugin_locks: dict[str, asyncio.Lock] = {}
-        self.__plugins: dict[str, LoadedPlugin] = {}
+        self.__plugins: dict[str, SmithPlugin] = {}
         # the commands of all plugins, by name, with their plugins, None if it has to be built again, see __commands()
         self.__command_index: dict[str, tuple[LoadedPlugin, CommandInfo]] | None = None
         # commands declared by several plugins which have been warned about, with the plugins that don't get them
@@ -145,8 +174,8 @@ class PluginLoader:
         if self.config.plugins_denylist:
             logger.info(f"Plugin denylist: {self.config.plugins_denylist}")
 
-        # plugins of the old interface may import from matrix-nio, which may not be installed
-        compat_client.install()
+        # plugins of the old interface imported from matrix-nio
+        block_matrix_nio()
         folders: list[str] = self.__folders
         use_plugin_folders(folders)
         found: dict[str, str] = find_plugins(folders)
@@ -162,11 +191,10 @@ class PluginLoader:
                 else:
                     self.__plugins[plugin.name] = plugin
                     plugin.on_change = self.__commands_changed
-                    if isinstance(plugin, SmithPlugin):
-                        plugin.plugin_summaries = self.plugin_summaries
-                        if plugin.plugin.privileged:
-                            logger.info(f"Plugin {plugin.name} is privileged, it may leave rooms and request room upgrades.")
-                            plugin.host.room_upgrade = self.__request_room_upgrade
+                    plugin.plugin_summaries = self.plugin_summaries
+                    if plugin.plugin.privileged:
+                        logger.info(f"Plugin {plugin.name} is privileged, it may leave rooms and request room upgrades.")
+                        plugin.host.room_upgrade = self.__request_room_upgrade
 
         for plugin in self.__plugins.values():
             """Display details about the loaded plugins, this does nothing else"""
@@ -189,22 +217,19 @@ class PluginLoader:
         try:
             return importlib.import_module(f"plugins.{name}.{name}")
         except ModuleNotFoundError as err:
-            # usually an optional requirement of the plugin that isn't installed
-            logger.warning(
-                f"Skipping plugin {name}, module {err.name} is missing. Its requirements are listed in {os.path.join(folder, name, 'requirements.txt')}."
-            )
-        except ImportError as err:
-            standin: Any = sys.modules.get("nio")
-            if getattr(standin, "STANDIN", False) and err.name in ("nio", standin.__name__):
-                # e.g. `from nio import RoomMessagesResponse`
+            if module := old_interface_module(err.name):
+                uses: str = (
+                    "matrix-nio, which the bot doesn't run on anymore" if module == MATRIX_NIO else "the old plugin interface, which has been removed in 1.0.0"
+                )
                 logger.error(
-                    f"Skipping plugin {name} in {folder}: it imports {getattr(err, 'name_from', None) or 'a name'} from matrix-nio, which isn't installed. "
-                    "The compatibility layer for plugins of the old interface doesn't offer it."
+                    f"Skipping plugin {name} in {folder}: it imports {err.name}, it's written for {uses}. "
+                    'See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.'
                 )
             else:
-                logger.error(f"Error importing {name} from {folder} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
-        except KeyError:
-            logger.error(f"Error importing {name} due to missing configuration items. Skipping.")
+                # usually an optional requirement of the plugin that isn't installed
+                logger.warning(
+                    f"Skipping plugin {name}, module {err.name} is missing. Its requirements are listed in {os.path.join(folder, name, 'requirements.txt')}."
+                )
         except smith_api.DeclarationError as err:
             logger.error(f"Skipping plugin {name} in {folder}: {err}")
         except Exception:
@@ -220,9 +245,6 @@ class PluginLoader:
         """
 
         plugin: Any = getattr(module, "plugin", None)
-        if isinstance(plugin, Plugin):
-            warn_deprecated(plugin.name, os.path.join(folder, name))
-            return LegacyPlugin(plugin, self.__backend, self.config, self)
         if isinstance(plugin, smith_api.Plugin):
             try:
                 return SmithPlugin(plugin, self.__backend, self.config.command_prefix, self.config.timezone)
@@ -444,36 +466,18 @@ class PluginLoader:
                     logger.exception(f"Plugin {plugin.name}: {call.what} failed:")
             plugin.save_state()
 
-    def get_plugins(self) -> dict[str, Any]:
-        """
-        :return: the loaded plugins by name, as plugins of the old interface know them (core.plugin.Plugin, or
-                 core.compat.legacy.PluginView for plugins of the new interface)
-        """
-
-        return {name: plugin.view for name, plugin in self.__plugins.items()}
-
     async def __request_room_upgrade(self, old_room_id: str, new_room_id: str) -> None:
         if self.room_upgrader is None:
             raise smith_api.MatrixRequestError("Room upgrades aren't available")
         await self.room_upgrader.request(old_room_id, new_room_id)
 
     def plugin_summaries(self) -> list[smith_api.PluginSummary]:
-        """The loaded plugins as help shows them, for plugins of the new interface"""
+        """The loaded plugins as help shows them"""
 
         summaries: list[smith_api.PluginSummary] = []
         for plugin in self.__plugins.values():
-            if isinstance(plugin, SmithPlugin):
-                commands: list[smith_api.CommandSummary] = plugin.command_summaries()
-            else:
-                commands = [smith_api.CommandSummary(name, info.help, name, info.power_level, list(info.rooms)) for name, info in plugin.commands().items()]
-            summaries.append(smith_api.PluginSummary(plugin.name, plugin.category, plugin.description, commands, plugin.doc_url))
+            summaries.append(smith_api.PluginSummary(plugin.name, plugin.category, plugin.description, plugin.command_summaries(), plugin.doc_url))
         return summaries
-
-    def get_plugin_by_name(self, name: str) -> Any | None:
-        """Try to find a plugin by the name provided and return it, see get_plugins()"""
-
-        plugin: LoadedPlugin | None = self.__plugins.get(name)
-        return plugin.view if plugin else None
 
     def __commands_changed(self) -> None:
         self.__command_index = None

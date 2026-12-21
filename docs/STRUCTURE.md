@@ -17,11 +17,6 @@ copy this file to `config.yaml`, then edit it according to their needs. Be sure
 never to check the edited `config.yaml` into source control since it'll likely
 contain sensitive details like an access token!
 
-#### `core/bot_commands.py`
-
-The command of the old plugin interface: a `Command` is created for each command a plugin of the old interface runs,
-with the command line, its arguments and the nio-like client, room and event of `core/compat/client.py`.
-
 #### `core/backend.py`
 
 What the core sees of the Matrix client (`Backend`): rooms as of the last sync (`RoomInfo`), power levels, sending,
@@ -96,12 +91,6 @@ Calculates the [BlurHash](https://blurha.sh) of images the bot sends, which clie
 image is loading. It's implemented here, as the libraries available either need to be compiled or install themselves
 under the same module name.
 
-#### `core/chat_functions.py`
-
-The helpers for sending of the old plugin interface, deprecated with it: `send_text_to_room`, `send_replace`,
-`send_image`, `send_reaction`, `redact_event` and the like take the client plugins of the old interface get and send
-through the backend, returning nio-like responses. The content they send is built by `core/messages.py`.
-
 #### `core/config.py`
 
 This file reads a config file at a given path (hardcoded as `config.yaml` in
@@ -156,12 +145,6 @@ internals: check it before upgrading matrix-nio, and remove it once the bug has 
 Custom error types for the bot. Currently there's only one special type that's
 defined for when a error is found while the config file is being processed.
 
-#### `core/plugin.py`, `core/compat/plugin.py`
-
-The old plugin interface, as described in [plugins/README.md](../plugins/README.md): plugins import `Plugin` from
-`core/plugin.py`, it's implemented in `core/compat/plugin.py`. Its classes keep the module name `core.plugin`, by which
-jsonpickle refers to them in the plugins' state. It's deprecated, new plugins use `smith_api` ([PLUGINS.md](PLUGINS.md)).
-
 #### `core/files.py`
 
 Writes files in one step, so that an interrupted write can't leave a partial file behind, and keeps copies of files that
@@ -172,8 +155,9 @@ couldn't be read.
 Handles dynamic (at startup) loading of any plugins in the plugin folders: `plugins` next to `main.py`, then those given
 with `--plugin-dir` or `NIO_SMITH_PLUGIN_DIRS`. Each subfolder with a file of the same name is a plugin, imported as
 `plugins.<name>.<name>` from whichever folder it's in (the namespace package `plugins` searches all of them). The object
-`plugin` of the module is a plugin of the new interface `smith_api` or of the old one (`core/compat/plugin.py`). A second plugin
-of the same name in a later folder is skipped.
+`plugin` of the module is a plugin of `smith_api`. A plugin importing the old plugin interface or matrix-nio is skipped with
+an error, matrix-nio is kept from being imported even where it's installed (`MatrixNioBlocker`). A second plugin of the
+same name in a later folder is skipped.
 Holds a list of all loaded plugins and serves as interface between the bot and the plugins. Any execution of the
  plugins' `command`s, `timer`s or `hook`s should be done through the `main.py`s `plugin_loader`.  
 It receives events as the types of `smith_api` (converted by the backend), finds the commands, handlers, buttons
@@ -182,17 +166,16 @@ processing of further events. Those of different plugins run concurrently, those
 unless it's declared with `concurrent=True` (`smith_api`). It keeps an index of the commands of all plugins, built again
 when plugins add or remove commands: a command several plugins have belongs to the first one loaded. Mistyped commands
 are matched against the commands offered in the room only.
-It sees plugins of both interfaces the same way, through `core/loadedplugin.py`.
+It sees plugins through `core/loadedplugin.py`.
 
 #### `core/loadedplugin.py`
 
-What the plugin loader knows about a loaded plugin, whichever interface it's written for (`LoadedPlugin`): its commands,
-its handlers of an event, its buttons and timers, its state, and the rooms it's restricted to. Handlers are returned as
-calls the loader runs. matrix-nio's room and event come along with each event (`Origin`), only for the old interface.
+What the plugin loader knows about a loaded plugin (`LoadedPlugin`): its commands, its handlers of an event, its buttons
+and timers, its state, and the rooms it's restricted to. Handlers are returned as calls the loader runs.
 
 #### `core/smith_runtime.py`
 
-Runs plugins written for the new plugin interface `smith_api` (`SmithPlugin`): reads their configuration from
+Runs plugins written for the plugin interface `smith_api` (`SmithPlugin`): reads their configuration from
 `plugins/<name>/<name>.yaml` in the configuration folder into the dataclass they declare, creates the contexts of their handlers, parses the
 arguments of commands from the handlers' signatures, and posts a `UserError` raised by a handler to the room. The last
 runs of their timers and their dynamic registrations (`core/smith_registry.py`) are kept in
@@ -211,37 +194,11 @@ The data of plugins written for `smith_api`, kept as JSON in `plugins/<name>/<na
 format: reads it, converts data of earlier versions with the plugin's migrations (keeping a copy of the file), writes it
 and keeps backups. Data stored by the old interface (jsonpickle) is read as version 1 and written as JSON afterwards.
 
-#### `core/compat/legacy.py`
+#### `core/oldstate.py`
 
-The adapter between the plugin loader and plugins of the old interface (`LegacyPlugin`): runs their commands, hooks,
-buttons and timers with the nio-like client, rooms and events of `core/compat/client.py`. `PluginView` shows plugins of the new interface to
-those of the old one, e.g. to help, as they know plugins.
-
-#### `core/compat/client.py`
-
-What plugins of the old interface get instead of matrix-nio's objects, built on the backend: `CompatClient` instead of
-`AsyncClient` (rooms, profiles, members, sending, redacting, joining and leaving, returning nio-like responses),
-`CompatRoom` instead of `MatrixRoom`, and events as nio's classes, parsed from the events of `smith_api`. They're built
-from matrix-nio's classes if it's installed, otherwise from the stand-in, so `isinstance()` checks of plugins keep
-working. On matrix-nio, what isn't offered falls back to its own client and rooms, with a warning once per plugin and
-name, as it stops working with another client.
-
-#### `core/compat/nio_standin.py`
-
-A stand-in for matrix-nio, registered as `nio` before plugins are imported if matrix-nio isn't installed: the names
-plugins of the old interface import, with matrix-nio's constructors and attributes. A plugin importing a name it doesn't
-offer is skipped, the log names it.
-
-#### `core/compat/deprecation.py`
-
-Logs that a plugin uses the deprecated old interface when the plugin loader loads it, and each part of matrix-nio it
-uses once (`from nio import ...`, `command.client`, hooks and timers, whose handlers get nio's objects), found in the
-plugin's source, as the compatibility layer itself hands nio's objects around.
-
-#### `core/compat/state.py`
-
-Reads the state of the old interface (`<name>_state.json`, jsonpickle) for plugins rewritten for `smith_api`, without
-importing the functions it refers to: their dynamic hooks, dynamic commands and timers, handed to their handlers declared
+Reads the state of the old plugin interface, removed in 1.0.0 (`<name>_state.json`, jsonpickle) for plugins rewritten for `smith_api`, without
+importing the functions it refers to, its objects (`core.plugin.PluginHook`, ...) read without their removed classes:
+their dynamic hooks, dynamic commands and timers, handed to their handlers declared
 with `@plugin.on_old_state` when the bot starts. The state is set aside as `<name>_state.json.old` afterwards. For plugins
 without such handlers it's set aside right away, with a warning if it held dynamic registrations they don't take over,
 otherwise with an info line, as the last runs of static timers aren't worth one.
@@ -295,15 +252,11 @@ plugin's code, with a warning.
 
 #### `core/scheduler.py`
 
-Runs the timers and scheduled calls of the plugins of both interfaces. Each has its next run time, computed from its last
+Runs the timers and scheduled calls of the plugins. Each has its next run time, computed from its last
 run: intervals add to it, daily and weekly timers take the next matching time in the bot's time zone (option
 `timezone`). A timer that was due while the bot was down runs once after the start. The scheduler sleeps until the next
 run time, and is woken up after each handler of a plugin, which may have changed its timers. Every 30 seconds, it also
 removes the expired hooks and watches of the plugins.
-
-#### `core/timer.py`
-The timers of the old plugin interface, as `core/compat/plugin.py` keeps them in the plugins' state.
-
 
 #### `smith_api/`
 

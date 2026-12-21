@@ -17,8 +17,7 @@ from typing import Any
 import yaml
 
 from core import paths, roommap
-from core.compat.legacy import PluginView
-from core.compat.state import holds_dynamic_registrations, read_old_state
+from core.oldstate import holds_dynamic_registrations, read_old_state
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
 from core.files import preserve_damaged_file, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
@@ -284,10 +283,6 @@ class SmithPlugin(LoadedPlugin):
                 return yaml.safe_load(file)
         except (OSError, yaml.YAMLError) as err:
             raise ConfigError(f"Could not read {filename}: {err}") from err
-
-    @property
-    def view(self) -> PluginView:
-        return PluginView(self)
 
     @property
     def configuration(self) -> Any:

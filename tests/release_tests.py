@@ -1337,6 +1337,20 @@ async def run(args) -> bool:
         )
         await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo \[<words> \.\.\.\]`: ")
         await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")
+
+        # plugins written for the old plugin interface or matrix-nio, planted by testenv.py, are skipped when the bot starts
+        with open(environment.bot_output) as f:
+            bot_output: str = f.read()
+        old_plugins: str = os.path.join(environment.dir, testenv.OLD_PLUGINS_DIR)
+        for name, imported, uses in (
+            ("delorean", "core.plugin", "the old plugin interface, which has been removed in 1.0.0"),
+            ("wopr", "nio", "matrix-nio, which the bot doesn't run on anymore"),
+        ):
+            line: str = (
+                f"core.pluginloader [ERROR] Skipping plugin {name} in {old_plugins}: it imports {imported}, it's written for {uses}. "
+                'See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.'
+            )
+            check(f"plugin of {'matrix-nio' if imported == 'nio' else 'the old interface'} skipped", line in bot_output, f"{name}: {line}")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
         # the empty item is picked at random: try until it has been, at most 15 times (missing it every time: 1 in 32768)

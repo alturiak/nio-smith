@@ -1,7 +1,5 @@
 """
-What the plugin loader knows about a loaded plugin, whichever interface it's written for: plugins of the new interface
-`smith_api` are run by core/smith_runtime.py, those of the old one (core/compat/plugin.py) through the adapter in
-core/compat/legacy.py. The loader finds commands, events, buttons and timers for the plugins and runs what they return
+What the plugin loader knows about a loaded plugin: plugins of `smith_api` are run by core/smith_runtime.py. The loader finds commands, events, buttons and timers for the plugins and runs what they return
 one after another per plugin, logging exceptions.
 """
 
@@ -97,11 +95,6 @@ class LoadedPlugin(ABC):
     doc_url: str | None
     concurrent: bool = False
     on_change: Callable[[], None] = staticmethod(lambda: None)
-
-    @property
-    @abstractmethod
-    def view(self) -> Any:
-        """The plugin as plugins of the old interface see it, e.g. help through `PluginLoader.get_plugins()`"""
 
     @property
     @abstractmethod

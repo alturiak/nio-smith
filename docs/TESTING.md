@@ -356,10 +356,13 @@ e.g. `rss` uses, to certifi's CA certificates: Python's installers for macOS don
 ```shell
 cd ~/nio-smith-test
 SSL_CERT_FILE=$(~/claude/nio-smith/.venv/bin/python -m certifi) \
-  ~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/main.py config.yaml
+  ~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/main.py config.yaml --plugin-dir old-plugins
 ```
 
-The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `testenv.py start`
+The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `old-plugins/` is a further plugin
+folder holding two plugins written for what 1.0.0 removed, which the bot skips (see [Bot start](#bot-start)), written by
+`testenv.py start` each time: `delorean/delorean.py` imports `Plugin` from `core.plugin` (the old plugin interface),
+`wopr/wopr.py` declares a `smith_api` plugin but imports `AsyncClient` from matrix-nio. `testenv.py start`
 writes its output to `~/nio-smith-test/bot.out`.
 
 ## Running the tests
@@ -605,6 +608,19 @@ On matrix-nio, the bot warns before loading the plugins, at every start, that ma
 Without this line, a bot kept on matrix-nio with `matrix.backend: nio` could reach 1.0.0 unmigrated, losing the room keys
 of its store. matrix-rust-sdk doesn't log it.
 
+The two plugins in `old-plugins/` are skipped, logged among the `Loaded plugin` lines, where `{env}` is the test
+environment's folder:
+
+```
+core.pluginloader [ERROR] Skipping plugin delorean in {env}/old-plugins: it imports core.plugin, it's written for the old plugin interface, which has been removed in 1.0.0. See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.
+core.pluginloader [ERROR] Skipping plugin wopr in {env}/old-plugins: it imports nio, it's written for matrix-nio, which the bot doesn't run on anymore. See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.
+```
+
+matrix-nio is installed in the bot's virtualenv for the tests' clients: `wopr` is skipped all the same. Without these
+lines, a plugin of the old interface would fail without its admin learning why, or one using matrix-nio would run with a
+client of its own. The checks [plugin of the old interface skipped, plugin of matrix-nio skipped](#plugin-of-the-old-interface-skipped-plugin-of-matrix-nio-skipped)
+look for them in `bot.out`.
+
 A plugin whose requirements aren't installed would be skipped with
 `core.pluginloader [WARNING] Skipping plugin {plugin}, module {module} is missing. Its requirements are listed in plugins/{plugin}/requirements.txt.`.
 
@@ -652,7 +668,9 @@ Right before `Logged in as`, the bot repeats the warnings and errors of its own 
 `__main__`) since it read its configuration, the first line of each, with repeated ones counted. With the lines above,
 on matrix-rust-sdk (on matrix-nio, its warning comes first, and it counts 3 warnings):
 ```
-core.startuplog [WARNING] Started with 2 warnings, repeated here in case they've scrolled by:
+core.startuplog [ERROR] Started with 2 errors and 2 warnings, repeated here in case they've scrolled by:
+core.startuplog [ERROR]   core.pluginloader [ERROR] Skipping plugin delorean in {env}/old-plugins: it imports core.plugin, it's written for the old plugin interface, which has been removed in 1.0.0. See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.
+core.startuplog [ERROR]   core.pluginloader [ERROR] Skipping plugin wopr in {env}/old-plugins: it imports nio, it's written for matrix-nio, which the bot doesn't run on anymore. See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.
 core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin dates from version 1 to 2, the previous version is kept as plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}
 core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin quote from version 1 to 2, the previous version is kept as plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}
 ```
@@ -1141,6 +1159,11 @@ if the plugin logs more.
 
 - Reply: `m.notice` ``Plugin not active (in this room), try `!help` ``
 - Check: ``^Plugin not active \(in this room\), try `!help`$``, with the prefix the script has been given
+
+#### `plugin of the old interface skipped`, `plugin of matrix-nio skipped`
+
+No message: the script reads `bot.out` (`testenv.Environment.bot_output`) and checks that it holds the lines of
+`delorean` and `wopr` being skipped, as listed in [Bot start](#bot-start), with the environment's folder.
 
 #### `pick`
 
