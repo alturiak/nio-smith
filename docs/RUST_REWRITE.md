@@ -498,7 +498,7 @@ when it's loaded (`core/compat/deprecation.py`), as the compatibility layer itse
 
 ## Migration
 
-The bot moves its matrix-nio device to matrix-rust-sdk on its first start with `matrix.backend: rust`, without the
+The bot moves its matrix-nio device to matrix-rust-sdk on its first start on matrix-rust-sdk, without the
 admin's help, and only once:
 
 1. matrix-nio syncs the old device one last time, without handling events, to receive the room keys of messages sent

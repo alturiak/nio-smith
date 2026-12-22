@@ -48,7 +48,7 @@ find plugins -name requirements.txt -exec pip install -r {} \;
 
 ### `smith_matrix`
 
-The bot's Matrix client on matrix-rust-sdk (`matrix.backend: rust` in the configuration) is the Python module
+The bot's Matrix client on matrix-rust-sdk is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
 
 On Linux x86_64 with glibc 2.28 or later, `requirements.txt` (or `poetry install --no-root`) installs it from
@@ -105,8 +105,7 @@ history.
 Homeservers delegating their accounts to an OAuth 2.0 server, e.g. Synapse with the
 [Matrix Authentication Service](https://github.com/element-hq/matrix-authentication-service) (MAS), don't accept
 the bot's password. The bot logs in to them with the device authorization grant
-([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341)), which needs matrix-rust-sdk
-(`matrix.backend: rust`, the default):
+([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341)):
 
 ```yaml
 matrix:

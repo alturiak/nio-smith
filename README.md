@@ -165,6 +165,13 @@ Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0
 interface. From then on, breaking changes raise the major version, deprecations and new features the minor version, and
 fixes alone the patch version.
 
+### Supported versions
+The latest release gets all fixes. After 1.0.0, the last release series with matrix-nio and the old plugin interface,
+v0.3, is only kept alive and secure for six months after the release of 1.0.0, as a chance to move plugins of the old
+interface to `smith_api`: serious security issues are fixed in patch releases (v0.3.1, v0.3.2, ...), nothing else
+changes. They aren't run through the release tests. Earlier series get no fixes: upgrade to the latest release, see
+[Upgrade paths](docs/SETUP.md#upgrade-paths).
+
 ## Breaking changes
 Please see [docs/BREAKING.md](docs/BREAKING.md) for a list of breaking changes.
 

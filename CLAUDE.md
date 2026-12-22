@@ -1,7 +1,8 @@
 # nio-smith
 
 ## Git
-- Commit directly to `master`, without creating a branch first. Push only when asked.
+- Commit directly to `master`, without creating a branch first, except for maintenance releases (see "Maintenance
+  releases"). Push only when asked.
 - Prefix the subject of commits changing a plugin with `Plugin <pluginname>: `, continuing in lowercase
   (`Plugin dates: fix dates with time zones`), or `Plugins <a> and <b>: ` for several. Commits changing core
   functionality as well keep an unprefixed subject, and their body prefixes the lines about a plugin the same way.
@@ -11,7 +12,7 @@
 ## Examples
 - Examples in code and documentation (sample messages, names, quotes, test data) and release titles
   (`v<version> – <title>`, e.g. `v0.2.0 – Where we're going, we don't need passwords`) use iconic references to these,
-  or similarly nerdy works of fiction and fantasy:
+  or similarly nerdy works of fiction and fantasy. Check the titles of earlier releases, so none is used twice:
   - Alien
   - Avatar
   - Back to the Future
@@ -133,3 +134,27 @@
     level down. Patch releases aren't listed, as they never contain breaking changes (a note at the top says so).
   - "Past": older releases. Move releases from "Recent" to "Past" once they're older than two months, e.g. when
     preparing a release.
+
+## Dependency security check
+- With every release, and every few days in between: check the minimum, installed and locked versions of all
+  dependencies (`requirements.txt`, `pyproject.toml`, the plugins' `requirements.txt`, `rust/Cargo.lock`) for known
+  vulnerabilities.
+- Flag unmaintained dependencies as well. RustSec has advisories for crates; Python packages have none, so check the
+  date of the latest release and the state of the project of each direct dependency. Unmaintained crates only used
+  through matrix-rust-sdk are reported and accepted. For unmaintained direct dependencies, propose alternatives.
+
+## Maintenance releases
+- After 1.0.0, v0.3 is kept alive and secure for six months after 1.0.0's release ("Supported versions" in `README.md`),
+  only so that people have a chance to migrate their plugins to `smith_api`. The branch `release-0.3.x` is created from
+  the tag `v0.3.0` (`git branch release-0.3.x v0.3.0`) once 1.0.0's work is merged into `master`. Only fixes for serious
+  security issues go there: no features, no other fixes, no changed behaviour, no changes to the tests.
+- A fix is made on `master` first if it applies there too, and taken over with `git cherry-pick -x`; a fix only for
+  v0.3 (e.g. in matrix-nio's code, or raising a requirement only v0.3 has) is committed on `release-0.3.x` directly.
+  The branch is never merged back into `master`.
+- The release tests aren't run for these releases, and the release notes say so. Otherwise they follow "Releases" on
+  the branch: `tools/release.py version 0.3.<n>` in the release commit, the tag, the wheel built from it, the draft with
+  the wheel, then publishing. `docs/BREAKING.md` isn't changed, as patch releases have no breaking changes.
+- The dependency security check covers the requirements of `release-0.3.x` as well as those of `master`, as v0.3 still
+  has matrix-nio, pycryptodome and vodozemac.
+- When the six months are over, note the end in "Supported versions" in `README.md` on `master`, and leave the branch as
+  it is.

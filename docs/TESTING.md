@@ -864,6 +864,14 @@ The room key of alice's message `echo in encrypted room`, which the bot received
 - Check: within 20s, the bot's key backup holds the room key of the session alice sent the message with, in main,
   decrypted with the backup key from the bot's secret storage, its `sender_key` being alice's device's identity key.
 
+#### `room keys not in key backup when it's off`
+
+Instead of the check above, with `matrix.key_backup: false`. Run it on a store the bot has used with
+the key backup on (`testenv.py start --key-backup off` after a run with it on): matrix-sdk resumes the backup of its
+store by itself, only the module's setting keeps it from uploading (`rust/vendor/README.md`).
+
+- Check: within 10s, the bot's key backup on the homeserver doesn't hold the room key.
+
 #### `bot's messages unreadable on a device that isn't cross-signed`
 
 The bot doesn't share the room key of main with `alice-unsigned`
@@ -3656,7 +3664,8 @@ sets Website up again.
 alice in status: `!uptime_downtime 2 off`
 
 - Reply: `m.notice` `Removed the downtime of Quiet Status, all outages will be posted.`
-- Check: `^Removed the downtime of Quiet Status, all outages will be posted\.$`
+- Check: `^Removed the downtime of Quiet Status, all outages will be posted\.( ‖ |$)`. The timer may post the recovery and the
+  outage of the next checks right after the reply, which then follow it.
 
 #### `uptimerobot posts recoveries`
 

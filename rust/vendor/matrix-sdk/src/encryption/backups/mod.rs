@@ -742,6 +742,12 @@ impl Backups {
     pub(crate) async fn backup_room_keys(&self) -> Result<(), Error> {
         let _guard = self.client.locks().backup_upload_lock.lock().await;
 
+        // nio-smith: matrix.key_backup is off (rust/vendor/README.md)
+        if self.client.inner.e2ee.encryption_settings.disable_backup_uploads {
+            self.client.inner.e2ee.backup_state.upload_progress.set(UploadState::Done);
+            return Ok(());
+        }
+
         let olm_machine = self.client.olm_machine().await;
         let olm_machine = olm_machine.as_ref().ok_or(Error::NoOlmMachine)?;
 

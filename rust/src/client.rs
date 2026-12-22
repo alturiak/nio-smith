@@ -257,7 +257,7 @@ impl Client {
     /// the other kind isn't restored, as the SDK can't switch a client between them: its device is `previous_device_id`
     /// then, to log in as again, keeping its keys.
     #[staticmethod]
-    #[pyo3(signature = (homeserver, store_path, passphrase=None, exclude_insecure_devices=true, oauth=false))]
+    #[pyo3(signature = (homeserver, store_path, passphrase=None, exclude_insecure_devices=true, oauth=false, key_backup=true))]
     fn open(
         py: Python<'_>,
         homeserver: String,
@@ -265,6 +265,7 @@ impl Client {
         passphrase: Option<String>,
         exclude_insecure_devices: bool,
         oauth: bool,
+        key_backup: bool,
     ) -> PyResult<Bound<'_, PyAny>> {
         future_into_py(py, async move {
             let store = PathBuf::from(&store_path);
@@ -286,6 +287,8 @@ impl Client {
                     auto_enable_backups: false,
                     // keys of events the bot can't decrypt, e.g. from before a lost store, are looked for in the backup
                     backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
+                    // the SDK resumes a backup from an earlier start by itself, also after matrix.key_backup was turned off
+                    disable_backup_uploads: !key_backup,
                 })
                 .with_decryption_settings(DecryptionSettings {
                     sender_device_trust_requirement: TrustRequirement::Untrusted,

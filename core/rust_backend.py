@@ -143,7 +143,12 @@ class RustBackend(Backend):
         config = self.__config
         self.client = await call(
             smith_matrix.Client.open(
-                config.homeserver_url, self.store_path, config.store_passphrase, config.exclude_insecure_devices, config.login_method == "device_code"
+                config.homeserver_url,
+                self.store_path,
+                config.store_passphrase,
+                config.exclude_insecure_devices,
+                config.login_method == "device_code",
+                bool(config.key_backup),
             )
         )
         self.__migrated_at = rust_migration.migrated_at(self.store_path)
@@ -790,13 +795,16 @@ class RustBackend(Backend):
                     logger.info(f"Logged in as {self.device_id}")
                     await self.__restore_device_keys()
                 elif config.login_method == "device_code":
-                    if rust_migration.pending(config, self.store_path):
+                    nio_device: str | None = rust_migration.nio_device(config) if rust_migration.pending(config, self.store_path) else None
+                    if nio_device:
                         logger.info(
                             "Not moving from matrix-nio's device, which needs a password login: the bot logs in as a new device, its keys come from "
                             "the key backup if there is one"
                         )
                     if not await self.__device_login():
                         return False
+                    if nio_device:
+                        rust_migration.note_moved(self.store_path, nio_device, self.device_id)
                     logger.info(f"Logged in as a new device {self.device_id}")
                 elif rust_migration.pending(config, self.store_path):
                     await rust_migration.migrate(self.client, config, self.store_path)

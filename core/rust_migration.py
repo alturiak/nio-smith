@@ -120,6 +120,14 @@ def check(config: Any, rust_store: str) -> None:
     )
 
 
+def note_moved(rust_store: str, old_device: str, new_device: str) -> None:
+    """Note that the bot has moved from matrix-nio, so it doesn't move again, and check() lets it start"""
+
+    descriptor = os.open(os.path.join(rust_store, MIGRATION_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        json.dump({"migrated_at": int(time.time() * 1000), "old_device": old_device, "new_device": new_device}, file)
+
+
 def pending(config: Any, rust_store: str) -> bool:
     """Whether the bot has run on matrix-nio, and hasn't moved to matrix-rust-sdk yet"""
     return migrated_at(rust_store) is None and nio_device(config) is not None
@@ -169,9 +177,7 @@ async def migrate(client: Any, config: Any, rust_store: str) -> None:
             except MatrixRequestError as err:
                 logger.warning(f"Could not take over the bot's cross-signing keys: {err}")
 
-    descriptor = os.open(os.path.join(rust_store, MIGRATION_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w") as file:
-        json.dump({"migrated_at": int(time.time() * 1000), "old_device": device, "new_device": client.device_id}, file)
+    note_moved(rust_store, device, client.device_id)
 
     # senders would keep encrypting for the old device, and a copy of the old store could read new messages
     try:

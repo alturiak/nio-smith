@@ -26,7 +26,7 @@ mime = "0.3"
 # OAuth 2.0 client registration (the client's URI)
 url = "2"
 
-# matrix-sdk with a patch encrypting reactions, which matrix-sdk sends unencrypted even to encrypted rooms
-# (vendor/README.md). Check with every upgrade of matrix-sdk whether it's still needed.
+# matrix-sdk with a patch encrypting reactions, which matrix-sdk sends unencrypted even to encrypted rooms, and adding a
+# setting to stop uploads to the key backup (vendor/README.md). Check with every upgrade of matrix-sdk whether it's still needed.
 [patch.crates-io]
 matrix-sdk = { path = "vendor/matrix-sdk" }
