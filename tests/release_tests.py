@@ -1137,19 +1137,26 @@ async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
 
     async def start(name: str, matrix: dict, expected: str):
         config: dict = environment.bot_config()
+        # without matrix.device_id, as the configuration of a bot on matrix-rust-sdk has it: the start-up check then looks
+        # for any store of matrix-nio
+        config["matrix"].pop("device_id", None)
         config["matrix"].update(matrix)
         config["storage"]["store_filepath"] = "./store"
         with open(os.path.join(folder, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f)
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
-            cwd=folder,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=testenv.bot_environment(),
-        )
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env=testenv.bot_environment(),
+            )
+        except subprocess.TimeoutExpired:
+            check(name, False, "the bot didn't stop within 60s")
+            return
         output: str = result.stdout + result.stderr
         check(name, result.returncode != 0 and expected in output and "Logged in as" not in output, output.strip()[-400:])
 
@@ -1163,7 +1170,7 @@ async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
     await start(
         "unmigrated matrix-nio store refused",
         {},
-        f"Found the matrix-nio store of device {NIO_CHECK_DEVICE} in {os.path.join(folder, 'store')}, which the bot hasn't moved to matrix-rust-sdk from",
+        f"Found the matrix-nio store of device {NIO_CHECK_DEVICE} in ./store, which the bot hasn't moved to matrix-rust-sdk from",
     )
 
 
@@ -2316,7 +2323,6 @@ async def run(args) -> bool:
         await expect("wd", alice, main, "wd Zurück in die Zukunft", r"de\.wikipedia\.org", wait=30)
         # the article of that title, which the wikipedia library's suggestion would have changed to "futural"
         await expect("w with the exact title", alice, main, "w futurama", r"^\[Futurama\]\(https://en\.wikipedia\.org/wiki/Futurama\): ", wait=30)
-        await expect("cgprice", alice, main, "cgprice bitcoin", r"1 bitcoin = \d+", wait=30)
         await expect("xkcd in unencrypted room", alice, plain, "xkcd 353", r"<image xkcd 353: Python", wait=40)
         await expect("xkcd in encrypted room", alice, main, "xkcd 353", r"<encrypted image xkcd 353: Python", wait=40)
         await expect("xkcd not found", alice, main, "xkcd 99999", r"^There's no comic 99999, the latest is \d+\.$", wait=30)

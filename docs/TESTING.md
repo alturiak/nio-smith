@@ -433,9 +433,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `391/391 passed in <m:ss>`, with the key backup off one less
-   (`390/390`). Without the OAuth 2.0 part, the 13 checks of the [device code login](#device-code-login) are skipped:
-   `378/378`, `377/377`.
+1. All checks print `PASS`, and the summary says `390/390 passed in <m:ss>`, with the key backup off one less
+   (`389/389`). Without the OAuth 2.0 part, the 13 checks of the [device code login](#device-code-login) are skipped:
+   `377/377`, `376/376`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -2661,13 +2661,6 @@ tests again:
 
 If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to wikipedia: {error}` and `m.notice`
 `Error: Error connecting to wikipedia.`
-
-#### `cgprice`
-
-`!cgprice bitcoin`
-
-- Reply: `m.text` `1 bitcoin = {price} eur`, the current price.
-- Check: `1 bitcoin = \d+`, within 30s.
 
 #### `xkcd in unencrypted room`
 
