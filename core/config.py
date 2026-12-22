@@ -77,7 +77,12 @@ class Config:
         file_logging_enabled = self._get_cfg(["logging", "file_logging", "enabled"], default=False)
         file_logging_filepath = self._get_cfg(["logging", "file_logging", "filepath"], default="bot.log")
         if file_logging_enabled:
-            handler = logging.FileHandler(paths.data_path(file_logging_filepath))
+            log_path: str = paths.data_path(file_logging_filepath)
+            # what users write to the bot, and errors with details of the system, are only for the bot's user
+            os.close(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+            if os.path.isfile(log_path) and os.stat(log_path).st_mode & 0o077:
+                os.chmod(log_path, 0o600)
+            handler = logging.FileHandler(log_path)
             handler.setFormatter(formatter)
             logger.addHandler(handler)
 
@@ -86,8 +91,12 @@ class Config:
             handler = logging.StreamHandler(sys.stdout)
             handler.setFormatter(formatter)
             logger.addHandler(handler)
+        # it logs the addresses of requests, some with API keys
+        logging.getLogger("urllib3").setLevel(max(logging.INFO, logger.level))
         # repeated before the bot logs in, see core/startuplog.py
         startuplog.start()
+        if os.stat(filepath).st_mode & 0o007:
+            logging.getLogger(__name__).warning(f"{filepath} is accessible for every user of this system, it contains the bot's password: chmod 600 {filepath}")
 
         # Storage setup
         self.store_filepath = paths.data_path(self._get_cfg(["storage", "store_filepath"], required=True))
@@ -146,6 +155,11 @@ class Config:
         self.recovery_key: str | None = self._get_cfg(["matrix", "recovery_key"], default=None, required=False)
         self.botmasters = self._get_cfg(["matrix", "botmasters"], required=False, default=[])
 
+        # what a single user can have the bot do (core/limits.py), 0 for no limit
+        self.commands_per_minute: int = self.__limit("commands_per_minute", 30)
+        self.direct_chats_per_user: int = self.__limit("direct_chats_per_user", 5)
+        self.invites_per_hour: int = self.__limit("invites_per_hour", 10)
+
         self.command_prefix = self._get_cfg(["command_prefix"], default="!")
 
         # the time zone of timers running at a time of day, the system's if not set
@@ -162,6 +176,12 @@ class Config:
         # plugins
         self.plugins_allowlist = self._get_cfg(["plugins", "allowlist"], required=False, default=[])
         self.plugins_denylist = self._get_cfg(["plugins", "denylist"], required=False, default=[])
+
+    def __limit(self, name: str, default: int) -> int:
+        value: Any = self._get_cfg(["limits", name], default=default, required=False)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ConfigError(f"limits.{name} must be a number, 0 for no limit, not {value}")
+        return value
 
     def _get_cfg(
         self,

@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 matrix-sdk = { version = "=0.21.0", features = ["bundled-sqlite"] }
 matrix-sdk-base = "=0.21.0"
+# encrypts the files with secrets next to the store like the store itself (src/secrets.rs)
+matrix-sdk-store-encryption = "=0.21.0"
 pyo3 = { version = "0.30", features = ["abi3-py313", "extension-module"] }
 pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }

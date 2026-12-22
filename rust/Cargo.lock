@@ -3272,6 +3272,7 @@ dependencies = [
  "log",
  "matrix-sdk",
  "matrix-sdk-base",
+ "matrix-sdk-store-encryption",
  "mime",
  "percent-encoding",
  "pyo3",

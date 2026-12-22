@@ -20,7 +20,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
-from core import events, ratelimit, rust_migration, startuplog
+from core import events, ratelimit, rust_migration, startuplog, storedjson
 from core.backend import Backend, EventSink, RoomInfo
 from core.errors import ConfigError
 from core.messages import text_content
@@ -69,7 +69,9 @@ KEY_QUERY_TIMEOUT = 10  # seconds
 ROUTINE_LOGGERS: tuple[str, ...] = ("matrix_sdk.http_client", "matrix_sdk.event_cache", "matrix_sdk.latest_events")
 # senders of events the bot accepts with matrix.exclude_insecure_devices: unencrypted events (None) outside encrypted
 # rooms, and events from devices cross-signed by their owners, whether the bot has verified the owner or not
-TRUSTED: set[str | None] = {None, "verified", "unverified_identity", "verification_violation"}
+TRUSTED: set[str | None] = {None, "verified", "unverified_identity"}
+# the users the bot had verified whose identity has changed since: ignored until they verify the bot again (MSC4153)
+CHANGED_IDENTITIES_FILE: str = "changed_identities.json"
 
 
 def available() -> bool:
@@ -128,6 +130,10 @@ class RustBackend(Backend):
         self.__migrated_at: int | None = None
         # senders and devices whose events are ignored, logged once each
         self.__ignored: set[tuple[str, str]] = set()
+        self.__changed_identities_path: str = os.path.join(config.store_filepath, CHANGED_IDENTITIES_FILE)
+        self.__changed_identities: list[str] = storedjson.read(self.__changed_identities_path, [])
+        # the sync after moving from matrix-nio hands over what was sent in between, partly before the switch
+        self.__catching_up: bool = False
         # the first sync after logging in as a new device has no token: its timeline holds the rooms' latest events, which
         # have been handled before or are too old, so they aren't handed over
         self.__initial_sync: bool = False
@@ -352,7 +358,9 @@ class RustBackend(Backend):
         while True:
             page, token = await call(self.client.replacements(room_id, event_id, token))
             for item in page:
-                yield item["event"]
+                # an edit from a device which isn't trusted doesn't count, as for messages
+                if item["verification"] == "undecryptable" or self.__trusted(room_id, item["event"], item["verification"]):
+                    yield item["event"]
             if not token:
                 return
 
@@ -404,8 +412,28 @@ class RustBackend(Backend):
 
     # events
 
-    def __trusted(self, room_id: str, source: dict, verification: str | None) -> bool:
-        """Whether the bot trusts the sender of an event, always unless insecure devices are excluded"""
+    def __identity_changed(self, user_id: str) -> None:
+        """Ignore a user until they verify the bot again: the new identity may belong to someone else, e.g. their homeserver"""
+
+        if user_id not in self.__changed_identities:
+            self.__changed_identities.append(user_id)
+            storedjson.write(self.__changed_identities_path, self.__changed_identities)
+            logger.warning(
+                f"The identity of {user_id}, whom the bot had verified, has changed: they have reset it, or someone else is using their account. "
+                f"Their messages in encrypted rooms are ignored until they verify the bot again in a direct chat (MSC4153)."
+            )
+
+    async def __withdraw_verification(self, user_id: str) -> None:
+        try:
+            await call(self.client.withdraw_verification(user_id))
+        except MatrixRequestError as err:
+            logger.warning(f"Could not withdraw the verification of {user_id}: {err}")
+
+    def __trusted(self, room_id: str, source: dict, verification: str | None, live: bool = False) -> bool:
+        """
+        Whether the bot trusts the sender of an event, always unless insecure devices are excluded
+        :param live: whether a sync brought the event, instead of having been requested
+        """
 
         sender: str = source.get("sender", "")
         if sender == self.user_id or not self.__config.exclude_insecure_devices:
@@ -423,9 +451,16 @@ class RustBackend(Backend):
             else:
                 logger.debug(f"Ignoring the unencrypted {source.get('type')} {source.get('event_id')} in {room_id} from {sender} (MSC4153)")
             return False
+        if verification == "verification_violation":
+            self.__run_in_background(self.__withdraw_verification(sender))
+        if verification == "verification_violation" or (sender in self.__changed_identities and verification == "unverified_identity"):
+            self.__identity_changed(sender)
+            return False
         if verification in TRUSTED:
             return True
-        if verification == "insecure_source" and self.__migrated_at and source.get("origin_server_ts", 0) < self.__migrated_at:
+        # the time of a message is up to the server, so new ones don't count
+        old: bool = not live or self.__catching_up
+        if verification == "insecure_source" and old and self.__migrated_at and source.get("origin_server_ts", 0) < self.__migrated_at:
             # decrypted with a key imported from matrix-nio's store or the backup, sent before the switch
             return True
         if (sender, verification) not in self.__ignored:
@@ -456,24 +491,34 @@ class RustBackend(Backend):
                 return
             name: str = self.__rooms.get(room_id, {}).get("name", room_id)
             body: Any = events.content(source).get("body")
-            logger.debug(f"{'Notice' if msgtype == 'm.notice' else 'Message'} in {room_id} ({name}) from {source['sender']}: {body}")
+            logger.debug(
+                f"{'Notice' if msgtype == 'm.notice' else 'Message'} in {room_id} ({name}) from {source['sender']}, {len(body) if isinstance(body, str) else 0} characters"
+            )
             if msgtype == "m.notice":
                 # notices are only counted, not passed to plugins, so their devices aren't checked
                 await self.__sink.on_notice(events.message(room_id, source))
-            elif self.__trusted(room_id, source, verification):
+            elif self.__trusted(room_id, source, verification, live=True):
                 await self.__sink.on_message(events.message(room_id, source))
         elif event_type == "m.reaction":
-            if self.__trusted(room_id, source, verification) and (reaction := events.reaction(room_id, source)):
+            if self.__trusted(room_id, source, verification, live=True) and (reaction := events.reaction(room_id, source)):
                 await self.__sink.on_reaction(reaction)
 
     async def __on_invite(self, room_id: str, state: list[dict]) -> None:
         # an invite consists of several events with different senders, only the invitation of the bot itself matters
-        for event in state:
-            content: dict = events.content(event)
-            if event.get("type") == "m.room.member" and event.get("state_key") == self.user_id and content.get("membership") == "invite":
-                self.__inviters[room_id] = event.get("sender", "")
-                await self.__sink.on_invite(room_id, event.get("sender", ""), content.get("is_direct") is True)
-                return
+        # and is the only one. The other events come from the inviting server unchecked: with a second one, it could pretend
+        # that someone else has invited the bot
+        invites: list[dict] = [
+            event for event in state if isinstance(event, dict) and event.get("type") == "m.room.member" and event.get("state_key") == self.user_id
+        ]
+        senders: set[str] = {str(event.get("sender", "")) for event in invites}
+        if len(senders) > 1:
+            logger.warning(f"Rejecting the invite to {room_id}, as it names several senders: {', '.join(sorted(senders))}")
+            self.__run_in_background(self.leave(room_id))
+            return
+        invites = [event for event in invites if events.content(event).get("membership") == "invite"]
+        if invites:
+            self.__inviters[room_id] = invites[-1].get("sender", "")
+            await self.__sink.on_invite(room_id, invites[-1].get("sender", ""), events.content(invites[-1]).get("is_direct") is True)
 
     async def __sync(self) -> None:
         """Sync once and hand over what the sync brought"""
@@ -486,6 +531,7 @@ class RustBackend(Backend):
             logger.info(f"Continued from the last sync of matrix-nio, handing over the {len(response['events'])} events since")
         initial: bool = self.__initial_sync
         self.__initial_sync = False
+        self.__catching_up = since is not None
         await self.__on_sync(response, timeline=not initial)
 
     async def __on_sync(self, response: dict, timeline: bool = True) -> None:
@@ -525,19 +571,24 @@ class RustBackend(Backend):
         if self.__config.recovery_key:
             return self.__config.recovery_key
         try:
-            with open(os.path.join(self.__config.store_filepath, "recovery_key")) as file:
-                return file.read().strip() or None
-        except FileNotFoundError:
+            return (self.client.read_secret(os.path.join(self.__config.store_filepath, "recovery_key")) or "").strip() or None
+        except smith_matrix.RequestError as err:
+            logger.error(f"Could not read the recovery key: {err.args[0]}")
             return None
 
     def __save_recovery_key(self, key: str) -> None:
         path: str = os.path.join(self.__config.store_filepath, "recovery_key")
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w") as file:
-            file.write(key + "\n")
+        self.client.write_secret(path, key + "\n")
+        if self.__config.store_passphrase:
+            # it can't be read in the file
+            logger.warning(
+                f"Created the recovery key of {self.user_id}, encrypted with storage.store_passphrase in {os.path.abspath(path)}: with it, the "
+                "bot's keys can be restored if its store is lost. Show it with `main.py --show-recovery-key` and keep a copy outside the store."
+            )
+            return
         logger.warning(
-            f"Created the recovery key of {self.user_id}: {key} - with it, the bot's keys can be restored if its store is lost. Keep a copy "
-            f"outside the store: it's kept in {os.path.abspath(path)}, and can be set as matrix.recovery_key."
+            f"Created the recovery key of {self.user_id} in {os.path.abspath(path)}: with it, the bot's keys can be restored if its store is "
+            "lost. Keep a copy outside the store, it can be set as matrix.recovery_key."
         )
 
     async def __may_replace(self, what: str) -> bool:
@@ -719,7 +770,12 @@ class RustBackend(Backend):
                 # clients may still consider the old room the direct chat, while the user reads the new one
                 logger.info(f"{room_id} has been replaced by {current_room_id}, posting the emoji there too")
                 await self.__post(current_room_id, OLD_ROOM.format(room_id=room_id) + message)
+        elif kind == "identity_changed":
+            self.__identity_changed(user_id)
         elif kind == "done":
+            if user_id in self.__changed_identities:
+                self.__changed_identities.remove(user_id)
+                storedjson.write(self.__changed_identities_path, self.__changed_identities)
             logger.info(f"{user_id} has verified the bot with their device {report.get('device_id')}")
         elif kind == "cancelled":
             logger.info(f"The verification with {user_id} was cancelled: {report.get('reason')}")
