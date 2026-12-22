@@ -5,7 +5,7 @@ Patched dependencies
 
 `matrix-sdk/` is matrix-sdk 0.21.0 from crates.io (Apache-2.0, https://github.com/matrix-org/matrix-rust-sdk), its
 `src/`, `build.rs`, `Cargo.toml` and `README.md`, with `matrix-sdk.patch` applied. `Cargo.toml` (`[patch.crates-io]`)
-builds the module with it instead of the release on crates.io. The patch changes two things, and drops the integration
+builds the module with it instead of the release on crates.io. The patch changes three things, and drops the integration
 tests from `Cargo.toml`, which aren't vendored.
 
 **Encrypted reactions:** the patch makes matrix-sdk encrypt reactions (`m.reaction`) in encrypted rooms, like every other event: matrix-sdk sends
@@ -22,17 +22,23 @@ while the bot starts, so a bot which had it on would go on uploading its room ke
 through, uploads nothing with the setting; keys can still be downloaded, and turning the backup on again uploads the
 missing ones.
 
+**Logging in again with a password:** the patch lets a client which has a session log in again with a password as the same
+device, after its session ended: only its tokens are replaced, as matrix-sdk does for OAuth 2.0
+(`OAuth::load_session()`). Without it, matrix-sdk panics ("Client authentication data was already set", `set_session()`
+in `src/authentication/matrix/mod.rs`), which ends the bot.
+
 ### Upgrading matrix-sdk
 
 With every new release of matrix-sdk, check in its `src/room/futures.rs` (`prepare_message_like_event()`) and its
 changelog whether it still skips encrypting reactions, and in `src/encryption/backups/mod.rs` whether a backup can be
-stopped without deleting it:
+stopped without deleting it, and in `src/authentication/matrix/mod.rs` (`set_session()`) whether it still panics if the
+client has a session:
 
 Also check whether matrix-sdk-crypto still sends the deprecated `sender_key` and `device_id` with encrypted messages
 (MSC4381, `encrypt_inner()` in its `src/olm/group_sessions/outbound.rs`). They aren't patched out, as clients on
 matrix-nio, including those of the release tests, need them. Once it leaves them out, update `docs/MSCs.md`.
 
-- If neither part of the patch is needed anymore, remove `matrix-sdk/`, `matrix-sdk.patch` and the `[patch.crates-io]` entry in
+- If no part of the patch is needed anymore, remove `matrix-sdk/`, `matrix-sdk.patch` and the `[patch.crates-io]` entry in
   `Cargo.toml`, and this section.
 - Otherwise, replace `matrix-sdk/` with the new release and apply the patch again, adjusting it if needed:
   ```shell
