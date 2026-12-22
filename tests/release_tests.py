@@ -1343,6 +1343,26 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
         alice.readd_device(bot, device)
         await answers(" after logging in again", "Lunchtime doubly so")
 
+        # the session ends while the bot is stopped: it sets up its encryption after logging in again, so it accepts
+        # verification requests
+        await asyncio.to_thread(environment.stop_extra_bot, folder)
+        await delete_device(args, bot, device)
+        await asyncio.to_thread(environment.start_extra_bot, folder)
+        again = await output.wait(r"logging in again as (\S+):", wait=60)
+        ok = await output.wait(logged_in, after=again.end() if again else 0, wait=60)
+        check("password login: bot logs in again after its session ended while it was stopped", bool(again and ok) and again.group(1) == device, output.tail())
+        alice.readd_device(bot, device)
+        request: dict = {
+            "msgtype": "m.key.verification.request",
+            "body": "alice is requesting to verify your key, but your client does not support in-chat key verification.",
+            "to": bot,
+            "from_device": alice.client.device_id,
+            "methods": ["m.sas.v1"],
+        }
+        await alice.send(room, "", content=request)
+        requested = await output.wait(rf"{re.escape(alice.user_id)} requested verification in {re.escape(room)}", wait=15)
+        check("password login: bot accepts verification requests afterwards", bool(requested), output.tail())
+
         # a session as from OAuth 2.0 is planted: no homeserver of the environment has both logins
         await asyncio.to_thread(environment.stop_extra_bot, folder)
         with open(session_file) as f:

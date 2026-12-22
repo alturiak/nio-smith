@@ -436,9 +436,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `425/425 passed in <m:ss>`, with the key backup off one less
-   (`424/424`). Without the OAuth 2.0 part, the 43 checks of the [device code login](#device-code-login) and the
-   [browser login](#browser-login) are skipped: `382/382`, `381/381`.
+1. All checks print `PASS`, and the summary says `427/427 passed in <m:ss>`, with the key backup off one less
+   (`426/426`). Without the OAuth 2.0 part, the 43 checks of the [device code login](#device-code-login) and the
+   [browser login](#browser-login) are skipped: `384/384`, `383/383`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -3849,6 +3849,27 @@ The script deletes the bot's device through hs1's admin API, which ends its sess
 #### `password login: bot's device keys restored after logging in again`
 
 - Check: within 25s, alice's client finds the device's keys on the homeserver, signed by the bot's self-signing key.
+
+#### `password login: bot logs in again after its session ended while it was stopped`
+
+The script stops the bot, deletes its device and starts it again. Setting up the encryption fails first, as the session has
+ended:
+
+- Log:
+  ```
+  core.rust_backend [ERROR] Error while connected to the homeserver, trying again in 15s: Could not query the bot's cross-signing keys: ...
+  core.rust_backend [WARNING] The homeserver doesn't accept the bot's access token anymore, logging in again as {device}: Sync failed: ...
+  core.rust_backend [INFO] Logged in as @loginbot:localhost:8481
+  ```
+- Check: the last two lines, with the device from before.
+
+#### `password login: bot accepts verification requests afterwards`
+
+alice requests to verify the bot in the room, a direct chat as nobody else is in it. The bot only accepts if it has set up
+its encryption after logging in again.
+
+- Log: `core.rust_backend [INFO] @alice:localhost:8481 requested verification in {room}`
+- Check: the line within 15s.
 
 #### `switching to the password login: bot logs in as the same device`
 
