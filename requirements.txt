@@ -14,5 +14,4 @@ smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.2
 # minimum versions of indirect dependencies with fixed security issues
 certifi>=2026.10.18
 idna>=3.15
-soupsieve>=4.1
 urllib3>=2.8.0

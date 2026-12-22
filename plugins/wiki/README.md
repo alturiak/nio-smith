@@ -8,7 +8,7 @@ Lookup keywords in various online encyclopedias.
 Usage: `!wiki [LANG] <keyword>`  
 Lookup `keyword` on wikipedia in a given language. Defaults to `en`. Posts the article's title, linking to it, and the
 first three sentences of its summary. The article of that title is posted (ignoring case, following redirects), if
-there's none, the article wikipedia suggests for the keyword.
+there's none, the first one wikipedia's search finds, also for a misspelled keyword.
 
 Example: lookup "Retour vers le futur" on the French wikipedia  
 `!wiki fr Retour vers le futur`
@@ -28,6 +28,7 @@ Example: a keyword without an article
 `!wiki xyzzyabcdefg`
 > Error: No article found.
 
+If wikipedia refuses a request because of too many of them, the bot tries again up to two times.
 If wikipedia can't be reached, the bot answers `Error: Error connecting to wikipedia.`, if it answers with an error,
 `Error: Invalid response from wikipedia, try again later.`
 
@@ -51,3 +52,9 @@ Sensible defaults can be provided in `wiki.yaml`:
 
 ## External Requirements
 None
+
+## Tests
+`plugins/wiki/tests/test_wiki.py` checks the plugin against a local server answering like wikipedia's API:
+```
+.venv/bin/python plugins/wiki/tests/test_wiki.py
+```

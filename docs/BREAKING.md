@@ -24,8 +24,8 @@ that has never run on matrix-rust-sdk has to run v0.3 once first, which always m
 - `smith_api`: `ctx.bot.backend` is always `rust`, as is `FakeBot.backend` in tests (it was `nio`).
 - `requirements.txt` no longer installs matrix-nio, pycryptodome, vodozemac and aiofiles; uninstall them if nothing else
   needs them. The same goes for fuzzywuzzy and python-Levenshtein, replaced by rapidfuzz: without it, commands and names
-  have to match exactly. Plugins federation_status, friendly_frontends, rss and uptimerobot need aiohttp, which matrix-nio
-  installed before: install their `requirements.txt` (see [SETUP.md](SETUP.md#install-python-dependencies)), otherwise
+  have to match exactly. Plugins federation_status, friendly_frontends, rss, uptimerobot and wiki need aiohttp, which
+  matrix-nio installed before (wiki needs wikipedia no longer): install their `requirements.txt` (see [SETUP.md](SETUP.md#install-python-dependencies)), otherwise
   they're skipped with `Skipping plugin {name}, module aiohttp is missing.`
 
 ### The old plugin interface is removed

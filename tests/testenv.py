@@ -94,7 +94,7 @@ PLUGIN_MODULES = {
     "songlinks": ["requests", "yarl", "urlextract"],
     "translate": ["aiohttp"],
     "uptimerobot": ["aiohttp"],
-    "wiki": ["wikipedia"],
+    "wiki": ["aiohttp"],
     "xkcd": ["requests"],
     "youtube": ["requests", "yarl", "urlextract", "humanize"],
 }

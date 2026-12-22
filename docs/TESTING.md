@@ -2647,17 +2647,18 @@ runs.
 `!w futurama`
 
 - Reply: `m.notice` `[Futurama](https://en.wikipedia.org/wiki/Futurama): Futurama is an American animated science fiction sitcom ...`,
-  the article of that title (ignoring case), which the wikipedia library's suggestion would change to "futural", finding
-  no article. The suggestion is only asked if there's no article of that title.
+  the article of that title (ignoring case). Wikipedia's search is only asked if there's no article of that title.
 - Check: `^\[Futurama\]\(https://en\.wikipedia\.org/wiki/Futurama\): `, within 30s.
 
-Wikipedia occasionally refuses requests, answering with an error page instead of JSON. The check fails then, run the
-tests again:
+If wikipedia still refuses a request after trying again twice, the check fails, run the tests again:
 
-- Log: `plugins.wiki.wiki [WARNING] Invalid response from wikipedia: JSONDecodeError('Expecting value: line 1 column 1 (char 0)')`
+- Log: `plugins.wiki [WARNING] Invalid response from wikipedia: ValueError('HTTP status 429')`
 - Reply: `m.notice` `Error: Invalid response from wikipedia, try again later.`
 
-If it can't be reached at all: `plugins.wiki.wiki [WARNING] Could not connect to wikipedia: {error}` and `m.notice`
+What the plugin does with ambiguous or misspelled keywords, unknown languages and wikipedia's errors is checked by
+`plugins/wiki/tests/test_wiki.py`, against a local server answering like wikipedia's API.
+
+If it can't be reached at all: `plugins.wiki [WARNING] Could not connect to wikipedia: {error}` and `m.notice`
 `Error: Error connecting to wikipedia.`
 
 #### `xkcd in unencrypted room`

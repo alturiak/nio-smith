@@ -55,9 +55,9 @@ Until 1.0.0, aiohttp was installed with matrix-nio: it's listed by the plugins u
   - [yarl](https://pypi.org/project/yarl/)
   - [urlextract](https://pypi.org/project/urlextract/)
 - `translate`:
-  - [freetranslate](https://pypi.org/project/freetranslate/) to provide language detection and translation
+  - [aiohttp](https://pypi.org/project/aiohttp/) to query Google Translate
 - `wiki`:
-  - [wikipedia](https://pypi.org/project/wikipedia/) to interact with wikipedia
+  - [aiohttp](https://pypi.org/project/aiohttp/) to query wikipedia's API
 - `xkcd`:
   - [requests](https://pypi.org/project/requests/) to query xkcd's JSON API
 - `youtube`:

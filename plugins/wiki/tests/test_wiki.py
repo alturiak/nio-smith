@@ -1,0 +1,147 @@
+"""
+Checks of the wiki plugin against a local server answering like wikipedia's API, without a homeserver: articles,
+suggestions, ambiguous keywords, languages, and what wikipedia answers when it refuses requests.
+
+Run from nio-smith's repository, with the bot's virtualenv:
+    .venv/bin/python plugins/wiki/tests/test_wiki.py
+
+Exits with 1 if any check failed.
+"""
+
+import asyncio
+import os
+import sys
+
+from aiohttp import web
+
+sys.path.insert(0, os.getcwd())
+sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
+from smith_api.testing import FakeBot  # noqa: E402
+from wiki import wiki  # noqa: E402
+
+ROOM = "!heart-of-gold:example"
+FORD = "@ford:example"
+ARTICLES: dict[str, str] = {
+    "Towel": "A towel is about the most massively useful thing.\nAny hitchhiker carries one.",
+    "The Hitchhiker's Guide to the Galaxy": "Don't panic.",
+}
+DISAMBIGUATION = """{{wiktionary|Zaphod}}
+'''Zaphod''' may refer to:
+* [[wikt:zaphod|Zaphod]] in a dictionary
+* [[Zaphod Beeblebrox#Heads|Zaphod]], president of the galaxy, see [[Galaxy]]
+** the ship [[Heart of Gold]]
+* [[Heart of Gold]] again
+Not in the list: [[Vogon]]
+"""
+
+failures: list[str] = []
+
+
+def check(name: str, ok: bool, details: object = "") -> None:
+    print(f"{'PASS' if ok else 'FAIL'}: {name}{'' if ok else f' {details}'}")
+    if not ok:
+        failures.append(name)
+
+
+class Wikipedia:
+    """Answers the plugin's requests, `refusals` are the responses to give before that"""
+
+    def __init__(self) -> None:
+        self.url: str = ""
+        self.refusals: list[web.Response] = []
+        self.requests: list[web.Request] = []
+
+    async def handle(self, request: web.Request) -> web.Response:
+        self.requests.append(request)
+        if self.refusals:
+            return self.refusals.pop(0)
+        query = request.query
+        if query["action"] == "sitematrix":
+            wikis = [("en", False), ("de", False), ("aa", True)]
+            sites = {
+                str(i): {"code": code, "site": [{"url": f"{self.url}/{code}", "code": "wiki", **({"closed": True} if closed else {})}]}
+                for i, (code, closed) in enumerate(wikis)
+            }
+            return web.json_response({"sitematrix": {"count": 3, **sites}})
+        if query.get("list") == "search":
+            found: str = {"towels": "Towel", "hitchhiker's guide": "The Hitchhiker's Guide to the Galaxy"}.get(query["srsearch"], "")
+            info: dict = {"suggestion": "hitchhiker's guide"} if query["srsearch"] == "hitchikers gide" else {}
+            return web.json_response({"query": {"searchinfo": info, "search": [{"title": found}] if found else []}})
+        title: str = query["titles"][:1].upper() + query["titles"][1:]
+        if query["prop"] == "revisions":
+            return web.json_response({"query": {"pages": [{"revisions": [{"slots": {"main": {"content": DISAMBIGUATION}}}]}]}})
+        if title == "De:Towel":
+            return web.json_response({"query": {"interwiki": [{"title": "de:Towel", "iw": "de"}]}})
+        page: dict = {"title": title, "fullurl": f"{self.url}{request.path.removesuffix('/w/api.php')}/wiki/{title}"}
+        if title == "Zaphod":
+            page |= {"pageid": 2, "extract": "Zaphod may refer to:", "pageprops": {"disambiguation": ""}}
+        elif title in ARTICLES:
+            page |= {"pageid": 1, "extract": ARTICLES[title]}
+        else:
+            page["missing"] = True
+        return web.json_response({"query": {"pages": [page]}})
+
+
+async def main() -> None:
+    wikipedia = Wikipedia()
+    app = web.Application()
+    app.router.add_get("/{path:.*}", wikipedia.handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    wikipedia.url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+    wiki.LANGUAGES_URL = wikipedia.url
+    wiki.RETRY_SECONDS = 0
+
+    async def answers(command: str) -> list[str]:
+        bot = FakeBot(wiki.plugin, config=wiki.Config(), members={ROOM: {FORD: "Ford"}})
+        await bot.command(command, room_id=ROOM, sender=FORD)
+        return bot.texts()
+
+    async def expect(name: str, command: str, *expected: str) -> None:
+        texts: list[str] = await answers(command)
+        check(name, texts == list(expected), texts)
+
+    def towel(lang: str = "en") -> str:
+        return f"[Towel]({wikipedia.url}/{lang}/wiki/Towel): A towel is about the most massively useful thing. Any hitchhiker carries one."
+
+    refused = "Error: Invalid response from wikipedia, try again later."
+    try:
+        await expect("article of that title", "!w towel", towel())
+        check("says who it is", all(request.headers["User-Agent"] == wiki.USER_AGENT for request in wikipedia.requests))
+        await expect("German article", "!wd towel", towel("de"))
+        await expect("article in a given language", "!wiki DE towel", towel("de"))
+        await expect("article in the default language", "!wiki towel", towel())
+        warning = "Warning: invalid language specified, defaulting to en."
+        await expect("unknown language", "!wiki xx towel", warning, towel())
+        await expect("language of a closed wiki", "!wiki aa towel", warning, towel())
+        await expect("found by the search", "!w towels", towel())
+        guide = f"[The Hitchhiker's Guide to the Galaxy]({wikipedia.url}/en/wiki/The Hitchhiker's Guide to the Galaxy): Don't panic."
+        await expect("found with the suggested spelling", "!w hitchikers gide", guide)
+        await expect("no article", "!w xyzzy", "Error: No article found.")
+        await expect("title of another wiki", "!w de:towel", "Error: No article found.")
+        await expect("several titles", "!w towel|zaphod", "Error: No article found.")
+        await expect("ambiguous keyword", "!w zaphod", "Error: Disambiguation. You may want to try Zaphod Beeblebrox | Heart of Gold. ")
+
+        both = await asyncio.gather(answers("!w towel"), answers("!wd towel"))
+        check("lookups in two languages at once", both == [[towel()], [towel("de")]], both)
+
+        wikipedia.refusals = [web.Response(status=429, headers={"Retry-After": "0"}), web.Response(status=503)]
+        await expect("tried again after too many requests", "!w towel", towel())
+        wikipedia.refusals = [web.Response(status=429, headers={"Retry-After": "0"}) for _ in range(3)]
+        await expect("still too many requests", "!w towel", refused)
+        check("tried three times", not wikipedia.refusals)
+        wikipedia.refusals = [web.Response(text="<html>Too busy</html>", content_type="text/html")]
+        await expect("error page instead of JSON", "!w towel", refused)
+        wikipedia.refusals = [web.json_response({"error": {"code": "too-busy", "info": "Try again later"}})]
+        await expect("error of the API", "!w towel", refused)
+        wikipedia.refusals = [web.json_response([])]
+        await expect("unexpected JSON", "!w towel", refused)
+    finally:
+        await runner.cleanup()
+    await expect("not reachable", "!w towel", "Error: Error connecting to wikipedia.")
+
+
+asyncio.run(main())
+sys.exit(1 if failures else 0)
