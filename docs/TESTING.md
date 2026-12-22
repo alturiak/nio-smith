@@ -304,7 +304,8 @@ code change: it keeps test data and configuration, but updates the code.
 - `command_prefix: "!"`
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
-- `plugins.denylist: []`: the tests use the `sample` plugin, which the sample configuration doesn't load
+- `plugins.denylist: [translate]`: the tests use the `sample` plugin, which the sample configuration doesn't load. `translate`
+  is denied for now, as Google Translate refuses the bot's requests (see its checks below)
 
 The plugins' sample configurations are used as they are, except for:
 - `plugins/dates/dates.yaml`: `reminder_time: "00:00"`, so that the reminders of dates added for today are posted right
@@ -2896,6 +2897,10 @@ alice in previews: `!translate de xx`, `!translate de en`, `Guten Morgen, wie ge
   `(?i)good morning.*towel` within 30s, both sentences being translated, `^Translations disabled$`, `(?i)towel` within
   30s without enabling translations, the message replied to being read from the encrypted room, no reply to
   `Keine Panik!` within 6s
+
+**Skipped for now:** Google Translate refuses the bot's requests since 2026-12-22 (status 429), and repeating them could make
+it worse. The plugin is denied in the test bot's configuration (`tests/testenv.py`) and `TEST_TRANSLATE` in
+`tests/release_tests.py` is off. Change both together.
 
 This uses Google Translate. If it can't be reached, the bot answers the message with `Error in backend translation module.
 Translations disabled.`, and the checks of translations fail. Run the tests again.

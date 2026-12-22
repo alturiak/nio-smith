@@ -79,6 +79,8 @@ MEMBERSHIP_WAIT = 120
 # links, are waited for longer by their checks
 NO_REPLY_WAIT = 3
 NO_REPLY_WAIT_REMOTE = 6
+# Google Translate refuses the bot's requests since 2026-12-22, testenv.py denies the plugin: change both together
+TEST_TRANSLATE: bool = False
 # an admin of hs1 set up by tests/testenv.py, its password is its name: messages aren't rate-limited in the test
 # environment, except the bot's in the check of how it copes with the rate limit, see message_rate_limit()
 ADMIN = "admin"
@@ -2419,17 +2421,18 @@ async def run(args) -> bool:
         check("friendly_frontends posts links added by an edit", ok, text(events))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
-        await expect("translate invalid language", alice, previews, "translate de xx", r"^Invalid language specified\.$")
-        await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
-        events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?", wait=30)
-        check("translate translates messages", bool(re.search(r"(?i)good morning.*towel", text(events), re.S)), text(events))
-        await expect("translate disabled", alice, previews, "translate", r"^Translations disabled$", wait=30)
-        await alice.ask(previews, "Wo ist mein Handtuch?", wait=1)
-        reply = {"msgtype": "m.text", "body": f"{p}translate", "m.relates_to": {"m.in_reply_to": {"event_id": alice.last_sent}}}
-        events = await alice.ask(previews, "", wait=30, content=reply)
-        check("translate translates a message replied to", bool(re.search(r"(?i)towel", text(events))) and "enabled" not in text(events), text(events))
-        events = await alice.ask(previews, "Keine Panik!", wait=6)
-        check("translate keeps translations disabled after a reply", not events, text(events))
+        if TEST_TRANSLATE:
+            await expect("translate invalid language", alice, previews, "translate de xx", r"^Invalid language specified\.$")
+            await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
+            events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?", wait=30)
+            check("translate translates messages", bool(re.search(r"(?i)good morning.*towel", text(events), re.S)), text(events))
+            await expect("translate disabled", alice, previews, "translate", r"^Translations disabled$", wait=30)
+            await alice.ask(previews, "Wo ist mein Handtuch?", wait=1)
+            reply = {"msgtype": "m.text", "body": f"{p}translate", "m.relates_to": {"m.in_reply_to": {"event_id": alice.last_sent}}}
+            events = await alice.ask(previews, "", wait=30, content=reply)
+            check("translate translates a message replied to", bool(re.search(r"(?i)towel", text(events))) and "enabled" not in text(events), text(events))
+            events = await alice.ask(previews, "Keine Panik!", wait=6)
+            check("translate keeps translations disabled after a reply", not events, text(events))
 
         # these need accounts for more than that
         await expect("youtube enabled", alice, previews, "youtube", r"^Automatic youtube previews enabled\.$")

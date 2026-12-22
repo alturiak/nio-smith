@@ -617,7 +617,11 @@ class Environment:
         config.setdefault("room_upgrades", {})["leave_old_room"] = True
         # the tests use the sample plugin, which checks the parts of smith_api other plugins don't use yet. projects_new,
         # which replaced projects, was denied by environments set up with the projects plugin
-        config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name not in ("sample", "projects", "projects_new")]
+        allowed: set[str] = {"sample", "projects", "projects_new", "translate"}
+        config["plugins"]["denylist"] = [name for name in config["plugins"].get("denylist") or [] if name not in allowed]
+        # Google Translate refuses the bot's requests since 2026-12-22 (429), further ones could make it worse: not loaded
+        # until that's solved. Together with TEST_TRANSLATE in release_tests.py
+        config["plugins"]["denylist"].append("translate")
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
