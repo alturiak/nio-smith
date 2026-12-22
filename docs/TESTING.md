@@ -1282,6 +1282,11 @@ a list as `key`, then `!echo still here`.
 - Reply: `m.notice` `Malformed argument! Use 1d6, 3d10 etc.`
 - Check: `Malformed argument`
 
+#### `roll with too many digits`, `pick from a range with step 0`, `pick from a huge range`
+
+alice in main: `!roll 1d6+` with 4300 digits is refused with `Number of sides or modifier too large!`; `!pick 1..5;0` and
+`!pick 1..` with 400 digits aren't ranges, the text itself is picked.
+
 #### `roll without dice`
 
 `!roll`

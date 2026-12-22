@@ -1358,6 +1358,9 @@ async def run(args) -> bool:
         await expect("pick with the sender's name", alice, main, "pick nose", r"^Eeeew! alice, do that somewhere private!$")
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
+        await expect("roll with too many digits", alice, main, f"roll 1d6+{'9' * 4300}", r"^Number of sides or modifier too large!")
+        await expect("pick from a range with step 0", alice, main, "pick 1..5;0", r"\*\*1\.\.5;0\*\*")
+        await expect("pick from a huge range", alice, main, f"pick 1..{'9' * 400}", r"\*\*1\.\.9+\*\*")
         await expect("roll without dice", alice, main, "roll", rf"^`<dice>` is missing\.\s+Usage: `{re.escape(p)}roll <dice> \[<comment> \.\.\.\]`$")
 
         async def measure(condition: str) -> list:
