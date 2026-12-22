@@ -326,6 +326,23 @@ async def check_address(url: str, allow_private: bool):
             raise FeedError(f"{parts.hostname} is not a public address")
 
 
+class PublicResolver(aiohttp.ThreadedResolver):
+    """
+    Resolves host names for connections, refusing non-public addresses: check_address() resolves the name separately, a server
+    could give it another address than the connection
+    """
+
+    async def resolve(self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET) -> list[Any]:
+        results = await super().resolve(host, port, family)
+        if not all(ipaddress.ip_address(result["host"].split("%")[0]).is_global for result in results):
+            raise OSError(f"{host} is not a public address")
+        return results
+
+
+def connector(allow_private: bool) -> aiohttp.TCPConnector:
+    return aiohttp.TCPConnector() if allow_private else aiohttp.TCPConnector(resolver=PublicResolver())
+
+
 async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, modified: str | None = None) -> tuple[Any, str | None, str | None] | None:
     """
     Fetch and parse a feed
@@ -344,7 +361,9 @@ async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, mod
         headers["If-Modified-Since"] = modified
 
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers) as session:
+        async with aiohttp.ClientSession(
+            connector=connector(allow_private), timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers
+        ) as session:
             # redirects are followed here, so that their targets are checked as well
             for _ in range(MAX_REDIRECTS + 1):
                 await check_address(url, allow_private)
