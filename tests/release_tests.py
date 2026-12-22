@@ -28,6 +28,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Awaitable, Callable
 
 from nio import (
@@ -50,7 +52,7 @@ import yaml
 from aiohttp import ClientSession, web
 from xml.sax.saxutils import escape as xml_escape
 from email.utils import formatdate
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from crosssigning import KEY_USAGES, CrossSigning, SigningKey, decode_base64, verify_signature  # noqa: E402
@@ -1038,17 +1040,38 @@ class BotOutput:
             await asyncio.sleep(0.5)
 
 
-async def device_code_login(check: "Check", environment: testenv.Environment, alice: "User", p: str, stamp: str):
+def request_status(url: str, method: str = "GET") -> int | None:
+    """:return: the HTTP status of the response, None if there's no connection"""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method=method), timeout=10) as response:
+            return response.status
+    except urllib.error.HTTPError as err:
+        return err.code
+    except OSError:
+        return None
+
+
+async def oauth_login(check: "Check", environment: testenv.Environment, alice: "User", p: str, stamp: str, method: str):
     """
-    Checks of the bot logging in to hs3 with a device code (MSC4341): denied, approved, restored after a restart,
-    refreshing its access token, logging in again as the same device after its session ended
+    Checks of a bot logging in to hs3 with a device code (MSC4341) or a browser (MSC2964): denied, approved, restored after a
+    restart, refreshing its access token, logging in again as the same device after its session ended, registering again,
+    after matrix.login changed
+    :param method: matrix.login, `device_code` or `browser`
     """
 
-    bot: str = environment.oauth_bot_id
-    folder: str = testenv.OAUTH_BOT_DIR
+    browser: bool = method == "browser"
+    login: str = "browser login" if browser else "device code login"
+    account: str = testenv.BROWSER_BOT if browser else testenv.OAUTH_BOT
+    folder: str = testenv.BROWSER_BOT_DIR if browser else testenv.OAUTH_BOT_DIR
+    bot: str = f"@{account}:{environment.server_name(3)}"
+    matrix: dict = {"user_id": bot, "homeserver_url": environment.client_url(3), "device_name": f"nio-smith-{method}"}
     output = BotOutput(environment, folder)
     alice.bots.add(bot)
     code_line: str = rf"Log in the bot as {re.escape(bot)}: open (\S+) in a browser, log in as {re.escape(bot)} and enter the code (\w+)"
+    address_line: str = rf"Log in the bot as {re.escape(bot)}: open (\S+) in a browser and log in as {re.escape(bot)}, within"
+    login_line: str = address_line if browser else code_line
+    # the codes the bot got from the browser, which it mustn't log
+    secrets: list[str] = []
     logged_in: str = rf"Logged in as {re.escape(bot)}$"
     session_file: str = environment.extra_bot_file(folder, "store", "rust", "session.json")
 
@@ -1056,64 +1079,114 @@ async def device_code_login(check: "Check", environment: testenv.Environment, al
         events = await alice.ask(room, f"{p}echo {words}", wait=FEDERATION_WAIT, until=lambda events: words in text(events))
         check(name, bool(re.search(rf"^{re.escape(words)}$", text(events), re.M)), text(events))
 
-    async def log_in(approve: bool = True, after: int = 0, wait: float = 240) -> str | None:
-        """:return: the URL the bot logged, after approving or denying the login with the code it logged"""
-        found = await output.wait(code_line, after=after, wait=wait)
+    async def log_in(approve: bool = True, after: int = 0, wait: float = 240, user: str = account, by_browser: bool = browser) -> str | None:
+        """:return: the URL the bot logged, after approving or denying the login there"""
+        found = await output.wait(address_line if by_browser else code_line, after=after, wait=wait)
         if not found:
             return None
-        await asyncio.to_thread(environment.approve_device_login, found.group(2), not approve)
+        if by_browser:
+            address: str = await asyncio.to_thread(environment.answer_browser_login, found.group(1), user, not approve)
+            secrets.extend(re.findall(r"[?&]code=([^&]+)", address))
+            if approve and user == account and not refusals:
+                refusals.update(await asyncio.to_thread(refused_requests, address))
+            answers.append(await asyncio.to_thread(request_status, address))
+            ports.append(urlsplit(address).port)
+        else:
+            await asyncio.to_thread(environment.approve_device_login, found.group(2), not approve, user)
         return found.group(1)
+
+    async def start(new_store: bool = False):
+        """Start the bot, keeping its output so far, which the start overwrites"""
+        await asyncio.to_thread(environment.stop_extra_bot, folder)
+        outputs.append(output.text())
+        await asyncio.to_thread(environment.start_extra_bot, folder, new_store)
+
+    # the bot's output of its earlier starts
+    outputs: list[str] = []
+    # of the login with a browser: how the bot answered requests which aren't the login's, the answers to the login's, the ports
+    refusals: dict[str, int | None] = {}
+    answers: list[int | None] = []
+    ports: list[int | None] = []
+
+    def refused_requests(address: str) -> dict[str, int | None]:
+        parts = urlsplit(address)
+        base: str = f"http://{parts.netloc}"
+        return {
+            "no state": request_status(f"{base}/?code=1"),
+            "wrong state": request_status(f"{base}/?code=1&state=wrong"),
+            "two states": request_status(f"{address}&state=wrong"),
+            "other path": request_status(f"{base}/favicon.ico?{parts.query}"),
+            "POST": request_status(address, "POST"),
+            "other address": request_status(f"http://127.0.0.2:{parts.port}/?{parts.query}"),
+        }
 
     try:
         # sessions of earlier runs end, so the bot is the account's only session
         await asyncio.to_thread(environment.stop_extra_bot, folder)
-        await asyncio.to_thread(environment.end_oauth_bot_sessions)
+        await asyncio.to_thread(environment.register_mas_user, account)
+        await asyncio.to_thread(environment.end_oauth_bot_sessions, account)
+        environment.configure_extra_bot(folder, login=method, **matrix)
 
         # denied
-        await asyncio.to_thread(environment.start_extra_bot, folder, True)
+        await start(new_store=True)
         url: str | None = await log_in(approve=False)
-        check("device code login: bot logs the URL and the code", url == f"{environment.mas_url}/link", output.tail())
+        expected_url: str = f"{environment.mas_url}/authorize?" if browser else f"{environment.mas_url}/link"
+        check(f"{login}: bot logs the URL{'' if browser else ' and the code'}", (url or "").startswith(expected_url), output.tail())
         denied = await output.wait(r"The login of the bot as .* has been denied", wait=30)
         stopped: bool = await wait_for(lambda: as_awaitable(not environment.extra_bot_running(folder)), wait=30)
-        check("device code login denied: bot stops", bool(denied) and stopped, output.tail())
+        check(f"{login} denied: bot stops", bool(denied) and stopped, output.tail())
+
+        # approved by another account, as the browser was logged in with it: the bot logs out again and stops
+        await asyncio.to_thread(environment.register_mas_user, testenv.WRONG_ACCOUNT)
+        await start(new_store=True)
+        await log_in(user=testenv.WRONG_ACCOUNT)
+        wrong = await output.wait(rf"approved as @{testenv.WRONG_ACCOUNT}:\S+ not as {re.escape(bot)}", wait=30)
+        stopped = await wait_for(lambda: as_awaitable(not environment.extra_bot_running(folder)), wait=30)
+        check(f"{login} by another account: bot stops without a session", bool(wrong) and stopped and not os.path.exists(session_file), output.tail())
 
         # approved, as a new device, uploading cross-signing keys without a password. Replacing those of an earlier run needs
         # the admin's approval (MSC4312), unless the last replacement was less than 10 minutes ago
-        await asyncio.to_thread(environment.start_extra_bot, folder, True)
+        await start()
         await log_in()
         approval_needed = await output.wait(rf"{logged_in}|needs an admin's approval", wait=120)
         if approval_needed and "approval" in approval_needed.group(0):
-            await asyncio.to_thread(environment.allow_cross_signing_reset)
+            await asyncio.to_thread(environment.allow_cross_signing_reset, account)
         ok = await output.wait(logged_in, wait=120)
         device = re.search(r"Logged in as a new device (\S+)", output.text())
-        check("device code login: bot logs in once approved", bool(ok) and bool(device), output.tail())
-        check("device code login: bot names its device", "Could not rename the bot's device" not in output.text(), output.tail())
+        check(f"{login}: bot logs in once approved", bool(ok) and bool(device), output.tail())
+        if browser:
+            expected: dict[str, int | None] = {"no state": 400, "wrong state": 400, "two states": 400, "other path": 404, "POST": 405, "other address": None}
+            check(f"{login}: other requests refused while it's waiting", refusals == expected, str(refusals))
+            check(f"{login}: browser gets an answer", answers == [200] * 3, str(answers))
+            closed: bool = await asyncio.to_thread(request_status, f"http://127.0.0.1:{ports[-1]}/") is None
+            check(f"{login}: port closed afterwards", closed, str(ports))
+        check(f"{login}: bot names its device", "Could not rename the bot's device" not in output.text(), output.tail())
         unsigned: list[str] | None = await alice.unsigned_devices(bot)
-        check("device code login: bot's device is cross-signed", unsigned == [], str(unsigned))
+        check(f"{login}: bot's device is cross-signed", unsigned == [], str(unsigned))
         room: str = await alice.create_room(f"device code {stamp}", [bot])
         await wait_for(lambda: alice.is_member(room, bot, "join"), wait=MEMBERSHIP_WAIT)
-        await echo("device code login: bot answers", room, "So long, and thanks for all the fish")
+        await echo(f"{login}: bot answers", room, "So long, and thanks for all the fish")
 
         # restarted: the session is restored, without a new login
-        await asyncio.to_thread(environment.start_extra_bot, folder)
+        await start()
         ok = await output.wait(logged_in, wait=60)
-        check("device code login: session restored after a restart", bool(ok) and not re.search(code_line, output.text()), output.tail())
-        await echo("device code login: bot answers after a restart", room, "Don't panic")
+        check(f"{login}: session restored after a restart", bool(ok) and not re.search(login_line, output.text()), output.tail())
+        await echo(f"{login}: bot answers after a restart", room, "Don't panic")
 
         # the access token expires: the bot refreshes it and saves the session
         saved: float = os.path.getmtime(session_file)
         await asyncio.sleep(testenv.MAS_ACCESS_TOKEN_TTL + 10)
-        await echo("device code login: bot answers after its access token expired", room, "Mostly harmless")
-        check("device code login: refreshed access token saved", os.path.getmtime(session_file) > saved, session_file)
+        await echo(f"{login}: bot answers after its access token expired", room, "Mostly harmless")
+        check(f"{login}: refreshed access token saved", os.path.getmtime(session_file) > saved, session_file)
 
         # the session ends, e.g. revoked by an admin: the bot logs in again as the same device, keeping its keys
         after: int = len(output.text())
-        await asyncio.to_thread(environment.end_oauth_bot_sessions)
+        await asyncio.to_thread(environment.end_oauth_bot_sessions, account)
         url = await log_in(after=after)
         again = await output.wait(r"logging in again as (\S+):", after=after, wait=10)
         ok = await output.wait(logged_in, after=after, wait=120)
         same: bool = bool(again and device and again.group(1) == device.group(1))
-        check("device code login: bot logs in again as the same device after its session ended", bool(url and ok) and same, output.tail())
+        check(f"{login}: bot logs in again as the same device after its session ended", bool(url and ok) and same, output.tail())
 
         # logging out deleted the device with its keys on the homeserver: the bot uploads them again, cross-signed
         async def device_restored() -> bool:
@@ -1121,38 +1194,67 @@ async def device_code_login(check: "Check", environment: testenv.Environment, al
             return unsigned == [] and device is not None and await alice.has_device(bot, device.group(1))
 
         restored: bool = await wait_for(device_restored, wait=FEDERATION_WAIT)
-        check("device code login: bot's device keys restored after logging in again", restored, output.tail())
+        check(f"{login}: bot's device keys restored after logging in again", restored, output.tail())
         if device:
             alice.readd_device(bot, device.group(1))
-        await echo("device code login: bot answers after logging in again", room, "Share and enjoy")
+        await echo(f"{login}: bot answers after logging in again", room, "Share and enjoy")
+
+        # matrix.login changed: the client registered for device codes can't log in with a browser, so the bot registers again and
+        # logs in as the same device. The one registered for the login with a browser can do both, so the session goes on
+        other: str = "device_code" if browser else "browser"
+        environment.configure_extra_bot(folder, login=other, **matrix)
+        await start()
+        if browser:
+            ok = await output.wait(logged_in, wait=60)
+            check("switching from the browser to device codes: session goes on", bool(ok) and not re.search(code_line, output.text()), output.tail())
+        else:
+            url = await log_in(by_browser=True)
+            ok = await output.wait(logged_in, wait=60)
+            again = re.search(r"can't go on with matrix.login: browser, logging in again as (\S+)", output.text())
+            same = bool(again and device and again.group(1) == device.group(1))
+            check("switching from device codes to the browser: bot logs in as the same device", bool(url and ok) and same, output.tail())
+        await echo(f"{login}: bot answers after switching to {other}", room, "Resistance is useless")
+        # and back
+        environment.configure_extra_bot(folder, login=method, **matrix)
+        await start()
+        ok = await output.wait(logged_in, wait=60)
+        check(f"{login}: session goes on after switching to {other} and back", bool(ok) and not re.search(login_line, output.text()), output.tail())
 
         # the OAuth 2.0 server doesn't know the bot's client anymore, e.g. as it was set up again: the bot registers again
         await asyncio.to_thread(environment.stop_extra_bot, folder)
         client_file: str = environment.extra_bot_file(folder, "store", "rust", "oauth_client.json")
         with open(client_file) as f:
             clients: dict = json.load(f)
-        with open(client_file, "w") as f:
-            json.dump(dict.fromkeys(clients, UNKNOWN_CLIENT), f)
-        os.remove(session_file)
-        await asyncio.to_thread(environment.start_extra_bot, folder)
-        url = await log_in(wait=90)
+
+        def new_store(files: dict[str, dict]):
+            shutil.rmtree(environment.extra_bot_file(folder, "store"))
+            os.makedirs(os.path.dirname(client_file))
+            for path, content in files.items():
+                with open(path, "w") as f:
+                    json.dump(content, f)
+
+        unknown: dict | str = {"client_id": UNKNOWN_CLIENT, "browser": True} if browser else UNKNOWN_CLIENT
+        new_store({client_file: dict.fromkeys(clients, unknown)})
+        await start()
+        url = await log_in(wait=30)
+        device = await output.wait(r"Logged in as a new device (\S+)", wait=60)
         with open(client_file) as f:
             registered: str = f.read()
-        check("device code login: bot registers again if the server doesn't know it", bool(url) and UNKNOWN_CLIENT not in registered, output.tail())
+        check(f"{login}: bot registers again if the server doesn't know it", bool(url and device) and UNKNOWN_CLIENT not in registered, output.tail())
 
         # matrix.login changed from password: a session as from a password login is planted, which hs3 doesn't offer. It has a
         # new store, as the keys of a device can't be planted
         await asyncio.to_thread(environment.stop_extra_bot, folder)
-        shutil.rmtree(environment.extra_bot_file(folder, "store"))
-        os.makedirs(os.path.dirname(session_file))
-        planted: dict = await asyncio.to_thread(environment.oauth_bot_password_session, f"PW{int(time.time())}")
-        with open(session_file, "w") as f:
-            json.dump(planted, f)
-        await asyncio.to_thread(environment.start_extra_bot, folder)
+        planted: dict = await asyncio.to_thread(environment.oauth_bot_password_session, account, f"PW{int(time.time())}")
+        new_store({session_file: planted})
+        await start()
         url = await log_in()
-        switched = re.search(rf"logging in again as {planted['device_id']}, as matrix.login changed", output.text())
+        switched = re.search(rf"can't go on with matrix.login: {method}, logging in again as {planted['device_id']}", output.text())
         ok = await output.wait(rf"Logged in as {planted['device_id']}$", wait=60)
-        check("switching to the device code login: bot logs in as the same device", bool(url and switched and ok), output.tail())
+        check(f"switching from a password to the {login}: bot logs in as the same device", bool(url and switched and ok), output.tail())
+
+        everything: str = "\n".join([*outputs, output.text()])
+        check(f"{login}: no code from the browser in the bot's output", bool(secrets) and not any(s in everything for s in secrets), str(len(secrets)))
     finally:
         await asyncio.to_thread(environment.stop_extra_bot, folder)
         alice.bots.discard(bot)
@@ -1247,7 +1349,7 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
             json.dump({"auth": "oauth", "session": {**saved, "refresh_token": None, "client_id": "planted"}}, f)
         await asyncio.to_thread(environment.start_extra_bot, folder)
         ok = await output.wait(logged_in, wait=60)
-        switched = re.search(rf"logging in again as {re.escape(device)}, as matrix.login changed", output.text())
+        switched = re.search(rf"can't go on with matrix.login: password, logging in again as {re.escape(device)}", output.text())
         with open(session_file) as f:
             saved = json.load(f)
         check("switching to the password login: bot logs in as the same device", bool(ok and switched) and saved.get("device_id") == device, output.tail())
@@ -1299,13 +1401,14 @@ async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
 
 
 async def logins(check: "Check", environment: testenv.Environment, alice: "User", args, stamp: str):
-    """The checks of all logins, each with a bot instance of its own"""
+    """The checks of all logins, at the same time, each with a bot instance and an account of its own"""
 
-    await password_login(check, environment, alice, args, stamp)
+    checks: list = [password_login(check, environment, alice, args, stamp)]
     if environment.oauth:
-        await device_code_login(check, environment, alice, args.prefix, stamp)
+        checks += [oauth_login(check, environment, alice, args.prefix, stamp, method) for method in ("device_code", "browser")]
     else:
         print("Skipping the checks of the OAuth 2.0 logins: the test environment has no OAuth 2.0 part (hs3 with MAS), see docs/TESTING.md")
+    await asyncio.gather(*checks)
 
 
 async def run_logins(args) -> bool:

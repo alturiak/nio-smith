@@ -10,8 +10,9 @@ from core.scheduler import timezone
 
 logger = logging.getLogger()
 
-# how the bot logs in (matrix.login): with its password, or with the device authorization grant (MSC4341)
-LOGIN_METHODS: tuple[str, ...] = ("password", "device_code")
+# how the bot logs in (matrix.login): with its password, or with OAuth 2.0, by the device authorization grant (MSC4341) or
+# the authorization code grant (MSC2964)
+LOGIN_METHODS: tuple[str, ...] = ("password", "device_code", "browser")
 
 
 class Config:
@@ -69,11 +70,15 @@ class Config:
         if not re.match("@.*:.*", self.user_id):
             raise ConfigError("matrix.user_id must be in the form @name:domain")
 
-        # how the bot logs in: with its password, or with the device authorization grant (MSC4341) on homeservers using
-        # OAuth 2.0, where an admin approves the login in a browser
+        # how the bot logs in: with its password, or on homeservers using OAuth 2.0 with a device code (MSC4341) or a browser
+        # (MSC2964), where an admin approves the login in a browser
         self.login_method: str = self._get_cfg(["matrix", "login"], default="password", required=False)
         if self.login_method not in LOGIN_METHODS:
             raise ConfigError(f"matrix.login must be one of {', '.join(LOGIN_METHODS)}, not {self.login_method}")
+        # with `browser`: the port of 127.0.0.1 the browser is sent to after the approval, any free one if 0
+        self.login_port: int = self._get_cfg(["matrix", "login_port"], default=0, required=False)
+        if not isinstance(self.login_port, int) or isinstance(self.login_port, bool) or not 0 <= self.login_port <= 65535:
+            raise ConfigError(f"matrix.login_port must be a port number, not {self.login_port}")
         self.user_password: str | None = self._get_cfg(["matrix", "user_password"], required=self.login_method == "password")
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
         # the Matrix client, which is always the Rust module on matrix-rust-sdk (core/rust_backend.py) since 1.0.0 removed matrix-nio

@@ -7,7 +7,8 @@ use matrix_sdk::{
     authentication::{
         matrix::MatrixSession,
         oauth::{
-            ClientId, ClientRegistrationData, DeviceCodeLogin, DeviceCodeLoginError, OAuthSession,
+            ClientId, ClientRegistrationData, CsrfToken, DeviceCodeLogin, DeviceCodeLoginError, OAuth, OAuthError, OAuthSession,
+            error::{BasicErrorResponseType, OAuthAuthorizationCodeError, RequestTokenError},
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
@@ -20,6 +21,7 @@ use matrix_sdk::{
         events::{relation::RelationType, room::power_levels::UserPowerLevel},
         serde::Raw,
     },
+    utils::UrlOrQuery,
 };
 use matrix_sdk_base::crypto::{
     CollectStrategy, DecryptionSettings, TrustRequirement,
@@ -43,9 +45,11 @@ use crate::{
 
 /// the session of the client (access token, device), next to the SDK's store
 const SESSION_FILE: &str = "session.json";
-/// the client ID the bot registered with the homeserver's OAuth 2.0 server, by the server's issuer: kept across logins,
-/// so logging in again doesn't register another client
+/// the client the bot registered with the homeserver's OAuth 2.0 server, by the server's issuer: kept across logins, so
+/// logging in again doesn't register another client. See RegisteredClient
 const OAUTH_CLIENT_FILE: &str = "oauth_client.json";
+/// the redirect URI registered for the login with a browser: the server has to allow any port with it (RFC 8252, 7.3)
+const REDIRECT_URI: &str = "http://127.0.0.1/";
 /// the client's URI registered with the OAuth 2.0 server, shown to the user approving the login
 const CLIENT_URI: &str = "https://code.pack.rocks/alturiak/nio-smith";
 /// timeout of requests made without the SDK
@@ -61,7 +65,9 @@ pub struct Inner {
     report_receiver: Mutex<UnboundedReceiver<Value>>,
     /// a login with the device authorization grant waiting for the user's approval, see start_device_login()
     device_login: Mutex<Option<DeviceCodeLogin>>,
-    /// the device of a saved session that wasn't restored, being of the other kind of login, see open()
+    /// the state of a login with a browser waiting for the user's approval, see start_browser_login()
+    browser_login: Mutex<Option<CsrfToken>>,
+    /// the device of a saved session that wasn't restored, as it can't go on with the configured login, see open()
     previous_device_id: Option<String>,
 }
 
@@ -218,25 +224,136 @@ fn saved_session(text: &str) -> Result<AuthSession, serde_json::Error> {
     Ok(AuthSession::Matrix(serde_json::from_value::<MatrixSession>(value)?))
 }
 
-/// The client metadata registered with the OAuth 2.0 server: a native client using the device authorization grant,
-/// named after the bot's device
-fn client_metadata(device_name: &str) -> PyResult<Raw<ClientMetadata>> {
+/// An entry of OAUTH_CLIENT_FILE
+#[derive(Clone, Debug, PartialEq)]
+enum RegisteredClient {
+    /// a client ID: registered for the device authorization grant only, by the login with a device code
+    DeviceCode(String),
+    /// {"client_id": ..., "browser": true}: registered for the login with a browser too
+    Browser(String),
+    /// null: the server refused the client, e.g. as it was set up again. A session of it isn't restored, as the SDK can't
+    /// give a client another ID
+    Refused,
+}
+
+impl RegisteredClient {
+    fn parse(value: &Value) -> Option<Self> {
+        match value {
+            Value::Null => Some(Self::Refused),
+            Value::String(id) => Some(Self::DeviceCode(id.clone())),
+            Value::Object(client) if client.get("browser") == Some(&Value::Bool(true)) => {
+                client.get("client_id").and_then(Value::as_str).map(|id| Self::Browser(id.to_owned()))
+            }
+            _ => None,
+        }
+    }
+
+    fn json(&self) -> Value {
+        match self {
+            Self::DeviceCode(id) => json!(id),
+            Self::Browser(id) => json!({"client_id": id, "browser": true}),
+            Self::Refused => Value::Null,
+        }
+    }
+
+    /// The client ID, if the client can be used for the login
+    fn id_for(&self, browser: bool) -> Option<&str> {
+        match self {
+            Self::DeviceCode(id) if !browser => Some(id),
+            Self::Browser(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// The clients in OAUTH_CLIENT_FILE by issuer, none if there's no such file
+fn registered_clients(store: &std::path::Path) -> HashMap<String, RegisteredClient> {
+    std::fs::read_to_string(store.join(OAUTH_CLIENT_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<HashMap<String, Value>>(&text).ok())
+        .map(|clients| clients.iter().filter_map(|(issuer, client)| Some((issuer.clone(), RegisteredClient::parse(client)?))).collect())
+        .unwrap_or_default()
+}
+
+fn save_client(store: &std::path::Path, issuer: &str, client: &RegisteredClient) -> PyResult<()> {
+    write_private(&store.join(OAUTH_CLIENT_FILE), &json!({issuer: client.json()}).to_string())
+}
+
+/// Whether a saved session of an OAuth 2.0 login can go on with the login the bot is configured for. Not if the server
+/// refused its client, nor with a browser if the client isn't registered for that: the bot couldn't log in again as the
+/// same device once the session ends. With a device code, a client missing in the file doesn't matter.
+fn oauth_session_usable(clients: &HashMap<String, RegisteredClient>, client_id: &str, browser: bool) -> bool {
+    if clients.values().any(|client| *client == RegisteredClient::Refused) {
+        return false;
+    }
+    !browser || clients.values().any(|client| client.id_for(true) == Some(client_id))
+}
+
+/// The client metadata registered with the OAuth 2.0 server: a native client, named after the bot's device
+fn client_metadata(device_name: &str, grants: Vec<OAuthGrantType>) -> PyResult<Raw<ClientMetadata>> {
     let uri = url::Url::parse(CLIENT_URI).map_err(error)?;
-    let mut metadata = ClientMetadata::new(ApplicationType::Native, vec![OAuthGrantType::DeviceCode], Localized::new(uri, None));
+    let mut metadata = ClientMetadata::new(ApplicationType::Native, grants, Localized::new(uri, None));
     metadata.client_name = Some(Localized::new(device_name.to_owned(), None));
     Raw::new(&metadata).map_err(error)
 }
 
+/// How to register the bot, or the client it has registered before
+fn registration(metadata: Raw<ClientMetadata>, issuer: &url::Url, client_id: Option<&str>) -> ClientRegistrationData {
+    let mut registration = ClientRegistrationData::new(metadata);
+    if let Some(client_id) = client_id {
+        registration.static_registrations = Some(HashMap::from([(issuer.clone(), ClientId::new(client_id.to_owned()))]));
+    }
+    registration
+}
+
+/// A failed login as `RequestError` with an error code of its own
+fn login_error(message: String, errcode: &str) -> PyErr {
+    RequestError::new_err((message, None::<u16>, Some(errcode.to_owned()), None::<u64>))
+}
+
+/// After an OAuth 2.0 login: save the session, unless the user approved it with another account than the bot's (error
+/// code `wrong_account`), e.g. as they were logged in as themselves in the browser. The session is ended then
+async fn finish_oauth_login(inner: &Inner, oauth: &OAuth, user_id: &str) -> PyResult<()> {
+    let logged_in = inner.sdk.user_id().map(|user| user.to_string()).unwrap_or_default();
+    if logged_in != user_id {
+        if let Err(e) = oauth.logout().await {
+            log::warn!(target: "smith_matrix::client", "Could not end the session of {logged_in}: {e}");
+        }
+        return Err(login_error(format!("The login was approved as {logged_in}, not as {user_id}"), "wrong_account"));
+    }
+    inner.save_session()
+}
+
 /// A failed login with the device authorization grant as `RequestError`, its Matrix error code `access_denied` or
-/// `expired_token` (the OAuth 2.0 error codes) when the user denied the login or didn't approve it in time
+/// `expired_token` (the OAuth 2.0 error codes) when the user denied the login or didn't approve it in time,
+/// `client_refused` if the server doesn't accept the bot's client, `wrong_account` as in finish_oauth_login()
 fn device_login_error(context: &str, err: &DeviceCodeLoginError) -> PyErr {
     let message = format!("{context}: {err}");
     let errcode = match err {
         DeviceCodeLoginError::AccessDenied => "access_denied",
         DeviceCodeLoginError::ExpiredToken => "expired_token",
+        DeviceCodeLoginError::DeviceAuthorization(RequestTokenError::ServerResponse(response))
+            if matches!(response.error(), BasicErrorResponseType::InvalidClient | BasicErrorResponseType::UnauthorizedClient) =>
+        {
+            "client_refused"
+        }
+        // logging in again while the session of the bot's account is still loaded: the new one is another account's
+        DeviceCodeLoginError::SessionLoad(e) if is_oauth_error(e, |e| matches!(e, OAuthError::SessionMismatch)) => "wrong_account",
         _ => return error(message),
     };
-    RequestError::new_err((message, None::<u16>, Some(errcode.to_owned()), None::<u64>))
+    login_error(message, errcode)
+}
+
+fn is_oauth_error(err: &matrix_sdk::Error, kind: impl Fn(&OAuthError) -> bool) -> bool {
+    matches!(err, matrix_sdk::Error::OAuth(oauth) if kind(oauth))
+}
+
+/// A failed login with a browser as `RequestError`, with the error code `access_denied` when the user denied it
+fn browser_login_error(context: &str, err: &matrix_sdk::Error) -> PyErr {
+    if is_oauth_error(err, |e| matches!(e, OAuthError::AuthorizationCode(OAuthAuthorizationCodeError::Cancelled))) {
+        return login_error(format!("{context}: {err}"), "access_denied");
+    }
+    sdk_error(context, err)
 }
 
 macro_rules! run {
@@ -253,18 +370,19 @@ impl Client {
     /// `exclude_insecure_devices`: share room keys only with devices cross-signed by their owners (MSC4153). Events
     /// are decrypted from every device anyway, each comes with how the bot can trust its sender, see convert::verification().
     ///
-    /// `oauth`: whether the bot logs in with OAuth 2.0 (start_device_login()) or a password (login()). A saved session of
-    /// the other kind isn't restored, as the SDK can't switch a client between them: its device is `previous_device_id`
-    /// then, to log in as again, keeping its keys.
+    /// `login`: how the bot logs in, `password` (login()), `device_code` (start_device_login()) or `browser`
+    /// (start_browser_login()). A saved session is only restored if it can go on with it: the SDK can't switch a client
+    /// between passwords and OAuth 2.0, nor between OAuth 2.0 clients (see oauth_session_usable()). Its device is
+    /// `previous_device_id` otherwise, to log in as again, keeping its keys.
     #[staticmethod]
-    #[pyo3(signature = (homeserver, store_path, passphrase=None, exclude_insecure_devices=true, oauth=false, key_backup=true))]
+    #[pyo3(signature = (homeserver, store_path, passphrase=None, exclude_insecure_devices=true, login="password".to_owned(), key_backup=true))]
     fn open(
         py: Python<'_>,
         homeserver: String,
         store_path: String,
         passphrase: Option<String>,
         exclude_insecure_devices: bool,
-        oauth: bool,
+        login: String,
         key_backup: bool,
     ) -> PyResult<Bound<'_, PyAny>> {
         future_into_py(py, async move {
@@ -314,7 +432,13 @@ impl Client {
                     AuthSession::Matrix(matrix_session) => Some(matrix_session.meta.device_id.to_string()),
                     _ => None,
                 };
-                if matches!(session, AuthSession::OAuth(_)) == oauth {
+                let usable = match &session {
+                    AuthSession::OAuth(oauth_session) => {
+                        login != "password" && oauth_session_usable(&registered_clients(&store), oauth_session.client_id.as_str(), login == "browser")
+                    }
+                    _ => login == "password",
+                };
+                if usable {
                     sdk.restore_session(session).await.map_err(error)?;
                 } else {
                     previous_device_id = device_id;
@@ -329,6 +453,7 @@ impl Client {
                     reports,
                     report_receiver: Mutex::new(report_receiver),
                     device_login: Mutex::new(None),
+                    browser_login: Mutex::new(None),
                     previous_device_id,
                 }),
             })
@@ -393,22 +518,17 @@ impl Client {
                 .server_metadata()
                 .await
                 .map_err(|e| error(format!("The homeserver has no OAuth 2.0 server to log in with: {e}")))?;
-            let client_file = inner.store.join(OAUTH_CLIENT_FILE);
-            let saved_client: Option<String> = std::fs::read_to_string(&client_file)
-                .ok()
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .and_then(|clients| clients.get(metadata.issuer.as_str()).and_then(Value::as_str).map(str::to_owned));
-            let mut registration = ClientRegistrationData::new(client_metadata(&device_name)?);
-            if let Some(client_id) = &saved_client {
-                registration.static_registrations = Some(HashMap::from([(metadata.issuer.clone(), ClientId::new(client_id.clone()))]));
-            }
+            let clients = registered_clients(&inner.store);
+            let saved_client = clients.get(metadata.issuer.as_str()).and_then(|client| client.id_for(false));
+            let registration = registration(client_metadata(&device_name, vec![OAuthGrantType::DeviceCode])?, &metadata.issuer, saved_client);
             let device_id = device_id.map(OwnedDeviceId::from);
             let login = match oauth.login_with_device_code(device_id, Some(registration), None).await {
                 Ok(login) => login,
                 Err(e) => {
-                    // e.g. the OAuth 2.0 server was reset and doesn't know the client anymore: registers again next time
+                    // e.g. the OAuth 2.0 server was reset and doesn't know the client anymore: once the store is opened again,
+                    // the bot registers again
                     if saved_client.is_some() {
-                        let _ = std::fs::remove_file(&client_file);
+                        save_client(&inner.store, metadata.issuer.as_str(), &RegisteredClient::Refused)?;
                     }
                     return Err(device_login_error("Could not start logging in", &e));
                 }
@@ -416,7 +536,7 @@ impl Client {
             if saved_client.is_none()
                 && let Some(client_id) = oauth.client_id()
             {
-                write_private(&client_file, &json!({metadata.issuer.as_str(): client_id.as_str()}).to_string())?;
+                save_client(&inner.store, metadata.issuer.as_str(), &RegisteredClient::DeviceCode(client_id.to_string()))?;
             }
             let result = json!({
                 "verification_uri": login.verification_uri().as_str(),
@@ -431,17 +551,113 @@ impl Client {
     }
 
     /// Wait until the user approves the login started with start_device_login(), and save the session. Fails with the
-    /// error code `access_denied` if the user denied it, `expired_token` if the codes expired first
-    fn finish_device_login<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    /// error code `access_denied` if the user denied it, `expired_token` if the codes expired first, `wrong_account` if
+    /// it was approved by another user than `user_id`
+    fn finish_device_login<'py>(&self, py: Python<'py>, user_id: String) -> PyResult<Bound<'py, PyAny>> {
         run!(self, py, |inner| {
             let login = inner.device_login.lock().await.take().ok_or_else(|| error("no login started"))?;
             login.finish().await.map_err(|e| device_login_error("Could not log in", &e))?;
-            inner.save_session()?;
+            finish_oauth_login(&inner, &inner.sdk.oauth(), &user_id).await
+        })
+    }
+
+    /// Whether the homeserver has an OAuth 2.0 server, which the login with a browser needs
+    fn browser_login_supported<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            Ok(match inner.sdk.oauth().server_metadata().await {
+                Ok(_) => true,
+                Err(e) => {
+                    log::info!(target: "smith_matrix::client", "No OAuth 2.0 server metadata: {e}");
+                    false
+                }
+            })
+        })
+    }
+
+    /// Start logging in with a browser (the OAuth 2.0 authorization code grant, MSC2964), as a new device or as
+    /// `device_id` (keeping the device and its keys): registers the bot as a client of the homeserver's OAuth 2.0 server
+    /// if it isn't yet, or not for this login. Fails with the error code `client_refused` if the server doesn't accept the
+    /// client registered before: once the store is opened again, the bot registers again. Returns {"url", "state"}: the user opens the URL and approves, the server then
+    /// redirects the browser to http://127.0.0.1:`port`/ with a query to hand to finish_browser_login(), if it has the state
+    #[pyo3(signature = (user_id, device_name, port, device_id=None))]
+    fn start_browser_login<'py>(
+        &self,
+        py: Python<'py>,
+        user_id: String,
+        device_name: String,
+        port: u16,
+        device_id: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            let oauth = inner.sdk.oauth();
+            let metadata = oauth
+                .server_metadata()
+                .await
+                .map_err(|e| error(format!("The homeserver has no OAuth 2.0 server to log in with: {e}")))?;
+            let registered_uri = url::Url::parse(REDIRECT_URI).map_err(error)?;
+            let mut redirect_uri = registered_uri.clone();
+            redirect_uri.set_port(Some(port)).map_err(|_| error("invalid redirect URI"))?;
+            // also for device codes if the server has them, so the bot can change to them without logging in again
+            let mut grants = vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![registered_uri] }];
+            if metadata.device_authorization_endpoint.is_some() {
+                grants.push(OAuthGrantType::DeviceCode);
+            }
+            let clients = registered_clients(&inner.store);
+            let saved_client = clients.get(metadata.issuer.as_str()).and_then(|client| client.id_for(true));
+            let registration = registration(client_metadata(&device_name, grants)?, &metadata.issuer, saved_client);
+            let user_id = user(&user_id)?;
+            let login = oauth
+                .login(redirect_uri, device_id.map(OwnedDeviceId::from), Some(registration), None)
+                .user_id_hint(&user_id)
+                .build()
+                .await
+                .map_err(|e| error(format!("Could not start logging in: {e}")))?;
+            if saved_client.is_some() {
+                // a server which doesn't know the client anymore, e.g. as it was set up again, would only tell the browser
+                let status = inner.http.get(login.url.clone()).timeout(REQUEST_TIMEOUT).send().await.map(|response| response.status().as_u16());
+                if let Ok(status @ (400 | 401)) = status {
+                    save_client(&inner.store, metadata.issuer.as_str(), &RegisteredClient::Refused)?;
+                    return Err(login_error(format!("The OAuth 2.0 server refused the bot's client ({status})"), "client_refused"));
+                }
+            } else if let Some(client_id) = oauth.client_id() {
+                save_client(&inner.store, metadata.issuer.as_str(), &RegisteredClient::Browser(client_id.to_string()))?;
+            }
+            let result = json!({"url": login.url.as_str(), "state": login.state.secret()});
+            *inner.browser_login.lock().await = Some(login.state);
+            Ok(Json(result))
+        })
+    }
+
+    /// Finish the login started with start_browser_login() with the query of the address the browser was redirected to, and
+    /// save the session. Fails with the error code `access_denied` if the user denied it, `wrong_account` if it was
+    /// approved by another user than `user_id`
+    fn finish_browser_login<'py>(&self, py: Python<'py>, user_id: String, query: String) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            drop(inner.browser_login.lock().await.take().ok_or_else(|| error("no login started"))?);
+            let oauth = inner.sdk.oauth();
+            if let Err(e) = oauth.finish_login(UrlOrQuery::Query(query)).await {
+                // logging in again while the session of the bot's account is still loaded: the new one is another account's
+                if is_oauth_error(&e, |e| matches!(e, OAuthError::SessionMismatch)) {
+                    let _ = oauth.logout().await;
+                    return Err(login_error(format!("The login wasn't approved as {user_id}"), "wrong_account"));
+                }
+                return Err(browser_login_error("Could not log in", &e));
+            }
+            finish_oauth_login(&inner, &oauth, &user_id).await
+        })
+    }
+
+    /// Give up the login started with start_browser_login(), e.g. as nobody approved it in time
+    fn abort_browser_login<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| {
+            if let Some(state) = inner.browser_login.lock().await.take() {
+                inner.sdk.oauth().abort_login(&state).await;
+            }
             Ok(())
         })
     }
 
-    /// The device of a saved session of the other kind of login, which open() didn't restore
+    /// The device of a saved session which open() didn't restore, see there
     #[getter]
     fn previous_device_id(&self) -> Option<String> {
         self.inner.previous_device_id.clone()

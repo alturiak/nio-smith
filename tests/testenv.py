@@ -30,6 +30,7 @@ import base64
 import contextlib
 import datetime
 import hashlib
+import html
 import http.cookiejar
 import errno
 import fnmatch
@@ -80,6 +81,11 @@ MAS_URL = "https://github.com/element-hq/matrix-authentication-service/releases/
 # the account of the second bot instance on hs3, in MAS: its password is its name, the tests log in with it to approve
 OAUTH_BOT = "bot"
 OAUTH_BOT_DIR = "oauth-bot"
+# the account on hs3 and the folder of the bot logging in with a browser, created by the tests, and another account approving
+# its login by mistake (their passwords are their names)
+BROWSER_BOT = "browserbot"
+BROWSER_BOT_DIR = "browser-bot"
+WRONG_ACCOUNT = "zaphod"
 # the account on hs1 and the folder of the bot whose password login the tests check, created by them (its password is its name)
 PASSWORD_BOT = "loginbot"
 PASSWORD_BOT_DIR = "password-bot"
@@ -319,7 +325,7 @@ class Environment:
                     self.__register(i, name)
             self.__register(1, ADMIN, admin=True)
             if self.oauth:
-                self.__register_mas_user(OAUTH_BOT)
+                self.register_mas_user(OAUTH_BOT)
         finally:
             if started:
                 self.stop_homeservers()
@@ -476,7 +482,7 @@ class Environment:
         """Run mas-cli with the environment's configuration, e.g. `manage kill-sessions bot`"""
         return subprocess.run([self.mas_cli, "-c", os.path.join(self.dir, "mas.yaml"), *arguments], capture_output=True, text=True, check=check)
 
-    def __register_mas_user(self, name: str):
+    def register_mas_user(self, name: str):
         user_id: str = f"@{name}:{self.server_name(3)}"
         result = self.mas("manage", "register-user", "--yes", "--ignore-password-complexity", "--password", name, name, check=False)
         if result.returncode == 0:
@@ -1340,10 +1346,10 @@ class Environment:
         with contextlib.suppress(FileNotFoundError):
             os.remove(self.extra_bot_file(folder, "bot.pid"))
 
-    def __mas_web_session(self, user: str) -> urllib.request.OpenerDirector:
+    def __mas_web_session(self, user: str, *handlers: type[urllib.request.BaseHandler]) -> urllib.request.OpenerDirector:
         """A browser's session on MAS's web pages, logged in as user with their password (their name)"""
 
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), *handlers)
         with opener.open(f"{self.mas_url}/login", timeout=30) as response:
             page: str = response.read().decode()
         form = {"csrf": csrf_token(page), "username": user, "password": user}
@@ -1352,10 +1358,10 @@ class Environment:
                 raise RuntimeError(f"Could not log in to MAS as {user}")
         return opener
 
-    def approve_device_login(self, user_code: str, deny: bool = False):
+    def approve_device_login(self, user_code: str, deny: bool = False, user: str = OAUTH_BOT):
         """Approve (or deny) the login with a device code as the admin would: log in to MAS as the bot, enter the code"""
 
-        opener = self.__mas_web_session(OAUTH_BOT)
+        opener = self.__mas_web_session(user)
         with opener.open(f"{self.mas_url}/link", timeout=30) as response:
             page: str = response.read().decode()
         with opener.open(f"{self.mas_url}/link", urllib.parse.urlencode({"csrf": csrf_token(page), "code": user_code}).encode(), timeout=30) as response:
@@ -1369,10 +1375,42 @@ class Environment:
         with opener.open(consent_url, urllib.parse.urlencode(form).encode(), timeout=30):
             pass
 
-    def allow_cross_signing_reset(self):
+    def answer_browser_login(self, url: str, user: str, deny: bool = False) -> str:
+        """
+        Approve (or deny) the login with a browser as the admin would: log in to MAS, open the address the bot logged
+        :param user: the account to log in to MAS with
+        :return: the address on 127.0.0.1 the browser is sent to, which isn't opened
+        """
+
+        class Redirected(Exception):
+            pass
+
+        class StopAtBot(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if newurl.startswith("http://127.0.0.1"):
+                    raise Redirected(newurl)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        opener = self.__mas_web_session(user, StopAtBot)
+        try:
+            with opener.open(url, timeout=30) as response:
+                consent_url: str = response.geturl()
+                page: str = response.read().decode()
+            if deny:
+                # a link to the bot
+                link = re.search(r'href="([^"]*error=access_denied[^"]*)"', page)
+                if not link:
+                    raise RuntimeError(f"MAS's page at {consent_url} has no link to cancel the login")
+                return html.unescape(link.group(1))
+            with opener.open(consent_url, urllib.parse.urlencode({"csrf": csrf_token(page)}).encode(), timeout=30) as response:
+                raise RuntimeError(f"MAS didn't send the browser back to the bot, but to {urllib.parse.urlsplit(response.geturl()).path}")
+        except Redirected as redirected:
+            return str(redirected)
+
+    def allow_cross_signing_reset(self, user: str = OAUTH_BOT):
         """Allow replacing the bot's cross-signing keys, as the admin would in the account's settings (MSC4312)"""
 
-        opener = self.__mas_web_session(OAUTH_BOT)
+        opener = self.__mas_web_session(user)
 
         def graphql(query: str, variables: dict) -> dict:
             # MAS refuses requests from other sites, its pages send these headers
@@ -1387,18 +1425,18 @@ class Environment:
         user_id: str = graphql("query { viewer { ... on User { id } } }", {})["viewer"]["id"]
         graphql("mutation($id: ID!) { allowUserCrossSigningReset(input: {userId: $id}) { user { id } } }", {"id": user_id})
 
-    def oauth_bot_password_session(self, device_id: str) -> dict:
+    def oauth_bot_password_session(self, user: str, device_id: str) -> dict:
         """A session of the bot on hs3 as from a password login, as saved in session.json: MAS issues it, hs3 has no such login"""
 
-        result = self.mas("manage", "issue-compatibility-token", OAUTH_BOT, device_id)
+        result = self.mas("manage", "issue-compatibility-token", user, device_id)
         token = re.search(r"\bmct_\w+", result.stdout + result.stderr)
         if not token:
             raise RuntimeError("MAS issued no compatibility token")
-        return {"user_id": self.oauth_bot_id, "device_id": device_id, "access_token": token.group(0)}
+        return {"user_id": f"@{user}:{self.server_name(3)}", "device_id": device_id, "access_token": token.group(0)}
 
-    def end_oauth_bot_sessions(self):
+    def end_oauth_bot_sessions(self, user: str = OAUTH_BOT):
         """End all sessions of the bot on hs3, as an admin would, e.g. when the bot's access was revoked"""
-        self.mas("manage", "kill-sessions", OAUTH_BOT)
+        self.mas("manage", "kill-sessions", user)
 
     def test_command(self) -> str:
         return " ".join(

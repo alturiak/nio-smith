@@ -9,10 +9,13 @@ after running on matrix-nio, the bot moves from its matrix-nio device to a new o
 
 With `matrix.login: device_code`, the bot logs in to homeservers using OAuth 2.0 with the device authorization grant
 (MSC4341): it logs a URL and a code, an admin opens the URL in a browser, logs in as the bot's account and approves.
-The access token is short-lived then, the module refreshes it and saves the session each time.
+With `matrix.login: browser`, it logs an address to approve the login at instead (the authorization code grant, MSC2964),
+and the browser is sent to the bot afterwards (core/loginlistener.py). The access token is short-lived with both, the module
+refreshes it and saves the session each time.
 """
 
 import asyncio
+import glob
 import json
 import logging
 import os
@@ -22,6 +25,7 @@ from typing import Any, TypeVar
 
 from core import events, ratelimit, rust_migration, startuplog
 from core.backend import Backend, EventSink, RoomInfo
+from core.loginlistener import LoginListener
 from core.messages import text_content
 from core.powerlevels import CREATOR_POWER_LEVEL
 from core.verification_messages import NOT_DIRECT, NOT_SET_UP, OLD_ROOM, OLD_ROOM_FORBIDDEN, UNREADABLE_NOTICE, emoji_message
@@ -46,9 +50,11 @@ RECONNECT_SECONDS = 15
 # failed logins, e.g. while the homeserver restarts, are tried again this often, this many seconds apart
 LOGIN_RETRIES = 5
 LOGIN_RETRY_SECONDS = 60
-# pauses before requesting new codes for a login with the device authorization grant, after the last ones expired
-# without approval: growing, so an unattended bot doesn't keep asking every few minutes, the last one repeated
-DEVICE_LOGIN_PAUSES: tuple[int, ...] = (0, 60, 300, 900, 3600)  # seconds
+# pauses before asking for the approval of an OAuth 2.0 login again, after the last code or address expired without it:
+# growing, so an unattended bot doesn't keep asking every few minutes, the last one repeated
+LOGIN_PAUSES: tuple[int, ...] = (0, 60, 300, 900, 3600)  # seconds
+# how long to wait for the approval of a login with a browser
+BROWSER_LOGIN_SECONDS = 1200
 # how long to wait for the approval to replace the cross-signing keys on homeservers using OAuth 2.0, and how often to
 # try again meanwhile
 CROSS_SIGNING_APPROVAL_SECONDS = 1800
@@ -141,16 +147,7 @@ class RustBackend(Backend):
         smith_matrix.set_log_level(logging.getLogger().getEffectiveLevel())
         self.__run_in_background(self.__forward_logs())
         config = self.__config
-        self.client = await call(
-            smith_matrix.Client.open(
-                config.homeserver_url,
-                self.store_path,
-                config.store_passphrase,
-                config.exclude_insecure_devices,
-                config.login_method == "device_code",
-                bool(config.key_backup),
-            )
-        )
+        await self.__open_client()
         self.__migrated_at = rust_migration.migrated_at(self.store_path)
         if not self.client.logged_in and not self.client.previous_device_id:
             # before logging in as a new device: raises ConfigError if there's a matrix-nio store the bot hasn't moved from, or
@@ -158,6 +155,19 @@ class RustBackend(Backend):
             rust_migration.check(config, self.store_path)
         if self.client.logged_in:
             self.__rooms = await call(self.client.room_snapshots())
+
+    async def __open_client(self) -> None:
+        config = self.__config
+        self.client = await call(
+            smith_matrix.Client.open(
+                config.homeserver_url,
+                self.store_path,
+                config.store_passphrase,
+                config.exclude_insecure_devices,
+                config.login_method,
+                bool(config.key_backup),
+            )
+        )
 
     async def __forward_logs(self) -> None:
         """Log the records of the module and the SDK, those of ROUTINE_LOGGERS at DEBUG"""
@@ -718,47 +728,59 @@ class RustBackend(Backend):
 
     # running
 
-    async def __device_login(self, device_id: str | None = None) -> bool:
+    async def __log_in(self, device_id: str | None = None) -> bool:
         """
-        Log in with the device authorization grant (MSC4341): log a URL and a code, wait until an admin approved the login
-        in a browser, requesting new codes when they expire
-
+        Log in as configured by matrix.login
         :param device_id: log in as this device, keeping its keys, instead of as a new one
-        :return: False if the homeserver doesn't offer it, or the login was denied
+        :return: False if the bot can't log in this way, or the login was denied
         """
 
         config = self.__config
-        if not await call(self.client.device_login_supported()):
+        if config.login_method == "password":
+            await call(self.client.login(config.user_id, config.user_password, config.device_name, device_id))
+            return True
+        return await self.__oauth_login(device_id)
+
+    async def __oauth_login(self, device_id: str | None) -> bool:
+        """Log in with OAuth 2.0, see __log_in(): wait for an admin's approval, asking again when the code or address expires"""
+
+        config = self.__config
+        browser: bool = config.login_method == "browser"
+        if browser and not await call(self.client.browser_login_supported()):
+            logger.error(f"{config.homeserver_url} doesn't offer logging in with a browser (OAuth 2.0), set matrix.login: password if it accepts the bot's password")
+            return False
+        if not browser and not await call(self.client.device_login_supported()):
             logger.error(
                 f"{config.homeserver_url} doesn't offer logging in with a device code (the OAuth 2.0 device authorization grant), "
-                f"set matrix.login: password if it accepts the bot's password"
+                f"set matrix.login: password if it accepts the bot's password, or matrix.login: browser if it uses OAuth 2.0"
             )
             return False
         expired: int = 0
         while True:
-            codes: dict = await call(self.client.start_device_login(config.device_name, device_id))
-            complete: str | None = codes.get("verification_uri_complete")
-            minutes: int = max(1, round(codes["expires_in"] / 60))
-            logger.warning(
-                f"Log in the bot as {config.user_id}: open {codes['verification_uri']} in a browser, log in as {config.user_id} and enter the code "
-                f"{codes['user_code']}"
-                + (f" (or open {complete}, which includes the code)" if complete else "")
-                + f", within {minutes} minute{'' if minutes == 1 else 's'}"
-            )
             try:
-                await call(self.client.finish_device_login())
+                await (self.__browser_login(device_id) if browser else self.__device_login(device_id))
                 break
+            except OSError as err:
+                logger.error(f"Can't listen on port {config.login_port} of 127.0.0.1 for the login, set another matrix.login_port or leave it out: {err}")
+                return False
             except MatrixRequestError as err:
                 if err.errcode == "access_denied":
                     logger.error(f"The login of the bot as {config.user_id} has been denied")
                     return False
+                if err.errcode == "wrong_account":
+                    logger.error(
+                        f"{err}, the bot has logged out again: start it again, and log in as {config.user_id} in the browser, e.g. in a private window"
+                    )
+                    if device_id is None:
+                        self.__delete_client_store()
+                    return False
                 if err.errcode != "expired_token":
                     raise
-            pause: int = DEVICE_LOGIN_PAUSES[min(expired, len(DEVICE_LOGIN_PAUSES) - 1)]
+            pause: int = LOGIN_PAUSES[min(expired, len(LOGIN_PAUSES) - 1)]
             expired += 1
             pause_minutes: int = pause // 60
             later: str = f" in {pause_minutes} minute{'' if pause_minutes == 1 else 's'}" if pause else ""
-            logger.warning(f"The code expired without approval, the bot requests a new one{later}")
+            logger.warning(f"The {'address' if browser else 'code'} expired without approval, the bot requests a new one{later}")
             await asyncio.sleep(pause)
         try:
             # named after the client registered with the OAuth 2.0 server otherwise
@@ -766,6 +788,52 @@ class RustBackend(Backend):
         except MatrixRequestError as err:
             logger.warning(f"Could not rename the bot's device {self.device_id} to {config.device_name}: {err}")
         return True
+
+    async def __device_login(self, device_id: str | None) -> None:
+        """Log in with the device authorization grant (MSC4341): log a URL and a code, wait until an admin approved the login"""
+
+        config = self.__config
+        codes: dict = await call(self.client.start_device_login(config.device_name, device_id))
+        complete: str | None = codes.get("verification_uri_complete")
+        minutes: int = max(1, round(codes["expires_in"] / 60))
+        logger.warning(
+            f"Log in the bot as {config.user_id}: open {codes['verification_uri']} in a browser, log in as {config.user_id} and enter the code "
+            f"{codes['user_code']}"
+            + (f" (or open {complete}, which includes the code)" if complete else "")
+            + f", within {minutes} minute{'' if minutes == 1 else 's'}"
+        )
+        await call(self.client.finish_device_login(config.user_id))
+
+    async def __browser_login(self, device_id: str | None) -> None:
+        """
+        Log in with the authorization code grant (MSC2964): log an address, wait until an admin approved the login there and
+        the browser has been sent to the bot
+        """
+
+        config = self.__config
+        async with LoginListener(config.login_port) as listener:
+            login: dict = await call(self.client.start_browser_login(config.user_id, config.device_name, listener.port, device_id))
+            logger.warning(
+                f"Log in the bot as {config.user_id}: open {login['url']} in a browser and log in as {config.user_id}, within "
+                f"{BROWSER_LOGIN_SECONDS // 60} minutes. If the browser runs on another machine than the bot, it can't open the last page, at "
+                f"http://127.0.0.1:{listener.port}/: copy that page's address and run on the bot's machine: curl '<address>'"
+            )
+            try:
+                query: str = await asyncio.wait_for(listener.wait(login["state"]), BROWSER_LOGIN_SECONDS)
+            except TimeoutError:
+                await call(self.client.abort_browser_login())
+                raise MatrixRequestError("The login wasn't approved in time", errcode="expired_token") from None
+            try:
+                await call(self.client.finish_browser_login(config.user_id, query))
+            except MatrixRequestError as err:
+                listener.finish("The login has been denied." if err.errcode == "access_denied" else "The bot could not log in, see its log.")
+                raise
+            listener.finish(f"The bot is logged in as {config.user_id}. You can close this page.")
+
+    def __delete_client_store(self) -> None:
+        """Delete the SDK's store, created for another account than the bot's by a login just now: the bot's couldn't use it"""
+        for path in glob.glob(os.path.join(glob.escape(self.store_path), "matrix-sdk-*.sqlite3*")):
+            os.remove(path)
 
     async def __restore_device_keys(self) -> None:
         """After logging in again as the same device: upload its keys again if the homeserver deleted them with the session"""
@@ -780,28 +848,25 @@ class RustBackend(Backend):
 
         config = self.__config
         retries: int = 0
-        # the device of the bot's session before matrix.login changed: logged in as again, keeping its keys
-        previous_device: str | None = self.client.previous_device_id
+        registered_again: bool = False
         while not self.client.logged_in:
             try:
+                # the device of a session which can't go on, e.g. as matrix.login changed: logged in as again, keeping its keys
+                previous_device: str | None = self.client.previous_device_id
                 if previous_device:
-                    before: str = "password" if config.login_method == "device_code" else "device code"
-                    logger.warning(f"The bot's session has been a {before} login: logging in again as {previous_device}, as matrix.login changed")
-                    if config.login_method == "device_code":
-                        if not await self.__device_login(previous_device):
-                            return False
-                    else:
-                        await call(self.client.login(config.user_id, config.user_password, config.device_name, previous_device))
+                    logger.warning(f"The bot's session can't go on with matrix.login: {config.login_method}, logging in again as {previous_device}")
+                    if not await self.__log_in(previous_device):
+                        return False
                     logger.info(f"Logged in as {self.device_id}")
                     await self.__restore_device_keys()
-                elif config.login_method == "device_code":
+                elif config.login_method != "password":
                     nio_device: str | None = rust_migration.nio_device(config) if rust_migration.pending(config, self.store_path) else None
                     if nio_device:
                         logger.info(
                             "Not moving from matrix-nio's device, which needs a password login: the bot logs in as a new device, its keys come from "
                             "the key backup if there is one"
                         )
-                    if not await self.__device_login():
+                    if not await self.__log_in():
                         return False
                     if nio_device:
                         rust_migration.note_moved(self.store_path, nio_device, self.device_id)
@@ -818,12 +883,20 @@ class RustBackend(Backend):
             except MatrixConnectionError:
                 raise
             except MatrixRequestError as err:
+                if err.errcode == "client_refused" and not registered_again:
+                    logger.warning(f"{err}, registering the bot again")
+                    registered_again = True
+                    await self.__open_client()
+                    continue
                 logger.error(f"Failed to login: {err}, retrying in {LOGIN_RETRY_SECONDS}s... ({retries})")
                 # try logging in a few times to work around temporary login errors during homeserver restarts
                 if retries >= LOGIN_RETRIES:
                     return False
                 retries += 1
                 await asyncio.sleep(LOGIN_RETRY_SECONDS)
+                if config.login_method != "password":
+                    # the SDK can't register a client anew, e.g. after the OAuth 2.0 server refused the one it had
+                    await self.__open_client()
         return True
 
     async def run(self, sink: EventSink) -> bool:
@@ -853,11 +926,8 @@ class RustBackend(Backend):
                     # e.g. the session has been logged out by an admin: log in again as the same device, keeping its keys
                     logger.warning(f"The homeserver doesn't accept the bot's access token anymore, logging in again as {self.device_id}: {err}")
                     try:
-                        if config.login_method == "device_code":
-                            if not await self.__device_login(self.device_id):
-                                return False
-                        else:
-                            await call(self.client.login(config.user_id, config.user_password, config.device_name, self.device_id))
+                        if not await self.__log_in(self.device_id):
+                            return False
                     except MatrixRequestError as login_error:
                         logger.error(f"Could not log in again: {login_error}")
                         return False
