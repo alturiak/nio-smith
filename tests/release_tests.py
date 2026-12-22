@@ -534,6 +534,8 @@ class FeedServer:
         app = web.Application()
         app.router.add_get("/feed.xml", self.feed)
         app.router.add_get("/page", self.page)
+        app.router.add_get("/file", self.file)
+        app.router.add_get("/redirect", self.redirect)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
@@ -543,6 +545,14 @@ class FeedServer:
     async def stop(self):
         if self.runner:
             await self.runner.cleanup()
+
+    async def file(self, request: web.Request) -> web.Response:
+        """The url of the feed as text, which the bot must not follow"""
+        return web.Response(text=f"{self.url}/feed.xml")
+
+    async def redirect(self, request: web.Request) -> web.Response:
+        """A redirect to a malformed url"""
+        return web.Response(status=302, headers={"Location": "http://127.0.0.1:99999/"})
 
     async def feed(self, request: web.Request) -> web.Response:
         # links and guids stay the same when items are added, like in real feeds
@@ -1646,6 +1656,9 @@ async def run(args) -> bool:
         await expect("pick with the sender's name", alice, main, "pick nose", r"^Eeeew! alice, do that somewhere private!$")
         await expect("roll", alice, main, "roll 3d8", r"Result:\*\* \d+ +\(\d \+ \d \+ \d\)")
         await expect("roll with invalid input", alice, main, "roll abc", r"Malformed argument")
+        await expect("roll with too many digits", alice, main, f"roll 1d6+{'9' * 4300}", r"^Number of sides or modifier too large!")
+        await expect("pick from a range with step 0", alice, main, "pick 1..5;0", r"\*\*1\.\.5;0\*\*")
+        await expect("pick from a huge range", alice, main, f"pick 1..{'9' * 400}", r"\*\*1\.\.9+\*\*")
         await expect("roll without dice", alice, main, "roll", rf"^`<dice>` is missing\.\s+Usage: `{re.escape(p)}roll <dice> \[<comment> \.\.\.\]`$")
 
         async def measure(condition: str) -> list:
@@ -1991,6 +2004,12 @@ async def run(args) -> bool:
         await expect("rss_add of a subscribed feed", alice, feeds, f"rss_add {feed_url}", r"^This room is subscribed to Test feed already\.$")
         await expect(
             "rss_add of a page that isn't a feed", alice, feeds, f"rss_add {feed_server.url}/page", r"^Could not subscribe to .*/page: not an RSS or Atom feed$"
+        )
+        await expect(
+            "rss_add of a page naming a feed", alice, feeds, f"rss_add {feed_server.url}/file", r"^Could not subscribe to .*/file: not an RSS or Atom feed$"
+        )
+        await expect(
+            "rss_add of a malformed redirect", alice, feeds, f"rss_add {feed_server.url}/redirect", r"^Could not subscribe to .*/redirect: invalid address"
         )
         await expect(
             "rss_add of an unsupported url",

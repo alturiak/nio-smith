@@ -71,6 +71,7 @@ def read_old_state(content: str) -> OldState:
     """
 
     try:
+        # only for files of the bot's own data directory: jsonpickle isn't safe for data from elsewhere
         state: Any = jsonpickle.decode(json.dumps(function_names(json.loads(content))), keys=False)
     except Exception as err:
         raise ValueError(f"it isn't a state of the old plugin interface: {err}") from err

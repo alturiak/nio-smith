@@ -91,7 +91,8 @@ class JsonFileStore(DataStore):
                 preserve_damaged_file(source)
                 raise DataLoadError(f"{source} lacks the version or the data")
         else:
-            # stored by the old interface, possibly with objects in it
+            # stored by the old interface, possibly with objects in it. Only for files of the bot's own data directory:
+            # jsonpickle isn't safe for data from elsewhere
             try:
                 values = jsonpickle.decode(content, keys=False)
             except Exception as err:
