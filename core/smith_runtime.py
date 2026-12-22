@@ -253,6 +253,7 @@ class SmithPlugin(LoadedPlugin):
                 raise DeclarationError(f"Plugin {plugin.name} declares {timer.handler.__name__} as a timer twice")
             self.__timers[name] = (timer, self.__schedule(timer))
         self.__last_runs: dict[str, datetime.datetime] = {}
+        self.__loaded: datetime.datetime = datetime.datetime.now(datetime.UTC)
 
     def __schedule(self, timer: TimerDeclaration) -> Schedule:
         """
@@ -443,12 +444,22 @@ class SmithPlugin(LoadedPlugin):
 
     def jobs(self, tz: datetime.tzinfo) -> list[Job]:
         jobs: list[Job] = [
-            Job(name, schedule.next_run(self.__last_runs.get(name), tz), functools.partial(self.__run_timer, name))
+            Job(name, schedule.next_run(self.__last_run(name, schedule), tz), functools.partial(self.__run_timer, name))
             for name, (timer, schedule) in self.__timers.items()
         ]
         for call in self.registry.scheduled:
             jobs.append(Job(f"{self.name}.schedule.{call.handler}.{call.key}", call.due(), functools.partial(self.__run_scheduled, call)))
         return jobs
+
+    def __last_run(self, name: str, schedule: Schedule) -> datetime.datetime | None:
+        """
+        :return: when a timer has run last, None if it never has. For one at a time of day, that's when the plugin was loaded:
+                 counted from the current time, its next run would be the next day's as soon as it's due, so it'd never run
+        """
+
+        if name not in self.__last_runs and isinstance(schedule, Daily) and not schedule.right_away:
+            return self.__loaded
+        return self.__last_runs.get(name)
 
     async def __run_timer(self, name: str) -> None:
         """Run a timer, recording the start of the run as its last run, also if it fails"""
