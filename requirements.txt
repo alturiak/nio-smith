@@ -10,7 +10,7 @@ jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
 requests>=2.33.0
 uvloop>=0.21.0; platform_system != "Windows"
-commonmark
+markdown-it-py>=4.4.0
 aiofiles
 # signs the bot's cross-signing keys, matrix-nio's crypto library can't sign with other keys than the device's; encrypts
 # its secret storage

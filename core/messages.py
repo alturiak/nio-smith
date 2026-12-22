@@ -14,7 +14,7 @@ from io import StringIO
 from typing import Any, TypeVar
 from urllib.parse import unquote
 
-import commonmark
+from markdown_it import MarkdownIt
 
 from core import blurhash, events
 from core.backend import Backend
@@ -24,8 +24,9 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# The time commonmark takes grows with the square of the length for some texts, and users decide about parts of the bot's
-# messages: longer texts are sent as they are, instead of converting them from Markdown
+MARKDOWN: MarkdownIt = MarkdownIt("commonmark")
+# Users decide about parts of the bot's messages, and a crafted text mustn't keep the bot busy: longer texts are sent as they
+# are, instead of converting them from Markdown
 MAX_MARKDOWN_LENGTH: int = 10_000
 # longer texts are converted in the background (in_background()), shorter ones take 0.1s at most
 MAX_BLOCKING_LENGTH: int = 1000
@@ -101,14 +102,15 @@ def mentions(formatted_body: str, room: bool = False, users: bool = True) -> dic
 def to_html(text: str) -> str:
     """
     :param text: Markdown
-    :return: the HTML, texts longer than MAX_MARKDOWN_LENGTH only with their line breaks. HTML is kept as it is, like
-             commonmark does
+    :return: the HTML, ending with a line break, texts longer than MAX_MARKDOWN_LENGTH only with their line breaks. HTML is
+             kept as it is
     """
 
     if len(text) > MAX_MARKDOWN_LENGTH:
         logger.warning(f"Not converting a text of {len(text)} characters from Markdown, the limit is {MAX_MARKDOWN_LENGTH}")
         return text if text.lstrip().startswith("<") else text.replace("\n", "<br>\n")
-    return commonmark.commonmark(text)
+    result: str = MARKDOWN.render(text)
+    return result if not result or result.endswith("\n") else result + "\n"
 
 
 async def in_background(function: Callable[..., T], text: str, *args: Any) -> T:

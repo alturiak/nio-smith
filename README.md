@@ -118,7 +118,7 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
   matrix-nio's store on the first start. Newer versions need checking first, as the bot relies on some of its internals.
 - [PyYAML](https://pypi.org/project/PyYAML/) for the configuration of the bot and its plugins
 - [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)
-- [commonmark](https://pypi.org/project/commonmark/) for formatting messages written in Markdown
+- [markdown-it-py](https://pypi.org/project/markdown-it-py/) for formatting messages written in Markdown
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling
 - [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
