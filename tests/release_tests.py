@@ -1127,51 +1127,43 @@ async def device_code_login(check: "Check", environment: testenv.Environment, al
 
 async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
     """
-    Checks of what 1.0.0 refuses since matrix-nio is gone, with copies of the bot's configuration in their own folder, so
-    the bot stops before logging in: matrix.backend: nio, and a matrix-nio store it hasn't moved from (the start-up check)
+    Checks of what 1.0.0 does since matrix-nio is gone: the bot of the environment runs with a leftover matrix.backend: nio,
+    as a bot moved by v0.3 may have it, and a bot which skipped v0.3 is refused. That one is started with a copy of the bot's
+    configuration in a folder of its own, with a matrix-nio store it hasn't moved from, so it stops before logging in
     """
+
+    warning: str = "matrix.backend: nio is ignored, as the bot always runs on matrix-rust-sdk"
+    with open(environment.bot_output) as f:
+        check("matrix.backend: nio ignored", warning in f.read(), warning)
 
     folder: str = os.path.join(environment.dir, NIO_CHECK_DIR)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(os.path.join(folder, "store"))
-
-    async def start(name: str, matrix: dict, expected: str):
-        config: dict = environment.bot_config()
-        # without matrix.device_id, as the configuration of a bot on matrix-rust-sdk has it: the start-up check then looks
-        # for any store of matrix-nio
-        config["matrix"].pop("device_id", None)
-        config["matrix"].update(matrix)
-        config["storage"]["store_filepath"] = "./store"
-        with open(os.path.join(folder, "config.yaml"), "w") as f:
-            yaml.safe_dump(config, f)
-        try:
-            result = await asyncio.to_thread(
-                subprocess.run,
-                [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
-                cwd=folder,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                env=testenv.bot_environment(),
-            )
-        except subprocess.TimeoutExpired:
-            check(name, False, "the bot didn't stop within 60s")
-            return
-        output: str = result.stdout + result.stderr
-        check(name, result.returncode != 0 and expected in output and "Logged in as" not in output, output.strip()[-400:])
-
-    await start(
-        "matrix.backend: nio refused",
-        {"backend": "nio"},
-        "matrix.backend: nio: matrix-nio has been removed in 1.0.0. Switch the bot to matrix-rust-sdk with the last release with matrix-nio (v0.3) first",
-    )
+    config: dict = environment.bot_config()
+    # without matrix.device_id: the start-up check then looks for any store of matrix-nio
+    config["matrix"].pop("device_id", None)
+    config["storage"]["store_filepath"] = "./store"
+    with open(os.path.join(folder, "config.yaml"), "w") as f:
+        yaml.safe_dump(config, f)
     # an empty file is enough: the bot only looks for matrix-nio's database, it doesn't open it
-    open(os.path.join(folder, "store", f"{environment.bot_config()['matrix']['user_id']}_{NIO_CHECK_DEVICE}.db"), "w").close()
-    await start(
-        "unmigrated matrix-nio store refused",
-        {},
-        f"Found the matrix-nio store of device {NIO_CHECK_DEVICE} in ./store, which the bot hasn't moved to matrix-rust-sdk from",
-    )
+    open(os.path.join(folder, "store", f"{config['matrix']['user_id']}_{NIO_CHECK_DEVICE}.db"), "w").close()
+    name: str = "unmigrated matrix-nio store refused"
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=testenv.bot_environment(),
+        )
+    except subprocess.TimeoutExpired:
+        check(name, False, "the bot didn't stop within 60s")
+        return
+    output: str = result.stdout + result.stderr
+    expected: str = f"Found the matrix-nio store of device {NIO_CHECK_DEVICE} in ./store, which the bot hasn't moved to matrix-rust-sdk from"
+    check(name, result.returncode != 0 and expected in output and "Logged in as" not in output, output.strip()[-400:])
 
 
 async def run(args) -> bool:

@@ -66,9 +66,9 @@ Repeat `pip install ./rust` after upgrading the bot.
 ### Switching to matrix-rust-sdk
 
 Since 1.0.0, the bot always runs on matrix-rust-sdk: matrix-nio has been removed. A bot that still runs on matrix-nio,
-with `matrix.backend: nio` on a release before 1.0.0, has to switch with the last release with matrix-nio (v0.3) first,
-see [Upgrade paths](#upgrade-paths): only that release can take over the room keys of matrix-nio's store, and the
-switch is described in its `docs/SETUP.md`.
+on a release before v0.3.0, has to run the last release with matrix-nio (v0.3) once first, see
+[Upgrade paths](#upgrade-paths): it always moves the bot to matrix-rust-sdk, taking over the room keys of matrix-nio's
+store, which 1.0.0 can't. The switch is described in its `docs/SETUP.md`.
 
 1.0.0 refuses to start if it finds a matrix-nio store (`<store_filepath>/<user_id>_<device_id>.db`) the bot hasn't moved
 from, i.e. without `<store_filepath>/rust/migration.json`, naming the upgrade path. If you can't run v0.3 first, set
@@ -231,10 +231,10 @@ starting the bot until it has logged in, before moving on to the next one:
   `plugins/<name>/<name>.json` (see [BREAKING.md](BREAKING.md#plugin-data-from-before-v003)).
 - **From v0.0.11 or later:** upgrade directly. The current release converts everything since, e.g. the data of dates and
   quote (v0.0.14) and the plugins' state of the old plugin interface (v0.1.0).
-- **On matrix-nio (`matrix.backend: nio`, any release before 1.0.0), or never started since v0.1.1:** run the latest
-  release of [v0.3](https://code.pack.rocks/alturiak/nio-smith/releases), the last one with matrix-nio, once on
-  matrix-rust-sdk (its `docs/SETUP.md`, "Switching to matrix-rust-sdk"): it takes over the room keys of matrix-nio's
-  store. 1.0.0 can't anymore, and refuses to start on a matrix-nio store the bot hasn't moved from, see
+- **On matrix-nio (before v0.2.0 without `matrix.backend: rust`, or `matrix.backend: nio` on v0.2.0):** run the latest
+  release of [v0.3](https://code.pack.rocks/alturiak/nio-smith/releases), the last one with matrix-nio, once: it always
+  moves the bot to matrix-rust-sdk (its `docs/SETUP.md`, "Switching to matrix-rust-sdk") and takes over the room keys of
+  matrix-nio's store. 1.0.0 can't anymore, and refuses to start on a matrix-nio store the bot hasn't moved from, see
   [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk).
 
 Back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder) before upgrading: earlier versions

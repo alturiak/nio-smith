@@ -603,9 +603,9 @@ class Environment:
                 "botmasters": [f"@alice:{self.server_name(1)}"],
             }
         )
-        # the bot always runs on matrix-rust-sdk since 1.0.0: environments set up before chose the backend, and gave
-        # matrix-nio its device
-        config["matrix"].pop("backend", None)
+        # as a bot moved from matrix-nio by v0.3 may still have it: ignored with a warning since 1.0.0, which the tests check
+        config["matrix"]["backend"] = "nio"
+        # environments set up before 1.0.0 gave matrix-nio its device
         config["matrix"].pop("device_id", None)
         # the tests' default, environments set up before it became the bot's default use "!c"
         config["command_prefix"] = "!"
@@ -844,8 +844,8 @@ class Environment:
         config: dict = self.bot_config()
         if key_backup is not None:
             config["matrix"]["key_backup"] = key_backup
-        # chose the Matrix client before 1.0.0, which only accepts it with a warning
-        config["matrix"].pop("backend", None)
+        # left over as in a bot moved from matrix-nio by v0.3, see __configure_bot()
+        config["matrix"]["backend"] = "nio"
         with open(os.path.join(self.dir, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 

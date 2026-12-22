@@ -13,14 +13,13 @@ Breaking changes on the `master` branch that haven't been released yet.
 ### matrix-nio is removed
 The bot always runs on matrix-rust-sdk, through the module `smith_matrix` of the same version (see
 [SETUP.md](SETUP.md#smith_matrix)). Without matrix-nio, the room keys of its store can't be taken over anymore: a bot
-still on matrix-nio has to run the last release with matrix-nio (v0.3) once on matrix-rust-sdk first, see
-[Upgrade paths](SETUP.md#upgrade-paths).
+that has never run on matrix-rust-sdk has to run v0.3 once first, which always moves it, see
+[Upgrade paths](SETUP.md#upgrade-paths). After that, 1.0.0 needs no further steps.
 - The bot refuses to start if it finds a matrix-nio store it hasn't moved from (no `migration.json` in
   `<store_filepath>/rust/`), naming the upgrade path. `matrix.accept_nio_room_key_loss: true` starts it anyway: it moves
   to a new device as before, taking over the cross-signing keys, but only the room keys in the key backup are kept.
   Bots without a matrix-nio store, or which have moved from it, start as usual.
-- `matrix.backend`: `nio` stops the start, naming the upgrade path. `rust` is accepted with a warning that the option is
-  deprecated: remove it.
+- `matrix.backend` is ignored with a warning, also `nio`, as in v0.3: remove it.
 - `matrix.device_id` is only read to find matrix-nio's store, `matrix.device_name` defaults to `nio-smith`.
 - `smith_api`: `ctx.bot.backend` is always `rust`, as is `FakeBot.backend` in tests (it was `nio`).
 - `requirements.txt` no longer installs matrix-nio, pycryptodome, vodozemac and aiofiles; uninstall them if nothing else

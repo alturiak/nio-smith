@@ -731,12 +731,15 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    matrix-rust-sdk before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
    from before the switch only from the key backup, those sent while the bot was down not at all).
    As changing the default doesn't move bots with `matrix.backend: nio` set explicitly, and the upgrade paths are only
-   read by some admins, two safeguards make sure no bot reaches 1.0.0 unmigrated without noticing (decided 2026-12-20):
+   read by some admins, these safeguards make sure no bot reaches 1.0.0 unmigrated without noticing (decided 2026-12-20):
    - **Warning:** from the release changing the default on, every start on matrix-nio logs a warning, at WARNING and
      not just once, that matrix-nio is removed in 1.0.0, that 1.0.0 can't take over the room keys of its store, and
      that the bot should be switched to matrix-rust-sdk before, naming "Switching to matrix-rust-sdk" in
      `docs/SETUP.md`.
-   - **Start-up check:** 1.0.0 refuses to start if it finds a matrix-nio store that isn't marked as migrated, naming
+   - **Forced switch** (decided 2026-12-22, replaces the warning): v0.3.0 always runs on matrix-rust-sdk and ignores
+     `matrix.backend: nio`, so every bot that has run it once can run 1.0.0. matrix-nio's backend stays in v0.3 for the
+     release tests only, which need a bot on matrix-nio to move (`NIO_SMITH_TEST_BACKEND=nio`).
+   - **Start-up check**, for bots skipping v0.3: 1.0.0 refuses to start if it finds a matrix-nio store that isn't marked as migrated, naming
      the last release with matrix-nio to run once on matrix-rust-sdk first. An explicit config option lets an admin
      start anyway, accepting the loss of the room keys (keeping those in the key backup); a bot without a matrix-nio
      store, or one already migrated, starts as usual.
@@ -775,8 +778,8 @@ emoji verification on matrix-nio; `core/verification_messages.py` stays, matrix-
   `core/devicestore.py` and matrix-nio) goes. It's replaced by the start-up check of [Phases](#phases) (9): a matrix-nio
   store not marked as migrated stops the start, unless the admin accepts the loss of its room keys with a new option.
   Taking over the cross-signing keys from `cross_signing.json` stays, as it doesn't need matrix-nio.
-- `core/config.py`: `matrix.backend` is removed (a configured `rust` is accepted with a deprecation warning, `nio` stops
-  the start, naming the upgrade path), `matrix.device_id` is only read to find matrix-nio's store for the check, the
+- `core/config.py`: `matrix.backend` is removed (a configured `rust` is accepted with a warning, as is `nio`, which bots
+  moved by v0.3 may still have set), `matrix.device_id` is only read to find matrix-nio's store for the check, the
   default of `matrix.device_name` is `nio-smith`. `main.py`: `create_backend()` and the warning on matrix-nio go.
 - `core/chat_functions.py`, `core/compat/client.py`: they build matrix-nio's responses, rooms and events through
   `nio()`, which would always be the stand-in (`core/compat/nio_standin.py`) then. They go with the old plugin

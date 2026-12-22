@@ -405,8 +405,8 @@ again.
 
 Before 1.0.0, the bot also ran on matrix-nio (`matrix.backend: nio`), and the tests moved it from matrix-nio to
 matrix-rust-sdk (`--migrate`). The environment may still hold matrix-nio's store of those runs next to matrix-rust-sdk's
-(`store/rust/`): the bot has moved from it, so the start-up check of 1.0.0 lets it start. `testenv.py start` removes
-`matrix.backend` and `matrix.device_id` from the configuration of such environments.
+(`store/rust/`): the bot has moved from it, so the start-up check of 1.0.0 lets it start. The bot runs with
+`matrix.backend: nio` in its configuration, which `testenv.py` sets, as a bot moved by v0.3 may still have it.
 
 ### Log lines of matrix-nio
 
@@ -643,7 +643,7 @@ replaced without being taken over, if `core.smith_runtime [WARNING] plugins/song
 Right before `Logged in as`, the bot repeats the warnings and errors of its own loggers (`core`, `plugins`, `smith_api`,
 `__main__`) since it read its configuration, the first line of each, with repeated ones counted. With the lines above,
 ```
-core.startuplog [ERROR] Started with 2 errors and 2 warnings, repeated here in case they've scrolled by:
+core.startuplog [ERROR] Started with 2 errors and 3 warnings, repeated here in case they've scrolled by:
 core.startuplog [ERROR]   core.pluginloader [ERROR] Skipping plugin delorean in {env}/old-plugins: it imports core.plugin, it's written for the old plugin interface, which has been removed in 1.0.0. See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.
 core.startuplog [ERROR]   core.pluginloader [ERROR] Skipping plugin wopr in {env}/old-plugins: it imports nio, it's written for matrix-nio, which the bot doesn't run on anymore. See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.
 core.startuplog [WARNING]   core.smith_data [WARNING] Converted the data of plugin dates from version 1 to 2, the previous version is kept as plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}
@@ -774,10 +774,8 @@ token of the bot, and start the bot again:
 
 #### `matrix.backend` (manual)
 
-Since 1.0.0, the bot always runs on matrix-rust-sdk. The scripted checks of `matrix.backend: nio` are under
-[What 1.0.0 refuses](#what-100-refuses). With `matrix.backend: rust`, it starts after
-`core.config [WARNING] matrix.backend is deprecated, as the bot always runs on matrix-rust-sdk since 1.0.0: remove it from config.yaml`,
-with another value, e.g. `matrix.backend: libolm`, it exits with
+Since 1.0.0, the bot always runs on matrix-rust-sdk. `nio` is ignored with a warning, see
+[What 1.0.0 refuses](#what-100-refuses), as is `rust`. With another value, e.g. `matrix.backend: libolm`, it exits with
 `core.errors.ConfigError: matrix.backend must be left out, the bot always runs on matrix-rust-sdk since 1.0.0, not libolm`.
 - Without the module `smith_matrix` (`pip uninstall smith_matrix`), the bot exits before loading plugins with
   `__main__ [CRITICAL] The bot needs the module smith_matrix, which isn't installed: see "smith_matrix" in docs/SETUP.md.`
@@ -3752,24 +3750,24 @@ alice in main: `!ideas {pb}`
 
 ### What 1.0.0 refuses
 
-After the late checks, the script starts the bot with copies of its configuration in `nio-check/`, with a store of its
-own there (`./store`), so that it stops before logging in. Without these lines, a bot still on matrix-nio would start
-without the room keys of matrix-nio's store, losing them unnoticed.
+v0.3 moves every bot to matrix-rust-sdk, so 1.0.0 only refuses bots which skipped it.
 
-#### `matrix.backend: nio refused`
+#### `matrix.backend: nio ignored`
 
-With `matrix.backend: nio` added.
+The bot of the environment runs with `matrix.backend: nio`, as a bot moved by v0.3 may still have it. It has to start
+nevertheless.
 
-- Log: the bot exits with
-  `core.errors.ConfigError: matrix.backend: nio: matrix-nio has been removed in 1.0.0. Switch the bot to matrix-rust-sdk with the last release with matrix-nio (v0.3) first, which takes over the room keys of its store, see "Upgrade paths" in docs/SETUP.md`
-- Check: the message, no `Logged in as`, and an exit code other than 0.
+- Log: `core.config [WARNING] matrix.backend: nio is ignored, as the bot always runs on matrix-rust-sdk: remove the option from config.yaml`
+- Check: this line
 
 #### `unmigrated matrix-nio store refused`
 
-Without `matrix.backend`, with an empty file `@bot:localhost:8481_DEEPTHOUGHT.db` in the store, as matrix-nio's store
-of the device `DEEPTHOUGHT`, and no `rust/migration.json`: the start-up check of 1.0.0.
+After the late checks, the script starts the bot with a copy of its configuration in `nio-check/`, with a store of its
+own there (`./store`), so that it stops before logging in: with an empty file `@bot:localhost:8481_DEEPTHOUGHT.db`, as
+matrix-nio's store of the device `DEEPTHOUGHT`, and no `rust/migration.json`, as a bot which skipped v0.3. Without the
+start-up check, it would start without the room keys of matrix-nio's store, losing them unnoticed.
 
-- Log: `__main__ [CRITICAL] Found the matrix-nio store of device DEEPTHOUGHT in {env}/nio-check/store, which the bot hasn't moved to matrix-rust-sdk from: since 1.0.0 the room keys in it can't be taken over anymore. Run the last release with matrix-nio (v0.3) once on matrix-rust-sdk first, see "Upgrade paths" in docs/SETUP.md, or set matrix.accept_nio_room_key_loss: true to start anyway, keeping only the room keys in the key backup, exiting.`
+- Log: `__main__ [CRITICAL] Found the matrix-nio store of device DEEPTHOUGHT in ./store, which the bot hasn't moved to matrix-rust-sdk from: since 1.0.0 the room keys in it can't be taken over anymore. Run the last release with matrix-nio (v0.3) once first, which moves the bot, see "Upgrade paths" in docs/SETUP.md, or set matrix.accept_nio_room_key_loss: true to start anyway, keeping only the room keys in the key backup, exiting.`
 - Check: the message up to `from`, no `Logged in as`, and an exit code other than 0.
 
 With `matrix.accept_nio_room_key_loss: true` (manual, as it logs in as a new device), the bot starts after

@@ -79,14 +79,11 @@ class Config:
         # the Matrix client, which is always the Rust module on matrix-rust-sdk (core/rust_backend.py) since 1.0.0 removed matrix-nio
         self.backend: str = "rust"
         configured_backend: Any = self._get_cfg(["matrix", "backend"], default=None, required=False)
-        if configured_backend == "nio":
-            raise ConfigError(
-                "matrix.backend: nio: matrix-nio has been removed in 1.0.0. Switch the bot to matrix-rust-sdk with the last release with matrix-nio "
-                '(v0.3) first, which takes over the room keys of its store, see "Upgrade paths" in docs/SETUP.md'
-            )
-        if configured_backend == "rust":
+        if configured_backend in ("nio", "rust"):
+            # `nio` too: v0.3 ignored it and moved the bot to matrix-rust-sdk. A bot which hasn't moved is stopped by its
+            # matrix-nio store instead (core/rust_migration.py, check())
             logging.getLogger(__name__).warning(
-                "matrix.backend is deprecated, as the bot always runs on matrix-rust-sdk since 1.0.0: remove it from config.yaml"
+                f"matrix.backend: {configured_backend} is ignored, as the bot always runs on matrix-rust-sdk: remove the option from config.yaml"
             )
         elif configured_backend is not None:
             raise ConfigError(f"matrix.backend must be left out, the bot always runs on matrix-rust-sdk since 1.0.0, not {configured_backend}")

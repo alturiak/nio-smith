@@ -115,7 +115,7 @@ def check(config: Any, rust_store: str) -> None:
         return
     raise ConfigError(
         f"Found the matrix-nio store of device {device} in {config.store_filepath}, which the bot hasn't moved to matrix-rust-sdk from: since 1.0.0 "
-        "the room keys in it can't be taken over anymore. Run the last release with matrix-nio (v0.3) once on matrix-rust-sdk first, see "
+        "the room keys in it can't be taken over anymore. Run the last release with matrix-nio (v0.3) once first, which moves the bot, see "
         '"Upgrade paths" in docs/SETUP.md, or set matrix.accept_nio_room_key_loss: true to start anyway, keeping only the room keys in the key backup'
     )
 
