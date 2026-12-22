@@ -42,7 +42,7 @@ async def pick(ctx: CommandContext, *items: str):
             except ValueError:
                 picks.append(pick)
                 continue
-            if start > stop or abs((stop - start) / step) > 1024:
+            if step == 0 or start > stop or stop - start > 1024 * step:
                 picks.append(pick)
             else:
                 picks.extend(fill_string % i for i in range(start, stop + 1, step))

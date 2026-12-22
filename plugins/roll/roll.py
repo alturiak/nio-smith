@@ -9,6 +9,15 @@ from smith_api import CommandContext, Plugin, UserError
 plugin = Plugin("roll", category="General", description="Plugin to provide a simple, randomized !roll of dice")
 
 
+def shown(number: int) -> str:
+    """:raises UserError: if it has more digits than Python converts to text"""
+
+    try:
+        return str(number)
+    except ValueError as err:
+        raise UserError("Number of sides or modifier too large! Try a more reasonable number.") from err
+
+
 @plugin.command()
 async def roll(ctx: CommandContext, dice: str, *comment: str):
     """the dice giveth and the dice taketh away"""
@@ -59,10 +68,10 @@ async def roll(ctx: CommandContext, dice: str, *comment: str):
     if len(roll_list) > 50:
         result_list = "  <detailed list too large>"
     else:
-        result_list = "  (" + " + ".join([str(x) for x in roll_list]) + ")"
+        result_list = "  (" + " + ".join(shown(x) for x in roll_list) + ")"
     if len(result_list) > 200:
         result_list = "  <detailed list too large>"
     if len(roll_list) == 1:
         result_list = ""
 
-    await ctx.reply("**Result:** " + str(sum(roll_list) + modifier) + result_list, notice=False, delay=200)
+    await ctx.reply("**Result:** " + shown(sum(roll_list) + modifier) + result_list, notice=False, delay=200)
