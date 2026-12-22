@@ -6,19 +6,18 @@ through the backend (core/backend.py), whichever client it uses.
 import asyncio
 import io
 import logging
-import re
 import uuid
 from collections.abc import Callable
 from html.parser import HTMLParser
 from io import StringIO
 from typing import Any, TypeVar
-from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
 from core import blurhash, events
 from core.backend import Backend
 from smith_api.errors import MatrixRequestError
+from smith_api.types import shorten_escapes, split_mentions
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +46,6 @@ HTML_TAGS: set[str] = {
 
 # an empty list of URLs to preview asks clients not to show any link previews (MSC4095, accepted, and its unstable prefix)
 NO_LINK_PREVIEWS: dict = {"m.url_previews": [], "com.beeper.linkpreviews": []}
-
-# links to users in the formatted body: matrix.to permalinks and matrix: URIs
-USER_LINK: re.Pattern = re.compile(r'href="(?:https://matrix\.to/#/(?:@|%40)|matrix:u/)([^"?/]+)')
 
 
 class MLStripper(HTMLParser):
@@ -81,19 +77,17 @@ def strip_tags(text):
     return s.get_data()
 
 
-def mentions(formatted_body: str, room: bool = False, users: bool = True) -> dict:
+def mentions(user_ids: list[str], room: bool = False, users: bool = True) -> dict:
     """
     The intentional mentions of a message (MSC3952, https://spec.matrix.org/latest/client-server-api/#user-and-room-mentions):
-    the users linked in it, as plugins link users they mention, e.g. with User.link(). Clients only notify those,
-    without them they'd search the body for display names and "@room" instead.
-    :param formatted_body: the HTML of the message
+    clients only notify those, without them they'd search the body for display names and "@room" instead.
+    :param user_ids: the users plugins link in the message, e.g. with User.link()
     :param room: whether the message mentions the whole room, e.g. with "@room"
     :param users: whether the message mentions the users linked in it. Without, nobody is notified about the links.
     :return: the content of m.mentions
     """
 
-    user_ids: list[str] = sorted({f"@{unquote(match)}" for match in USER_LINK.findall(formatted_body or "")}) if users else []
-    result: dict = {"user_ids": user_ids} if user_ids else {}
+    result: dict = {"user_ids": user_ids} if user_ids and users else {}
     if room:
         result["room"] = True
     return result
@@ -108,6 +102,7 @@ def to_html(text: str) -> str:
 
     if len(text) > MAX_MARKDOWN_LENGTH:
         logger.warning(f"Not converting a text of {len(text)} characters from Markdown, the limit is {MAX_MARKDOWN_LENGTH}")
+        text = shorten_escapes(text)
         return text if text.lstrip().startswith("<") else text.replace("\n", "<br>\n")
     result: str = MARKDOWN.render(text)
     return result if not result or result.endswith("\n") else result + "\n"
@@ -155,13 +150,14 @@ def text_content(
     :param ref: what plugins attach to it, by plugin name (REF_KEY)
     """
 
-    formatted: str = to_html(text) if markdown else text
+    text, mentioned = split_mentions(text)
+    formatted: str = to_html(text) if markdown else shorten_escapes(text)
     content: dict = {
         "msgtype": msgtype or ("m.notice" if notice else "m.text"),
         "body": strip_tags(text),
         "format": "org.matrix.custom.html",
         "formatted_body": formatted,
-        "m.mentions": mentions(formatted, mention_room, mention_users),
+        "m.mentions": mentions(mentioned, mention_room, mention_users),
     }
     if not link_previews:
         content.update(NO_LINK_PREVIEWS)
@@ -190,6 +186,7 @@ def replacement_content(
     :return: the content, None if the text, HTML and what plugins attach wouldn't change
     """
 
+    text, mentioned = split_mentions(text)
     replacement: dict = {
         "msgtype": message_type,
         "format": "org.matrix.custom.html",
@@ -207,7 +204,7 @@ def replacement_content(
         and replacement.get(REF_KEY) == current_content.get(REF_KEY)
     ):
         return None
-    replacement["m.mentions"] = mentions(replacement["formatted_body"], mention_room, mention_users)
+    replacement["m.mentions"] = mentions(mentioned, mention_room, mention_users)
     # the fallback for clients that don't support edits is marked with "* "
     content: dict = {
         "m.new_content": replacement,

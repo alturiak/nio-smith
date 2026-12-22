@@ -1,17 +1,61 @@
 """Rooms, users, events and messages, as handed to plugins"""
 
 import html
+import re
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote, unquote
 
 from smith_api.data import normalised
 from smith_api.host import Host, SendOptions
 
+# Marks the links to users plugins make on purpose: only these mention the user, not links in text from users or websites,
+# which can't know it. Removed before a message is sent (split_mentions())
+_MENTION: str = f' data-mention="{secrets.token_hex(16)}"'
+_MENTIONED: re.Pattern = re.compile(f'<a{_MENTION} href="https://matrix\\.to/#/([^"]+)">')
+
+# characters with a meaning in HTML or Markdown
+_MARKUP: re.Pattern = re.compile(r"[&<>\"'\\`*_\[\]#+\-=~|!{}]|(?<=\d)[.)]")
+
+# as escape() writes them
+_ESCAPED: re.Pattern = re.compile(r"&#(\d{2,3});")
+
 
 def user_link(user_id: str, text: str) -> str:
     """A link to a user, which clients show as a pill and which mentions them"""
-    return f'<a href="https://matrix.to/#/{user_id}">{html.escape(text)}</a>'
+    return f'<a{_MENTION} href="https://matrix.to/#/{quote(user_id, safe="@:")}">{escape(text)}</a>'
+
+
+def split_mentions(text: str) -> tuple[str, list[str]]:
+    """
+    :param text: the HTML or Markdown of a message
+    :return: the text to send, and the users it mentions: those linked with user_link(), e.g. by User.link()
+    """
+
+    return text.replace(_MENTION, ""), sorted({unquote(user_id) for user_id in _MENTIONED.findall(text)})
+
+
+def escape(text: str) -> str:
+    """
+    Text from users or websites for a message, in Markdown as well as in HTML: shown as it is, so that it can't add links,
+    formatting or images. Not for text in backticks, use code() there
+    """
+
+    return _MARKUP.sub(lambda match: f"&#{ord(match.group())};", text)
+
+
+def shorten_escapes(text: str) -> str:
+    """HTML without the escapes only Markdown needs, which would make long texts too large to send"""
+
+    return _ESCAPED.sub(lambda match: html.escape(chr(int(match[1]))), text)
+
+
+def code(text: str) -> str:
+    """Text from users or websites as code in a message in Markdown, which can't end the code"""
+
+    return f"`{' '.join(text.replace('`', "'").split())}`"
 
 
 @dataclass(frozen=True)

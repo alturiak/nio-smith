@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import functools
+import html
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -9,7 +10,7 @@ import operator
 import os
 import sys
 import traceback
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from time import time
 from types import ModuleType
 from typing import Any
@@ -405,6 +406,9 @@ class PluginLoader:
                     False, otherwise
         """
 
+        # an example for developers: users could have the bot fetch addresses and more with its commands
+        if plugin == "sample" and plugin not in (self.config.plugins_allowlist or []):
+            return False
         if plugin not in self.config.plugins_denylist:
             return not self.config.plugins_allowlist or plugin in self.config.plugins_allowlist
 
@@ -554,7 +558,7 @@ class PluginLoader:
 
     async def __refuse(self, line: str, room_id: str) -> None:
         try:
-            await send_text(self.__backend, room_id, f"Required power level for command {line} not met")
+            await send_text(self.__backend, room_id, f"Required power level for command {html.escape(line)} not met", markdown=False, mention_users=False)
         except MatrixRequestError:
             # logged by the backend
             pass
@@ -624,15 +628,16 @@ class PluginLoader:
             if age <= call.lifetime:
                 self.__start_task(self.__run_locked(plugin, Call(call.what, functools.partial(call.run, latest))))
 
-    async def run_buttons(self, reaction: Reaction):
+    async def run_buttons(self, reaction: Reaction, allowed: Callable[[], bool] = lambda: True):
         """
         Run the method of the button clicked by a reaction, if the reaction is one, see Plugin.add_buttons()
         :param reaction: the reaction
+        :param allowed: whether the user may click a button now, asked if the reaction is one
         :return:
         """
 
         for plugin in self.__plugins.values():
-            if button := plugin.button_call(reaction):
+            if (button := plugin.button_call(reaction)) and allowed():
                 self.__start_task(self.__click_button(plugin, reaction, button))
 
     async def __click_button(self, plugin: LoadedPlugin, reaction: Reaction, button: ButtonCall):
