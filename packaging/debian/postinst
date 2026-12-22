@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigure ] || [ "$1" = abort-remove ]; then
+    systemd-sysusers nio-smith.conf
+    # the configuration holds the bot's password: only for root and the bot
+    if [ -z "$(dpkg-statoverride --list /etc/nio-smith)" ]; then
+        chown root:nio-smith /etc/nio-smith
+        chmod 0750 /etc/nio-smith
+    fi
+    py3compile -p nio-smith /usr/lib/nio-smith || true
+    deb-systemd-helper unmask nio-smith.service >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled nio-smith.service; then
+        deb-systemd-helper enable nio-smith.service >/dev/null || true
+    else
+        deb-systemd-helper update-state nio-smith.service >/dev/null || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+        # doesn't start without a configuration, see ConditionPathExists in the unit
+        if [ -n "$2" ]; then action=restart; else action=start; fi
+        deb-systemd-invoke $action nio-smith.service >/dev/null || true
+    fi
+fi

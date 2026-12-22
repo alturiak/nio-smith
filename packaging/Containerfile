@@ -1,0 +1,21 @@
+# The image of nio-smith for linux/amd64 and linux/arm64, built by `tools/release.py image` from an export of the commit, so
+# that nothing else of the working directory, e.g. a configuration, gets into it. See docs/SETUP.md, "Container".
+FROM docker.io/library/python:3.13-slim-trixie
+
+ARG TARGETARCH
+COPY wheels/${TARGETARCH}/ /tmp/wheels/
+COPY requirements-all.txt /tmp/
+RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check --only-binary=:all: -r /tmp/requirements-all.txt /tmp/wheels/*.whl \
+    && rm -r /tmp/wheels /tmp/requirements-all.txt \
+    && useradd --uid 1000 --home-dir /data --no-create-home --shell /usr/sbin/nologin nio-smith \
+    && install -d -o nio-smith -g nio-smith -m 700 /data \
+    && install -d /config
+
+COPY app/ /app/
+RUN python -m compileall -q /app
+
+ENV NIO_SMITH_CONFIG_DIR=/config NIO_SMITH_DATA_DIR=/data PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER nio-smith
+WORKDIR /data
+VOLUME /data
+CMD ["python", "/app/main.py"]

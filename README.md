@@ -84,6 +84,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 
 ### Running the bot
 - ✔ lightweight: one `config.yaml` and a store directory, no database, web interface or container needed
+- ✔ container image and Debian package for amd64 and arm64
 - ✔ survives temporary homeserver outages, e.g. during restarts
 - ✔ follows Debian stable: never needs a newer Python or newer system libraries than Debian stable ships, and keeps
   running on the previous one for six months after a new release
@@ -113,7 +114,7 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
 - `smith_matrix`, nio-smith's module on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), the bot's
-  Matrix client, installed from the release on Linux x86_64, built from source elsewhere (see
+  Matrix client, installed from the release on Linux x86_64 and aarch64, built from source elsewhere (see
   [SETUP.md](docs/SETUP.md#smith_matrix))
 - [PyYAML](https://pypi.org/project/PyYAML/) for the configuration of the bot and its plugins
 - [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)

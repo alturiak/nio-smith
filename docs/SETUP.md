@@ -51,11 +51,11 @@ find plugins -name requirements.txt -exec pip install -r {} \;
 The bot's Matrix client on matrix-rust-sdk is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
 
-On Linux x86_64 with glibc 2.28 or later, `requirements.txt` (or `poetry install --no-root`) installs it from
+On Linux x86_64 and aarch64 (64-bit ARM, e.g. a Raspberry Pi with a 64-bit system) with glibc 2.28 or later, `requirements.txt` (or `poetry install --no-root`) installs it from
 the release on code.pack.rocks, for the release you've checked out. If you've checked out HEAD, that's the module of the
 latest release, the bot logs a warning if its version doesn't match: build it from source then.
 
-On other platforms (aarch64, macOS, 32-bit ARM, musl, Windows), build it from source. This needs a Rust toolchain from
+On other platforms (macOS, 32-bit ARM, musl, Windows), build it from source. This needs a Rust toolchain from
 [rustup](https://rustup.rs), a C compiler (e.g. `apt install build-essential`), several GB of RAM and some minutes:
 ```
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -227,6 +227,37 @@ This allows running the bot in a container, with its code in the image and its c
 `-v ./config:/config:ro -v ./data:/data` with `NIO_SMITH_CONFIG_DIR=/config` and `NIO_SMITH_DATA_DIR=/data`, and
 `-v ./plugins:/plugins:ro` with `NIO_SMITH_PLUGIN_DIRS=/plugins` for plugins that aren't bundled. Plugins writing files
 next to their code themselves don't work with a read-only plugin folder.
+
+## Container
+Since 1.0.0, there's an image for amd64 and arm64 with the bot, the bundled plugins and all they require, for Docker and
+Podman: `code.pack.rocks/alturiak/nio-smith`, with the tags `1.0.0` (one release), `1` (the latest 1.x release) and
+`latest`.
+
+Put `config.yaml` (see [Configuration](#configuration)) and the plugins' `plugins/<name>/<name>.yaml` into a folder,
+here `config`, readable by the user with the id 1000, as which the bot runs. Its store with the encryption keys and the
+plugins' data are kept in the volume mounted to `/data`: back it up.
+```
+docker run -d --name nio-smith --restart unless-stopped -v ./config:/config:ro -v nio-smith-data:/data code.pack.rocks/alturiak/nio-smith:1
+docker logs -f nio-smith
+```
+There's an example for Docker Compose in [`packaging/compose.yaml`](../packaging/compose.yaml). A folder mounted to
+`/data` instead of a volume has to belong to the user 1000. Set the time zone of the plugins' timers with e.g.
+`-e TZ=Europe/Berlin`. To upgrade, pull the new image and create the container again.
+
+## Debian package
+Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, attached to the
+[releases](https://code.pack.rocks/alturiak/nio-smith/releases). They run the bot as the systemd service `nio-smith`,
+with a user of its own, and bring the Python packages the bot and the bundled plugins require, as Debian's are too old.
+```
+apt install ./nio-smith_<version>-1_amd64.deb
+cp /usr/share/doc/nio-smith/examples/sample.config.yaml /etc/nio-smith/config.yaml
+chown root:nio-smith /etc/nio-smith/config.yaml
+chmod 640 /etc/nio-smith/config.yaml
+```
+Edit `/etc/nio-smith/config.yaml`, then start the bot with `systemctl start nio-smith` and see its log with
+`journalctl -u nio-smith`. The plugins' configuration belongs in `/etc/nio-smith/plugins/<name>/<name>.yaml`, the store
+and the plugins' data are in `/var/lib/nio-smith`. Both are kept when the package is removed, even with `apt purge`.
+Installing a newer package restarts the bot.
 
 ## Upgrading
 If you've checked out a tag in step 1, switch to the latest tag.

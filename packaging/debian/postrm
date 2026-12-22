@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+fi
+if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
+    deb-systemd-helper purge nio-smith.service >/dev/null || true
+    # /etc/nio-smith and /var/lib/nio-smith are kept: they hold the configuration and the bot's encryption keys
+fi

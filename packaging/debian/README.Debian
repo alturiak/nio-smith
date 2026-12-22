@@ -1,0 +1,20 @@
+nio-smith for Debian
+====================
+
+Configuration: copy the sample and edit it, then start the bot:
+
+    cp /usr/share/doc/nio-smith/examples/sample.config.yaml /etc/nio-smith/config.yaml
+    chown root:nio-smith /etc/nio-smith/config.yaml
+    chmod 640 /etc/nio-smith/config.yaml
+    systemctl start nio-smith
+    journalctl -u nio-smith
+
+Plugins are configured in /etc/nio-smith/plugins/<name>/<name>.yaml, samples are in
+/usr/share/doc/nio-smith/examples/plugins. Plugins of your own go into any folder, set with NIO_SMITH_PLUGIN_DIRS
+(`systemctl edit nio-smith`).
+
+The bot's store with its encryption keys, its log and the plugins' data are in /var/lib/nio-smith: back it up. Removing
+the package, even with `apt purge`, keeps it and /etc/nio-smith.
+
+The package brings the Python packages the bot needs, as Debian's are too old for it. They're updated with this package
+only, not by Debian's security updates.

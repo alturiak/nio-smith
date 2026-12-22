@@ -1,0 +1,41 @@
+[Unit]
+Description=nio-smith, a modular Matrix bot
+Documentation=https://code.pack.rocks/alturiak/nio-smith file:/usr/share/doc/nio-smith/README.Debian
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/nio-smith/config.yaml
+
+[Service]
+Type=exec
+User=nio-smith
+Group=nio-smith
+Environment=NIO_SMITH_CONFIG_DIR=/etc/nio-smith NIO_SMITH_DATA_DIR=/var/lib/nio-smith PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/nio-smith
+StateDirectory=nio-smith
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/nio-smith
+Restart=on-failure
+RestartSec=30
+UMask=0077
+
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

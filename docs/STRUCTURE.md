@@ -238,8 +238,13 @@ it with each new release of matrix-sdk.
 
 #### `tools/release.py`
 Helps preparing a release: sets the version in `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`,
-`requirements.txt` (the URL of the wheel) and `docs/SETUP.md`, builds the wheel of `smith_matrix` for Linux x86_64 with
-maturin in its container under Podman, sets its checksum in `requirements.txt`, and attaches it to the release on code.pack.rocks.
+`requirements.txt` (the URLs of the wheels) and `docs/SETUP.md`, builds the wheels of `smith_matrix` for Linux x86_64 and
+aarch64 with maturin in its container under Podman, sets their checksums in `requirements.txt`, builds the container
+image and the Debian packages, attaches wheels and packages to the release on code.pack.rocks, and pushes the image.
+
+#### `packaging/`
+`Containerfile` of the container image, `compose.yaml`, an example of running it, and `debian/`: the start script,
+systemd service, maintainer scripts and documentation of the Debian package. `tools/release.py` builds both.
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of

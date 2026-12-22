@@ -1,30 +1,43 @@
 """
-Helps preparing a release: sets the version everywhere, builds the wheel of the Rust module `smith_matrix` and attaches
-it to the release on code.pack.rocks.
+Helps preparing a release: sets the version everywhere, builds the wheels of the Rust module `smith_matrix`, the container
+image and the Debian packages, and attaches wheels and packages to the release on code.pack.rocks.
 
-    python3 tools/release.py version 0.2.0   # set the version for the release commit
-    python3 tools/release.py wheel           # build the wheel into dist/, from the release commit, and set its checksum
-    python3 tools/release.py upload v0.2.0   # attach it to the release (draft or published) of the tag
+    python3 tools/release.py version 1.0.0   # set the version for the release commit
+    python3 tools/release.py wheel           # build the wheels into dist/, from the release commit, and set their checksums
+    python3 tools/release.py image           # build the container image nio-smith:<version> for all architectures
+    python3 tools/release.py deb             # build the Debian packages into dist/
+    python3 tools/release.py push            # push the container image as <version>, <major> and latest
+    python3 tools/release.py upload v1.0.0   # attach wheels and packages to the release (draft or published) of the tag
+
+All of them take `--arch x86_64` or `--arch aarch64` for only one architecture, except `version` and `upload`.
 
 `version` sets the version in pyproject.toml (the bot's), rust/Cargo.toml and rust/Cargo.lock (the module's, which has
-to match the bot's), the URL of the wheel in requirements.txt and pyproject.toml, and the tag in docs/SETUP.md.
+to match the bot's), the URLs of the wheels in requirements.txt and pyproject.toml, and the tag in docs/SETUP.md.
 
-`wheel` builds an abi3 wheel for Python 3.13 and later on Linux x86_64 (manylinux_2_28, glibc 2.28 and later) with
-maturin in its container (ghcr.io/pyo3/maturin) under Podman, and checks that it imports with the version of the bot.
-It adds the wheel's SHA-256 checksum to its URL in requirements.txt, which pip checks when installing it: commit that before
-tagging the release.
-Cargo's downloads are kept in the Podman volume `nio-smith-cargo`, its build in rust/target/manylinux.
+`wheel` builds abi3 wheels for Python 3.13 and later on Linux x86_64 and aarch64 (manylinux_2_28, glibc 2.28 and later)
+with maturin in its container (ghcr.io/pyo3/maturin) under Podman, for aarch64 with zig as the cross compiler, and checks
+that they import with the version of the bot. It adds their SHA-256 checksums to their URLs in requirements.txt, which pip
+checks when installing them: commit that before tagging the release. Cargo's downloads are kept in the Podman volume
+`nio-smith-cargo`, its build in rust/target/manylinux.
 
-`upload` attaches the wheel to the release of the tag, replacing an earlier upload of the same name. Attach it to the
-draft before publishing the release, the workflow copying releases to GitHub copies the wheel with it. Needs a token
+`image` and `deb` contain the files of the current commit, the wheels in dist/ and all packages the bot and its plugins
+require. `image` makes a manifest list with an image per architecture, see packaging/Containerfile. `deb` needs dpkg-deb.
+The packages bring the Python packages for the Python versions in PYTHONS, as Debian's are too old, see packaging/debian/.
+
+aarch64 images and wheels are run with QEMU on x86_64 (Debian: qemu-user-binfmt).
+
+`upload` attaches the files to the release of the tag, replacing earlier uploads of the same names. Attach them to the
+draft before publishing the release, the workflow copying releases to GitHub copies them with it. Needs a token
 of code.pack.rocks with write access to the repository in CODE_PACK_ROCKS_TOKEN, or in ~/.config/code.pack.rocks/token.
 """
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,29 +50,44 @@ from pathlib import Path
 
 REPOSITORY: Path = Path(__file__).resolve().parent.parent
 DIST: Path = REPOSITORY / "dist"
+IMAGE_NAME: str = "code.pack.rocks/alturiak/nio-smith"
+MAINTAINER: str = "alturiak <alturiak@code.pack.rocks>"
+RELEASE_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/tag/v{version}"
+PACKAGING: Path = REPOSITORY / "packaging"
 API: str = "https://code.pack.rocks/api/v1/repos/alturiak/nio-smith"
 DOWNLOAD_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v{version}/{wheel}"
 TOKEN_FILE: Path = Path.home() / ".config" / "code.pack.rocks" / "token"
 IMAGE: str = "ghcr.io/pyo3/maturin"
-PLATFORM: str = "manylinux_2_28_x86_64"
+# the architectures by the names Python uses, with those of Debian and containers
+ARCHITECTURES: dict[str, str] = {"x86_64": "amd64", "aarch64": "arm64"}
+# the versions of Python the Debian packages support: of Debian 13 (stable) and 14 (testing)
+PYTHONS: list[str] = ["3.13", "3.14"]
+# the files of a commit the bot needs to run
+APP_FILES: list[str] = ["LICENSE", "core", "main.py", "plugins", "pyproject.toml", "sample.config.yaml", "smith_api"]
 # the comment in requirements.txt and pyproject.toml followed by the line of the wheel
 WHEEL_COMMENT: str = "# the Matrix client, the module smith_matrix"
-WHEEL_MARKER: str = 'sys_platform == "linux" and platform_machine == "x86_64"'
+WHEEL_MARKER: str = 'sys_platform == "linux" and platform_machine == "{arch}"'
 
 
-def wheel_name(version: str) -> str:
-    return f"smith_matrix-{version}-cp313-abi3-{PLATFORM}.whl"
+def wheel_name(version: str, arch: str) -> str:
+    return f"smith_matrix-{version}-cp313-abi3-manylinux_2_28_{arch}.whl"
+
+
+def deb_name(version: str, arch: str) -> str:
+    return f"nio-smith_{version}-1_{ARCHITECTURES[arch]}.deb"
 
 
 def checksum(wheel: Path) -> str:
     return hashlib.sha256(wheel.read_bytes()).hexdigest()
 
 
-def wheel_requirement(version: str, sha256: str | None = None) -> str:
-    """The wheel's line in requirements.txt, with its checksum once it's built"""
+def wheel_url(version: str, arch: str) -> str:
+    return DOWNLOAD_URL.format(version=version, wheel=wheel_name(version, arch))
 
-    url = DOWNLOAD_URL.format(version=version, wheel=wheel_name(version)) + (f"#sha256={sha256}" if sha256 else "")
-    return f"smith_matrix @ {url} ; {WHEEL_MARKER}"
+
+def wheel_requirement(version: str, arch: str, sha256: str | None = None) -> str:
+    """A wheel's line in requirements.txt, with its checksum once it's built"""
+    return f"smith_matrix @ {wheel_url(version, arch)}{f'#sha256={sha256}' if sha256 else ''} ; {WHEEL_MARKER.format(arch=arch)}"
 
 
 def bot_version() -> str:
@@ -82,8 +110,8 @@ def replace(path: Path, pattern: str, replacement: str, count: int = 1) -> None:
     path.write_text(new)
 
 
-def set_wheel_line(path: Path, line: str) -> None:
-    """Set the line of the wheel following WHEEL_COMMENT and the comment's further lines, adding it if it's missing"""
+def set_wheel_lines(path: Path, new: list[str]) -> None:
+    """Set the lines of the wheels following WHEEL_COMMENT and the comment's further lines, adding them if they're missing"""
 
     lines = path.read_text().splitlines()
     try:
@@ -92,10 +120,10 @@ def set_wheel_line(path: Path, line: str) -> None:
         sys.exit(f"{path.relative_to(REPOSITORY)} has no line starting with {WHEEL_COMMENT!r}")
     while index + 1 < len(lines) and lines[index + 1].startswith("#"):
         index += 1
-    if index + 1 < len(lines) and lines[index + 1].startswith("smith_matrix"):
-        lines[index + 1] = line
-    else:
-        lines.insert(index + 1, line)
+    end = index + 1
+    while end < len(lines) and lines[end].startswith("smith_matrix"):
+        end += 1
+    lines[index + 1 : end] = new
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -108,67 +136,246 @@ def set_version(version: str) -> None:
     replace(REPOSITORY / "rust" / "Cargo.lock", r'^(name = "smith_matrix"\nversion = )"[^"]*"', rf'\1"{version}"')
     replace(REPOSITORY / "docs" / "SETUP.md", r"(--branch |git checkout )v\d+\.\d+\.\d+", rf"\1v{version}", count=2)
 
-    # the line following the comment is the wheel's, added by the first release
-    url = DOWNLOAD_URL.format(version=version, wheel=wheel_name(version))
-    set_wheel_line(REPOSITORY / "requirements.txt", wheel_requirement(version))
-    set_wheel_line(REPOSITORY / "pyproject.toml", f"smith_matrix = {{ url = \"{url}\", markers = '{WHEEL_MARKER}' }}")
+    # the lines following the comment are the wheels', without checksums until they're built
+    set_wheel_lines(REPOSITORY / "requirements.txt", [wheel_requirement(version, arch) for arch in ARCHITECTURES])
+    urls = ", ".join(f"{{ url = \"{wheel_url(version, arch)}\", markers = '{WHEEL_MARKER.format(arch=arch)}' }}" for arch in ARCHITECTURES)
+    set_wheel_lines(REPOSITORY / "pyproject.toml", [f"smith_matrix = [{urls}]"])
     print(f"Set the version to {version}: pyproject.toml, rust/Cargo.toml, rust/Cargo.lock, requirements.txt, docs/SETUP.md")
 
 
-def git(*args: str) -> str:
-    return subprocess.run(["git", "-C", str(REPOSITORY), *args], check=True, capture_output=True, text=True).stdout.strip()
+def git(*args: str, check: bool = True) -> str:
+    return subprocess.run(["git", "-C", str(REPOSITORY), *args], check=check, capture_output=True, text=True).stdout.strip()
 
 
-def build_wheel(allow_dirty: bool) -> None:
-    version = bot_version()
-    if module_version() != version:
-        sys.exit(f"rust/Cargo.toml has version {module_version()}, the bot {version}: set both with `tools/release.py version`")
-    if not allow_dirty:
-        if git("status", "--porcelain", "--", "rust", "pyproject.toml"):
-            sys.exit("rust/ or pyproject.toml has uncommitted changes (--allow-dirty to build anyway)")
-        print(f"Building from {git('rev-parse', '--short', 'HEAD')}")
+def run(*command: str | Path) -> None:
+    print("Running:", " ".join(str(word) for word in command), flush=True)
+    subprocess.run([str(word) for word in command], check=True)
 
-    command = [
-        "podman",
-        "run",
-        "--rm",
-        "--pull=newer",
-        "--volume",
-        f"{REPOSITORY / 'rust'}:/io:Z",
-        "--volume",
-        "nio-smith-cargo:/root/.cargo/registry",
-        "--env",
-        "CARGO_TARGET_DIR=/io/target/manylinux",
-        IMAGE,
-        "build",
-        "--release",
-        "--locked",
-        "--compatibility",
-        "manylinux_2_28",
-        "--out",
-        "/io/target/manylinux/wheels",
-    ]
-    print("Building:", " ".join(command))
-    subprocess.run(command, check=True)
 
-    built = REPOSITORY / "rust" / "target" / "manylinux" / "wheels" / wheel_name(version)
+def build_wheel(arch: str, version: str) -> None:
+    command = ["build", "--release", "--locked", "--compatibility", "manylinux_2_28", "--out", "/io/target/manylinux/wheels"]
+    entrypoint: list[str] = []
+    if arch != os.uname().machine:
+        target = f"{arch}-unknown-linux-gnu"
+        maturin = " ".join(["maturin", *command, "--zig", "--target", target, "--interpreter", "python3.13"])
+        python = "/opt/python/cp313-cp313/bin"
+        script = f"set -e; {python}/python -m pip install -q --root-user-action=ignore ziglang; rustup target add {target}; PATH={python}:$PATH {maturin}"
+        entrypoint, command = ["--entrypoint", "bash"], ["-c", script]
+    volumes = ["--volume", f"{REPOSITORY / 'rust'}:/io:Z", "--volume", "nio-smith-cargo:/root/.cargo/registry"]
+    run("podman", "run", "--rm", "--pull=newer", *volumes, "--env", "CARGO_TARGET_DIR=/io/target/manylinux", *entrypoint, IMAGE, *command)
+
+    built = REPOSITORY / "rust" / "target" / "manylinux" / "wheels" / wheel_name(version, arch)
     if not built.exists():
         sys.exit(f"maturin didn't build {built.name}")
     DIST.mkdir(exist_ok=True)
     wheel = DIST / built.name
     built.replace(wheel)
 
-    # it has to import with the bot's version, in a virtualenv of its own
-    with tempfile.TemporaryDirectory() as venv:
-        subprocess.run([sys.executable, "-m", "venv", venv], check=True)
-        python = str(Path(venv) / "bin" / "python")
-        subprocess.run([python, "-m", "pip", "install", "--quiet", str(wheel)], check=True)
-        imported = subprocess.run([python, "-I", "-c", "import smith_matrix; print(smith_matrix.__version__)"], check=True, capture_output=True, text=True)
+    # it has to import with the bot's version, in the image the bot's is based on
+    script = f"pip install -q --root-user-action=ignore --disable-pip-version-check /dist/{wheel.name} && python -I -c 'import smith_matrix; print(smith_matrix.__version__)'"
+    platform = f"linux/{ARCHITECTURES[arch]}"
+    imported = subprocess.run(
+        ["podman", "run", "--rm", "--platform", platform, "--volume", f"{DIST}:/dist:ro,z", base_image(), "sh", "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     if imported.stdout.strip() != version:
         sys.exit(f"The wheel imports as version {imported.stdout.strip()!r}, expected {version}")
     print(f"Built {wheel.relative_to(REPOSITORY)} ({wheel.stat().st_size // 2**20} MB), it imports as version {version}")
-    set_wheel_line(REPOSITORY / "requirements.txt", wheel_requirement(version, checksum(wheel)))
-    print("Set its checksum in requirements.txt: commit it before tagging the release")
+
+
+def base_image() -> str:
+    match = re.search(r"^FROM (\S+)", (PACKAGING / "Containerfile").read_text(), re.MULTILINE)
+    assert match
+    return match[1]
+
+
+def build_wheels(architectures: list[str], allow_dirty: bool) -> None:
+    version = bot_version()
+    if module_version() != version:
+        sys.exit(f"rust/Cargo.toml has version {module_version()}, the bot {version}: set both with `tools/release.py version`")
+    if not allow_dirty and git("status", "--porcelain", "--", "rust", "pyproject.toml"):
+        sys.exit("rust/ or pyproject.toml has uncommitted changes (--allow-dirty to build anyway)")
+    print(f"Building from {git('rev-parse', '--short', 'HEAD')}")
+    for arch in architectures:
+        build_wheel(arch, version)
+    set_checksums(version)
+    print("Set the checksums in requirements.txt: commit them before tagging the release")
+
+
+def set_checksums(version: str) -> None:
+    wheels = {arch: DIST / wheel_name(version, arch) for arch in ARCHITECTURES}
+    set_wheel_lines(
+        REPOSITORY / "requirements.txt",
+        [wheel_requirement(version, arch, checksum(wheel) if wheel.exists() else None) for arch, wheel in wheels.items()],
+    )
+
+
+def export(folder: Path, version: str) -> None:
+    """Write the bot's files of the current commit to a folder, with the file BUILD naming it (core/version.py)"""
+
+    if git("status", "--porcelain", "--", *APP_FILES, "requirements.txt", "packaging"):
+        print("Warning: uncommitted changes aren't included")
+    folder.mkdir(parents=True)
+    archive = subprocess.run(["git", "-C", str(REPOSITORY), "archive", "HEAD", *APP_FILES], check=True, capture_output=True)
+    subprocess.run(["tar", "--extract", "--directory", str(folder)], input=archive.stdout, check=True)
+    for tests in folder.glob("plugins/*/tests"):
+        shutil.rmtree(tests)
+    # the commit the release's tag is going to be on isn't tagged yet while it's prepared
+    released = git("rev-parse", "HEAD") == git("rev-parse", "--quiet", "--verify", f"v{version}^{{commit}}", check=False)
+    (folder / "BUILD").write_text(f"v{version}-0-g{git('rev-parse', '--short=7', 'HEAD')}\n" if released else git("rev-parse", "--short=7", "HEAD") + "\n")
+
+
+def requirements() -> str:
+    """The requirements of the bot and of all bundled plugins, without smith_matrix"""
+
+    files = [REPOSITORY / "requirements.txt", *sorted(REPOSITORY.glob("plugins/*/requirements.txt"))]
+    lines = {line.strip() for file in files for line in file.read_text().splitlines()}
+    return "\n".join(sorted(line for line in lines if line and not line.startswith(("#", "smith_matrix")))) + "\n"
+
+
+def existing_wheel(version: str, arch: str) -> Path:
+    wheel = DIST / wheel_name(version, arch)
+    if not wheel.exists():
+        sys.exit(f"{wheel.relative_to(REPOSITORY)} doesn't exist, build it with `tools/release.py wheel`")
+    return wheel
+
+
+def build_image(architectures: list[str]) -> None:
+    version = bot_version()
+    name = f"localhost/nio-smith:{version}"
+    with tempfile.TemporaryDirectory() as temporary:
+        context = Path(temporary)
+        export(context / "app", version)
+        (context / "requirements-all.txt").write_text(requirements())
+        for arch in architectures:
+            wheels = context / "wheels" / ARCHITECTURES[arch]
+            wheels.mkdir(parents=True)
+            shutil.copy(existing_wheel(version, arch), wheels)
+        subprocess.run(["podman", "manifest", "rm", name], capture_output=True)
+        labels = {
+            "title": "nio-smith",
+            "description": "A modular Matrix bot",
+            "version": version,
+            "revision": git("rev-parse", "HEAD"),
+            "source": "https://code.pack.rocks/alturiak/nio-smith",
+            "licenses": "Apache-2.0",
+        }
+        options = [option for key, value in labels.items() for option in ("--label", f"org.opencontainers.image.{key}={value}")]
+        platforms = ",".join(f"linux/{ARCHITECTURES[arch]}" for arch in architectures)
+        run("podman", "build", "--pull=newer", "--platform", platforms, "--manifest", name, *options, "--file", PACKAGING / "Containerfile", context)
+    print(f"Built {name} for {platforms}: push it with `tools/release.py push`")
+
+
+def push_image(name: str) -> None:
+    """Push the image of all architectures, as <version>, <major> and latest, with the login of `podman login`"""
+
+    version = bot_version()
+    local = f"localhost/nio-smith:{version}"
+    inspected = json.loads(subprocess.run(["podman", "manifest", "inspect", local], check=True, capture_output=True, text=True).stdout)
+    built = {image["platform"]["architecture"] for image in inspected["manifests"]}
+    if built != set(ARCHITECTURES.values()):
+        sys.exit(f"{local} only has {', '.join(sorted(built))}, build it with `tools/release.py image`")
+    for tag in (version, version.split(".")[0], "latest"):
+        run("podman", "manifest", "push", "--all", local, f"docker://{name}:{tag}")
+
+
+def bundle(folder: Path, arch: str, wheel: Path) -> None:
+    """
+    Install the required packages for each of PYTHONS into <folder>/python<version>/, those for any version, like
+    smith_matrix, into <folder>/python3/
+    """
+
+    wheels = {python: folder.parent / f"wheels-{python}" for python in PYTHONS}
+    platforms = [option for tag in ("2_17", "2_28", "2_34") for option in ("--platform", f"manylinux_{tag}_{arch}")] + ["--platform", f"manylinux2014_{arch}"]
+    subprocess.run([sys.executable, "-m", "venv", folder.parent / "venv"], check=True)
+    pip = [folder.parent / "venv/bin/python", "-m", "pip", "--disable-pip-version-check"]
+    listed = folder.parent / "requirements.txt"
+    listed.write_text(requirements())
+    for python, target in wheels.items():
+        options = ["--python-version", python, "--implementation", "cp", "--abi", f"cp{python.replace('.', '')}", "--abi", "abi3", "--abi", "none"]
+        run(*pip, "download", "--quiet", "--only-binary=:all:", *options, *platforms, "--dest", target, "--requirement", listed)
+    names = {python: {file.name for file in target.iterdir()} for python, target in wheels.items()}
+    # the same file for all versions: pure Python, or abi3
+    common = {name for name in set.intersection(*names.values())}
+    groups = {"python3": [wheels[PYTHONS[0]] / name for name in sorted(common)] + [wheel]}
+    groups |= {f"python{python}": [wheels[python] / name for name in sorted(names[python] - common)] for python in PYTHONS}
+    for name, files in groups.items():
+        for file in files:
+            subprocess.run([sys.executable, "-m", "zipfile", "-e", str(file), str(folder / name)], check=True)
+        # files wheels install elsewhere, e.g. in bin/ or share/
+        for data in (folder / name).glob("*.data"):
+            for part in data.iterdir():
+                if part.name in ("purelib", "platlib"):
+                    shutil.copytree(part, folder / name, dirs_exist_ok=True)
+            shutil.rmtree(data)
+
+
+def build_deb(arch: str) -> None:
+    version = bot_version()
+    debian = PACKAGING / "debian"
+    epoch = git("log", "-1", "--format=%ct")
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "root"
+        app = root / "usr/lib/nio-smith"
+        export(app, version)
+        bundle_folder = Path(temporary) / "bundle"
+        bundle(bundle_folder, arch, existing_wheel(version, arch))
+        shutil.copytree(bundle_folder, app, dirs_exist_ok=True)
+
+        examples = root / "usr/share/doc/nio-smith/examples"
+        examples.mkdir(parents=True)
+        shutil.move(app / "sample.config.yaml", examples)
+        for sample in app.glob("plugins/*/*.sample.yaml"):
+            (examples / "plugins" / sample.parent.name).mkdir(parents=True)
+            shutil.copy(sample, examples / "plugins" / sample.parent.name)
+        (app / "LICENSE").unlink()
+        for source, target in {
+            "nio-smith": "usr/bin/nio-smith",
+            "nio-smith.service": "usr/lib/systemd/system/nio-smith.service",
+            "sysusers.conf": "usr/lib/sysusers.d/nio-smith.conf",
+            "README.Debian": "usr/share/doc/nio-smith/README.Debian",
+            "copyright": "usr/share/doc/nio-smith/copyright",
+        }.items():
+            (root / target).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(debian / source, root / target)
+        date = subprocess.run(["date", "--utc", "--rfc-email", f"--date=@{epoch}"], check=True, capture_output=True, text=True).stdout.strip()
+        changelog = (
+            f"nio-smith ({version}-1) stable; urgency=medium\n\n  * Release {version}: {RELEASE_URL.format(version=version)}\n\n -- {MAINTAINER}  {date}\n"
+        )
+        (root / "usr/share/doc/nio-smith/changelog.Debian.gz").write_bytes(gzip.compress(changelog.encode(), mtime=0))
+        (root / "etc/nio-smith").mkdir(parents=True)
+        for path in root.rglob("*"):
+            path.chmod(0o755 if path.is_dir() or path == root / "usr/bin/nio-smith" else 0o644)
+
+        control = root / "DEBIAN"
+        control.mkdir(mode=0o755)
+        for script in ("postinst", "prerm", "postrm"):
+            shutil.copy(debian / script, control / script)
+        size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file()) // 1024
+        # above the newest supported Python: 3.14 -> 3.15~, so that apt keeps the package from breaking with a newer one
+        newest = int(PYTHONS[-1].split(".")[1]) + 1
+        fields = {
+            "Package": "nio-smith",
+            "Version": f"{version}-1",
+            "Architecture": ARCHITECTURES[arch],
+            "Maintainer": MAINTAINER,
+            "Installed-Size": str(size),
+            "Depends": f"python3 (>= {PYTHONS[0]}), python3 (<< 3.{newest}~), libc6 (>= 2.34), libgcc-s1, libstdc++6, ca-certificates, tzdata, "
+            "systemd | systemd-standalone-sysusers | systemd-sysusers",
+            "Section": "net",
+            "Priority": "optional",
+            "Homepage": "https://code.pack.rocks/alturiak/nio-smith",
+            "Description": "modular Matrix bot\n nio-smith is a bot for Matrix rooms, with end-to-end encryption and\n plugins, e.g. for quotes, dates, dice, RSS feeds and polls about ideas.\n"
+            " It runs as a systemd service.\n .\n The package brings the Python packages the bot needs.",
+        }
+        (control / "control").write_text("".join(f"{key}: {value}\n" for key, value in fields.items()))
+        DIST.mkdir(exist_ok=True)
+        deb = DIST / deb_name(version, arch)
+        environment = {**os.environ, "SOURCE_DATE_EPOCH": epoch}
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", str(root), str(deb)], check=True, env=environment)
+    print(f"Built {deb.relative_to(REPOSITORY)} ({deb.stat().st_size // 2**20} MB)")
 
 
 def token() -> str:
@@ -197,12 +404,16 @@ def upload(tag: str) -> None:
     version = tag.removeprefix("v")
     if version != bot_version():
         sys.exit(f"The tag {tag} doesn't match the bot's version {bot_version()}")
-    wheel = DIST / wheel_name(version)
-    if not wheel.exists():
-        sys.exit(f"{wheel.relative_to(REPOSITORY)} doesn't exist, build it with `tools/release.py wheel`")
-
-    if wheel_requirement(version, checksum(wheel)) not in git("show", f"{tag}:requirements.txt").splitlines():
-        sys.exit(f"requirements.txt of {tag} doesn't have the checksum of {wheel.relative_to(REPOSITORY)}, set by `tools/release.py wheel`")
+    requirements_lines = git("show", f"{tag}:requirements.txt").splitlines()
+    files: list[Path] = []
+    for arch in ARCHITECTURES:
+        wheel = existing_wheel(version, arch)
+        if wheel_requirement(version, arch, checksum(wheel)) not in requirements_lines:
+            sys.exit(f"requirements.txt of {tag} doesn't have the checksum of {wheel.relative_to(REPOSITORY)}, set by `tools/release.py wheel`")
+        deb = DIST / deb_name(version, arch)
+        if not deb.exists():
+            sys.exit(f"{deb.relative_to(REPOSITORY)} doesn't exist, build it with `tools/release.py deb`")
+        files += [wheel, deb]
 
     # drafts aren't found by their tag, look through the latest releases
     releases = call("GET", "/releases?limit=50")
@@ -210,35 +421,54 @@ def upload(tag: str) -> None:
     if release is None:
         sys.exit(f"There's no release (or draft) for the tag {tag} on code.pack.rocks, create it first")
 
+    for file in files:
+        attach(release, file)
+    print("Attached to the draft, publish it to copy it to GitHub" if release["draft"] else "Attached to the published release")
+
+
+def attach(release: dict, file: Path) -> None:
     for asset in release["assets"]:
-        if asset["name"] == wheel.name:
+        if asset["name"] == file.name:
             call("DELETE", f"/releases/{release['id']}/assets/{asset['id']}")
-            print(f"Removed the earlier upload of {wheel.name}")
+            print(f"Removed the earlier upload of {file.name}")
 
     boundary = uuid.uuid4().hex
     body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="attachment"; filename="{wheel.name}"\r\n' "Content-Type: application/octet-stream\r\n\r\n"
+        f'--{boundary}\r\nContent-Disposition: form-data; name="attachment"; filename="{file.name}"\r\n' "Content-Type: application/octet-stream\r\n\r\n"
     ).encode()
-    body += wheel.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-    asset = call("POST", f"/releases/{release['id']}/assets?name={urllib.parse.quote(wheel.name)}", body, f"multipart/form-data; boundary={boundary}")
-    print(f"Attached {asset['browser_download_url']}" + (" to the draft, publish it to copy it to GitHub" if release["draft"] else ""))
+    body += file.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    asset = call("POST", f"/releases/{release['id']}/assets?name={urllib.parse.quote(file.name)}", body, f"multipart/form-data; boundary={boundary}")
+    print(f"Attached {asset['browser_download_url']}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prepare a release: set the version, build and attach the wheel of smith_matrix")
+    parser = argparse.ArgumentParser(description="Prepare a release: set the version, build and attach wheels, container image and Debian packages")
     commands = parser.add_subparsers(dest="command", required=True)
     version = commands.add_parser("version", help="set the version for the release commit")
-    version.add_argument("version", help="the new version, e.g. 0.2.0")
-    wheel = commands.add_parser("wheel", help="build the wheel into dist/")
+    version.add_argument("version", help="the new version, e.g. 1.0.0")
+    wheel = commands.add_parser("wheel", help="build the wheels of smith_matrix into dist/ and set their checksums")
     wheel.add_argument("--allow-dirty", action="store_true", help="build with uncommitted changes in rust/, e.g. to try the build")
-    attach = commands.add_parser("upload", help="attach the wheel to the release of a tag")
-    attach.add_argument("tag", help="the tag of the release, e.g. v0.2.0")
+    image = commands.add_parser("image", help="build the container image")
+    deb = commands.add_parser("deb", help="build the Debian packages into dist/")
+    for command in (wheel, image, deb):
+        command.add_argument("--arch", choices=list(ARCHITECTURES), action="append", help="only for this architecture (default: all)")
+    push = commands.add_parser("push", help="push the container image")
+    push.add_argument("name", nargs="?", default=IMAGE_NAME, help=f"registry and name (default: {IMAGE_NAME})")
+    attach_command = commands.add_parser("upload", help="attach wheels and Debian packages to the release of a tag")
+    attach_command.add_argument("tag", help="the tag of the release, e.g. v1.0.0")
     args = parser.parse_args()
 
     if args.command == "version":
         set_version(args.version)
     elif args.command == "wheel":
-        build_wheel(args.allow_dirty)
+        build_wheels(args.arch or list(ARCHITECTURES), args.allow_dirty)
+    elif args.command == "image":
+        build_image(args.arch or list(ARCHITECTURES))
+    elif args.command == "push":
+        push_image(args.name)
+    elif args.command == "deb":
+        for arch in args.arch or list(ARCHITECTURES):
+            build_deb(arch)
     else:
         upload(args.tag)
 

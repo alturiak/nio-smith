@@ -114,10 +114,12 @@
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
   (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and
   `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.
-- Build the wheel of `smith_matrix` from the release commit on dev, the only build environment, with `tools/release.py
-  wheel` in a clean checkout (`git worktree add --detach <dir> <commit>`). It sets the wheel's checksum in
-  `requirements.txt`: commit that, tag this commit, create the release on code.pack.rocks as a draft, attach the wheel with `tools/release.py upload
-  v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.
+- Build the wheels of `smith_matrix` (x86_64 and aarch64) from the release commit on dev, the only build environment,
+  with `tools/release.py wheel` in a clean checkout (`git worktree add --detach <dir> <commit>`). It sets the wheels'
+  checksums in `requirements.txt`: commit that and tag this commit. From the tag, build the Debian packages and the
+  container image with `tools/release.py deb` and `image`. Create the release on code.pack.rocks as a draft, attach
+  wheels and packages with `tools/release.py upload v<version>`, and publish the release only then, so its copy on
+  GitHub includes them. Push the image with `tools/release.py push` right after that.
 - `docs/SETUP.md` ("Upgrade paths") lists, by the release someone comes from, which releases they have to run at least
   once to have their data converted. Keep it up to date with each release: when a release drops the conversion of an
   old format of the bot's or a bundled plugin's data, state or store (e.g. matrix-nio's store with matrix-nio's

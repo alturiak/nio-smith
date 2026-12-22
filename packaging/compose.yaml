@@ -1,0 +1,13 @@
+# Example for Docker Compose or podman-compose: put config.yaml (from sample.config.yaml) and plugins/<name>/<name>.yaml into
+# ./config, readable by user 1000. The bot's store, its keys and the plugins' data are kept in the volume `data`.
+services:
+  nio-smith:
+    image: code.pack.rocks/alturiak/nio-smith:1
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+      - data:/data
+    environment:
+      TZ: Europe/Berlin
+volumes:
+  data:

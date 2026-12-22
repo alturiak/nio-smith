@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: nio-smith
+Source: https://code.pack.rocks/alturiak/nio-smith
+Comment: The Python packages in /usr/lib/nio-smith/python3* have their own licenses, in their *.dist-info folders there.
+
+Files: *
+Copyright: 2019-2026 alturiak and the contributors of nio-smith
+License: Apache-2.0
+ On Debian systems, the full text of the Apache License 2.0 is in /usr/share/common-licenses/Apache-2.0.
