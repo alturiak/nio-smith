@@ -972,15 +972,15 @@ alice in main, one message with two commands separated by an empty line:
 
 #### `bot answers all commands despite the rate limit`
 
-The admin gives the bot a rate limit for messages, 10 at once, then one a second
+The admin gives the bot a rate limit for messages, 8 at once, then one a second
 (`POST /_synapse/admin/v1/users/@bot:localhost:8481/override_ratelimit` with
-`{"messages_per_second": 1, "burst_count": 10}`: Synapse's default is one every 5 seconds, but the admin API only takes
-whole numbers), then alice in main sends one message with 12 commands `!echo rate 0` to `!echo rate 11`, separated by empty lines. The
+`{"messages_per_second": 1, "burst_count": 8}`: Synapse's default is one every 5 seconds, but the admin API only takes
+whole numbers), then alice in main sends one message with 10 commands `!echo rate 0` to `!echo rate 9`, separated by empty lines. The
 admin removes the bot's rate limit again afterwards (`DELETE` of the same url).
 
-- Reply: twelve `m.text` messages `rate 0` to `rate 11`, the first 10 at once, the others delayed by the rate limit,
+- Reply: ten `m.text` messages `rate 0` to `rate 9`, the first 8 at once, the others delayed by the rate limit,
   which the bot waits for and tries again (`core.membership`).
-- Check: all twelve within 60s.
+- Check: all ten within 60s.
 
 #### `unknown command ignored`
 
@@ -989,6 +989,26 @@ alice in main: `!doesnotexist`
 - Log: `core.pluginloader [DEBUG] Running Command doesnotexist with args []`
 - Reply: none.
 - Check: no event from the bot within 3s.
+
+#### `at most 10 commands per message`
+
+alice in main, one message with 15 commands `!echo limit 0` to `!echo limit 14`, separated by empty lines.
+
+- Log: `core.callbacks [WARNING] Running only 10 of 15 commands of @alice:localhost:8481 in {main}`
+- Reply: `limit 0` to `limit 9`.
+
+#### `power level not met: told once per message`
+
+carol (power level 0) in main, one message with 5 commands `!quote_del 0` to `!quote_del 4`.
+
+- Reply: only `Required power level for command quote_del 0 not met`.
+
+#### `long texts aren't converted from Markdown`
+
+alice in main: `!echo` with `[a](b` 3000 times, which would keep commonmark busy for 10 seconds and more.
+
+- Log: `core.messages [WARNING] Not converting a text of 15000 characters from Markdown, the limit is 10000`
+- Reply: the text as it is, within 5s.
 
 #### `edits don't trigger commands`
 
@@ -1102,6 +1122,14 @@ if the plugin logs more.
 No message: the script reads `bot.out` (`testenv.Environment.bot_output`) and checks that it holds the lines of
 `delorean` and `wopr` being skipped, as listed in [Bot start](#bot-start), with the environment's folder.
 
+#### `bot survives malformed events`
+
+alice in main: three edits whose new `body` is a number, a list and an object, a reaction with an object as `event_id` and
+a list as `key`, then `!echo still here`.
+
+- Check: `^still here$`. Events the bot can't handle are logged (`core.rust_backend [ERROR] Could not handle event ...`)
+  and skipped.
+
 #### `pick`
 
 `!pick python, java`
@@ -1146,6 +1174,11 @@ No message: the script reads `bot.out` (`testenv.Environment.bot_output`) and ch
 
 - Reply: `m.notice` `Malformed argument! Use 1d6, 3d10 etc.`
 - Check: `Malformed argument`
+
+#### `roll with too many digits`, `pick from a range with step 0`, `pick from a huge range`
+
+alice in main: `!roll 1d6+` with 4300 digits is refused with `Number of sides or modifier too large!`; `!pick 1..5;0` and
+`!pick 1..` with 400 digits aren't ranges, the text itself is picked.
 
 #### `roll without dice`
 
@@ -1652,6 +1685,11 @@ alice in feeds: `!rss_add http://127.0.0.1:{port}/page`
 
 - Reply: `m.notice` `Could not subscribe to http://127.0.0.1:{port}/page: not an RSS or Atom feed`
 - Check: `^Could not subscribe to .*/page: not an RSS or Atom feed$`
+
+#### `rss_add of a page naming a feed`, `rss_add of a malformed redirect`
+
+alice in feeds: `!rss_add` of a page whose text is the feed's url, which mustn't be followed (`not an RSS or Atom feed`), and
+of one redirecting to an address with an invalid port (`invalid address`).
 
 #### `rss_add of an unsupported url`
 
