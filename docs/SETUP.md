@@ -104,8 +104,9 @@ history.
 
 Homeservers delegating their accounts to an OAuth 2.0 server, e.g. Synapse with the
 [Matrix Authentication Service](https://github.com/element-hq/matrix-authentication-service) (MAS), don't accept
-the bot's password. The bot logs in to them with the device authorization grant
-([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341)):
+the bot's password. The bot logs in to them with a device code, the device authorization grant
+([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341)), or if the server doesn't offer that,
+[with a browser](#logging-in-with-a-browser):
 
 ```yaml
 matrix:
@@ -124,8 +125,10 @@ starting. If nobody approves in time, it requests a new code and logs it again, 
 hour) so an unattended bot doesn't keep asking; if the login is denied, it exits. Later starts restore the session from
 the store without a new code. The access token is short-lived, the bot refreshes it and saves it in its store.
 
+- **Wrong account**: if you approve the login with another account than the bot's, e.g. as your browser is logged in with
+  your own, the bot logs out of it again and exits. Start it again and use a private window.
 - **Session ended**: if the bot's session is ended on the OAuth 2.0 server (e.g. revoked by an admin, or the refresh
-  token expired), the bot logs a new code and waits for the approval again, logging in as the same device and keeping its
+  token expired), the bot logs a new code (or address) and waits for the approval again, logging in as the same device and keeping its
   keys. Ending the session deletes the device on the homeserver with its keys, which the bot uploads again. Messages
   sent to encrypted rooms before the bot is back can't be read by it.
 - **Cross-signing**: on an account without cross-signing keys, the bot uploads its new keys without a password. To
@@ -133,10 +136,43 @@ the store without a new code. The access token is short-lived, the bot refreshes
   account's settings, where the account's owner allows resetting the cross-signing keys; the bot tries again every 15
   seconds for 30 minutes.
 - **Switching**: changing `matrix.login` of a bot that has been running keeps its device: the bot logs in again as the
-  same device with the new method. A bot that hasn't moved from matrix-nio yet doesn't take over matrix-nio's device
-  with `device_code`, as the move needs a password login: with `matrix.accept_nio_room_key_loss: true` (see
+  same device with the new method. From `browser` to `device_code`, its session goes on without a new login, if the server
+  offers device codes. A bot that hasn't moved from matrix-nio yet doesn't take over matrix-nio's device
+  with `device_code` or `browser`, as the move needs a password login: with `matrix.accept_nio_room_key_loss: true` (see
   [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk)), it logs in as a new device, its keys come from the key
   backup if a recovery key is set.
+
+#### Logging in with a browser
+If the homeserver's OAuth 2.0 server doesn't offer device codes, the bot stops with `... doesn't offer logging in with a
+device code`. It can log in with the authorization code grant then
+([MSC2964](https://github.com/matrix-org/matrix-spec-proposals/pull/2964)), which every such server has:
+
+```yaml
+matrix:
+  user_id: "@bot:example.org"
+  login: browser
+  homeserver_url: https://example.org
+```
+
+The bot logs an address:
+```
+Log in the bot as @bot:example.org: open https://auth.example.org/authorize?... in a browser and log in as @bot:example.org, within 20 minutes. ...
+```
+Open it, log in as the bot's account and allow the login. The server then sends your browser to the bot, at
+`http://127.0.0.1:<port>/`, which only works if the browser runs on the bot's machine. If it runs on another one, the
+browser can't open that page. Either:
+- copy the page's address from the browser and run on the bot's machine, within a few minutes:
+  ```
+  curl '<address>'
+  ```
+  Keep the quotes, and don't share the address: until the bot has used it, it lets others log in as the bot.
+- or set a fixed port, e.g. `login_port: 8765` in the `matrix` section, and forward it before opening the address:
+  ```
+  ssh -L 8765:127.0.0.1:8765 <bot's machine>
+  ```
+
+The bot only listens on `127.0.0.1` and only while it waits for a login. In a container, `127.0.0.1` is the container's own:
+run `curl` in it (e.g. `docker exec`). Everything else is as with a device code.
 
 ## Running
 

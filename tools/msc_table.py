@@ -234,23 +234,13 @@ RUST: dict[int, tuple[str, str, str]] = {
     4127: (Y, SDK, ""),
     3916: (Y, SDK, ""),
     # Matrix 2.0: authentication and sync
-    3861: (
-        P,
-        SDK_NS,
-        "with `matrix.login: device_code`, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341). Logging in with a browser (MSC2964) is "
-        "planned for [1.1.0](https://code.pack.rocks/alturiak/nio-smith/milestone/10) ([#72](https://code.pack.rocks/alturiak/nio-smith/issues/72))",
-    ),
+    3861: (Y, SDK_NS, "`matrix.login: device_code` (MSC4341) or `browser` (MSC2964) for homeservers using OAuth 2.0"),
     4341: (Y, SDK_NS, "`matrix.login: device_code`: the bot logs a URL and a code, an admin approves the login in a browser"),
-    2964: (
-        P,
-        SDK,
-        "the refresh token grant, the bot logs in with a device code instead of the authorization code grant, which is "
-        "planned for [1.1.0](https://code.pack.rocks/alturiak/nio-smith/milestone/10) ([#72](https://code.pack.rocks/alturiak/nio-smith/issues/72))",
-    ),
-    2967: (Y, SDK, "requested with every login with a device code"),
+    2964: (Y, SDK_NS, "`matrix.login: browser`: the bot logs an address, an admin approves the login there, the browser is sent to the bot"),
+    2967: (Y, SDK, "requested with every OAuth 2.0 login"),
     2965: (Y, SDK, ""),
     2966: (Y, SDK_NS, "the bot registers itself as a native client, once per OAuth 2.0 server"),
-    4312: (Y, SDK_NS, "after logging in with a device code, the bot logs the URL to approve replacing its keys and tries again"),
+    4312: (Y, SDK_NS, "after an OAuth 2.0 login, the bot logs the URL to approve replacing its keys and tries again"),
     2918: (X, "", "matrix-rust-sdk supports them, the bot doesn't request them"),
     4186: (X, "", "matrix-rust-sdk supports it, the bot uses `/sync`"),
 }
@@ -258,8 +248,9 @@ RUST: dict[int, tuple[str, str, str]] = {
 RUST_COMMITS: dict[int, list[str]] = {
     2677: ["6fcdb40"],
     4153: ["4fb10a3", "bc13b2f"],
+    2964: ["a7fd7b4"],
     2966: ["7fb4362"],
-    3861: ["7fb4362"],
+    3861: ["7fb4362", "a7fd7b4"],
     4312: ["7fb4362"],
     4341: ["7fb4362"],
 }

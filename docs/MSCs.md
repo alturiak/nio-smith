@@ -28,7 +28,7 @@ What nio-smith implements itself and patches in matrix-rust-sdk. The commits fol
 
 ### matrix-rust-sdk
 
-nio-smith implements 22 MSCs itself where matrix-rust-sdk doesn't cover them, or not completely, with 1 patch to it.
+nio-smith implements 23 MSCs itself where matrix-rust-sdk doesn't cover them, or not completely, with 1 patch to it.
 
 <details>
 <summary><strong>MSCs and patches</strong></summary>
@@ -45,10 +45,11 @@ The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new relea
 - [MSC2677](https://github.com/matrix-org/matrix-spec-proposals/pull/2677): Annotations and reactions: [74e1c40](https://code.pack.rocks/alturiak/nio-smith/commit/74e1c40afd2d5a6a578dff1e3db2a468e60932e9), [7e9163f](https://code.pack.rocks/alturiak/nio-smith/commit/7e9163f5dcf885ad033ef536a8b9142b7d64a923), [0d7b981](https://code.pack.rocks/alturiak/nio-smith/commit/0d7b981adba456ffd9293ed23dadd492a4f19906), [6fcdb40](https://code.pack.rocks/alturiak/nio-smith/commit/6fcdb408e91b8a25209af042d1444be539527d50)
 - [MSC2781](https://github.com/matrix-org/matrix-spec-proposals/pull/2781): Remove the reply fallbacks from the specification: [c96e3d0](https://code.pack.rocks/alturiak/nio-smith/commit/c96e3d02156054d6ad4bd182d8e5d40c86a3bfa4)
 - [MSC2801](https://github.com/matrix-org/matrix-spec-proposals/pull/2801): Make it explicit that event bodies are untrusted data
+- [MSC2964](https://github.com/matrix-org/matrix-spec-proposals/pull/2964): Usage of OAuth 2.0 authorization code grant and refresh token grant: [a7fd7b4](https://code.pack.rocks/alturiak/nio-smith/commit/a7fd7b442b2682b8fccc8ed214f44dc738f621a7)
 - [MSC2966](https://github.com/matrix-org/matrix-spec-proposals/pull/2966): Usage of OAuth 2.0 Dynamic Client Registration in Matrix: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45)
 - [MSC3266](https://github.com/matrix-org/matrix-spec-proposals/pull/3266): Room summary API: [ecc2aa8](https://code.pack.rocks/alturiak/nio-smith/commit/ecc2aa84ed62029b985d5dfbbdf1a266b5fe340d)
 - [MSC3676](https://github.com/matrix-org/matrix-spec-proposals/pull/3676): Transitioning away from reply fallbacks: [c96e3d0](https://code.pack.rocks/alturiak/nio-smith/commit/c96e3d02156054d6ad4bd182d8e5d40c86a3bfa4)
-- [MSC3861](https://github.com/matrix-org/matrix-spec-proposals/pull/3861): Next-generation auth for Matrix, based on OAuth 2.0/OIDC: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45)
+- [MSC3861](https://github.com/matrix-org/matrix-spec-proposals/pull/3861): Next-generation auth for Matrix, based on OAuth 2.0/OIDC: [7fb4362](https://code.pack.rocks/alturiak/nio-smith/commit/7fb436211b9dac411bee5ee89b457aec2a02cb45), [a7fd7b4](https://code.pack.rocks/alturiak/nio-smith/commit/a7fd7b442b2682b8fccc8ed214f44dc738f621a7)
 - [MSC3952](https://github.com/matrix-org/matrix-spec-proposals/pull/3952): Intentional Mentions: [9518a03](https://code.pack.rocks/alturiak/nio-smith/commit/9518a035c0619e05b3c33f8df1c40c796ee350ff)
 - [MSC4041](https://github.com/matrix-org/matrix-spec-proposals/pull/4041): Http header Retry-After for http code 429: [87d1be9](https://code.pack.rocks/alturiak/nio-smith/commit/87d1be9b484a2d8f1eca902e0e488956518fc7ad), [9dba604](https://code.pack.rocks/alturiak/nio-smith/commit/9dba604da1717505c571db41f22a61b61950a9e9), [9bb16c3](https://code.pack.rocks/alturiak/nio-smith/commit/9bb16c3cf45aa843d8607af4aa91ad1dbc6456dd)
 - [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095): Bundled URL previews: [2d9a0b1](https://code.pack.rocks/alturiak/nio-smith/commit/2d9a0b1f1de24f07345996289483b2ec60c74cd7)
@@ -71,7 +72,7 @@ The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new relea
 The tables are laid out for code.pack.rocks and may not render correctly elsewhere, e.g. on GitHub: [docs/MSCs.md on code.pack.rocks](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/MSCs.md).
 
 All 88 MSCs relevant for a bot:<br>
-Implemented: high (25/28), medium (13/23), low (5/37)
+Implemented: high (27/28), medium (13/23), low (5/37)
 
 <details open>
 <summary><strong>Upcoming</strong><br>
@@ -164,7 +165,7 @@ Implemented: medium (2/2)</summary>
 <thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="170">Support</th><th width="551">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4210">MSC4210</a></td><td>Remove legacy mentions</td><td>medium</td><td>✔ nio-smith</td><td>the bot's messages always carry <code>m.<wbr>mentions</code></td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4312">MSC4312</a></td><td>Resetting cross-signing keys in the OAuth world</td><td>medium</td><td>✔ matrix-rust-sdk + nio-smith</td><td>after logging in with a device code, the bot logs the URL to approve replacing its keys and tries again</td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4312">MSC4312</a></td><td>Resetting cross-signing keys in the OAuth world</td><td>medium</td><td>✔ matrix-rust-sdk + nio-smith</td><td>after an OAuth 2.0 login, the bot logs the URL to approve replacing its keys and tries again</td></tr>
 </tbody>
 </table>
 
@@ -192,19 +193,19 @@ Implemented: high (3/3), medium (0/1), low (0/2)</summary>
 
 <details>
 <summary><strong>v1.15</strong> (2025-06-26)<br>
-Implemented: high (4/6), medium (1/1), low (0/2)</summary>
+Implemented: high (6/6), medium (1/1), low (0/2)</summary>
 
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.15.md)
 
 <table>
 <thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="170">Support</th><th width="551">Notes</th></tr></thead>
 <tbody>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2964">MSC2964</a></td><td>Usage of OAuth 2.0 authorization code grant and refresh token grant</td><td>high</td><td>✔ matrix-rust-sdk + nio-smith</td><td><code>matrix.<wbr>login: browser</code>: the bot logs an address, an admin approves the login there, the browser is sent to the bot</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2965">MSC2965</a></td><td>OAuth 2.0 Authorization Server Metadata discovery</td><td>high</td><td>✔ matrix-rust-sdk</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2966">MSC2966</a></td><td>Usage of OAuth 2.0 Dynamic Client Registration in Matrix</td><td>high</td><td>✔ matrix-rust-sdk + nio-smith</td><td>the bot registers itself as a native client, once per OAuth 2.0 server</td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2967">MSC2967</a></td><td>API scopes</td><td>high</td><td>✔ matrix-rust-sdk</td><td>requested with every login with a device code</td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2967">MSC2967</a></td><td>API scopes</td><td>high</td><td>✔ matrix-rust-sdk</td><td>requested with every OAuth 2.0 login</td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3861">MSC3861</a></td><td>Next-generation auth for Matrix, based on OAuth 2.0/OIDC</td><td>high</td><td>✔ matrix-rust-sdk + nio-smith</td><td><code>matrix.<wbr>login: device_<wbr>code</code> (MSC4341) or <code>browser</code> (MSC2964) for homeservers using OAuth 2.0</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4147">MSC4147</a></td><td>Including device keys with Olm-encrypted events</td><td>high</td><td>✔ matrix-rust-sdk</td><td></td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2964">MSC2964</a></td><td>Usage of OAuth 2.0 authorization code grant and refresh token grant</td><td>high</td><td>◐ matrix-rust-sdk</td><td>the refresh token grant, the bot logs in with a device code instead of the authorization code grant, which is planned for <a href="https://code.pack.rocks/alturiak/nio-smith/milestone/10">1.1.0</a> (<a href="https://code.pack.rocks/alturiak/nio-smith/issues/72">#72</a>)</td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3861">MSC3861</a></td><td>Next-generation auth for Matrix, based on OAuth 2.0/OIDC</td><td>high</td><td>◐ matrix-rust-sdk + nio-smith</td><td>with <code>matrix.<wbr>login: device_<wbr>code</code>, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341). Logging in with a browser (MSC2964) is planned for <a href="https://code.pack.rocks/alturiak/nio-smith/milestone/10">1.1.0</a> (<a href="https://code.pack.rocks/alturiak/nio-smith/issues/72">#72</a>)</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3266">MSC3266</a></td><td>Room summary API</td><td>medium</td><td>✔ nio-smith</td><td>checking invites to direct chats, <code>core/<wbr>roomsummary.<wbr>py</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3765">MSC3765</a></td><td>Rich text in room topics</td><td>low</td><td>❌</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4254">MSC4254</a></td><td>Usage of RFC7009 Token Revocation for Matrix client logout</td><td>low</td><td>❌</td><td></td></tr>

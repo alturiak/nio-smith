@@ -747,7 +747,9 @@ class RustBackend(Backend):
         config = self.__config
         browser: bool = config.login_method == "browser"
         if browser and not await call(self.client.browser_login_supported()):
-            logger.error(f"{config.homeserver_url} doesn't offer logging in with a browser (OAuth 2.0), set matrix.login: password if it accepts the bot's password")
+            logger.error(
+                f"{config.homeserver_url} doesn't offer logging in with a browser (OAuth 2.0), set matrix.login: password if it accepts the bot's password"
+            )
             return False
         if not browser and not await call(self.client.device_login_supported()):
             logger.error(

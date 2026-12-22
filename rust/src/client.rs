@@ -577,8 +577,9 @@ impl Client {
     /// Start logging in with a browser (the OAuth 2.0 authorization code grant, MSC2964), as a new device or as
     /// `device_id` (keeping the device and its keys): registers the bot as a client of the homeserver's OAuth 2.0 server
     /// if it isn't yet, or not for this login. Fails with the error code `client_refused` if the server doesn't accept the
-    /// client registered before: once the store is opened again, the bot registers again. Returns {"url", "state"}: the user opens the URL and approves, the server then
-    /// redirects the browser to http://127.0.0.1:`port`/ with a query to hand to finish_browser_login(), if it has the state
+    /// client registered before: once the store is opened again, the bot registers again. Returns {"url", "state"}: the
+    /// user opens the URL and approves, the server then redirects the browser to http://127.0.0.1:`port`/ with a query to
+    /// hand to finish_browser_login(), if it has the state
     #[pyo3(signature = (user_id, device_name, port, device_id=None))]
     fn start_browser_login<'py>(
         &self,

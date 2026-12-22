@@ -8,8 +8,9 @@ Each run creates new rooms, so runs don't influence each other. The users' devic
 Run from the test environment's directory, with the bot's virtualenv:
     ~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/tests/release_tests.py
 
-If the environment has the OAuth 2.0 part (hs3 with MAS), the script also starts the second bot instance logging in to
-hs3 with a device code (MSC4341), approves its logins as an admin would, and checks it after the other checks.
+If the environment has the OAuth 2.0 part (hs3 with MAS), the script also starts bot instances logging in to hs3 with
+a device code (MSC4341) and a browser (MSC2964), approves their logins as an admin would, and checks them after the other
+checks, together with one logging in to hs1 with its password. --only logins runs only these.
 
 Exits with 1 if any check failed. Everything not covered here (e.g. emoji verification, restarts, outages) has to be
 tested manually.
@@ -1163,7 +1164,7 @@ async def oauth_login(check: "Check", environment: testenv.Environment, alice: "
         check(f"{login}: bot names its device", "Could not rename the bot's device" not in output.text(), output.tail())
         unsigned: list[str] | None = await alice.unsigned_devices(bot)
         check(f"{login}: bot's device is cross-signed", unsigned == [], str(unsigned))
-        room: str = await alice.create_room(f"device code {stamp}", [bot])
+        room: str = await alice.create_room(f"{login} {stamp}", [bot])
         await wait_for(lambda: alice.is_member(room, bot, "join"), wait=MEMBERSHIP_WAIT)
         await echo(f"{login}: bot answers", room, "So long, and thanks for all the fish")
 
@@ -1275,7 +1276,8 @@ async def delete_device(args, user_id: str, device_id: str) -> None:
     """Delete a device on hs1 as an admin, which ends its session"""
 
     async with admin_session(args) as (session, headers):
-        async with session.delete(f"{args.hs1}/_synapse/admin/v2/users/{quote(user_id, safe='')}/devices/{quote(device_id, safe='')}", headers=headers) as response:
+        url: str = f"{args.hs1}/_synapse/admin/v2/users/{quote(user_id, safe='')}/devices/{quote(device_id, safe='')}"
+        async with session.delete(url, headers=headers) as response:
             response.raise_for_status()
 
 
@@ -1296,7 +1298,7 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
 
     async def answers(name: str, words: str):
         events = await alice.ask(room, f"{args.prefix}echo {words}", wait=15, until=lambda events: words in text(events))
-        check(f"password login: bot answers {name}", bool(re.search(rf"^{re.escape(words)}$", text(events), re.M)), text(events))
+        check(f"password login: bot answers{name}", bool(re.search(rf"^{re.escape(words)}$", text(events), re.M)), text(events))
 
     async def keys_restored(device: str) -> bool:
         async def restored() -> bool:
@@ -1330,7 +1332,7 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
         await asyncio.to_thread(environment.start_extra_bot, folder)
         ok = await output.wait(logged_in, wait=60)
         check("password login: session restored after a restart", bool(ok) and "new device" not in output.text(), output.tail())
-        await answers("after a restart", "Time is an illusion")
+        await answers(" after a restart", "Time is an illusion")
 
         after: int = len(output.text())
         await delete_device(args, bot, device)
@@ -1339,7 +1341,7 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
         check("password login: bot logs in again as the same device after its session ended", bool(again and ok) and again.group(1) == device, output.tail())
         check("password login: bot's device keys restored after logging in again", await keys_restored(device), output.tail())
         alice.readd_device(bot, device)
-        await answers("after logging in again", "Lunchtime doubly so")
+        await answers(" after logging in again", "Lunchtime doubly so")
 
         # a session as from OAuth 2.0 is planted: no homeserver of the environment has both logins
         await asyncio.to_thread(environment.stop_extra_bot, folder)
@@ -1353,7 +1355,7 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
         with open(session_file) as f:
             saved = json.load(f)
         check("switching to the password login: bot logs in as the same device", bool(ok and switched) and saved.get("device_id") == device, output.tail())
-        await answers("after switching to it", "The answer is forty-two")
+        await answers(" after switching to it", "The answer is forty-two")
     finally:
         await asyncio.to_thread(environment.stop_extra_bot, folder)
         alice.bots.discard(bot)

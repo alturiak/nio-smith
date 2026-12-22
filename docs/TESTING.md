@@ -18,18 +18,20 @@ where the room summary isn't available, and room upgrades of rooms created on an
 
 | Homeserver | Server name      | Client API (HTTP)       | Federation (TLS)  | Accounts                                   |
 |------------|------------------|-------------------------|-------------------|--------------------------------------------|
-| hs1        | `localhost:8481` | `http://localhost:8081` | `localhost:8481`  | `@bot`, `@alice` (botmaster), `@carol`     |
+| hs1        | `localhost:8481` | `http://localhost:8081` | `localhost:8481`  | `@bot`, `@alice` (botmaster), `@carol`, `@loginbot` |
 | hs2        | `localhost:8482` | `http://localhost:8082` | `localhost:8482`  | `@bob`                                     |
-| hs3        | `localhost:8483` | `http://localhost:8083` | `localhost:8483`  | `@bot` (in MAS, logging in with a device code) |
+| hs3        | `localhost:8483` | `http://localhost:8083` | `localhost:8483`  | `@bot`, `@browserbot`, `@zaphod` (in MAS)     |
 
 hs3 is the OAuth 2.0 part of the environment: it delegates its accounts to the
 [Matrix Authentication Service](https://github.com/element-hq/matrix-authentication-service) (MAS, `http://localhost:8493`),
 which keeps them in a PostgreSQL cluster of the environment's own (port `8494`, only on a Unix socket in the environment).
-A second bot instance in `~/nio-smith-test/oauth-bot/` logs in to it with a device code (`matrix.login: device_code`,
-MSC4341), for the [checks of the device code login](#device-code-login). The part needs Linux, as MAS is only released
+Two bot instances log in to it, `~/nio-smith-test/oauth-bot/` with a device code (`matrix.login: device_code`, MSC4341) and
+`~/nio-smith-test/browser-bot/` with a browser (`matrix.login: browser`, MSC2964), for the [checks of the
+logins](#logins). The part needs Linux, as MAS is only released
 for it, and PostgreSQL's server programs (`initdb`, `pg_ctl`, `psql`, `createdb`; on Debian and Ubuntu the package
 `postgresql`, whose own service isn't needed and can be disabled). Without them, `testenv.py setup` leaves it out and
-the script skips these checks.
+the script skips these checks. Another instance, `~/nio-smith-test/password-bot/`, logs in to hs1 as `@loginbot`. The script
+creates its account, and those of `@browserbot` and `@zaphod`, whose passwords are their names.
 
 Everything lives outside the repository, in `~/nio-smith-test/` (adjust as needed).
 
@@ -388,9 +390,9 @@ for timers and for the time checks of missing answers allow: 3s for an answer th
 the other server, longer for answers it would only send after fetching something. Options
 (`--help`) allow other server names, ports and command prefixes.
 
-With the OAuth 2.0 part, the script runs the [checks of the device code login](#device-code-login) after the timers'
-ones, starting and stopping the second bot instance itself and approving its logins as an admin would, over HTTP on
-MAS's pages. Without it, it prints `Skipping the checks of the device code login: the test environment has no OAuth 2.0
+After the timers' checks, the script runs the [checks of the logins](#logins), starting and stopping their bot instances
+itself and approving the OAuth 2.0 logins as an admin would, over HTTP on MAS's pages. `--only logins` runs only these, in
+about two minutes, without the bot of the environment. Without the OAuth 2.0 part, it prints `Skipping the checks of the OAuth 2.0 logins: the test environment has no OAuth 2.0
 part (hs3 with MAS), see docs/TESTING.md` instead.
 
 The script matches replies by time, as the bot doesn't mark its answers as replies: a reply arriving late, after the
@@ -434,9 +436,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `390/390 passed in <m:ss>`, with the key backup off one less
-   (`389/389`). Without the OAuth 2.0 part, the 13 checks of the [device code login](#device-code-login) are skipped:
-   `377/377`, `376/376`.
+1. All checks print `PASS`, and the summary says `425/425 passed in <m:ss>`, with the key backup off one less
+   (`424/424`). Without the OAuth 2.0 part, the 43 checks of the [device code login](#device-code-login) and the
+   [browser login](#browser-login) are skipped: `382/382`, `381/381`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -3429,7 +3431,7 @@ The checks of this section wait for timers of different plugins, so the script r
 the dates reminders, the rejection of carol's invite, rss, uptimerobot and the projects pull. Within a group, the checks run in the order
 listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
 The last check, `all of the bot's messages could be decrypted`, runs after all of them and the
-[checks of the device code login](#device-code-login).
+[checks of the logins](#logins).
 
 #### `date reminder posted for a date today`
 
@@ -3792,11 +3794,74 @@ then moves to a new device as on earlier releases, without taking over room keys
 A bot without a matrix-nio store, or which has moved from it (`rust/migration.json`), starts as usual: the bot of the
 environment.
 
+### Logins
+
+After the timers' checks. The script runs three bot instances with only the plugin echo at the same time, so the lines of
+their checks are printed interleaved: one logging in with a [password](#password-login), one with a [device
+code](#device-code-login) and one with a [browser](#browser-login). It reads their output in `bot.out` in their folders,
+which each start overwrites.
+
+### Password login
+
+`@loginbot:localhost:8481` in `password-bot/`. The script creates the account through hs1's admin API, or sets its password
+again, which logs out all of its sessions.
+
+#### `device code login on a homeserver without OAuth 2.0: bot stops`
+
+The bot is started with `matrix.login: device_code`, which hs1 doesn't offer.
+
+- Log: `core.rust_backend [ERROR] http://localhost:8081 doesn't offer logging in with a device code (the OAuth 2.0 device authorization grant), set matrix.login: password if it accepts the bot's password, or matrix.login: browser if it uses OAuth 2.0`
+- Check: the line, and the bot's process ends within 30s.
+
+#### `password login: bot logs in as a new device`
+
+Started with a new store and `matrix.login: password`.
+
+- Check: `Logged in as a new device {device}` and `Logged in as @loginbot:localhost:8481` within 60s.
+
+#### `password login: bot's device is cross-signed`
+
+- Check: alice's client sees the bot's device signed by its self-signing key.
+
+#### `password login: bot answers`, `... after a restart`, `... after logging in again`, `... after switching to it`
+
+alice in the encrypted room `password login {time}`: `!echo I'd far rather be happy than right any day`, `Time is an
+illusion`, `Lunchtime doubly so` and `The answer is forty-two`, each after the check before it.
+
+- Reply: `m.text` with the words, nothing else
+
+#### `password login: session restored after a restart`
+
+- Check: `Logged in as @loginbot:localhost:8481`, without a new device.
+
+#### `password login: bot logs in again as the same device after its session ended`
+
+The script deletes the bot's device through hs1's admin API, which ends its session.
+
+- Log:
+  ```
+  core.rust_backend [WARNING] The homeserver doesn't accept the bot's access token anymore, logging in again as {device}: Sync failed: ...
+  core.rust_backend [WARNING] The homeserver had deleted the keys of the bot's device {device} with its session, uploaded them again
+  core.rust_backend [INFO] Logged in as @loginbot:localhost:8481
+  ```
+- Check: the same device as before. matrix-sdk panics here without the vendored one's patch, see `rust/vendor/README.md`.
+
+#### `password login: bot's device keys restored after logging in again`
+
+- Check: within 25s, alice's client finds the device's keys on the homeserver, signed by the bot's self-signing key.
+
+#### `switching to the password login: bot logs in as the same device`
+
+No homeserver of the environment offers both kinds of login: the script turns the saved session (`store/rust/session.json`)
+into one as from OAuth 2.0 and starts the bot.
+
+- Log: `core.rust_backend [WARNING] The bot's session can't go on with matrix.login: password, logging in again as {device}`
+- Check: the line with the device from before, which is also the one in the new `session.json`.
+
 ### Device code login
 
-Only with the OAuth 2.0 part of the environment, after the timers' checks. The script runs the second bot instance,
-`@bot:localhost:8483` in `oauth-bot/` (`matrix.login: device_code`, see [OAuth 2.0 setup](#oauth-20-setup-hs3-with-mas)),
-and reads its output in `oauth-bot/bot.out`, which each start overwrites. It approves the bot's logins as an admin
+Only with the OAuth 2.0 part of the environment. The bot is `@bot:localhost:8483` in `oauth-bot/` (`matrix.login: device_code`,
+see [OAuth 2.0 setup](#oauth-20-setup-hs3-with-mas)). The script approves its logins as an admin
 would: it logs in to MAS's pages as `bot` (password `bot`), enters the code the bot logged at `/link` and consents.
 First it ends the sessions of earlier runs (`mas-cli manage kill-sessions bot`), so the bot is the account's only
 session.
@@ -3819,10 +3884,18 @@ The script denies the login with the code (`reject` on MAS's consent page).
 - Log: `core.rust_backend [ERROR] The login of the bot as @bot:localhost:8483 has been denied`, then the bot exits.
 - Check: the line, and the bot's process ends within 30s.
 
+#### `device code login by another account: bot stops without a session`
+
+The bot is started with a new store again, and the script approves its login as `zaphod`, as if the admin's browser was
+logged in with another account.
+
+- Log: `core.rust_backend [ERROR] The login was approved as @zaphod:localhost:8483, not as @bot:localhost:8483, the bot has logged out again: start it again, and log in as @bot:localhost:8483 in the browser, e.g. in a private window`
+- Check: the line, the bot's process ends within 30s, and there's no `store/rust/session.json`.
+
 #### `device code login: bot logs in once approved`
 
-The bot is started with a new store again, logs a new code, and the script approves it. The bot registered itself as a
-client of MAS on the first start, and uses the same client (`store/oauth_client.json`). Its cross-signing keys of the
+The bot is started with the same store again, logs a new code, and the script approves it. The bot registered itself as a
+client of MAS on the start before, and uses the same client (`store/rust/oauth_client.json`). Its cross-signing keys of the
 earlier run can't be read with the new store, so it replaces them (`replace_cross_signing_keys`). Without a password,
 hs3 asks for the admin's approval (MSC4312), unless the keys were replaced less than 10 minutes ago:
 
@@ -3842,7 +3915,7 @@ hs3 asks for the admin's approval (MSC4312), unless the keys were replaced less 
 
 #### `device code login: bot names its device`
 
-- Check: the bot doesn't log `core.rust_backend [WARNING] Could not rename the bot's device {device} to nio-smith-oauth: {error}`,
+- Check: the bot doesn't log `core.rust_backend [WARNING] Could not rename the bot's device {device} to nio-smith-device_code: {error}`,
   i.e. it renamed its device, which MAS names after the client, to `matrix.device_name`.
 
 #### `device code login: bot's device is cross-signed`
@@ -3851,7 +3924,7 @@ hs3 asks for the admin's approval (MSC4312), unless the keys were replaced less 
 
 #### `device code login: bot answers`
 
-alice creates the encrypted room `device code {time}` and invites `@bot:localhost:8483`, which joins (alice is its
+alice creates the encrypted room `device code login {time}` and invites `@bot:localhost:8483`, which joins (alice is its
 botmaster). alice in it: `!echo So long, and thanks for all the fish`
 
 - Reply: `m.text` `So long, and thanks for all the fish`
@@ -3867,7 +3940,7 @@ The bot is restarted with its store.
 
 #### `device code login: bot answers after a restart`
 
-alice in device code: `!echo Don't panic`
+alice in it: `!echo Don't panic`
 
 - Reply: `m.text` `Don't panic`
 - Check: `^Don't panic$`
@@ -3875,7 +3948,7 @@ alice in device code: `!echo Don't panic`
 #### `device code login: bot answers after its access token expired`
 
 The script waits 70s, longer than the access tokens' lifetime in the environment (60s). The SDK refreshes the bot's
-access token with its refresh token when the homeserver rejects it. alice in device code: `!echo Mostly harmless`
+access token with its refresh token when the homeserver rejects it. alice in it: `!echo Mostly harmless`
 
 - Reply: `m.text` `Mostly harmless`
 - Check: `^Mostly harmless$`
@@ -3916,10 +3989,51 @@ next check.
 
 #### `device code login: bot answers after logging in again`
 
-alice in device code: `!echo Share and enjoy`
+alice in it: `!echo Share and enjoy`
 
 - Reply: `m.text` `Share and enjoy`
 - Check: `^Share and enjoy$`
+
+#### `switching from device codes to the browser: bot logs in as the same device`
+
+The bot is started with its store and `matrix.login: browser`. It's registered as a client for device codes only, as all bots
+which logged in with one are, and MAS refuses to log in such a client with a browser, so it registers again.
+
+- Log: `core.rust_backend [WARNING] The bot's session can't go on with matrix.login: browser, logging in again as {device}`,
+  then the line of the [browser login](#browser-login), whose address the script opens and approves.
+- Check: the lines, with the device from before.
+
+#### `device code login: bot answers after switching to browser`
+
+alice in it: `!echo Resistance is useless`
+
+- Reply: `m.text` `Resistance is useless`
+
+#### `device code login: session goes on after switching to browser and back`
+
+- Check: started with `matrix.login: device_code` again, the bot logs `Logged in as @bot:localhost:8483` without a new code: the
+  client registered for the login with a browser can do both.
+
+#### `device code login: bot registers again if the server doesn't know it`
+
+As if MAS had been set up again: the bot gets a new store with only an `oauth_client.json`, holding a client ID MAS doesn't know.
+
+- Log: `core.rust_backend [WARNING] Could not start logging in: ... invalid_client: ..., registering the bot again`, then a new
+  code at once.
+- Check: the bot logs in once approved, and `oauth_client.json` holds another client ID.
+
+#### `switching from a password to the device code login: bot logs in as the same device`
+
+hs3 offers no password login: the bot gets a new store with only a session as from one, issued by MAS
+(`mas-cli manage issue-compatibility-token`).
+
+- Log: `core.rust_backend [WARNING] The bot's session can't go on with matrix.login: device_code, logging in again as {device}`
+- Check: the line, and the bot logs in as the session's device once approved.
+
+#### `device code login: no code from the browser in the bot's output`
+
+- Check: none of the bot's output since the first check contains a code the bot got from the browser when it was switched to
+  that login.
 
 #### Expired code (manual)
 
@@ -3929,8 +4043,45 @@ minutes it logs `core.rust_backend [WARNING] The code expired without approval, 
 code right away, after the next 20 minutes `... requests a new one in 1 minute`, then in 5, 15 and 60 minutes, and
 every 60 minutes after that. Approving one of the later codes logs the bot in as usual.
 
+### Browser login
+
+The same checks as for the [device code login](#device-code-login), with `browser login` instead of `device code login` in their
+names, for `@browserbot:localhost:8483` in `browser-bot/` (`matrix.login: browser`). What differs:
+
+- The first check is `browser login: bot logs the URL`. Instead of a code, the bot logs an address:
+  ```
+  core.rust_backend [WARNING] Log in the bot as @browserbot:localhost:8483: open http://localhost:8493/authorize?... in a browser and log in as @browserbot:localhost:8483, within 20 minutes. If the browser runs on another machine than the bot, it can't open the last page, at http://127.0.0.1:{port}/: copy that page's address and run on the bot's machine: curl '<address>'
+  ```
+  The script opens it logged in to MAS and consents, or takes the link to cancel. MAS then redirects to
+  `http://127.0.0.1:{port}/?state=...&code=...` (denied: `?error=access_denied&state=...`), which the script requests as the
+  browser would.
+- `switching from the browser to device codes: session goes on`: no new login, as the bot's client is registered for both.
+
+It has these checks in addition:
+
+#### `browser login: other requests refused while it's waiting`
+
+Before its first approved login, the script sends the bot requests which aren't the browser's.
+
+- Check: no state, a wrong one or two: 400, another path: 404, `POST`: 405, the same port of `127.0.0.2`: no connection. The
+  login works afterwards.
+
+#### `browser login: browser gets an answer`
+
+- Check: status 200 for the denied login, the one by another account and the approved one.
+
+#### `browser login: port closed afterwards`
+
+- Check: no connection to the port of the last login.
+
+#### Expired address (manual)
+
+As with an [expired code](#expired-code-manual): the bot logs `core.rust_backend [WARNING] The address expired without approval, the
+bot requests a new one`, then a new address. The page of the old one says `This isn't the address of the login the bot is
+waiting for: use the address it logged last.` To see it sooner, lower `BROWSER_LOGIN_SECONDS` in `core/rust_backend.py`.
+
 #### `all of the bot's messages could be decrypted`
 
 - Check: none of the events the bot sent to alice, bob and carol during the run is undecryptable (`MegolmEvent`), nor
-  those the bot logging in with a device code sent to alice. `alice-unsigned` isn't checked, as it doesn't get the room
+  those the bots of the [logins](#logins) sent to alice. `alice-unsigned` isn't checked, as it doesn't get the room
   keys.

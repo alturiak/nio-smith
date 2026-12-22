@@ -48,8 +48,11 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 - ✔ OAuth login, Matrix 2.0's next-generation authentication, with the device authorization grant for clients without
   a browser ([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341), `matrix.login: device_code`): the
   bot logs a URL and a code, an admin approves the login in a browser
-- ✔ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)) after logging in with a
-  device code: the bot logs where to approve it in a browser
+- ✔ OAuth login with the authorization code grant, for servers which don't offer device codes
+  ([MSC2964](https://github.com/matrix-org/matrix-spec-proposals/pull/2964), `matrix.login: browser`): the bot logs an
+  address, an admin approves the login there, and the browser is sent to the bot
+- ✔ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)) after an OAuth
+  login: the bot logs where to approve it in a browser
   ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)) and tries again. With a password login on
   servers using matrix-authentication-service, the bot can only confirm it with its password, which they don't accept.
   Creating the first keys of an account isn't affected.
@@ -125,8 +128,8 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.
 
 ## Compatibility
-The bot logs in with the user name and password of its account (`m.login.password`), or with a device code on
-homeservers using OAuth 2.0 (`matrix.login: device_code`, see "Homeservers using OAuth 2.0" in
+The bot logs in with the user name and password of its account (`m.login.password`), or with a device code
+or a browser on homeservers using OAuth 2.0 (`matrix.login: device_code` or `browser`, see "Homeservers using OAuth 2.0" in
 [docs/SETUP.md](docs/SETUP.md)). For the password login, the homeserver has to offer it:
 - the homeserver lists `m.login.password` among its login flows: check with
   `curl https://<homeserver>/_matrix/client/v3/login`

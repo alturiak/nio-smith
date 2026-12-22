@@ -14,9 +14,12 @@ matrix:
   user_id: "@bot:example.com"
   # How the bot logs in: `password` (with user_password), or `device_code` for homeservers using OAuth 2.0 (e.g.
   # Synapse with the Matrix Authentication Service), which don't accept passwords. With `device_code`, the bot logs a URL
-  # and a code on its first start: open the URL in a browser, log in as the bot's account and enter the code. See
-  # "Homeservers using OAuth 2.0" in docs/SETUP.md
+  # and a code on its first start: open the URL in a browser, log in as the bot's account and enter the code. `browser` is
+  # for homeservers using OAuth 2.0 which don't offer device codes. See "Homeservers using OAuth 2.0" in docs/SETUP.md
   #login: password
+  # Only with `login: browser`: the port of 127.0.0.1 the browser is sent to after approving the login (default: any free
+  # one). Set it to forward the port with SSH if the browser runs on another machine
+  #login_port: 8765
   # Matrix account password, only with `login: password`
   user_password: ""
   # The URL of the homeserver to connect to

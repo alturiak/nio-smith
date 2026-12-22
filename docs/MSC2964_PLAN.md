@@ -1,6 +1,7 @@
 # Plan: log in with a browser (MSC2964, #72)
 
-Written 2026-12-22, on the branch `browser-login` off `1.0`. `matrix.login: browser` lets the bot log in to homeservers using
+Written 2026-12-22, on the branch `browser-login` off `1.0`, done the same day and released with 1.0.0. What differs from
+the plan is listed under [As built](#as-built). `matrix.login: browser` lets the bot log in to homeservers using
 OAuth 2.0 whose server offers no device codes, with the authorization code grant
 ([MSC2964](https://github.com/matrix-org/matrix-spec-proposals/pull/2964)). This completes
 [MSC3861](https://github.com/matrix-org/matrix-spec-proposals/pull/3861). Where both work, `device_code` stays the
@@ -96,3 +97,18 @@ Then: merge into `1.0`, release commit and tag again (the tag is only local unti
 in the draft, `publish-release v1.0.0 --check`. The timer stays as it is. #72 and its two table entries move to 1.0.0.
 
 Otherwise 1.0.0 is released as prepared (tag `v1.0.0`, 2450fe5), which this branch doesn't touch, and the login follows in 1.1.0.
+
+## As built
+- Step 1 found two bugs in the logins as they were, both fixed:
+  - Password: matrix-sdk panicked when the bot logged in again after its session had ended, so it stopped, and again after
+    each restart. In all releases since matrix-rust-sdk was added (v0.1.1). Fixed in the vendored matrix-sdk.
+  - Device code: a client the OAuth 2.0 server didn't know anymore was only registered again after the bot had given up and
+    been started again, now at once.
+- A login approved by another account than the bot's is undone, with both OAuth 2.0 logins: MAS takes the account the
+  browser is logged in with, so an admin easily approves as themselves.
+- Bots logging in with a device code go on registering for that only. Only `browser` registers for both, for device codes
+  if the server has them.
+- `browser` checks a client registered before by requesting the login's address itself, as the server would only tell the
+  browser that it doesn't know the client.
+- Both OAuth 2.0 logins have the same checks, 20 for a device code and 23 for a browser. The release tests run the
+  checks of all three logins at the same time.
