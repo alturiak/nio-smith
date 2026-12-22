@@ -29,6 +29,21 @@ upgrading a bot with `matrix.backend: nio`:
 
 Afterwards, remove `matrix.backend` and `matrix.device_id` from `config.yaml`.
 
+#### Room upgrades by others than botmasters
+If `matrix.botmasters` is set, the bot only follows a room upgrade by itself if a botmaster has upgraded the room. If
+somebody else has, it says so in the old room and joins the new one once a botmaster invites it, then moves its settings
+as before. Without this, anyone sharing a room with the bot could get it into any other room. Without botmasters,
+nothing changes. Direct chats are still accepted from anyone.
+
+#### markdown-it-py is required
+It replaces commonmark for converting the bot's messages from Markdown: install the requirements again
+(`pip install -r requirements.txt`), the bot doesn't start without it. commonmark can be uninstalled if nothing else
+needs it. Links to `javascript:`, `vbscript:`, `file:` and `data:` addresses are shown as text now.
+
+#### Limits for messages
+The bot runs at most 10 commands per message, and sends texts of more than 10000 characters without converting them from
+Markdown.
+
 #### Deprecations
 - `matrix.backend`: has no effect anymore, and is removed in 1.0.0.
 - The old plugin interface (`core.plugin.Plugin` and everything listed under v0.1.0's deprecations), deprecated since
