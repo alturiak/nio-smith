@@ -27,6 +27,8 @@ class Config:
     power_level: int = 50
     # status pages per room at most
     max_dashboards: int = 10
+    # status pages of all rooms at most
+    max_dashboards_total: int = 50
     # days of uptime shown as bars, none if 0
     bar_days: int = 30
     # the site serving the status pages
@@ -686,6 +688,9 @@ async def uptime_add(ctx: CommandContext, *args: str):
         return
     if len(room_dashboards) >= int(settings.max_dashboards):
         await reply(ctx, f"This room monitors {len(room_dashboards)} status pages, the maximum. Remove one first.")
+        return
+    if sum(len(others) for others in dashboards.values()) >= int(settings.max_dashboards_total):
+        await reply(ctx, "The bot checks as many status pages as it may already (max_dashboards_total).")
         return
 
     try:

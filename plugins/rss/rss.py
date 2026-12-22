@@ -36,6 +36,8 @@ class Config:
     preview_length: int = 300
     # feeds per room at most
     max_feeds: int = 20
+    # feeds of all rooms at most
+    max_feeds_total: int = 200
     # allow feeds on loopback, private and other non-public addresses
     allow_private_addresses: bool = False
 
@@ -520,6 +522,8 @@ async def rss_add(ctx: CommandContext, *args: str):
         raise UserError(f"This room is subscribed to {escape(feed_name(room_feeds[url]))} already.")
     if len(room_feeds) >= int(ctx.config.max_feeds):
         raise UserError(f"This room is subscribed to {len(room_feeds)} feeds, the maximum. Remove one first.")
+    if sum(len(others) for others in feeds.values()) >= int(ctx.config.max_feeds_total):
+        raise UserError("The bot checks as many feeds as it may already (max_feeds_total).")
 
     try:
         result = await fetch_feed(url, ctx.config.allow_private_addresses)

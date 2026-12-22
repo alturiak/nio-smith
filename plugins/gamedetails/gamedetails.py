@@ -15,7 +15,7 @@ except ImportError:  # optional dependency (pip install howlongtobeatpy): withou
 from dataclasses import dataclass, field
 import logging
 
-from smith_api import CommandContext, Context, Plugin, UserError
+from smith_api import CommandContext, Context, Plugin, UserError, escape
 
 # the plugin's logger, as ctx.log, for the functions without a context
 logger = logging.getLogger("plugins.gamedetails")
@@ -209,7 +209,7 @@ def fetch_pcgw_infobox(config: Config, page_name: str) -> dict[str, Any] | None:
     return rows[0].get("title") or {}
 
 
-async def fetch_is_there_any_deal(api_key: str, steam_app_id: int):
+async def request_is_there_any_deal(api_key: str, steam_app_id: int):
     lookup_url = "https://api.isthereanydeal.com/games/lookup/v1"
     steam_app_id = int(steam_app_id)
     lookup_response = await asyncio.to_thread(requests.get, lookup_url, params={"key": api_key, "appid": steam_app_id}, timeout=REQUEST_TIMEOUT)
@@ -232,6 +232,17 @@ async def fetch_is_there_any_deal(api_key: str, steam_app_id: int):
         return None
 
     return prices_response.json()
+
+
+async def fetch_is_there_any_deal(api_key: str, steam_app_id: int):
+    """The prices of a game on IsThereAnyDeal, None if it has none or can't be reached"""
+
+    try:
+        return await request_is_there_any_deal(api_key, steam_app_id)
+    except requests.RequestException as err:
+        # the message of the error contains the address with the key
+        logger.warning(f"Could not get prices from IsThereAnyDeal: {type(err).__name__}")
+        return None
 
 
 def itad_prices_by_shop(itad_data: list[dict[str, Any]] | None) -> dict[int, tuple[float, str]]:
@@ -726,18 +737,18 @@ async def find_game(ctx: CommandContext, name: str, words: tuple[str, ...]) -> t
         timeout=REQUEST_TIMEOUT,
     )
     if r.status_code != 200:
-        raise UserError(f"Error searching pcgamingwiki for {searchstring}")
+        raise UserError(f"Error searching pcgamingwiki for {escape(searchstring)}")
     data = r.json()
     results = {page: {"description": desc, "url": url} for page, desc, url in zip(data[1], data[2], data[3])}
     if searchstring not in results:
         if results:
-            suggestions = "  \n * ".join(results.keys())
+            suggestions = "  \n * ".join(escape(title) for title in results)
             raise UserError(f"No exact matches. Try one the following:  \n * {suggestions}")
         raise UserError("No matches found.")
     # retrieve details from pcgamingwiki
     infobox = await asyncio.to_thread(fetch_pcgw_infobox, ctx.config, searchstring)
     if infobox is None:
-        raise UserError(f"Error fetching details from pcgamingwiki for {searchstring}")
+        raise UserError(f"Error fetching details from pcgamingwiki for {escape(searchstring)}")
     return searchstring, results[searchstring].get("url"), infobox
 
 

@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from html import escape
 
-from smith_api import CommandContext, MatrixRequestError, Plugin, Room, UserError
+from smith_api import CommandContext, ConfigError, Context, MatrixRequestError, Plugin, Room, UserError
+from smith_api import escape as escape_text
 
 
 @dataclass
@@ -19,6 +20,14 @@ class Config:
 ROWS_PER_MESSAGE = 100
 
 plugin = Plugin("manage_bot", category="General", description="Provide functions to manage the bot from an admin-room", config=Config, privileged=True)
+
+
+@plugin.on_start
+async def check_rooms(ctx: Context):
+    """Commands without rooms are offered everywhere, also in direct chats, where everyone is an admin"""
+
+    if not ctx.config.manage_bot_rooms:
+        raise ConfigError("manage_bot_rooms is empty: list the rooms the bot is managed from")
 
 
 def rooms(config: Config) -> list[str]:
@@ -134,8 +143,8 @@ async def bot_leave_room(ctx: CommandContext, room: Room):
         await ctx.leave_room(room.id, forget=True)
     except MatrixRequestError as err:
         ctx.log.warning(f"Could not leave {room.id}: {err}")
-        raise UserError(f"Error: could not leave {name} ({room.id}), see the log") from err
-    await ctx.reply(f"Left room {name} ({room.id})")
+        raise UserError(f"Error: could not leave {escape_text(name)} ({room.id}), see the log") from err
+    await ctx.reply(f"Left room {escape_text(name)} ({room.id})")
 
 
 @plugin.command(rooms=rooms, power_level=power_level)

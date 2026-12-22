@@ -1,3 +1,4 @@
+import html
 import asyncio
 import re
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from humanize import intword, naturaldate, precisedelta
 from urlextract import URLExtract
 from yarl import URL
 
-from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext
+from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext, escape
 
 # length of youtube's video ids
 VIDEO_ID_LENGTH: int = 11
@@ -28,6 +29,8 @@ class Config:
     room_list: list[str] = field(default_factory=list)
     # also show the dislikes estimated by returnyoutubedislike.com
     enable_dislikes: bool = True
+    # the power level needed to turn previews on and off
+    power_level: int = 50
 
 
 plugin = Plugin(
@@ -92,7 +95,7 @@ def parse_duration(iso_duration):
     return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
-@plugin.command(rooms=lambda config: config.room_list)
+@plugin.command(rooms=lambda config: config.room_list, power_level=lambda config: config.power_level)
 async def youtube(ctx: CommandContext):
     """Enable/disable automatic youtube link preview"""
 
@@ -155,11 +158,14 @@ async def video_message(ctx: Context, video_id: str) -> str | None:
     try:
         youtube_response: requests.Response = await asyncio.to_thread(
             requests.get,
-            f"https://www.googleapis.com/youtube/v3/videos?id={video_id}&key={ctx.config.api_key}&fields={fields}&part={parts}",
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"id": video_id, "fields": fields, "part": parts},
+            # not in the address, which errors contain
+            headers={"X-Goog-Api-Key": ctx.config.api_key},
             timeout=10,
         )
     except requests.exceptions.RequestException as err:
-        ctx.log.warning(f"Connection to youtube-API failed: {err}")
+        ctx.log.warning(f"Connection to youtube-API failed: {type(err).__name__}")
         return None
 
     if youtube_response.status_code != 200:
@@ -195,17 +201,17 @@ async def video_message(ctx: Context, video_id: str) -> str | None:
     if ctx.config.enable_dislikes:
         try:
             youtube_dislike_response: requests.Response = await asyncio.to_thread(
-                requests.get, f"https://returnyoutubedislikeapi.com/Votes?videoId={video_id}", timeout=10
+                requests.get, "https://returnyoutubedislikeapi.com/Votes", params={"videoId": video_id}, timeout=10
             )
             if youtube_dislike_response.status_code == 200:
                 youtube_dislike_dislikes = youtube_dislike_response.json().get("dislikes")
             else:
                 ctx.log.warning(f"Error in youtube-dislike API response: {youtube_dislike_response.status_code}")
         except requests.exceptions.RequestException as err:
-            ctx.log.warning(f"Connection to youtube-dislike-API failed: {err}")
+            ctx.log.warning(f"Connection to youtube-dislike-API failed: {type(err).__name__}")
 
     if video_thumbnail != "":
-        link: str = f'<a href="{video_thumbnail}">-</a>'
+        link: str = f'<a href="{html.escape(video_thumbnail)}">-</a>'
     else:
         link: str = "-"
 
@@ -218,7 +224,7 @@ async def video_message(ctx: Context, video_id: str) -> str | None:
         video_duration_str: str = "live"
 
     message: str = (
-        f"{channel_title} {link} **{video_title}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}"
+        f"{escape(channel_title)} {link} **{escape(video_title)}**  \n📅 {naturaldate(video_date_dt)} | ⌛ {video_duration_str} | 👀 {intword(youtube_views)} | 👍 {intword(youtube_likes)}"
     )
 
     if youtube_dislike_dislikes is not None:

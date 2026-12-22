@@ -4,7 +4,6 @@ from typing import Any
 import asyncio
 import base64
 import datetime
-import html
 import ipaddress
 import json
 import random
@@ -13,6 +12,7 @@ import ssl
 import time
 
 import aiohttp
+from yarl import URL
 import dns.asyncresolver
 import dns.exception
 from cryptography import x509
@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from dataclasses import dataclass, field
 import logging
 
-from smith_api import CommandContext, Context, MatrixConnectionError, MatrixRequestError, Plugin, Room, TimerContext, UserError
+from smith_api import CommandContext, Context, MatrixConnectionError, MatrixRequestError, Plugin, Room, TimerContext, UserError, escape
 
 # the plugin's logger, as ctx.log, for the functions without a context
 logger = logging.getLogger("plugins.federation_status")
@@ -49,6 +49,10 @@ class Config:
     verify_certificates: bool = True
     # also check whether the bot's homeserver reaches the servers, by requesting profiles of their users
     check_homeserver: bool = True
+    # check servers on loopback, private and other non-public addresses, e.g. homeservers in the bot's own network
+    allow_private_addresses: bool = False
+    # the power level needed to check the servers right away and to list those of all rooms
+    power_level: int = 50
 
 
 plugin = Plugin(
@@ -71,6 +75,8 @@ async def read_settings(ctx: Context):
 # timeouts of the checks in seconds
 CONNECT_TIMEOUT: float = 5.0
 REQUEST_TIMEOUT: float = 10.0
+# of .well-known files
+MAX_REDIRECTS: int = 5
 TESTER_TIMEOUT: float = 30.0
 # homeservers retry federation requests, give them time
 HOMESERVER_TIMEOUT: float = 90.0
@@ -429,10 +435,22 @@ async def fetch_well_known(session: aiohttp.ClientSession, hostname: str) -> str
     """
 
     try:
-        async with session.get(f"https://{hostname}/.well-known/matrix/server", timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)) as response:
-            if response.status != 200:
+        url: URL = URL(f"https://{hostname}/.well-known/matrix/server")
+        data: Any = None
+        # redirects are followed here: the connection doesn't ask the resolver about addresses
+        for _ in range(MAX_REDIRECTS + 1):
+            if url.scheme not in ("http", "https") or not url.host:
                 return None
-            data: Any = await response.json(content_type=None)
+            if is_ip_address(url.host) and not settings.allow_private_addresses and not is_public(url.host):
+                return None
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT), allow_redirects=False) as response:
+                if response.status in (301, 302, 303, 307, 308) and "Location" in response.headers:
+                    url = url.join(URL(response.headers["Location"]))
+                    continue
+                if response.status != 200:
+                    return None
+                data = await response.json(content_type=None)
+                break
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeDecodeError) as err:
         logger.debug(f"No .well-known for {hostname}: {err}")
         return None
@@ -489,6 +507,30 @@ async def resolve_server_name(session: aiohttp.ClientSession, server_name: str) 
     return Resolved(srv_targets or [(hostname, 8448)], hostname, hostname)
 
 
+def is_public(address: str) -> bool:
+    """:return: whether an IP address belongs to the internet, not to the bot's computer or network"""
+
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address):
+        # IPv4 addresses inside IPv6 ones: mapped, 6to4 and NAT64
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if ip in ipaddress.ip_network("64:ff9b::/96"):
+            embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if embedded is not None:
+            return is_public(str(embedded))
+    return ip.is_global and not ip.is_multicast
+
+
+class PublicResolver(aiohttp.ThreadedResolver):
+    """Only resolves to public addresses, unless allow_private_addresses is set"""
+
+    async def resolve(self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET) -> list[Any]:
+        results = await super().resolve(host, port, family)
+        if not settings.allow_private_addresses and not all(is_public(result["host"]) for result in results):
+            raise OSError(f"{host} is not a public address")
+        return results
+
+
 async def resolve_addresses(targets: list[tuple[str, int]]) -> list[tuple[str, int]]:
     """
     Resolve the targets' hostnames to their IPv4 and IPv6 addresses
@@ -505,6 +547,9 @@ async def resolve_addresses(targets: list[tuple[str, int]]) -> list[tuple[str, i
             continue
         for family, _, _, _, sockaddr in infos:
             address: tuple[str, int] = (sockaddr[0], port)
+            if not settings.allow_private_addresses and not is_public(sockaddr[0]):
+                logger.debug(f"{host} has the address {sockaddr[0]}, which isn't public (allow_private_addresses)")
+                continue
             if family in (socket.AF_INET, socket.AF_INET6) and address not in addresses:
                 addresses.append(address)
     return addresses
@@ -692,16 +737,16 @@ def offline_message(server: Server, own_server: str) -> str:
 
     if server.is_own_server and server.tester_reachable is False:
         return (
-            f"Federation error: {server.server_name} (the bot's homeserver) unreachable from the federation tester, other servers may not reach it: "
-            f"{server.tester_error}  \n"
+            f"Federation error: {escape(server.server_name)} (the bot's homeserver) unreachable from the federation tester, other servers may not reach it: "
+            f"{escape(str(server.tester_error))}  \n"
         )
     elif server.is_own_server:
-        return f"Federation error: {server.server_name} (the bot's homeserver) offline.  \n"
+        return f"Federation error: {escape(server.server_name)} (the bot's homeserver) offline.  \n"
     message: str
     if server.currently_alive:
-        message = f"Federation error: {server.server_name} unreachable from {own_server}, though the bot reaches it."
+        message = f"Federation error: {escape(server.server_name)} unreachable from {own_server}, though the bot reaches it."
     else:
-        message = f"Federation error: {server.server_name} offline."
+        message = f"Federation error: {escape(server.server_name)} offline."
     if server.tester_reachable is True:
         message += f" The federation tester reaches it, so the problem is probably on {own_server}'s side."
     elif server.tester_reachable is False:
@@ -735,21 +780,13 @@ async def link_users(room: Room, user_ids: list[str]) -> str:
     return ", ".join(links)
 
 
-def esc(text: str) -> str:
-    """
-    :return: text with HTML special characters escaped, for error messages of servers
-    """
-
-    return html.escape(text, quote=False)
-
-
 async def check_servers(ctx: Context, servers: list[Server]):
     """
     Check servers, several at the same time
     """
 
     semaphore = asyncio.Semaphore(CONCURRENT_CHECKS)
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=PublicResolver())) as session:
 
         async def check(server: Server):
             async with semaphore:
@@ -898,7 +935,7 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
                                 message = f"Federation recovery: {server} (the bot's homeserver) back online.  \n"
                                 message += f"Reconnected with {server}: {users}."
                             else:
-                                message = f"Federation recovery: {server} back online.  \n"
+                                message = f"Federation recovery: {escape(server)} back online.  \n"
                                 message += f"Welcome back, {users}."
                             await send(ctx, room_id, message)
 
@@ -909,15 +946,13 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
                     if user_ids:
                         users: str = await link_users(room, user_ids)
                         # users of the bot's homeserver are cut off from the others, not the other way round
-                        isolated: str = f"cut off from {server}" if server_list_new[server].is_own_server else "isolated"
+                        isolated: str = f"cut off from {escape(server)}" if server_list_new[server].is_own_server else "isolated"
                         message: str
                         if expire_date <= datetime.datetime.now():
-                            message = f"Federation warning: {server}'s certificate expired on {expire_date}  \n"
+                            message = f"Federation warning: {escape(server)}'s certificate expired on {expire_date}  \n"
                             message += f"{users} {'is' if len(user_ids) == 1 else 'are'} {isolated} until the server's certificate has been renewed."
                         else:
-                            message = (
-                                f"Federation warning: {server}'s certificate will expire on {expire_date} (in {expire_date - datetime.datetime.now()})  \n"
-                            )
+                            message = f"Federation warning: {escape(server)}'s certificate will expire on {expire_date} (in {expire_date - datetime.datetime.now()})  \n"
                             message += f"{users} will be {isolated} until the server's certificate has been renewed."
 
                         await send(ctx, room_id, message, notice=False)
@@ -934,6 +969,8 @@ async def command_federation_status(ctx: CommandContext, *args: str):
     room_list: list[str] = []
 
     if len(args) == 1 and args[0] == "global":
+        if await ctx.room.power_level(ctx.sender.id) < ctx.config.power_level:
+            raise UserError(f"Listing the servers of all rooms needs power level {ctx.config.power_level}.")
         message += f"Federation status (all known rooms):  \n"
     elif len(args) == 0:
         message += f"Federation status (this room only):  \n"
@@ -950,30 +987,30 @@ async def command_federation_status(ctx: CommandContext, *args: str):
         # servers joined since the last update haven't been checked yet
         server = server_list_saved.get(server_name)
         if server is None:
-            message += f"{server_name}: not checked yet.  \n"
+            message += f"{escape(server_name)}: not checked yet.  \n"
             continue
         if server.is_own_server and server.tester_reachable is False:
-            message += f"<font color=red>{server.server_name} unreachable from the federation tester</font>. "
+            message += f"<font color=red>{escape(server.server_name)} unreachable from the federation tester</font>. "
         elif not server.currently_alive and server.homeserver_reachable is not True:
-            message += f"<font color=red>{server.server_name} offline (last alive: {server.last_alive or 'never'})</font>. "
+            message += f"<font color=red>{escape(server.server_name)} offline (last alive: {server.last_alive or 'never'})</font>. "
         elif server.homeserver_reachable is False:
-            message += f"<font color=red>{server.server_name} unreachable from {own_server}</font>. "
+            message += f"<font color=red>{escape(server.server_name)} unreachable from {own_server}</font>. "
         elif not server.currently_alive:
-            message += f"<font color=yellow>{server.server_name} online, unreachable from the bot</font>. "
+            message += f"<font color=yellow>{escape(server.server_name)} online, unreachable from the bot</font>. "
         elif server.is_expired():
-            message += f"<font color=red>{server.server_name} certificate expired</font>. "
+            message += f"<font color=red>{escape(server.server_name)} certificate expired</font>. "
         elif server.cert_expiry and (datetime.datetime.now() + datetime.timedelta(days=settings.warn_cert_expiry)) > server.cert_expiry:
-            message += f"<font color=yellow>{server.server_name} warning</font>. "
+            message += f"<font color=yellow>{escape(server.server_name)} warning</font>. "
         else:
-            message += f"<font color=green>{server.server_name} online</font>. "
+            message += f"<font color=green>{escape(server.server_name)} online</font>. "
         if server.software:
-            message += f"**Server**: {server.software} ({server.version}). "
+            message += f"**Server**: {escape(str(server.software))} ({escape(str(server.version))}). "
         if not server.currently_alive and server.error:
-            message += f"**Error**: {esc(server.error)}. "
+            message += f"**Error**: {escape(server.error)}. "
         if server.homeserver_reachable is False and server.homeserver_error:
-            message += f"**Error from {own_server}**: {esc(server.homeserver_error)}. "
+            message += f"**Error from {own_server}**: {escape(server.homeserver_error)}. "
         if server.tester_reachable is not None:
-            message += f"**Federation tester**: {esc(tester_opinion(server, own_server))}. "
+            message += f"**Federation tester**: {escape(tester_opinion(server, own_server))}. "
         if server.is_expired():
             message += f"**Cert expiry**: {server.cert_expiry} (expired). "
         elif server.cert_expiry:
@@ -985,7 +1022,7 @@ async def command_federation_status(ctx: CommandContext, *args: str):
     await ctx.reply(message)
 
 
-@plugin.command("federation_update", rooms=lambda config: config.room_list)
+@plugin.command("federation_update", rooms=lambda config: config.room_list, power_level=lambda config: config.power_level)
 async def federation_update(ctx: CommandContext):
     """Update all known server's data"""
 

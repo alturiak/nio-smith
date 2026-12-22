@@ -5,7 +5,7 @@ from typing import Any
 
 import aiohttp
 
-from smith_api import CommandContext, Plugin
+from smith_api import CommandContext, Plugin, escape
 
 
 @dataclass
@@ -85,7 +85,7 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
                 lang = default_lang if default_lang in wikis else "en"
             page: dict[str, Any] | None = await find_article(session, wikis[lang], query)
     except Disambiguation as err:
-        await ctx.reply(f"Error: Disambiguation. You may want to try {' | '.join(err.options)}. ")
+        await ctx.reply(f"Error: Disambiguation. You may want to try {' | '.join(escape(option) for option in err.options)}. ")
         return
     except (aiohttp.ClientConnectionError, TimeoutError) as err:
         ctx.log.warning(f"Could not connect to wikipedia: {type(err).__name__}: {err}")
@@ -101,7 +101,7 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
         await ctx.reply("Error: No article found.")
         return
     summary: str = " ".join(page.get("extract", "").split())
-    await ctx.reply(f"[{page['title']}]({page['fullurl']}): {summary}")
+    await ctx.reply(f"[{escape(page['title'])}]({page['fullurl']}): {escape(summary)}")
 
 
 async def request(session: aiohttp.ClientSession, wiki_url: str, **params: str | int) -> dict[str, Any]:

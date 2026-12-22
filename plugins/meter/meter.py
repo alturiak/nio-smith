@@ -2,8 +2,9 @@ import asyncio
 import random
 import re
 from dataclasses import dataclass, field
+from urllib.parse import quote
 
-from smith_api import CommandContext, MatrixRequestError, Member, Plugin, UserError
+from smith_api import CommandContext, MatrixRequestError, Member, Plugin, UserError, escape
 
 
 @dataclass
@@ -185,11 +186,12 @@ async def meter(ctx: CommandContext, *words: str):
     user: Member | None = await ctx.users.find(ctx.room.id, target)
     name: str = user.display_name if user else target
     # while measuring, the message doesn't give away level 11 by shouting
-    measuring: tuple[str, str] = (condition, f"measuring {name}…")
+    measuring: tuple[str, str] = (escape(condition), f"measuring {escape(name)}…")
     if level == 11:
         name = name.upper()
         condition = condition.upper()
-    nick: str = f'<a href="https://matrix.to/#/{user.id}">{name}</a>' if user else name
+    name, condition = escape(name), escape(condition)
+    nick: str = f'<a href="https://matrix.to/#/{quote(user.id, safe="@:")}">{name}</a>' if user else name
     text: str = build_message(condition, level, f"{display_level(level)} {get_comment(level, nick, condition)}")
     steps: int = max(int(ctx.config.animation_steps or 0), 0)
     # the animation would delay the result, and the bot's other messages

@@ -15,6 +15,9 @@
 # Maximum number of feeds per room (default: 20)
 # max_feeds: 20
 
+# Maximum number of feeds of all rooms (default: 200)
+# max_feeds_total: 200
+
 # Allow feeds on loopback, private and other non-public addresses, e.g. in the bot's own network. Their content would be
 # posted to the rooms, so only enable this if everyone allowed to add feeds may see it (default: false)
 # allow_private_addresses: false

@@ -29,5 +29,12 @@
 # whether to post messages to rooms when servers go offline / come back online (default: False)
 # report_connectivity_changes: False
 
+# Whether to check servers on loopback, private and other non-public addresses, e.g. homeservers in the bot's own network.
+# Everyone in the bot's rooms sees whether something answers there (default: False)
+# allow_private_addresses: False
+
+# Power level required for federation_update and `federation global` (default: 50, moderators)
+# power_level: 50
+
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/federation_status/README.md"

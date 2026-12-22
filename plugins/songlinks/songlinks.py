@@ -1,3 +1,4 @@
+import html
 import asyncio
 import re
 from dataclasses import dataclass, field
@@ -7,7 +8,7 @@ import requests
 from urlextract import URLExtract
 from yarl import URL
 
-from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext, item
+from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext, item, escape
 
 # how long edits of a message are followed after its songlinks have been posted, as the old plugin interface did
 EDITS_FOLLOWED: timedelta = timedelta(minutes=60)
@@ -104,7 +105,7 @@ async def song_message(ctx: Context, url: str) -> str | None:
             timeout=30,
         )
     except requests.exceptions.RequestException as err:
-        ctx.log.warning(f"Connection to song.link failed fetching {url}: {err}")
+        ctx.log.warning(f"Connection to song.link failed fetching {url}: {type(err).__name__}")
         return None
     if r.status_code != 200:
         ctx.log.warning(f"song.link error {r.status_code} fetching {url}")
@@ -114,7 +115,7 @@ async def song_message(ctx: Context, url: str) -> str | None:
     song_artist = item.get("artist")
     song_name = item.get("title")
     song_url = item.get("url")
-    return f'Listen on your favorite streaming service: <a href="{song_url}">{song_artist} - {song_name}</a>'
+    return f'Listen on your favorite streaming service: <a href="{html.escape(str(song_url))}">{escape(f"{song_artist} - {song_name}")}</a>'
 
 
 async def update_songlinks(ctx: EventContext, body: str, posted: dict[str, str] | None = None) -> dict[str, str]:

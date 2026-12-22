@@ -107,6 +107,9 @@ server's certificate has been renewed.`
 ## Configuration
 This plugin allows configuration in `federation_status.yaml`:
 - `room_list`: Optional list of rooms to enable federation_status on. Active on all rooms by default.
+- `allow_private_addresses`: check servers on loopback, private and other non-public addresses, e.g. homeservers in the
+  bot's own network (default: `False`): without it, they're reported as offline, with `no address found`
+- `power_level`: power level required for `federation_update` and `federation global` (default: 50)
 - `warn_cert_expiry`: Optional warn time in days before a federating server's cert expires (default: 7)
 - `server_max_age`: Optional maximum age in minutes of a server's data in minutes before checking it again (default: 60)
 - `check_frequency`: Optional frequency in minutes to check servers having reached server_max_age (default: 5)

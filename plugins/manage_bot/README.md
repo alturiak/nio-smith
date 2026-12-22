@@ -77,6 +77,8 @@ differences between the rooms, e.g. a missing encryption, under **Please check:*
 ## Configuration
 This plugin requires configuration in `manage_bot.yaml`:  
 - `manage_bot_rooms`: Mandatory list of room-ids the plugin will accept commands on (Default: none)
+  The plugin isn't loaded without at least one room: its commands would be offered in direct chats, where everyone is an
+  admin.
 - `manage_bot_power_level`: Optional minimum power level required to issue commands (Default: 100)
 
 ## External Requirements

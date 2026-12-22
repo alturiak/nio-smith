@@ -3,7 +3,7 @@ from typing import Any
 
 import aiohttp
 
-from smith_api import CommandContext, EventContext, Message, Plugin, UpgradeContext, UserError
+from smith_api import CommandContext, EventContext, Message, Plugin, UpgradeContext, UserError, escape
 
 
 @dataclass
@@ -270,7 +270,7 @@ async def translate_reply(ctx: CommandContext, event_id: str, languages: tuple[s
         raise UserError(f"The message is in {LANGUAGES[dest_lang].capitalize()} already.")
     if not translated.strip() or translated.strip().casefold() == original.body.strip().casefold():
         raise UserError("Nothing to translate in the message.")
-    await ctx.reply(translated)
+    await ctx.reply(escape(translated))
 
 
 @plugin.on(Message)
@@ -310,4 +310,4 @@ async def translate_message(ctx: EventContext[Message]):
     # nothing to translate, e.g. names or emoji
     if not translated.strip() or translated.strip().casefold() == message.strip().casefold():
         return
-    await ctx.reply(translated)
+    await ctx.reply(escape(translated))

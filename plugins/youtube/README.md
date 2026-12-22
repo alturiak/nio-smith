@@ -40,6 +40,7 @@ This plugin requires configuration in `youtube.yaml`:
 - `enable_dislikes`: optionally enable displaying dislikes (queries an additional API
   from https://returnyoutubedislike.com/)
 - `room_list`: List of room ids the command `youtube` is offered in (if empty, all rooms)
+- `power_level`: power level required to turn the previews on and off (default: 50)
 
 The rooms previews are enabled in are kept in `plugins/youtube/youtube.json` in the data folder.
 
