@@ -48,7 +48,8 @@ All handlers are coroutine functions (`async def`).
   keeps it from being loaded. Version 2 added `@plugin.on_old_state`, `item(old_names=)`, `Room.has_name`, `Room.invited`,
   `Room.read_message()`, `Message.reply_to` and `msgtype=` for `send()` and `reply()`, version 3 `ctx.bot.find_room()`
   and `ctx.bot.build`, version 4 `ctx.bot.backend`,
-  `ref=` for `send()`, `reply()` and `SentMessage.edit()`, `Message.ref` and `Room.ref_of()`
+  `ref=` for `send()`, `reply()` and `SentMessage.edit()`, `Message.ref` and `Room.ref_of()`, `escape()`, `code()` and
+  `user_link()`
 
 ## Declarations
 
@@ -121,7 +122,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.log` | the plugin's logger |
 | `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=, msgtype=, ref=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
 | `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
-| `await ctx.fetch_image(url)` | an image from a URL, `None` if it couldn't be fetched or isn't one |
+| `await ctx.fetch_image(url)` | an image from a public address, `None` if it couldn't be fetched or isn't one |
 | `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.watch(...)`, `ctx.unwatch(...)`, `ctx.watching(...)` | waiting for events, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.schedule` | scheduled calls, see [Timers](#timers) |
@@ -139,9 +140,28 @@ Contexts of commands, events and buttons also have:
 `await add_buttons({key: handler})`, `await remove_buttons(keys)`, `buttons()`.
 
 `expanded` is Markdown shown only after expanding the message, e.g. details below a summary. `mentions` decides whether
-users linked in the text are notified, `mention_room` whether the whole room is (`@room`). `delay` shows the bot as typing
+users linked with `link()` or `user_link()` are notified, `mention_room` whether the whole room is (`@room`). `delay` shows the bot as typing
 for up to a second before sending a message. `msgtype` sends a message with another msgtype than `m.text`, e.g. a chat
 effect like `nic.custom.confetti`, which Element shows to everyone who has the room open if the text is its emoji.
+
+### Text from users and websites
+
+Messages are converted from Markdown, and may contain HTML. Escape everything that isn't written by the plugin itself, also
+in a `UserError`: arguments of commands, display names, titles of pages, errors of other servers. Otherwise, users can have
+the bot post links, images and formatting of their choice.
+
+    from smith_api import code, escape, user_link
+
+    await ctx.reply(f"**{escape(title)}** added by {await ctx.sender.link()}")
+    raise UserError(f"There's no room {code(name)}.")
+
+- `escape(text)` shows a text as it is, in Markdown as well as with `markdown=False`.
+- `code(text)` shows it as code. Don't put text in backticks yourself, it could contain some.
+- `user_link(user_id, text)` links a user with another text than their display name, `User.link()` and `Member.link()` with
+  their display name. Only these links mention users: a link to matrix.to written any other way is only a link.
+
+`await ctx.fetch_image(url)` only fetches from public addresses, and up to 20 MiB. If a plugin fetches addresses users decide
+about itself, it has to make sure of that, see `PublicResolver` in the plugin rss.
 
 ### Messages showing items
 

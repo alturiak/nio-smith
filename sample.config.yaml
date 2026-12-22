@@ -51,7 +51,7 @@ matrix:
   # With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver, encrypted with a
   # recovery key. With it, the bot restores its cross-signing keys if they're lost, keeping its identity, so that users
   # don't have to verify it again. With `rust`, it restores its room keys as well, keeping its encrypted history. The
-  # bot creates the recovery key on its first start with this, logs it once and saves it in the store as recovery_key:
+  # bot creates the recovery key on its first start with this and saves it in the store as recovery_key:
   # keep a copy outside the store, e.g. in a password manager. Set this to false to turn the backup off.
   key_backup: true
   # The recovery key, if it isn't in the store, e.g. after the store was lost, or if the account's backup has been set
@@ -60,7 +60,8 @@ matrix:
   # only session or replace_cross_signing_keys is set.
   # recovery_key: "EsTc ..."
   # Define matrix-accounts eligible for certain actions (currently invites), an empty list will allow everybody.
-  # Invites to direct chats are accepted from anyone. The bot leaves again if the room turns out to have other members.
+  # Invites to direct chats are accepted from anyone. The bot leaves again if the room turns out to have other members, also
+  # if they're invited later.
   # If a room is upgraded by somebody else, the bot only follows once one of them invites it to the new room.
   # botmasters: ["@botmaster:matrix.server","@anotherbotmaster:matrix.server"]
   botmasters: []
@@ -70,7 +71,17 @@ storage:
   # containing encryption keys, sync tokens, etc.
   store_filepath: "./store"
   # Encrypts the store of the `rust` client (<store_filepath>/rust/), optional. It can't be read without it anymore
+  # The recovery key and the session next to it are encrypted with it too: show the key with main.py --show-recovery-key
   #store_passphrase: ""
+
+# What a single user can have the bot do, 0 for no limit. Botmasters aren't limited
+limits:
+  # Commands and clicks on buttons per minute
+  commands_per_minute: 30
+  # Direct chats with the bot, if there are botmasters
+  direct_chats_per_user: 5
+  # Invites per hour
+  invites_per_hour: 10
 
 # Logging setup
 logging:
@@ -99,8 +110,9 @@ room_upgrades:
 # Note: the internal configuration of the actual plugins has to be done within configuration files of plugins.
 plugins:
   # An optional list of plugins that should be loaded.
-  # if empty, all plugins found will be loaded
+  # if empty, all plugins found will be loaded, except sample
   allowlist: []
   # An optional list of plugins that must not be loaded
-  # sample is an example for plugin developers, its commands aren't meant for use in rooms
+  # sample is an example for plugin developers, its commands aren't meant for use in rooms: it's only loaded if the allowlist
+  # names it
   denylist: ["sample"]

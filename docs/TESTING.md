@@ -397,6 +397,26 @@ next command, is counted for that one. A check of a reply waits until the reply 
 the bot posts in between, e.g. reminders, don't end it early. Run the tests again before treating a single failure as a
 bug.
 
+### Unit tests
+
+`.venv/bin/python tests/unit_tests.py` checks parts of the core which don't need homeservers, mostly how they deal with
+malicious input: text in messages, addresses of images, data of the old plugin interface, invites, limits, trust.
+
+### Two environments at once
+
+A second environment with other ports runs the tests at the same time, e.g. with and without key backup:
+
+```
+.venv/bin/python tests/testenv.py setup --dir ~/nio-smith-test2 --hs1-client-port 8181 --hs1-federation-port 8581 \
+    --hs2-client-port 8182 --hs2-federation-port 8582 --hs3-client-port 8183 --hs3-federation-port 8583 --mas-port 8593 \
+    --postgres-port 8594 --uptimerobot-port 8590 --frontends-port 8591 --federation-tester-port 8592 \
+    --store-passphrase 'Shall we play a game?'
+```
+
+With `--store-passphrase`, the bot's store, session and recovery key are encrypted: a release is tested with and without.
+
+`testenv.py command --dir` prints the command to run its tests.
+
 ### Backends
 
 The bot always runs on matrix-rust-sdk since v0.3.0, and moves to it from matrix-nio on its first start. To test the
@@ -438,7 +458,7 @@ logged by `core.rust_backend` instead, mostly with the same messages, except for
 | `Ratelimit hit trying to {action}, trying again in {n.n}s (Retry-After, retry: {n}/10).` | `... (homeserver, retry: {n}/10).`: the SDK reads `Retry-After` and `retry_after_ms` alike |
 | `core.crosssigning [INFO] Signed the bot's device {device} with its self-signing key` | none, the SDK signs its device when uploading the keys |
 | `core.crosssigning [INFO] Restored the bot's cross-signing keys from secret storage, the master key is {key}` | `Restored the bot's cross-signing keys from secret storage` |
-| `core.keybackup [INFO] Set up secret storage ...`, `Stored the bot's cross-signing keys in secret storage ...`, `Created the key backup {version} ...` | none: the SDK sets up recovery as a whole after `Created the recovery key of @bot:localhost:8481: {key} - with it, the bot's keys can be restored if its store is lost. ...` |
+| `core.keybackup [INFO] Set up secret storage ...`, `Stored the bot's cross-signing keys in secret storage ...`, `Created the key backup {version} ...` | none: the SDK sets up recovery as a whole after `Created the recovery key of @bot:localhost:8481 in {path}: with it, the bot's keys can be restored if its store is lost. ...` |
 | nothing on later starts | `Backing up the bot's room keys to the existing key backup`, on every start with the key backup on |
 | `core.devicetrust [INFO] Ignoring events in encrypted rooms like {room} from device {device} of {user}, as ...` | `Ignoring events in encrypted rooms like {room} from a device of {user}, as ...` |
 | `core.niosend [WARNING] Not allowed to send m.room.message to {upgrade}: You don't have permission ...` | `Not allowed to send m.room.message to {upgrade}: Could not send m.room.message to {upgrade}: the server returned an error: [403 / M_FORBIDDEN] You don't have permission ...`, and the error in `core.roomupgrade`'s lines worded the same way |
@@ -1023,7 +1043,7 @@ cross-signed.
 
 `alice-unsigned` in plain: `!echo unsigned plain`
 
-- Reply: `m.text` `unsigned plain`
+- Reply: `m.notice` `unsigned plain`
 - Check: this reply
 
 #### `verification from a device that isn't cross-signed: user told unencrypted`
@@ -1041,11 +1061,30 @@ clients send it. As the device can't read the bot's encrypted answers, the bot w
   encrypted `m.key.verification.ready`, which `alice-unsigned` can't decrypt. The verification expires after 10 minutes.
 - Check: the unencrypted notice
 
+#### Emoji verification and changed identities
+
+Only on matrix-rust-sdk: matrix-nio, which only the tests still use, doesn't notice changed identities.
+
+carol verifies the bot with emoji in dm_carol (`tests/emoji_verification.py`), as Element does: `emoji verification` checks
+that both sides finish and that the bot confirms its master key, `emoji verification: same emoji` that the bot posts the emoji
+carol's client has. Then carol replaces her cross-signing keys, as after resetting the identity in Element:
+
+- `verified user whose identity has changed ignored`: `!echo Zorg` in dm_carol with a new encryption session isn't answered.
+  Messages of a session the bot got before the change are still from the identity it has verified, and are answered.
+- `changed identity logged`: `core.rust_backend [WARNING] The identity of @carol:localhost:8481, whom the bot had verified, has
+  changed: …`
+- `changed identity: others in the room are still answered`: `!echo Korben` by alice in main, a room with carol: the
+  matrix-rust-sdk refuses to send to such a room, unless the bot withdraws the verification.
+- `changed identity ignored in other rooms too`: `!echo Zorg` by carol in main
+- `emoji verification after the identity has changed`, `user answered after verifying again`: `!echo Multipass` is answered.
+
+`release_tests.py --only identity` runs only these checks.
+
 #### `bot doesn't mention the room unintentionally`
 
 alice in plain: `!echo @room, I am the Gatekeeper`
 
-- Reply: `m.text` `@room, I am the Gatekeeper`, with an empty `m.mentions`: only plugins asking for it
+- Reply: `m.notice` `@room, I am the Gatekeeper`, with an empty `m.mentions`: only plugins asking for it
   (`mention_room=True`, e.g. the birthdays of the dates plugin) mention the whole room, which notifies all its members.
 - Check: `m.mentions` of the reply is `{}`.
 
@@ -1059,7 +1098,7 @@ and doesn't answer misspelled commands.
 alice in main: `! echo spaced`. Spaces between the prefix and the command are ignored.
 
 - Log: `core.pluginloader [DEBUG] Running Command echo spaced with args ['spaced']`
-- Reply: `m.text` `spaced`
+- Reply: `m.notice` `spaced`
 - Check: `spaced`
 
 #### `several commands in one message`
@@ -1077,7 +1116,7 @@ alice in main, one message with two commands separated by an empty line:
   core.pluginloader [DEBUG] Running Command echo one with args ['one']
   core.pluginloader [DEBUG] Running Command echo two with args ['two']
   ```
-- Reply: two `m.text` messages, `one` and `two`, in either order.
+- Reply: two `m.notice` messages, `one` and `two`, in either order.
 - Check: `one.*two|two.*one`
 
 #### `bot answers all commands despite the rate limit`
@@ -1088,7 +1127,7 @@ The admin gives the bot a rate limit for messages, 8 at once, then one a second
 whole numbers), then alice in main sends one message with 10 commands `!echo rate 0` to `!echo rate 9`, separated by empty lines. The
 admin removes the bot's rate limit again afterwards (`DELETE` of the same url).
 
-- Reply: ten `m.text` messages `rate 0` to `rate 9`, the first 8 at once, the others delayed by the rate limit,
+- Reply: ten `m.notice` messages `rate 0` to `rate 9`, the first 8 at once, the others delayed by the rate limit,
   which the bot waits for and tries again (`core.membership`).
 - Check: all ten within 60s.
 
@@ -1138,7 +1177,7 @@ alice in main, two paragraphs: `* flux capacitor` and `!echo fluxing`. Edits are
 the `* ` of their fallback, so this message is a command.
 
 - Log: `core.pluginloader [DEBUG] Running Command echo fluxing with args ['fluxing']`
-- Reply: `m.text` `fluxing`
+- Reply: `m.notice` `fluxing`
 - Check: this reply, nothing else
 
 #### `power level not met`
@@ -4020,7 +4059,7 @@ hs3 asks for the admin's approval (MSC4312), unless the keys were replaced less 
   core.rust_backend [WARNING] Replacing the cross-signing keys of @bot:localhost:8483 needs an admin's approval: log in as @bot:localhost:8483 at http://localhost:8493/account/?action=org.matrix.cross_signing_reset and allow resetting the cross-signing keys, the bot tries again every 15s for 30 minutes
   core.rust_backend [INFO] Uploaded new cross-signing keys, the master key is {key}
   core.rust_backend [WARNING] Replacing the secret storage and key backup of @bot:localhost:8483, which the bot can't read, as replace_cross_signing_keys is set.
-  core.rust_backend [WARNING] Created the recovery key of @bot:localhost:8483: {key} - ...
+  core.rust_backend [WARNING] Created the recovery key of @bot:localhost:8483 in {path}: ...
   core.rust_backend [INFO] Logged in as @bot:localhost:8483
   ```
   When the approval is asked for, the script allows the reset as the admin would in the account's settings (MAS's

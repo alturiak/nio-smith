@@ -14,7 +14,7 @@ matrix-rust-sdk, before the other checks, which then run on matrix-rust-sdk.
 If the environment has the OAuth 2.0 part (hs3 with MAS), the script also starts the second bot instance logging in to
 hs3 with a device code (MSC4341), approves its logins as an admin would, and checks it after the other checks.
 
-Exits with 1 if any check failed. Everything not covered here (e.g. emoji verification, restarts, outages) has to be
+Exits with 1 if any check failed. Everything not covered here (e.g. restarts, outages) has to be
 tested manually.
 """
 
@@ -23,6 +23,7 @@ import asyncio
 import calendar
 import contextlib
 import datetime
+import functools
 import json
 import logging
 import os
@@ -47,6 +48,7 @@ from nio import (
     RoomSendResponse,
     WhoamiResponse,
 )
+import smith_matrix
 import yaml
 from aiohttp import ClientSession, web
 from xml.sax.saxutils import escape as xml_escape
@@ -57,6 +59,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.crosssigning import KEY_USAGES, CrossSigning, SigningKey, decode_base64, verify_signature  # noqa: E402
 from core.keybackup import backup_public_key, decode_recovery_key, decrypt_secret, decrypt_session, matches_description  # noqa: E402
 from core.version import BUILD, VERSION  # noqa: E402
+from emoji_verification import verify_bot  # noqa: E402
 import testenv  # noqa: E402
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
@@ -76,6 +79,8 @@ MEMBERSHIP_WAIT = 120
 # links, are waited for longer by their checks
 NO_REPLY_WAIT = 3
 NO_REPLY_WAIT_REMOTE = 6
+# Google Translate refuses the bot's requests since 2026-12-22, testenv.py denies the plugin: change both together
+TEST_TRANSLATE: bool = False
 # an admin of hs1 set up by tests/testenv.py, its password is its name: messages aren't rate-limited in the test
 # environment, except the bot's in the check of how it copes with the rate limit, see message_rate_limit()
 ADMIN = "admin"
@@ -149,6 +154,7 @@ class User:
         # decrypted payloads of the bot's encrypted to-device messages, e.g. room keys
         self.olm_payloads: list[dict] = []
         self.__task: asyncio.Task | None = None
+        self.cross_signing: CrossSigning | None = None
         self.client: AsyncClient = self.__new_client()
 
     def __new_client(self) -> AsyncClient:
@@ -185,7 +191,8 @@ class User:
             await self.client.keys_upload()
         if self.cross_signed:
             # with the bot's own implementation. Keys of an earlier run, whose private keys are lost, are replaced
-            if not await CrossSigning(self.client, self.__store_path, password, replace_keys=True).setup():
+            self.cross_signing = CrossSigning(self.client, self.__store_path, password, replace_keys=True)
+            if not await self.cross_signing.setup():
                 raise RuntimeError(f"Setting up cross-signing for {self.user_id} failed")
         self.__record_olm_payloads()
         await self.client.sync(timeout=3000, full_state=True)
@@ -203,6 +210,14 @@ class User:
             return handle_olm_event(sender, sender_key, payload)
 
         olm._handle_olm_event = record
+
+    async def reset_identity(self) -> None:
+        """Replace the user's cross-signing keys, as clients do if someone has lost all devices and the recovery key"""
+
+        os.remove(os.path.join(self.__store_path, "cross_signing.json"))
+        self.cross_signing = CrossSigning(self.client, self.__store_path, self.cross_signing.password, replace_keys=True)
+        if not await self.cross_signing.setup():
+            raise RuntimeError(f"Replacing the cross-signing keys of {self.user_id} failed")
 
     async def __restore_session(self) -> bool:
         """
@@ -962,8 +977,12 @@ class BotReader:
         return await self.get(f"/user/{quote(self.args.bot, safe='')}/account_data/{quote(event_type, safe='')}") or {}
 
     def recovery_key(self) -> bytes:
-        with open(os.path.join(self.args.bot_store, "recovery_key")) as f:
-            return decode_recovery_key(f.read())
+        # encrypted if the environment has been set up with --store-passphrase
+        passphrase: str | None = testenv.Environment.load(self.args.testenv).bot_config()["storage"].get("store_passphrase")
+        key: str | None = smith_matrix.read_secret(os.path.join(self.args.bot_store, "recovery_key"), passphrase)
+        if key is None:
+            raise ValueError("no recovery key")
+        return decode_recovery_key(key)
 
     async def secret(self, name: str) -> str | None:
         """A secret of the bot's secret storage, decrypted with its recovery key"""
@@ -1132,6 +1151,79 @@ async def device_code_login(check: "Check", environment: testenv.Environment, al
         alice.bots.discard(bot)
 
 
+async def changed_identity(check: "Check", alice: "User", carol: "User", room: str, direct_chat: str, output: str, p: str):
+    """
+    Checks of emoji verification, and of a verified user whose identity changes (MSC4153)
+    :param room: an encrypted room with alice, carol and the bot
+    :param direct_chat: carol's direct chat with the bot
+    :param output: the bot's output
+    """
+
+    def log() -> str:
+        with open(output) as f:
+            return f.read()
+
+    async def verify(name: str) -> None:
+        start: int = len(carol.received)
+        ok, names, problem = await verify_bot(carol, direct_chat)
+        check(name, ok, problem or ", ".join(names))
+
+        def posted() -> str:
+            return text([event for r, event in carol.received[start:] if r == direct_chat])
+
+        async def complete() -> bool:
+            return all(emoji in posted() for emoji in names)
+
+        await wait_for(complete, wait=10)
+        check(f"{name}: same emoji", bool(names) and all(emoji in posted() for emoji in names), f"{names} ‖ {posted()}")
+
+    async def answers(user: "User", room_id: str, word: str, wait: float = 15) -> str:
+        return text(await user.ask(room_id, f"{p}echo {word}", wait=wait))
+
+    await verify("emoji verification")
+    reply: str = await answers(carol, direct_chat, "Leeloo")
+    check("verified user answered", "Leeloo" in reply, reply)
+
+    before: int = len(log())
+    await carol.reset_identity()
+    # the bot learns about the new identity with the next sync, or while sending
+    await asyncio.sleep(3)
+    # messages of a session shared before are still from the verified identity, only new sessions could be someone else's
+    carol.client.invalidate_outbound_session(direct_chat)
+    reply = await answers(carol, direct_chat, "Zorg", wait=NO_REPLY_WAIT)
+    check("verified user whose identity has changed ignored", not reply, reply)
+    logged: str = log()[before:]
+    check("changed identity logged", bool(re.search(rf"\[WARNING\].*identity of {re.escape(carol.user_id)}.*has changed", logged)), logged[-400:])
+    reply = await answers(alice, room, "Korben")
+    check("changed identity: others in the room are still answered", "Korben" in reply, reply)
+    reply = await answers(carol, room, "Zorg", wait=NO_REPLY_WAIT)
+    check("changed identity ignored in other rooms too", not reply, reply)
+
+    await verify("emoji verification after the identity has changed")
+    reply = await answers(carol, direct_chat, "Multipass")
+    check("user answered after verifying again", "Multipass" in reply, reply)
+
+
+async def run_identity(args) -> bool:
+    """Only the checks of changed identities, with the bot of the environment"""
+
+    check = Check()
+    alice, carol = (User(name, f"@{name}:{args.hs1_name}", args.hs1, args.bot, args.store_dir) for name in ("alice", "carol"))
+    try:
+        for user in (alice, carol):
+            await user.start(user.name)
+        room = await alice.create_room("identities", [carol.user_id, args.bot])
+        await carol.join(room)
+        direct_chat = await carol.create_room("", [args.bot], is_direct=True)
+        for user, room_id in ((alice, room), (carol, direct_chat)):
+            await wait_for(functools.partial(user.is_member, room_id, args.bot, "join"), wait=MEMBERSHIP_WAIT)
+        await changed_identity(check, alice, carol, room, direct_chat, testenv.Environment.load(args.testenv).bot_output, args.prefix)
+    finally:
+        for user in (alice, carol):
+            await user.stop()
+    return check.summary()
+
+
 async def run(args) -> bool:
     check = Check()
     p = args.prefix
@@ -1237,6 +1329,13 @@ async def run(args) -> bool:
         # the bot leaves at once or after re-checking the members 10s later
         ok = await wait_for(lambda: carol.is_member(dm_multi, bot, "leave"), wait=MEMBERSHIP_WAIT)
         check("direct chat with several invitees: bot doesn't stay", ok, await carol.membership(dm_multi, bot) or "")
+        # others are invited later, when the bot has checked the members twice
+        dm_grown = await carol.create_room("", [bot], is_direct=True)
+        await wait_for(lambda: carol.is_member(dm_grown, bot, "join"), wait=MEMBERSHIP_WAIT)
+        await asyncio.sleep(12)
+        await carol.client.room_invite(dm_grown, bob.user_id)
+        ok = await wait_for(lambda: carol.is_member(dm_grown, bot, "leave"), wait=MEMBERSHIP_WAIT)
+        check("direct chat others are invited to later: bot leaves", ok, await carol.membership(dm_grown, bot) or "")
         await wait_for(lambda: alice.is_member(reminders, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(feeds, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(status, bot, "join"), wait=MEMBERSHIP_WAIT)
@@ -1274,7 +1373,7 @@ async def run(args) -> bool:
         await expect("echo in encrypted room from other server", bob, main, "echo hello bob", r"hello bob", wait=FEDERATION_WAIT)
         await expect("echo in unencrypted room", alice, plain, "echo plain", r"plain")
         events = await alice.ask(plain, f"{p}echo @room, I am the Gatekeeper")
-        echoed = [e for e in events if isinstance(e, RoomMessageText)]
+        echoed = [e for e in events if isinstance(e, RoomMessageNotice)]
         ok = bool(echoed) and echoed[0].source["content"].get("m.mentions") == {}
         check("bot doesn't mention the room unintentionally", ok, str([e.source["content"].get("m.mentions") for e in echoed]))
         await expect(
@@ -1293,6 +1392,9 @@ async def run(args) -> bool:
         check("verification from a device that isn't cross-signed: user told unencrypted", ok, text(events))
         await expect("echo in direct chat", carol, dm_carol, "echo dm", r"dm")
         await expect("echo in direct chat from other server", bob, dm_bob, "echo dm bob", r"dm bob", wait=FEDERATION_WAIT)
+        # matrix-nio, which only these tests still run the bot on, doesn't notice changed identities
+        if args.migrate or backend == "rust":
+            await changed_identity(check, alice, carol, main, dm_carol, environment.bot_output, p)
         await expect("fuzzy matching", alice, main, "ehco fuzzy", r"fuzzy")
         events = await alice.ask(main, f"{p} echo spaced")
         check("space after the prefix", "spaced" in text(events), text(events))
@@ -2448,17 +2550,18 @@ async def run(args) -> bool:
         check("friendly_frontends posts links added by an edit", ok, text(events))
         await expect("friendly_frontends disabled", alice, previews, "friendly_frontends", r"^Friendly frontends disabled\.$")
 
-        await expect("translate invalid language", alice, previews, "translate de xx", r"^Invalid language specified\.$")
-        await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
-        events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?", wait=30)
-        check("translate translates messages", bool(re.search(r"(?i)good morning.*towel", text(events), re.S)), text(events))
-        await expect("translate disabled", alice, previews, "translate", r"^Translations disabled$", wait=30)
-        await alice.ask(previews, "Wo ist mein Handtuch?", wait=1)
-        reply = {"msgtype": "m.text", "body": f"{p}translate", "m.relates_to": {"m.in_reply_to": {"event_id": alice.last_sent}}}
-        events = await alice.ask(previews, "", wait=30, content=reply)
-        check("translate translates a message replied to", bool(re.search(r"(?i)towel", text(events))) and "enabled" not in text(events), text(events))
-        events = await alice.ask(previews, "Keine Panik!", wait=6)
-        check("translate keeps translations disabled after a reply", not events, text(events))
+        if TEST_TRANSLATE:
+            await expect("translate invalid language", alice, previews, "translate de xx", r"^Invalid language specified\.$")
+            await expect("translate enabled", alice, previews, "translate de en", r"^Unidirectional translations \(\['de'\]=>en\) enabled\.")
+            events = await alice.ask(previews, "Guten Morgen, wie geht es dir heute? Wo ist mein Handtuch?", wait=30)
+            check("translate translates messages", bool(re.search(r"(?i)good morning.*towel", text(events), re.S)), text(events))
+            await expect("translate disabled", alice, previews, "translate", r"^Translations disabled$", wait=30)
+            await alice.ask(previews, "Wo ist mein Handtuch?", wait=1)
+            reply = {"msgtype": "m.text", "body": f"{p}translate", "m.relates_to": {"m.in_reply_to": {"event_id": alice.last_sent}}}
+            events = await alice.ask(previews, "", wait=30, content=reply)
+            check("translate translates a message replied to", bool(re.search(r"(?i)towel", text(events))) and "enabled" not in text(events), text(events))
+            events = await alice.ask(previews, "Keine Panik!", wait=6)
+            check("translate keeps translations disabled after a reply", not events, text(events))
 
         # these need accounts for more than that
         await expect("youtube enabled", alice, previews, "youtube", r"^Automatic youtube previews enabled\.$")
@@ -2663,7 +2766,13 @@ async def run(args) -> bool:
             check("creator of a version 12 room has full power", ok, text(events))
 
         # --- managing the bot, after the room upgrade so that the list contains the replacement room
-        events = await alice.ask(main, f"{p}bot_rooms_list", count=2, until=room_tables_complete)
+        admin: str = environment.admin_room()
+        await carol.join(admin)
+        await wait_for(lambda: alice.is_member(admin, bot, "join"), wait=MEMBERSHIP_WAIT)
+        events = await alice.ask(main, f"{p}bot_rooms_list", wait=NO_REPLY_WAIT)
+        # another command may be similar enough to be meant, e.g. rss_list
+        check("bot_rooms_list: only in the configured rooms", not room_tables(events) and "Group rooms" not in text(events), text(events))
+        events = await alice.ask(admin, f"{p}bot_rooms_list", count=2, until=room_tables_complete)
         tables = room_tables(events)
         groups = {row[1]: row for row in tables.get("Group rooms", [])}
         direct_chats = {row[1]: row for row in tables.get("Direct chats", [])}
@@ -2696,7 +2805,7 @@ async def run(args) -> bool:
         check("bot_rooms_list: rooms the bot isn't in are missing", bool(tables) and not left, ", ".join(left))
         counts = [[int(row[3]) for row in rows] for rows in tables.values()]
         check("bot_rooms_list: sorted by member count", bool(counts) and all(c == sorted(c, reverse=True) for c in counts), str(counts))
-        await expect("bot_rooms_list with too low power level", carol, main, "bot_rooms_list", r"Required power level for command bot_rooms_list not met")
+        await expect("bot_rooms_list with too low power level", carol, admin, "bot_rooms_list", r"Required power level for command bot_rooms_list not met")
 
         # --- late checks, time-dependent: they wait for timers of different plugins, so they run at the same time. Their
         # lines are printed as they finish, interleaved
@@ -2921,11 +3030,12 @@ def main():
         action="store_true",
         help="restart the bot, running on matrix-nio, with tests/testenv.py, moving it to the Rust client before the other checks",
     )
+    parser.add_argument("--only", choices=["identity"], help="run only these checks, e.g. while working on them (default: all)")
     args = parser.parse_args()
 
     # nio warns about every unverified device, which buries the results
     logging.basicConfig(level=logging.ERROR)
-    sys.exit(0 if asyncio.run(run(args)) else 1)
+    sys.exit(0 if asyncio.run(run_identity(args) if args.only else run(args)) else 1)
 
 
 if __name__ == "__main__":

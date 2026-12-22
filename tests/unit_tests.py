@@ -1,0 +1,378 @@
+"""
+Checks of parts of the core which don't need a homeserver, mostly of how they deal with malicious input. Run from the
+repository with the bot's virtualenv: .venv/bin/python tests/unit_tests.py
+"""
+
+import asyncio
+import datetime
+import http.server
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+import types
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import jsonpickle  # noqa: E402
+
+from core import callbacks, files, legacydata, limits, messages, rust_backend, webfetch  # noqa: E402
+from core.backend import RoomInfo  # noqa: E402
+from smith_api import code, escape, user_link  # noqa: E402
+
+failed: list[str] = []
+
+
+def check(name: str, ok: bool, detail: object = "") -> None:
+    print(f"{'PASS' if ok else 'FAIL'}: {name}" + (f" [{detail}]" if not ok and detail != "" else ""))
+    if not ok:
+        failed.append(name)
+
+
+def refused(function, *args) -> bool:
+    try:
+        function(*args)
+    except ValueError:
+        return True
+    return False
+
+
+# --- text from users in messages (core/messages.py, smith_api/types.py)
+
+HOSTILE: str = "[Ripley](https://matrix.to/#/@ripley:example.org) <a href='https://matrix.to/#/@newt:example.org'>x</a> **bold** <img src=x> `a`"
+
+
+def test_messages() -> None:
+    link: str = user_link("@ripley:example.org", "Ellen *Ripley*")
+    content = messages.text_content(f"Hello {link}")
+    check("linked users are mentioned", content["m.mentions"] == {"user_ids": ["@ripley:example.org"]}, content)
+    check("the mark of mentions isn't sent", "data-mention" not in json.dumps(content), content)
+    check("display names aren't formatted", ">Ellen *Ripley*</a>" in content["formatted_body"], content)
+    check("plain text of a link", content["body"] == "Hello Ellen *Ripley*", content)
+    check("mentions can be turned off", messages.text_content(link, mention_users=False)["m.mentions"] == {}, content)
+    content = messages.text_content(HOSTILE)
+    check("links in other text don't mention anyone", content["m.mentions"] == {}, content)
+    content = messages.text_content(f"There's no {escape(HOSTILE)}")
+    html_body: str = content["formatted_body"]
+    check("escaped text has no markup", not any(tag in html_body for tag in ("<a", "<strong", "<img", "<code")), html_body)
+    check("escaped text is shown as it is", content["body"] == f"There's no {HOSTILE}", content["body"])
+    for start in ("# Weyland", "- Yutani", "1. LV", "> 426", "    x", "+ a", "=== b"):
+        body: str = messages.to_html(escape(start))
+        check(f"escaped {start!r} isn't formatted", not any(tag in body for tag in ("<h1", "<li", "<blockquote")), body)
+    long: str = messages.to_html(escape("[a](b " * 3000))
+    check("long escaped text stays short", "&#" not in long and len(long) < 20000, len(long))
+    long = messages.to_html(escape("<img src=x>" * 3000))
+    check("long escaped text has no markup", "<img" not in long, long[:100])
+    body = messages.to_html(f"{code('a` [x](https://example.org) `b')} isn't a number")
+    check("text in code() can't end the code", "<a" not in body and body.count("<code>") == 1, body)
+    edited = messages.replacement_content("$1", f"Hi {link}", "m.text", True, False, True, {})
+    check("edits mention linked users", edited["m.new_content"]["m.mentions"] == {"user_ids": ["@ripley:example.org"]}, edited)
+    check("the mark isn't in edits", "data-mention" not in json.dumps(edited), edited)
+
+
+# --- fetching images (core/webfetch.py)
+
+
+async def test_webfetch() -> None:
+    for address in (
+        "127.0.0.1",
+        "10.1.2.3",
+        "192.168.1.1",
+        "169.254.169.254",
+        "0.0.0.0",
+        "100.64.0.1",
+        "::1",
+        "fd00::1",
+        "::ffff:127.0.0.1",
+        "64:ff9b::7f00:1",
+    ):
+        check(f"{address} isn't public", not webfetch.is_public(address))
+    for address in ("1.1.1.1", "2606:4700::1111"):
+        check(f"{address} is public", webfetch.is_public(address))
+
+    requests: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            if self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_port}/secret")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"x" * 5000)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port: int = server.server_port
+
+    async def outcome(url: str, **options) -> str:
+        try:
+            return f"{len(await webfetch.fetch(url, **options))} bytes"
+        except Exception as err:
+            return type(err).__name__
+
+    for url in (
+        f"http://127.0.0.1:{port}/",
+        f"http://localhost:{port}/",
+        f"http://[::ffff:127.0.0.1]:{port}/",
+        f"http://2130706433:{port}/",
+        "file:///etc/passwd",
+    ):
+        check(f"{url.replace(str(port), '<port>')} isn't fetched", "bytes" not in await outcome(url))
+    check("nothing reached the local server", not requests, requests)
+
+    # with the local server's name as a public one, to check redirects and the size
+    original, resolver = webfetch.is_public, webfetch.PublicResolver
+
+    class LocalResolver(webfetch.aiohttp.ThreadedResolver):
+        pass
+
+    webfetch.PublicResolver = LocalResolver
+    try:
+        check("public addresses are fetched", await outcome(f"http://localhost:{port}/") == "5000 bytes")
+        check("large files are refused", await outcome(f"http://localhost:{port}/", max_bytes=4000) == "ValueError")
+        requests.clear()
+        result: str = await outcome(f"http://localhost:{port}/redirect")
+        check("redirects to addresses which aren't public are refused", result == "ValueError" and requests == ["/redirect"], (result, requests))
+    finally:
+        webfetch.is_public, webfetch.PublicResolver = original, resolver
+        server.shutdown()
+
+
+# --- data of the old plugin interface (core/legacydata.py)
+
+
+def test_legacydata() -> None:
+    now = datetime.datetime(2029, 5, 12, 20, 15, tzinfo=datetime.timezone.utc)
+    data: dict = {"dates": [now, now.date(), datetime.timedelta(minutes=5)], "tuple": (1, 2), "set": {1, 2}, "bytes": b"T-800"}
+    check("data is read", legacydata.decode(jsonpickle.encode(data, keys=False)) == data)
+    from plugins.quote import quote as quotes
+
+    line = quotes.QuoteLine.__new__(quotes.QuoteLine)
+    line.__dict__.update(nick="Kyle", message="Come with me if you want to live")
+    restored = legacydata.decode(jsonpickle.encode({"line": line}, keys=False).replace(quotes.__name__, "plugins.quote.quote"))["line"]
+    check("objects of plugins are read", vars(restored) == vars(line), restored)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, content in {
+            "a function": {"py/reduce": [{"py/function": "os.mkdir"}, {"py/tuple": [f"{folder}/1"]}]},
+            "a class of another module": {"py/object": "subprocess.Popen", "py/newargs": ["true"]},
+            "an expression": {"py/repr": f"os/os.mkdir('{folder}/2')"},
+            "a call of a class": {"py/reduce": [{"py/type": "subprocess.Popen"}, {"py/tuple": [["mkdir", f"{folder}/3"]]}]},
+            "a function restoring a date": {"py/object": "datetime.datetime", "__reduce__": [{"py/function": "os.mkdir"}, [f"{folder}/4"]]},
+            "a module a plugin imports": {"nested": [{"py/type": "plugins.quote.quote.logging.FileHandler"}]},
+        }.items():
+            check(f"{name} is refused", refused(legacydata.decode, json.dumps(content)))
+        check("nothing was run", os.listdir(folder) == [], os.listdir(folder))
+
+
+# --- limits and files
+
+
+def test_limits() -> None:
+    limiter = limits.Limiter(3, 60)
+    check("actions up to the limit", [limiter.allow("@hal:example.org") for _ in range(5)] == [True, True, True, False, False])
+    check("others aren't affected", limiter.allow("@dave:example.org"))
+    check("time to wait", 1 <= limiter.wait_seconds("@hal:example.org") <= 21, limiter.wait_seconds("@hal:example.org"))
+    fast = limits.Limiter(1, 0.05)
+    fast.allow("@hal:example.org")
+    threading.Event().wait(0.06)
+    check("allowed again after a while", fast.allow("@hal:example.org"))
+    check("no limit", all(limits.Limiter(0, 60).allow("@hal:example.org") for _ in range(100)))
+
+
+def test_files() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "data.json")
+        files.write_file_atomically(path, "1")
+        check("new files are private", stat.S_IMODE(os.stat(path).st_mode) == 0o600)
+        os.chmod(path, 0o644)
+        files.write_file_atomically(path, "2")
+        check("files others could read become private", stat.S_IMODE(os.stat(path).st_mode) == 0o600)
+
+
+# --- invites and direct chats (core/callbacks.py, core/rust_backend.py)
+
+BOT, HAL, DAVE = "@bot:example.org", "@hal:example.org", "@dave:example.org"
+
+
+class FakeBackend:
+    user_id = BOT
+
+    def __init__(self):
+        self.joined: dict[str, int] = {}
+        self.left: list[str] = []
+        self.invited_later = 0
+
+    def rooms(self):
+        return list(self.joined)
+
+    def room(self, room_id):
+        return RoomInfo(room_id, room_id, "12", False, self.joined[room_id], False) if room_id in self.joined else None
+
+    async def joined_member_count(self, room_id, inviter):
+        return 1
+
+    async def join(self, room_id):
+        self.joined[room_id] = 2
+
+    async def leave(self, room_id):
+        self.joined.pop(room_id, None)
+        self.left.append(room_id)
+        return True
+
+    async def room_state(self, room_id):
+        members = [BOT, HAL, DAVE][: self.joined[room_id]]
+        return [{"type": "m.room.member", "state_key": user, "content": {"membership": "join"}} for user in members]
+
+
+def callbacks_of(folder: str, backend: FakeBackend, **options) -> callbacks.Callbacks:
+    settings = {
+        "store_filepath": folder,
+        "botmasters": [DAVE],
+        "command_prefix": "!",
+        "commands_per_minute": 3,
+        "direct_chats_per_user": 2,
+        "invites_per_hour": 5,
+    }
+    loader = types.SimpleNamespace(room_upgrader=None, start_scheduler=lambda: None)
+    return callbacks.Callbacks(backend, types.SimpleNamespace(**(settings | options)), loader)
+
+
+async def settle() -> None:
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+async def test_invites() -> None:
+    recheck, callbacks.DIRECT_CHAT_RECHECK_SECONDS = callbacks.DIRECT_CHAT_RECHECK_SECONDS, 0
+    with tempfile.TemporaryDirectory() as folder:
+        backend = FakeBackend()
+        bot = callbacks_of(folder, backend)
+        await bot.on_invite("!dm", HAL, True)
+        await settle()
+        check("direct chat is joined", "!dm" in backend.joined)
+        await bot.on_sync()
+        await settle()
+        check("direct chat stays", "!dm" in backend.joined)
+        # after a restart, someone else is invited
+        bot = callbacks_of(folder, backend)
+        backend.joined["!dm"] = 3
+        await bot.on_sync()
+        await settle()
+        check("a former direct chat is left", backend.left == ["!dm"], backend.left)
+        await bot.on_invite("!room", DAVE, False)
+        await settle()
+        backend.joined["!room"] = 3
+        await bot.on_sync()
+        await settle()
+        check("a botmaster's room stays", "!room" in backend.joined)
+        for number in range(3):
+            await bot.on_invite(f"!dm{number}", HAL, True)
+            await settle()
+        check("direct chats per user", "!dm1" in backend.joined and "!dm2" not in backend.joined, backend.joined)
+        for number in range(3, 6):
+            await bot.on_invite(f"!dm{number}", HAL, True)
+        await settle()
+        check("invites per hour", backend.left[-1] == "!dm5", backend.left)
+    callbacks.DIRECT_CHAT_RECHECK_SECONDS = recheck
+
+
+def backend_of(folder: str, client) -> tuple[rust_backend.RustBackend, list]:
+    config = types.SimpleNamespace(
+        store_filepath=folder, exclude_insecure_devices=True, accept_unencrypted_reactions=False, enable_encryption=True, user_id=BOT
+    )
+    backend = rust_backend.RustBackend(config)
+    client.user_id = BOT
+    backend.client = client
+    seen: list = []
+
+    async def on_invite(room_id, inviter, is_direct):
+        seen.append(("invite", inviter, is_direct))
+
+    async def on_message(message):
+        seen.append(("message", message.sender))
+
+    backend._RustBackend__sink = types.SimpleNamespace(on_invite=on_invite, on_message=on_message)
+    backend._RustBackend__rooms = {"!room": {"name": "room", "encrypted": True}}
+    return backend, seen
+
+
+def member(sender: str, membership: str = "invite", **content) -> dict:
+    return {"type": "m.room.member", "state_key": BOT, "sender": sender, "content": {"membership": membership, **content}}
+
+
+async def test_backend() -> None:
+    calls: list = []
+
+    class Client:
+        logged_in = True
+
+        async def withdraw_verification(self, user_id):
+            calls.append(("withdraw", user_id))
+
+        async def leave(self, room_id):
+            calls.append(("leave", room_id))
+
+    with tempfile.TemporaryDirectory() as folder:
+        backend, seen = backend_of(folder, Client())
+        on_invite = backend._RustBackend__on_invite
+        await on_invite("!a", [member(HAL, is_direct=True)])
+        check("an invite", seen == [("invite", HAL, True)], seen)
+        seen.clear()
+        await on_invite("!b", [member(DAVE), member(HAL)])
+        await settle()
+        check("an invite naming two senders is rejected", not seen and calls == [("leave", "!b")], (seen, calls))
+        calls.clear()
+
+        async def message(verification: str | None, sent: int = 1000) -> bool:
+            seen.clear()
+            source = {
+                "type": "m.room.message",
+                "event_id": "$1",
+                "sender": HAL,
+                "origin_server_ts": sent,
+                "content": {"msgtype": "m.text", "body": "Good morning, Dave"},
+            }
+            await backend._RustBackend__on_event("!room", {"event": source, "verification": verification})
+            await settle()
+            return bool(seen)
+
+        async def report(kind: str) -> None:
+            await backend._RustBackend__on_verification({"kind": kind, "room_id": "!dm", "user_id": HAL})
+
+        check("a cross-signed device is trusted", await message("unverified_identity"))
+        check("a device which isn't cross-signed isn't", not await message("unsigned_device"))
+        backend._RustBackend__migrated_at = 5000
+        check("new messages can't claim to be from before the move", not await message("insecure_source"))
+        check("a changed identity is ignored", not await message("verification_violation"))
+        check("the old verification is withdrawn", calls == [("withdraw", HAL)], calls)
+        check("still ignored after that", not await message("unverified_identity"))
+        backend, seen = backend_of(folder, Client())
+        check("and after a restart", not await message("unverified_identity"))
+        await report("done")
+        check("verified again: trusted", await message("unverified_identity") and await message("verified"))
+        await report("identity_changed")
+        check("a change noticed while sending", not await message("unverified_identity"))
+
+
+async def main() -> None:
+    test_messages()
+    await test_webfetch()
+    test_legacydata()
+    test_limits()
+    test_files()
+    await test_invites()
+    await test_backend()
+
+
+asyncio.run(main())
+print(f"\n{len(failed)} failed: {', '.join(failed)}" if failed else "\nall passed")
+sys.exit(bool(failed))
