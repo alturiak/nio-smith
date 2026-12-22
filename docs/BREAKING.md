@@ -31,8 +31,8 @@ Afterwards, remove `matrix.backend` and `matrix.device_id` from `config.yaml`.
 
 #### Room upgrades by others than botmasters
 If `matrix.botmasters` is set, the bot only follows a room upgrade by itself if a botmaster has upgraded the room. If
-somebody else has, it says so in the old room and joins the new one once a botmaster invites it, then moves its settings
-as before. Without this, anyone sharing a room with the bot could get it into any other room. Without botmasters,
+somebody else has, it joins the new room once a botmaster invites it, then moves its settings as before. It says so in the
+log, and in the old room if it may still post there, which upgrades usually prevent. Without this, anyone sharing a room with the bot could get it into any other room. Without botmasters,
 nothing changes. Direct chats are still accepted from anyone.
 
 #### markdown-it-py is required

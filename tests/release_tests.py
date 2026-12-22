@@ -2732,7 +2732,7 @@ async def run(args) -> bool:
             line: str = f"Not joining {new}, the replacement of {old}, without an invite by a botmaster: {carol.user_id} isn't one"
 
             async def logged() -> bool:
-                with open(environment.bot_output) as f:
+                with open(os.path.join(environment.dir, "bot.out")) as f:
                     return line in f.read()
 
             check("upgrade by non-botmaster: bot doesn't follow", await wait_for(logged, wait=30) and not await carol.is_member(new, bot, "join"), line)
