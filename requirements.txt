@@ -6,7 +6,7 @@ jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
 requests>=2.33.0
 uvloop>=0.21.0; platform_system != "Windows"
-commonmark
+markdown-it-py>=4.4.0
 # the Matrix client, the module smith_matrix on matrix-rust-sdk: the wheel attached to the release, for Linux x86_64
 # only, other platforms build it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
 smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.0/smith_matrix-1.0.0-cp313-abi3-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64"

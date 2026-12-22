@@ -658,7 +658,7 @@ def price_block(game: Game) -> str:
 def build_game_message(game: Game, title: str, page_url: str | None) -> str:
     """
     Build the HTML for the game card: blocks of "<icon> <label>: <value>" lines with a bold caption, no table (Element X cannot show tables).
-    The bot's Markdown converter (commonmark) would not leave it alone either, so it is passed through as HTML.
+    The bot's Markdown converter (markdown-it-py) would not leave it alone either, so it is passed through as HTML.
     Only <p>, <br>, <b>, <a> and colored <span>s are used. Newlines in the source keep the plain-text fallback
     (body = tags stripped) in the same shape: lines under each other, a blank line between the blocks.
     """
@@ -791,7 +791,7 @@ async def fetch_prices(config: Config, game: Game):
 
 
 async def respond_card(ctx: CommandContext, message: str):
-    # HTML, not Markdown: commonmark can't render tables (see build_game_message)
+    # HTML, not Markdown: the bot's converter doesn't render tables (see build_game_message)
     await ctx.reply(message, notice=False, markdown=False, link_previews=False)
 
 
