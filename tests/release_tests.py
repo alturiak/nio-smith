@@ -79,8 +79,8 @@ NO_REPLY_WAIT_REMOTE = 6
 # an admin of hs1 set up by tests/testenv.py, its password is its name: messages aren't rate-limited in the test
 # environment, except the bot's in the check of how it copes with the rate limit, see message_rate_limit()
 ADMIN = "admin"
-# the number of commands sent at once to check the rate limit, more than Synapse lets a user send at once by default (10)
-RATE_LIMIT_BURST = 12
+# the number of commands sent at once to check the rate limit, the most the bot runs for one message
+RATE_LIMIT_BURST = 10
 
 
 class Check:
@@ -524,6 +524,8 @@ class FeedServer:
         app = web.Application()
         app.router.add_get("/feed.xml", self.feed)
         app.router.add_get("/page", self.page)
+        app.router.add_get("/file", self.file)
+        app.router.add_get("/redirect", self.redirect)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
@@ -533,6 +535,14 @@ class FeedServer:
     async def stop(self):
         if self.runner:
             await self.runner.cleanup()
+
+    async def file(self, request: web.Request) -> web.Response:
+        """The url of the feed as text, which the bot must not follow"""
+        return web.Response(text=f"{self.url}/feed.xml")
+
+    async def redirect(self, request: web.Request) -> web.Response:
+        """A redirect to a malformed url"""
+        return web.Response(status=302, headers={"Location": "http://127.0.0.1:99999/"})
 
     async def feed(self, request: web.Request) -> web.Response:
         # links and guids stay the same when items are added, like in real feeds
@@ -926,7 +936,7 @@ async def message_rate_limit(args, limited: bool):
     async with admin_session(args) as (session, headers):
         url: str = f"{args.hs1}/_synapse/admin/v1/users/{quote(args.bot, safe='')}/override_ratelimit"
         if limited:
-            async with session.post(url, json={"messages_per_second": 1, "burst_count": 10}, headers=headers) as response:
+            async with session.post(url, json={"messages_per_second": 1, "burst_count": 8}, headers=headers) as response:
                 response.raise_for_status()
         else:
             async with session.delete(url, headers=headers) as response:
@@ -1287,7 +1297,7 @@ async def run(args) -> bool:
         events = await alice.ask(main, f"{p} echo spaced")
         check("space after the prefix", "spaced" in text(events), text(events))
         await expect("several commands in one message", alice, main, f"echo one\n\n{p}echo two", r"one.*two|two.*one", count=2)
-        # the only check with the rate limit for the bot's messages: hs1 delays the answers after the first 10
+        # the only check with the rate limit for the bot's messages: hs1 delays the answers after the first 8
         await message_rate_limit(args, limited=True)
         try:
             burst: str = "\n\n".join(f"{p}echo rate {n}" for n in range(RATE_LIMIT_BURST))
@@ -1298,6 +1308,15 @@ async def run(args) -> bool:
             await message_rate_limit(args, limited=False)
         events = await alice.ask(main, f"{p}doesnotexist", wait=NO_REPLY_WAIT)
         check("unknown command ignored", not events, text(events))
+        # one message mustn't keep the bot busy
+        events = await alice.ask(main, "\n\n".join(f"{p}echo limit {n}" for n in range(15)), wait=NO_REPLY_WAIT, count=15)
+        check("at most 10 commands per message", {text([e]) for e in events} == {f"limit {n}" for n in range(10)}, text(events))
+        events = await carol.ask(main, "\n\n".join(f"{p}quote_del {n}" for n in range(5)), wait=NO_REPLY_WAIT, count=5)
+        check("power level not met: told once per message", text(events) == "Required power level for command quote_del 0 not met", text(events))
+        # takes commonmark 10s and more, unless it isn't converted
+        started: float = time.monotonic()
+        events = await alice.ask(main, f"{p}echo {'[a](b' * 3000}", wait=30)
+        check("long texts aren't converted from Markdown", text(events) == "[a](b" * 3000 and time.monotonic() - started < 5, text(events)[:100])
         original = await alice.send(main, "Roads? Where we're going, we don't need roads.")
         events = await alice.ask(main, "", wait=NO_REPLY_WAIT, content=edit(original, f"{p}echo edit"))
         check("edits don't trigger commands", not events, text(events))
@@ -1691,6 +1710,12 @@ async def run(args) -> bool:
         await expect("rss_add of a subscribed feed", alice, feeds, f"rss_add {feed_url}", r"^This room is subscribed to Test feed already\.$")
         await expect(
             "rss_add of a page that isn't a feed", alice, feeds, f"rss_add {feed_server.url}/page", r"^Could not subscribe to .*/page: not an RSS or Atom feed$"
+        )
+        await expect(
+            "rss_add of a page naming a feed", alice, feeds, f"rss_add {feed_server.url}/file", r"^Could not subscribe to .*/file: not an RSS or Atom feed$"
+        )
+        await expect(
+            "rss_add of a malformed redirect", alice, feeds, f"rss_add {feed_server.url}/redirect", r"^Could not subscribe to .*/redirect: invalid address"
         )
         await expect(
             "rss_add of an unsupported url",
