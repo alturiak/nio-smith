@@ -3,7 +3,7 @@ Helps preparing a release: sets the version everywhere, builds the wheel of the 
 it to the release on code.pack.rocks.
 
     python3 tools/release.py version 0.2.0   # set the version for the release commit
-    python3 tools/release.py wheel           # build the wheel into dist/, from a clean checkout of the tagged commit
+    python3 tools/release.py wheel           # build the wheel into dist/, from the release commit, and set its checksum
     python3 tools/release.py upload v0.2.0   # attach it to the release (draft or published) of the tag
 
 `version` sets the version in pyproject.toml (the bot's), rust/Cargo.toml and rust/Cargo.lock (the module's, which has
@@ -11,6 +11,8 @@ to match the bot's), the URL of the wheel in requirements.txt and pyproject.toml
 
 `wheel` builds an abi3 wheel for Python 3.13 and later on Linux x86_64 (manylinux_2_28, glibc 2.28 and later) with
 maturin in its container (ghcr.io/pyo3/maturin) under Podman, and checks that it imports with the version of the bot.
+It adds the wheel's SHA-256 checksum to its URL in requirements.txt, which pip checks when installing it: commit that before
+tagging the release.
 Cargo's downloads are kept in the Podman volume `nio-smith-cargo`, its build in rust/target/manylinux.
 
 `upload` attaches the wheel to the release of the tag, replacing an earlier upload of the same name. Attach it to the
@@ -19,6 +21,7 @@ of code.pack.rocks with write access to the repository in CODE_PACK_ROCKS_TOKEN,
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -46,6 +49,17 @@ WHEEL_MARKER: str = 'sys_platform == "linux" and platform_machine == "x86_64"'
 
 def wheel_name(version: str) -> str:
     return f"smith_matrix-{version}-cp313-abi3-{PLATFORM}.whl"
+
+
+def checksum(wheel: Path) -> str:
+    return hashlib.sha256(wheel.read_bytes()).hexdigest()
+
+
+def wheel_requirement(version: str, sha256: str | None = None) -> str:
+    """The wheel's line in requirements.txt, with its checksum once it's built"""
+
+    url = DOWNLOAD_URL.format(version=version, wheel=wheel_name(version)) + (f"#sha256={sha256}" if sha256 else "")
+    return f"smith_matrix @ {url} ; {WHEEL_MARKER}"
 
 
 def bot_version() -> str:
@@ -96,7 +110,7 @@ def set_version(version: str) -> None:
 
     # the line following the comment is the wheel's, added by the first release
     url = DOWNLOAD_URL.format(version=version, wheel=wheel_name(version))
-    set_wheel_line(REPOSITORY / "requirements.txt", f"smith_matrix @ {url} ; {WHEEL_MARKER}")
+    set_wheel_line(REPOSITORY / "requirements.txt", wheel_requirement(version))
     set_wheel_line(REPOSITORY / "pyproject.toml", f"smith_matrix = {{ url = \"{url}\", markers = '{WHEEL_MARKER}' }}")
     print(f"Set the version to {version}: pyproject.toml, rust/Cargo.toml, rust/Cargo.lock, requirements.txt, docs/SETUP.md")
 
@@ -112,8 +126,7 @@ def build_wheel(allow_dirty: bool) -> None:
     if not allow_dirty:
         if git("status", "--porcelain", "--", "rust", "pyproject.toml"):
             sys.exit("rust/ or pyproject.toml has uncommitted changes (--allow-dirty to build anyway)")
-        if git("tag", "--points-at", "HEAD").split().count(f"v{version}") == 0:
-            print(f"Warning: HEAD isn't tagged v{version}, the wheel is built from {git('rev-parse', '--short', 'HEAD')}")
+        print(f"Building from {git('rev-parse', '--short', 'HEAD')}")
 
     command = [
         "podman",
@@ -154,6 +167,8 @@ def build_wheel(allow_dirty: bool) -> None:
     if imported.stdout.strip() != version:
         sys.exit(f"The wheel imports as version {imported.stdout.strip()!r}, expected {version}")
     print(f"Built {wheel.relative_to(REPOSITORY)} ({wheel.stat().st_size // 2**20} MB), it imports as version {version}")
+    set_wheel_line(REPOSITORY / "requirements.txt", wheel_requirement(version, checksum(wheel)))
+    print("Set its checksum in requirements.txt: commit it before tagging the release")
 
 
 def token() -> str:
@@ -185,6 +200,9 @@ def upload(tag: str) -> None:
     wheel = DIST / wheel_name(version)
     if not wheel.exists():
         sys.exit(f"{wheel.relative_to(REPOSITORY)} doesn't exist, build it with `tools/release.py wheel`")
+
+    if wheel_requirement(version, checksum(wheel)) not in git("show", f"{tag}:requirements.txt").splitlines():
+        sys.exit(f"requirements.txt of {tag} doesn't have the checksum of {wheel.relative_to(REPOSITORY)}, set by `tools/release.py wheel`")
 
     # drafts aren't found by their tag, look through the latest releases
     releases = call("GET", "/releases?limit=50")

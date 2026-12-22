@@ -351,7 +351,7 @@ crates.io; `vendor/README.md` says how to check and re-apply it with each new re
 #### `tools/release.py`
 Helps preparing a release: sets the version in `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`,
 `requirements.txt` (the URL of the wheel) and `docs/SETUP.md`, builds the wheel of `smith_matrix` for Linux x86_64 with
-maturin in its container under Podman, and attaches it to the release on code.pack.rocks.
+maturin in its container under Podman, sets its checksum in `requirements.txt`, and attaches it to the release on code.pack.rocks.
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of
