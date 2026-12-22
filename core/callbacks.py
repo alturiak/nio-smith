@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 from core import events
 from core.backend import Backend, EventSink
 from core.pluginloader import PluginLoader
@@ -47,7 +48,8 @@ class Callbacks(EventSink):
             return
         # edits (MSC2676) are only passed to the hooks for them: they would run commands a second time
         if is_edit:
-            has_commands: bool = bool(self.__command_lines(events.new_content(message.source).get("body") or ""))
+            body: Any = events.new_content(message.source).get("body")
+            has_commands: bool = bool(self.__command_lines(body if isinstance(body, str) else ""))
             self.plugin_loader.run_replace_hooks(events.edit(message.room_id, message.source), has_commands)
             return
 

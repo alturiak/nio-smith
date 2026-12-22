@@ -489,10 +489,24 @@ class RustBackend(Backend):
         for room_id in response["left"]:
             self.__rooms.pop(room_id, None)
         for item in response["events"] if timeline else []:
-            await self.__on_event(item["room_id"], item)
+            await self.__guarded(self.__on_event(item["room_id"], item), f"event {item['event'].get('event_id')} in {item['room_id']}")
         for invite in response["invites"]:
-            await self.__on_invite(invite["room_id"], invite["events"])
-        await self.__sink.on_sync()
+            await self.__guarded(self.__on_invite(invite["room_id"], invite["events"]), f"invite to {invite['room_id']}")
+        await self.__guarded(self.__sink.on_sync(), "end of the sync")
+
+    @staticmethod
+    async def __guarded(handling: Awaitable[None], what: str) -> None:
+        """
+        Handle something a sync brought. Anyone can send events with any content, so one that can't be handled is logged and
+        skipped: the exception would end the bot otherwise. An ended session or a lost connection is noticed by the next sync.
+        """
+
+        try:
+            await handling
+        except MatrixRequestError as err:
+            logger.error(f"Could not handle {what}, skipping it: {err}")
+        except Exception:
+            logger.exception(f"Could not handle {what}, skipping it:")
 
     # the bot's encryption
 
