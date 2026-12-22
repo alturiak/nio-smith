@@ -743,8 +743,22 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
 
 ## Removing matrix-nio and the old plugin interface (1.0.0)
 
-What 1.0.0 removes or changes, from an inventory of `master` on 2026-12-20 (line counts rounded). A plan only: it's done
-after v0.2.0 has been out for a while, in one release. Tracked in the milestone "1.0.0" on code.pack.rocks: #70 lists
+What 1.0.0 removes or changes, from an inventory of `master` on 2026-12-20 (line counts rounded). Done on the branch
+`1.0` (2026-12-22), one commit per issue, merged into `master` after v0.3.0 has been released and `release-0.3.x`
+branched off it (see [Versions](../README.md#versions)). Found while doing it:
+- The release tests' clients stay on matrix-nio, and they check the bot's keys with the bot's former implementation: the
+  test users' cross-signing and reading the bot's secret storage and key backup moved to `tests/crosssigning.py` and
+  `tests/keybackup.py`, `tests/requirements.txt` lists matrix-nio, pycryptodome and vodozemac for them.
+- jsonpickle doesn't decode objects whose class can't be imported, nor anything inside them: `core/oldstate.py` reads
+  the objects of `core.plugin` and `core.timer` in the old interface's state as `OldObject`.
+- matrix-nio is still installed where the release tests run: the plugin loader keeps plugins from importing it with a
+  finder on `sys.meta_path` (`MatrixNioBlocker`), so a plugin importing it is skipped there too.
+- federation_status, friendly_frontends, rss and uptimerobot used aiohttp without listing it, as matrix-nio installed
+  it: their `requirements.txt` list it now.
+- `smith_matrix` still offers `import_room_keys()`, which nothing calls anymore: left for a later release of the
+  module, as removing it changes the wheel.
+- `docs/TESTING.md` still gives many log lines as matrix-nio logged them, with the table of how the bot logs them on
+  matrix-rust-sdk ("Log lines of matrix-nio"): rewriting them is left for later. Tracked in the milestone "1.0.0" on code.pack.rocks: #70 lists
 the steps, #64 to #69 and #71 hold them. The old plugin interface goes too (decided 2026-12-21): once the deprecated
 plugins are removed, no bundled plugin uses it, so its compatibility layer would stay untested, kept only for plugins
 from other sources, and removing it later would take a major release of its own.

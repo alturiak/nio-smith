@@ -23,6 +23,10 @@ still on matrix-nio has to run the last release with matrix-nio (v0.3) once on m
   deprecated: remove it.
 - `matrix.device_id` is only read to find matrix-nio's store, `matrix.device_name` defaults to `nio-smith`.
 - `smith_api`: `ctx.bot.backend` is always `rust`, as is `FakeBot.backend` in tests (it was `nio`).
+- `requirements.txt` no longer installs matrix-nio, pycryptodome, vodozemac and aiofiles; uninstall them if nothing else
+  needs them. Plugins federation_status, friendly_frontends, rss and uptimerobot need aiohttp, which matrix-nio
+  installed before: install their `requirements.txt` (see [SETUP.md](SETUP.md#install-python-dependencies)), otherwise
+  they're skipped with `Skipping plugin {name}, module aiohttp is missing.`
 
 ### The old plugin interface is removed
 The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, `core.chat_functions`, `core.timer`, and

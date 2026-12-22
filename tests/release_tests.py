@@ -8,9 +8,6 @@ Each run creates new rooms, so runs don't influence each other. The users' devic
 Run from the test environment's directory, with the bot's virtualenv:
     ~/claude/nio-smith/.venv/bin/python ~/claude/nio-smith/tests/release_tests.py
 
-With --migrate, the bot has to run on matrix-nio: the script restarts it with tests/testenv.py, moving it to
-matrix-rust-sdk, before the other checks, which then run on matrix-rust-sdk.
-
 If the environment has the OAuth 2.0 part (hs3 with MAS), the script also starts the second bot instance logging in to
 hs3 with a device code (MSC4341), approves its logins as an admin would, and checks it after the other checks.
 
@@ -27,6 +24,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -69,6 +67,10 @@ SETTLE_SECONDS = 1.5
 QUIET_SECONDS = 0.75
 # time to wait for a reply from or over the other server
 FEDERATION_WAIT = 25
+# the folder in the test environment of the checks of what 1.0.0 refuses, see removed_matrix_nio(), and the device of the
+# matrix-nio store planted there
+NIO_CHECK_DIR = "nio-check"
+NIO_CHECK_DEVICE = "DEEPTHOUGHT"
 # time to wait for the bot to join or leave: several invites at once hit the homeserver's rate limit for joins (Synapse:
 # 10 in a row, then one every 10 seconds), and the bot queues them
 MEMBERSHIP_WAIT = 120
@@ -1122,25 +1124,47 @@ async def device_code_login(check: "Check", environment: testenv.Environment, al
         await asyncio.to_thread(environment.stop_oauth_bot)
         alice.bots.discard(bot)
 
-    # matrix-nio can't log in with a device code: the configuration is refused
-    config_dir: str = os.path.join(environment.oauth_bot_dir, "nio-config")
-    os.makedirs(config_dir, exist_ok=True)
-    with open(os.path.join(environment.oauth_bot_dir, "config.yaml")) as f:
-        config: dict = yaml.safe_load(f)
-    config["matrix"]["backend"] = "nio"
-    config["matrix"]["device_id"] = "DEEPTHOUGHT"
-    with open(os.path.join(config_dir, "config.yaml"), "w") as f:
-        yaml.safe_dump(config, f)
-    result = await asyncio.to_thread(
-        subprocess.run,
-        [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
-        cwd=config_dir,
-        capture_output=True,
-        text=True,
-        timeout=60,
+
+async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
+    """
+    Checks of what 1.0.0 refuses since matrix-nio is gone, with copies of the bot's configuration in their own folder, so
+    the bot stops before logging in: matrix.backend: nio, and a matrix-nio store it hasn't moved from (the start-up check)
+    """
+
+    folder: str = os.path.join(environment.dir, NIO_CHECK_DIR)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(os.path.join(folder, "store"))
+
+    async def start(name: str, matrix: dict, expected: str):
+        config: dict = environment.bot_config()
+        config["matrix"].update(matrix)
+        config["storage"]["store_filepath"] = "./store"
+        with open(os.path.join(folder, "config.yaml"), "w") as f:
+            yaml.safe_dump(config, f)
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=testenv.bot_environment(),
+        )
+        output: str = result.stdout + result.stderr
+        check(name, result.returncode != 0 and expected in output and "Logged in as" not in output, output.strip()[-400:])
+
+    await start(
+        "matrix.backend: nio refused",
+        {"backend": "nio"},
+        "matrix.backend: nio: matrix-nio has been removed in 1.0.0. Switch the bot to matrix-rust-sdk with the last release with matrix-nio (v0.3) first",
     )
-    refused: bool = result.returncode != 0 and "matrix.login: device_code needs matrix.backend: rust" in result.stdout + result.stderr
-    check("matrix.login: device_code refused with matrix-nio", refused, (result.stdout + result.stderr).strip()[-300:])
+    # an empty file is enough: the bot only looks for matrix-nio's database, it doesn't open it
+    open(os.path.join(folder, "store", f"{environment.bot_config()['matrix']['user_id']}_{NIO_CHECK_DEVICE}.db"), "w").close()
+    await start(
+        "unmigrated matrix-nio store refused",
+        {},
+        f"Found the matrix-nio store of device {NIO_CHECK_DEVICE} in {os.path.join(folder, 'store')}, which the bot hasn't moved to matrix-rust-sdk from",
+    )
 
 
 async def run(args) -> bool:
@@ -1155,10 +1179,7 @@ async def run(args) -> bool:
     users = (alice, bob, carol, alice_unsigned)
     environment = testenv.Environment.load(args.testenv)
     config: dict = environment.bot_config()
-    backend: str = config["matrix"].get("backend") or "rust"
     key_backup: bool = config["matrix"].get("key_backup", True) is not False
-    if args.migrate and backend != "nio":
-        sys.exit(f"--migrate moves the bot from matrix-nio to matrix-rust-sdk, but it runs on {backend}: start it with `testenv.py start --backend nio` first.")
     feed_server = FeedServer()
     await feed_server.start()
     forgejo_server = ForgejoServer()
@@ -1180,31 +1201,6 @@ async def run(args) -> bool:
 
     exit_stack = contextlib.AsyncExitStack()
     try:
-        # --- moving from matrix-nio to matrix-rust-sdk, before all other checks, which then run on matrix-rust-sdk
-        if args.migrate:
-            switch = await alice.create_room(f"switch {time.strftime('%H:%M:%S')}", [bot])
-            await wait_for(lambda: alice.is_member(switch, bot, "join"), wait=MEMBERSHIP_WAIT)
-            roads: str = await alice.send(switch, "Roads? Where we're going, we don't need roads.")
-            await expect("echo before the switch", alice, switch, "echo before the switch", r"^before the switch$")
-            await asyncio.to_thread(environment.stop_bot)
-            down_start: int = len(alice.received)
-            await alice.send(switch, f"{p}echo while the bot was down")
-            await asyncio.to_thread(environment.start, "rust", None, True)
-
-            def answers(pattern: str) -> list:
-                return [e for r, e in alice.received[down_start:] if r == switch and isinstance(e, RoomMessageText) and re.search(pattern, e.body)]
-
-            await wait_for(lambda: as_awaitable(bool(answers(r"^while the bot was down$"))), wait=30)
-            # time for a second answer, and for answers to commands handled before the switch
-            await asyncio.sleep(NO_REPLY_WAIT)
-            down: list = answers(r"^while the bot was down$")
-            check("command sent while the bot was down answered once", len(down) == 1, text(down))
-            again: list = answers(r"^before the switch$")
-            check("command sent before the switch not answered again", not again, text(again))
-            content: dict = {"msgtype": "m.text", "body": f"{p}sample_read_reply", "m.relates_to": {"m.in_reply_to": {"event_id": roads}}}
-            events = await alice.ask(switch, "", content=content, until=lambda events: "Replied to" in text(events))
-            check("message from before the switch read", bool(re.search(r"Replied to: Roads\? Where we're going", text(events))), text(events))
-
         # --- bot start: the bot sets up its cross-signing keys before logging "Logged in as"
         unsigned: dict[str, list[str] | None] = {user.name: await user.unsigned_devices(bot) for user in (alice, bob)}
         check("bot's devices are cross-signed", all(devices == [] for devices in unsigned.values()), str(unsigned))
@@ -1333,7 +1329,7 @@ async def run(args) -> bool:
             main,
             "help",
             rf"use `{re.escape(p)}help <pluginname>` to get detailed help.*`echo`.*`quote`.*\n\*nio-smith v{re.escape(VERSION)}{re.escape(' ' + BUILD if BUILD else '')}"
-            rf" on {'matrix-rust-sdk' if args.migrate or backend == 'rust' else 'matrix-nio'}\*$",
+            r" on matrix-rust-sdk\*$",
         )
         await expect("help <plugin>", alice, main, "help echo", rf"^\*\*Plugin echo\*\*\s+`{re.escape(p)}echo \[<words> \.\.\.\]`: ")
         await expect("help <unknown plugin>", alice, main, "help doesnotexist", rf"^Plugin not active \(in this room\), try `{re.escape(p)}help`$")
@@ -2820,6 +2816,9 @@ async def run(args) -> bool:
 
         await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects())
 
+        # --- what 1.0.0 refuses since matrix-nio is gone
+        await removed_matrix_nio(check, environment)
+
         # --- the second bot instance on hs3, logging in with a device code
         if environment.oauth:
             await device_code_login(check, environment, alice, p, stamp)
@@ -2868,11 +2867,6 @@ def main():
     parser.add_argument("--bot-store", default="store", help="the bot's store, holding its recovery key (default: %(default)s)")
     parser.add_argument("--store-dir", default="clients", help="directory for the test users' stores (default: %(default)s)")
     parser.add_argument("--testenv", default=".", help="the test environment's directory, holding the bot's configuration (default: %(default)s)")
-    parser.add_argument(
-        "--migrate",
-        action="store_true",
-        help="restart the bot, running on matrix-nio, with tests/testenv.py, moving it to the Rust client before the other checks",
-    )
     args = parser.parse_args()
 
     # nio warns about every unverified device, which buries the results

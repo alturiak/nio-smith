@@ -1,0 +1,11 @@
+# the release tests (tests/release_tests.py) and their environment (tests/testenv.py), besides the bot's requirements and
+# those of the plugins: the test users' clients run on matrix-nio, which the bot doesn't use anymore since 1.0.0
+matrix-nio[e2e]>=0.26.0,<0.27.0
+# the test users' cross-signing keys and reading the bot's secret storage (tests/crosssigning.py, tests/keybackup.py)
+pycryptodome>=3.19.1
+# reading the bot's key backup (tests/keybackup.py)
+vodozemac>=0.9.0.post2
+# the servers the tests run for the plugins (UptimeRobot, Forgejo, feeds, frontends, federation tester)
+aiohttp>=3.14.4
+# builds the Rust module smith_matrix into the virtualenv (maturin develop)
+maturin

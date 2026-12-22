@@ -1,6 +1,6 @@
 Nio Smith
 ===
-[![Built with matrix-nio](https://img.shields.io/badge/built%20with-matrix--nio-brightgreen)](https://github.com/poljar/matrix-nio)
+[![Built with matrix-rust-sdk](https://img.shields.io/badge/built%20with-matrix--rust--sdk-brightgreen)](https://github.com/matrix-org/matrix-rust-sdk)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 [![Documentation Status](https://readthedocs.org/projects/nio-smith/badge/?version=latest)](https://nio-smith.readthedocs.io/en/latest/?badge=latest)
 [![#nio-smith](https://img.shields.io/matrix/nio-smith:matrix.org?color=blue&label=Join%20%23nio-smith)](https://matrix.to/#/!rdBDrHapAsYdvmgGMP:pack.rocks?via=pack.rocks)
@@ -9,15 +9,14 @@ A plugin-based bot for [@matrix-org](https://github.com/matrix-org), supporting 
 Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) (and [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453)) now with 
 lots of improvements on top.  
 
-Since v0.2.0, the bot runs by default on a new Matrix client built on the official
-[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (`matrix.backend: rust`, optional since v0.1.1).  
-It replaces matrix-nio, which isn't well maintained and implements none of Matrix 2.0: `matrix.backend: nio` keeps the
-bot on matrix-nio until 1.0.0, which removes it.  
-
-On matrix-nio, the bot needs workarounds for cross-signing, verification, room version 12 and bugs in its device store.  
+Since 1.0.0, the bot runs on a Matrix client built on the official
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (the default since v0.2.0, optional since v0.1.1).  
+It replaced matrix-nio, which isn't well maintained and implements none of Matrix 2.0, and needed workarounds for
+cross-signing, verification, room version 12 and bugs in its device store.  
 matrix-rust-sdk is maintained by the Matrix.org Foundation and Element, and Element X is built on it.  
 
-Switching keeps the bot's identity and encrypted history, see [docs/SETUP.md](docs/SETUP.md#switching-to-matrix-rust-sdk) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).
+A bot still on matrix-nio switches with the last release with matrix-nio (v0.3) first, which keeps its identity and
+encrypted history, see [docs/SETUP.md](docs/SETUP.md#upgrade-paths) and [docs/RUST_REWRITE.md](docs/RUST_REWRITE.md).
 
 Pull Requests and [feedback](https://matrix.to/#/#nio-smith:pack.rocks) welcome. :-)
 
@@ -40,15 +39,15 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
   `matrix.recovery_key`)
 - ✔ recovery of the cross-signing keys: if they're lost with the store directory, the bot restores them from secret
   storage with its recovery key (`matrix.recovery_key`), instead of replacing them
-- ✔ recovery of room keys on matrix-rust-sdk (`matrix.backend: rust`): if the store directory is lost, the bot restores
-  them from the backup with its recovery key, and can decrypt earlier messages. matrix-nio can't
+- ✔ recovery of room keys: if the store directory is lost, the bot restores them from the backup with its recovery key,
+  and can decrypt earlier messages
 
 ### Login
 - ✔ password login, which servers using matrix-authentication-service still offer as a compatibility layer (see
   [Compatibility](#compatibility))
 - ✔ OAuth login, Matrix 2.0's next-generation authentication, with the device authorization grant for clients without
   a browser ([MSC4341](https://github.com/matrix-org/matrix-spec-proposals/pull/4341), `matrix.login: device_code`): the
-  bot logs a URL and a code, an admin approves the login in a browser. matrix-rust-sdk only, matrix-nio doesn't support it
+  bot logs a URL and a code, an admin approves the login in a browser
 - ✔ replacing existing cross-signing keys (see [BREAKING.md](docs/BREAKING.md#cross-signing-keys)) after logging in with a
   device code: the bot logs where to approve it in a browser
   ([MSC4312](https://github.com/matrix-org/matrix-spec-proposals/pull/4312)) and tries again. With a password login on
@@ -110,20 +109,13 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
 - `smith_matrix`, nio-smith's module on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), the bot's
-  Matrix client (`matrix.backend: rust`, the default), installed from the release on Linux x86_64, built from source
-  elsewhere (see [SETUP.md](docs/SETUP.md#smith_matrix))
-- [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) 0.26.x with end-to-end-encryption enabled
-  (`matrix-nio[e2e]`), until 1.0.0: for `matrix.backend: nio`, and on matrix-rust-sdk to take over the room keys of
-  matrix-nio's store on the first start. Newer versions need checking first, as the bot relies on some of its internals.
+  Matrix client, installed from the release on Linux x86_64, built from source elsewhere (see
+  [SETUP.md](docs/SETUP.md#smith_matrix))
 - [PyYAML](https://pypi.org/project/PyYAML/) for the configuration of the bot and its plugins
 - [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)
 - [commonmark](https://pypi.org/project/commonmark/) for formatting messages written in Markdown
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling
-- [aiofiles](https://pypi.org/project/aiofiles/) for file-handling
 - [requests](https://pypi.org/project/requests/) for fetching images
-- [pycryptodome](https://pypi.org/project/pycryptodome/) for the bot's cross-signing keys and secret storage
-- [vodozemac](https://pypi.org/project/vodozemac/) for emoji verification and the key backup (installed with `matrix-nio[e2e]`)
-- [aiohttp](https://pypi.org/project/aiohttp/) for handling connection errors (installed with matrix-nio)
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
 - optional: [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's
@@ -162,7 +154,7 @@ nio-smith follows [semantic versioning](https://semver.org). Its public interfac
   variables ([SETUP.md](docs/SETUP.md)).
 - The data and state the bot and the bundled plugins keep. Upgrading converts them, but earlier versions may not be able
   to read them afterwards.
-- The requirements: raising the minimum version of Python, matrix-nio or a plugin's requirements is a breaking change.
+- The requirements: raising the minimum version of Python or a plugin's requirements is a breaking change.
 
 Everything else in `core/` isn't part of it. The old plugin interface (`core.plugin`) was removed in 1.0.0, together with
 matrix-nio (see [BREAKING.md](docs/BREAKING.md)). What users see of the bundled plugins' commands is described in the

@@ -65,29 +65,18 @@ Repeat `pip install ./rust` after upgrading the bot.
 
 ### Switching to matrix-rust-sdk
 
-Since v0.2.0, matrix-rust-sdk is the default client. A bot without `matrix.backend` in `config.yaml` moves to it on its
-first start after upgrading, one with `matrix.backend: nio` stays on matrix-nio and warns at every start: 1.0.0 removes
-matrix-nio, and can't take over the room keys of its store anymore (see [Upgrade paths](#upgrade-paths)). To switch:
+Since 1.0.0, the bot always runs on matrix-rust-sdk: matrix-nio has been removed. A bot that still runs on matrix-nio,
+with `matrix.backend: nio` on a release before 1.0.0, has to switch with the last release with matrix-nio (v0.3) first,
+see [Upgrade paths](#upgrade-paths): only that release can take over the room keys of matrix-nio's store, and the
+switch is described in its `docs/SETUP.md`.
 
-1. Back up the store (`storage.store_filepath`) and the plugins' data (`plugins/<name>/` in the data folder).
-2. Install `smith_matrix` as described above, and keep matrix-nio installed for the first start.
-3. Remove `matrix.backend: nio` from `config.yaml`, or set `matrix.backend: rust`. Optionally, set
-   `storage.store_passphrase` to encrypt matrix-rust-sdk's store (`<store_filepath>/rust/`): it can't be read without it
-   anymore.
-4. Start the bot. On its first start, it syncs matrix-nio's device one last time, logs in as a new device signed with
-   the bot's cross-signing keys, takes over its room keys, logs out the old device and continues from matrix-nio's last
-   sync. Users don't have to verify the bot again, and commands sent while it was down are answered once. The first
-   start takes longer, as matrix-rust-sdk syncs all rooms once.
-
-On that start, `matrix.device_id` names the store of matrix-nio's device to move from. Without it, the bot moves from
-the only device matrix-nio has a store of, and refuses to start if there are stores of several devices, naming them.
-Afterwards, `matrix.device_id` isn't needed anymore.
-
-To stay on matrix-nio until you're ready to switch, set `matrix.backend: nio` before upgrading to v0.2.0 or later.
-
-Going back to matrix-nio afterwards needs a new `matrix.device_id` and the old device's store
-(`<store_filepath>/<user_id>_<device_id>.db`) removed, as the old device has been logged out. matrix-nio logs in as a
-new device then.
+1.0.0 refuses to start if it finds a matrix-nio store (`<store_filepath>/<user_id>_<device_id>.db`) the bot hasn't moved
+from, i.e. without `<store_filepath>/rust/migration.json`, naming the upgrade path. If you can't run v0.3 first, set
+`matrix.accept_nio_room_key_loss: true`: the bot then moves to a new device of matrix-rust-sdk on its first start, signed
+with the bot's cross-signing keys, and logs out matrix-nio's device, but only the room keys in the key backup are kept.
+Messages from before the switch whose keys aren't in it, and those sent while the bot was down, can't be decrypted.
+`matrix.device_id` names the store of matrix-nio's device to move from; without it, the bot moves from the only device
+matrix-nio has a store of. A bot without a matrix-nio store, or which has moved from it, starts as usual.
 
 ## Configuration
 
@@ -108,8 +97,8 @@ Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys
 ```
 Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
 bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
-using its backup instead of replacing it. On matrix-rust-sdk (`matrix.backend: rust`), it restores its room keys from
-the backup as well, keeping the bot's encrypted history. matrix-nio doesn't restore room keys.
+using its backup instead of replacing it. It restores its room keys from the backup as well, keeping the bot's encrypted
+history.
 
 ### Homeservers using OAuth 2.0
 
@@ -146,8 +135,9 @@ the store without a new code. The access token is short-lived, the bot refreshes
   seconds for 30 minutes.
 - **Switching**: changing `matrix.login` of a bot that has been running keeps its device: the bot logs in again as the
   same device with the new method. A bot that hasn't moved from matrix-nio yet doesn't take over matrix-nio's device
-  with `device_code`, as the move needs a password login: it logs in as a new device, its keys come from the key backup
-  if a recovery key is set.
+  with `device_code`, as the move needs a password login: with `matrix.accept_nio_room_key_loss: true` (see
+  [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk)), it logs in as a new device, its keys come from the key
+  backup if a recovery key is set.
 
 ## Running
 
@@ -241,11 +231,11 @@ starting the bot until it has logged in, before moving on to the next one:
   `plugins/<name>/<name>.json` (see [BREAKING.md](BREAKING.md#plugin-data-from-before-v003)).
 - **From v0.0.11 or later:** upgrade directly. The current release converts everything since, e.g. the data of dates and
   quote (v0.0.14) and the plugins' state of the old plugin interface (v0.1.0).
-- **On matrix-nio (`matrix.backend: nio`), before 1.0.0:** switch to matrix-rust-sdk with a release from v0.2.0 on
-  first (see [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk)). 1.0.0 removes matrix-nio, and with it the
-  migration's access to the room keys of matrix-nio's store: messages from before the switch could only be decrypted if
-  their keys are in the key backup, those sent while the bot was down not at all. The last release with matrix-nio is
-  named here when 1.0.0 is released.
+- **On matrix-nio (`matrix.backend: nio`, any release before 1.0.0), or never started since v0.1.1:** run the latest
+  release of [v0.3](https://code.pack.rocks/alturiak/nio-smith/releases), the last one with matrix-nio, once on
+  matrix-rust-sdk (its `docs/SETUP.md`, "Switching to matrix-rust-sdk"): it takes over the room keys of matrix-nio's
+  store. 1.0.0 can't anymore, and refuses to start on a matrix-nio store the bot hasn't moved from, see
+  [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk).
 
 Back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder) before upgrading: earlier versions
 can't read converted data, see [BREAKING.md](BREAKING.md) for what each release changes.

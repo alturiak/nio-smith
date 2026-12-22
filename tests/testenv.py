@@ -7,8 +7,7 @@ instance logging in to it with a device code (MSC4341).
 Run with the bot's virtualenv, which provides PyYAML:
     .venv/bin/python tests/testenv.py setup     # create the environment, or complete and update an existing one
     .venv/bin/python tests/testenv.py start     # start both homeservers and the bot (copies the current plugins first)
-    .venv/bin/python tests/testenv.py start --backend rust             # the same with matrix-rust-sdk
-    .venv/bin/python tests/testenv.py start --backend rust --migrate   # move the bot from matrix-nio to it again
+    .venv/bin/python tests/testenv.py start --key-backup off           # the same with matrix.key_backup off
     .venv/bin/python tests/testenv.py stop      # stop them again
     .venv/bin/python tests/testenv.py command   # print the command running tests/release_tests.py against it
 
@@ -17,7 +16,7 @@ rooms, plugin data and the test users' sessions. Its options (directory, ports, 
 environment, start and stop use them from there. Delete the directory to start over.
 
 setup builds the Rust module smith_matrix into the virtualenv it's run with (maturin develop), start builds it again
-when rust/ has changed since, so that both backends are tested with the current code.
+when rust/ has changed since, so that the bot is tested with the current code.
 
 Needs Linux or macOS, Python 3.13 or later, a Rust toolchain, openssl and internet access (installing Synapse, MAS and the plugins'
 requirements, some plugins query online services). The OAuth 2.0 part needs Linux (MAS is released for it only) and PostgreSQL's
@@ -38,12 +37,10 @@ import glob
 import importlib.util
 import json
 import os
-import random
 import re
 import shutil
 import signal
 import socket
-import string
 import subprocess
 import sys
 import tarfile
@@ -89,13 +86,14 @@ MAS_ACCESS_TOKEN_TTL = 60  # seconds
 # plugins which need further packages, listed in their requirements.txt, and the modules these provide
 PLUGIN_MODULES = {
     "dates": ["dateparser"],
-    "federation_status": ["aiohttp", "dns", "cryptography", "Crypto"],
-    "friendly_frontends": ["yarl", "urlextract"],
+    "federation_status": ["aiohttp", "dns", "cryptography"],
+    "friendly_frontends": ["yarl", "urlextract", "aiohttp"],
     "gamedetails": ["requests", "howlongtobeatpy"],
     "projects": ["aiohttp"],
-    "rss": ["feedparser"],
+    "rss": ["feedparser", "aiohttp"],
     "songlinks": ["requests", "yarl", "urlextract"],
     "translate": ["aiohttp"],
+    "uptimerobot": ["aiohttp"],
     "wiki": ["wikipedia"],
     "xkcd": ["requests"],
     "youtube": ["requests", "yarl", "urlextract", "humanize"],
@@ -141,10 +139,6 @@ plugin = Plugin("wopr", category="General", description="Shall we play a game?")
 # the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it
 # takes over
 OLD_STATE_ROOM = "!songlinks:localhost"
-BACKENDS = ["nio", "rust"]
-# matrix-rust-sdk's store in the bot's store (core/rust_backend.py), and its note of the migration (core/rust_migration.py)
-RUST_STORE = "rust"
-MIGRATION_FILE = "migration.json"
 # what the module is built from, rebuilt by start when one of these changed
 RUST_SOURCES = ["rust/src/**/*.rs", "rust/Cargo.toml", "rust/Cargo.lock", "rust/pyproject.toml", "rust/python/**/*.py"]
 
@@ -609,11 +603,10 @@ class Environment:
                 "botmasters": [f"@alice:{self.server_name(1)}"],
             }
         )
-        # the tests start on matrix-nio, then move the bot to matrix-rust-sdk (--migrate), which is the bot's default since
-        # the release after v0.1.1: environments set up before ran on matrix-nio without setting it. matrix-nio needs a device
-        config["matrix"].setdefault("backend", "nio")
-        if config["matrix"]["backend"] == "nio":
-            config["matrix"].setdefault("device_id", "ABCDEFGHIJ")
+        # the bot always runs on matrix-rust-sdk since 1.0.0: environments set up before chose the backend, and gave
+        # matrix-nio its device
+        config["matrix"].pop("backend", None)
+        config["matrix"].pop("device_id", None)
         # the tests' default, environments set up before it became the bot's default use "!c"
         config["command_prefix"] = "!"
         # relative to the environment's directory, in which the bot is started
@@ -640,7 +633,6 @@ class Environment:
             "user_id": self.oauth_bot_id,
             "login": "device_code",
             "homeserver_url": self.client_url(3),
-            "backend": "rust",
             "device_name": "nio-smith-oauth",
             "enable_encryption": True,
             "replace_cross_signing_keys": True,
@@ -836,7 +828,7 @@ class Environment:
         if version != bot_version():
             sys.exit(f"The Rust module built has version {version}, the bot {bot_version()}: set both with tools/release.py version.")
 
-    # --- backends
+    # --- configuration
 
     @property
     def store(self) -> str:
@@ -846,151 +838,16 @@ class Environment:
         with open(os.path.join(self.dir, "config.yaml")) as f:
             return yaml.safe_load(f)
 
-    def configure_backend(self, backend: str | None, key_backup: bool | None) -> str:
-        """
-        Set matrix.backend and matrix.key_backup in the bot's configuration, keeping what's set if None
-        :return: the backend the bot is started with
-        """
+    def configure_key_backup(self, key_backup: bool | None):
+        """Set matrix.key_backup in the bot's configuration, keeping what's set if None"""
 
         config: dict = self.bot_config()
-        if backend is not None:
-            config["matrix"]["backend"] = backend
         if key_backup is not None:
             config["matrix"]["key_backup"] = key_backup
+        # chose the Matrix client before 1.0.0, which only accepts it with a warning
+        config["matrix"].pop("backend", None)
         with open(os.path.join(self.dir, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
-        return config["matrix"].get("backend") or "rust"
-
-    def __migration(self) -> dict | None:
-        """
-        :return: the note of moving from matrix-nio to matrix-rust-sdk, None if it hasn't
-        """
-
-        try:
-            with open(os.path.join(self.store, RUST_STORE, MIGRATION_FILE)) as f:
-                return json.load(f)
-        except (FileNotFoundError, ValueError):
-            return None
-
-    def __nio_device(self) -> str | None:
-        """
-        :return: matrix-nio's device: matrix.device_id, which --migrate removes, otherwise the device the migration moved
-                 from, otherwise the only one matrix-nio has a store of (as core/rust_migration.py finds it)
-        """
-
-        config: dict = self.bot_config()
-        if config["matrix"].get("device_id"):
-            return config["matrix"]["device_id"]
-        if (migration := self.__migration()) and migration.get("old_device"):
-            return migration["old_device"]
-        prefix: str = f"{config['matrix']['user_id']}_"
-        devices: list[str] = [
-            name.removeprefix(prefix).removesuffix(".db") for name in os.listdir(self.store) if name.startswith(prefix) and name.endswith(".db")
-        ]
-        return devices[0] if len(devices) == 1 else None
-
-    def __nio_files(self) -> list[str]:
-        """
-        :return: the files of matrix-nio's store of the bot's device (its database and device lists)
-        """
-
-        device: str | None = self.__nio_device()
-        if not device:
-            return []
-        return glob.glob(os.path.join(glob.escape(self.store), f"{self.bot_config()['matrix']['user_id']}_{device}.*"))
-
-    def __set_nio_device(self, device: str | None):
-        """Set matrix.device_id in the bot's configuration, None removes it"""
-
-        config: dict = self.bot_config()
-        if device:
-            config["matrix"]["device_id"] = device
-        else:
-            config["matrix"].pop("device_id", None)
-        with open(os.path.join(self.dir, "config.yaml"), "w") as f:
-            yaml.safe_dump(config, f, sort_keys=False)
-
-    def __nio_logged_out(self) -> bool:
-        """
-        :return: whether matrix-nio's device has been logged out by the migration and hasn't been used since
-        """
-
-        migration: dict | None = self.__migration()
-        database: list[str] = [path for path in self.__nio_files() if path.endswith(".db")]
-        return bool(migration and database and os.path.getmtime(database[0]) * 1000 < migration["migrated_at"])
-
-    def prepare_nio(self):
-        """
-        Let matrix-nio log in as a new device if the migration has logged out its device. With the old store, it would use
-        the device again without uploading its keys, so nobody could encrypt for it, and with a new store under the same
-        device id, clients refuse the device's new keys: matrix.device_id is set to a new one. If --migrate has removed
-        matrix.device_id and the migration hasn't happened, it is set to matrix-nio's device again
-        """
-
-        if self.__nio_logged_out():
-            for path in self.__nio_files():
-                os.remove(path)
-            self.renew_nio_device()
-        elif not self.bot_config()["matrix"].get("device_id"):
-            device: str | None = self.__nio_device()
-            if device:
-                self.__set_nio_device(device)
-            else:
-                self.renew_nio_device()
-
-    def renew_nio_device(self):
-        """Give matrix-nio a new device id, logging out the old device if it still exists"""
-
-        old: str | None = self.__nio_device()
-        new: str = "NIO" + "".join(random.choices(string.ascii_uppercase, k=7))
-        if old:
-            self.__delete_bot_devices([old])
-        self.__set_nio_device(new)
-        log(f"matrix-nio's device {old} has been logged out by the migration to the Rust client, it logs in as the new device {new}")
-
-    def prepare_migration(self):
-        """
-        Remove matrix-rust-sdk's store and log out its device, so that the bot moves from matrix-nio again on its start.
-        matrix.device_id is removed, as admins may do when switching: the migration finds matrix-nio's store by itself
-        """
-
-        if not [path for path in self.__nio_files() if path.endswith(".db")] or self.__nio_logged_out():
-            sys.exit(
-                "matrix-nio's store is empty or logged out: start the bot with --backend nio and run the tests first, so that there's a populated store to move from."
-            )
-        migration: dict | None = self.__migration()
-        rust_store: str = os.path.join(self.store, RUST_STORE)
-        if os.path.exists(rust_store):
-            if migration and migration.get("new_device"):
-                self.__delete_bot_devices([migration["new_device"]])
-                log(f"Logged out the Rust client's device {migration['new_device']}")
-            log("Removing the Rust client's store, the bot moves from matrix-nio again")
-            shutil.rmtree(rust_store)
-        prefix: str = f"{self.bot_config()['matrix']['user_id']}_"
-        stores: list[str] = [name for name in os.listdir(self.store) if name.startswith(prefix) and name.endswith(".db")]
-        if len(stores) == 1:
-            self.__set_nio_device(None)
-            log("Removed matrix.device_id from the bot's configuration, the migration finds matrix-nio's store by itself")
-        else:
-            log(f"Kept matrix.device_id, matrix-nio has stores of several devices: {', '.join(sorted(stores))}")
-
-    def __delete_bot_devices(self, device_ids: list[str]):
-        """
-        Log out devices of the bot, logging in as another one for this (logged out with them). Devices that don't exist
-        are skipped
-        """
-
-        def request(method: str, path: str, body: dict, token: str | None = None) -> dict:
-            headers: dict = {"Content-Type": "application/json"}
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-            req = urllib.request.Request(self.client_url(1) + path, data=json.dumps(body).encode(), method=method, headers=headers)
-            with urllib.request.urlopen(req, timeout=30) as response:
-                return json.loads(response.read() or b"{}")
-
-        auth: dict = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": self.bot_id}, "password": "bot"}
-        login: dict = request("POST", "/_matrix/client/v3/login", auth)
-        request("POST", "/_matrix/client/v3/delete_devices", {"devices": [*device_ids, login["device_id"]], "auth": auth}, login["access_token"])
 
     # --- prerequisites
 
@@ -1010,9 +867,13 @@ class Environment:
             from nio.crypto import ENCRYPTION_ENABLED
 
             if not ENCRYPTION_ENABLED:
-                problems.append("matrix-nio has been installed without encryption support: install requirements.txt (matrix-nio[e2e]).")
+                problems.append(
+                    "matrix-nio, which the test users' clients run on, has been installed without encryption support: install tests/requirements.txt."
+                )
         except ImportError:
-            problems.append("matrix-nio is missing: run the script with the bot's virtualenv, in which requirements.txt is installed.")
+            problems.append(
+                "matrix-nio, which the test users' clients run on, is missing: run the script with the bot's virtualenv, in which tests/requirements.txt is installed."
+            )
 
         # optional for the bot, but checked by the tests ("fuzzy matching")
         if importlib.util.find_spec("fuzzywuzzy") is None:
@@ -1392,36 +1253,24 @@ class Environment:
         with open(path, "w") as f:
             json.dump(data, f)
 
-    def start(self, backend: str | None = None, key_backup: bool | None = None, migrate: bool = False):
+    def start(self, key_backup: bool | None = None):
         self.check_prerequisites(setup=False)
         # the bot is run with the current code of the plugins, and of the Rust module
         self.build_module(changed_only=True)
         matrix: dict = self.bot_config()["matrix"]
-        if migrate and (backend or matrix.get("backend") or "rust") != "rust":
-            sys.exit("--migrate moves the bot to the Rust client, use it with --backend rust.")
-        # a running bot keeps the backend and stores it started with: restart it for a change, and before preparing the
-        # stores, which removes files of the running bot's
-        changed: bool = (backend is not None and backend != (matrix.get("backend") or "rust")) or (
-            key_backup is not None and key_backup != matrix.get("key_backup", True)
-        )
-        if (changed or migrate) and self.__bot_pid():
+        # a running bot keeps the configuration it started with: restart it for a change
+        if key_backup is not None and key_backup != matrix.get("key_backup", True) and self.__bot_pid():
             log("Restarting the bot with the new configuration")
             self.stop_bot()
-        backend = self.configure_backend(backend, key_backup)
+        self.configure_key_backup(key_backup)
         self.sync_plugins()
         self.plant_legacy_dates()
         self.plant_legacy_quotes()
         self.plant_old_songlinks_state()
         self.plant_old_plugins()
         self.start_homeservers()
-        # the stores of a bot left running are left as it uses them
-        running: bool = self.__bot_pid() is not None
-        if backend == "nio" and not running:
-            self.prepare_nio()
-        elif migrate and not running:
-            self.prepare_migration()
         self.start_bot()
-        log(f"Running on the backend {backend}. Run the tests with: {self.test_command()}")
+        log(f"Run the tests with: {self.test_command()}")
 
     def stop(self):
         if self.oauth:
@@ -1559,11 +1408,7 @@ def main():
     group.add_argument("--postgres-port", type=int, default=8494, help="MAS's PostgreSQL cluster, only on its Unix socket (default: %(default)s)")
     group.add_argument("--mas-version", default=MAS_VERSION, help="MAS version to download (default: %(default)s)")
     group = parser.add_argument_group("start only, kept in the bot's configuration for later starts")
-    group.add_argument("--backend", choices=BACKENDS, help="matrix.backend, the bot's Matrix client (default: as before, initially nio)")
     group.add_argument("--key-backup", choices=["on", "off"], help="matrix.key_backup (default: as before, initially on)")
-    group.add_argument(
-        "--migrate", action="store_true", help="with --backend rust: move the bot from matrix-nio's store again, as on the first start after switching"
-    )
     args = parser.parse_args()
 
     if args.action == "setup":
@@ -1593,7 +1438,7 @@ def main():
     else:
         environment = Environment.load(args.dir)
         if args.action == "start":
-            environment.start(args.backend, None if args.key_backup is None else args.key_backup == "on", args.migrate)
+            environment.start(None if args.key_backup is None else args.key_backup == "on")
         elif args.action == "stop":
             environment.stop()
         else:

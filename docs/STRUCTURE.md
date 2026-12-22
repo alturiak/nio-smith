@@ -39,7 +39,9 @@ of the SDK's routine loggers at DEBUG.
 
 Moves the bot from its matrix-nio device to a new one of matrix-rust-sdk on its first start after running on matrix-nio:
 a login as a new device, importing the cross-signing keys, and logging out the old device, noted in
-`<store_filepath>/rust/migration.json`. Since 1.0.0 it can't take over the room keys of matrix-nio's store anymore.
+`<store_filepath>/rust/migration.json`. Since 1.0.0 it can't take over the room keys of matrix-nio's store anymore, so
+`check()` refuses to start on a matrix-nio store the bot hasn't moved from, unless `matrix.accept_nio_room_key_loss` is
+set (see `docs/SETUP.md`, "Switching to matrix-rust-sdk").
 
 #### `core/ratelimit.py`
 

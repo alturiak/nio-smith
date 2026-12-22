@@ -22,20 +22,25 @@ Note: automatic loading of plugins can be configured by allow- and denylist in t
 - `spruch`: Posts a random quote by more or less famous persons. (german, sorry) ([README.md](spruch/README.md))
 - `translate`: Provide translations of all room-messages via Google Translate ([README.md](translate/README.md))
 - `uptimerobot`: Monitor UptimeRobot status pages, post outages and recoveries and an overview of their status. ([README.md](uptimerobot/README.md))
+- `uptimerobot`:
+  - [aiohttp](https://pypi.org/project/aiohttp/) to query UptimeRobot's status pages
 - `wiki`: Lookup keywords in various online encyclopedias. ([README.md](wiki/README.md))
 - `wissen`: Post a random or specific entry of the database of useless knowledge. (german, sorry) ([README.md](wissen/README.md))
 - `xkcd`: Post an xkcd-comic as image or url. ([README.md](xkcd/README.md))
 
 ## Included plugins' 3rd party requirements
 Each plugin lists them in its `requirements.txt`. Plugins whose requirements aren't installed are skipped on start.
+Until 1.0.0, aiohttp was installed with matrix-nio: it's listed by the plugins using it now.
 - `dates`:
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
 - `federation_status`:
   - [cryptography](https://pypi.org/project/cryptography/) to read the expiry dates of certificates, also expired ones
   - [dnspython](https://pypi.org/project/dnspython/) to look up the SRV records of homeservers
+  - [aiohttp](https://pypi.org/project/aiohttp/) to query the homeservers
 - `friendly_frontends`:
   - [yarl](https://pypi.org/project/yarl/)
   - [urlextract](https://pypi.org/project/urlextract/)
+  - [aiohttp](https://pypi.org/project/aiohttp/) to check the frontends
 - `gamedetails`:
   - [requests](https://pypi.org/project/requests/) to query game databases
   - [howlongtobeatpy](https://pypi.org/project/howlongtobeatpy/) for HowLongToBeat (optional, without it these
@@ -44,6 +49,7 @@ Each plugin lists them in its `requirements.txt`. Plugins whose requirements are
   - [aiohttp](https://pypi.org/project/aiohttp/) to query the repositories' APIs
 - `rss`:
   - [feedparser](https://pypi.org/project/feedparser/) to read RSS and Atom feeds
+  - [aiohttp](https://pypi.org/project/aiohttp/) to fetch them
 - `songlinks`:
   - [requests](https://pypi.org/project/requests/) to query musiclink.one
   - [yarl](https://pypi.org/project/yarl/)

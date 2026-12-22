@@ -10,7 +10,6 @@ license = "Apache-2.0"
 
 [tool.poetry.dependencies]
 Pillow = ">=13.0.0"
-aiofiles = ">=24.1"
 PyYAML = ">=6.0.1"
 commonmark = ">=0.9.1"
 # federation_status: reads the expiry dates of certificates, also expired ones (not_valid_after_utc since 42.0),
@@ -24,30 +23,22 @@ feedparser = ">=6.0.11"
 fuzzywuzzy = ">=0.18.0"
 humanize = ">=4.9.0"
 jsonpickle = ">=3.0.2,<5"
-matrix-nio = { version = ">=0.26.0,<0.27.0", extras = ["e2e"] }
-# signs the bot's cross-signing keys, matrix-nio's crypto library can't sign with other keys than the device's; encrypts
-# its secret storage
-pycryptodome = ">=3.19.1"
 python = ">=3.13,<4.0.0"
 python-Levenshtein = ">=0.26.1"
-python-dateutil = ">=2.8.2"
 requests = ">=2.33.0"
 urlextract = ">=1.9.0"
-# emoji verification and the key backup, installed with matrix-nio[e2e], but used directly
-vodozemac = ">=0.9.0.post2"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
-# the Rust client (matrix.backend: rust), the wheel attached to the release, for Linux x86_64 only: other platforms build
-# it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
+# the Matrix client, the module smith_matrix on matrix-rust-sdk: the wheel attached to the release, for Linux x86_64
+# only, other platforms build it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
 smith_matrix = { url = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.2.0/smith_matrix-0.2.0-cp313-abi3-manylinux_2_28_x86_64.whl", markers = 'sys_platform == "linux" and platform_machine == "x86_64"' }
 wikipedia = ">=1.4.0"
 yarl = ">=1.9.4"
 howlongtobeatpy = ">=1.0.24"
-# minimum versions of indirect dependencies with fixed security issues
+# federation_status, friendly_frontends, projects, rss, translate, uptimerobot; 3.14.4 fixes its security issues
 aiohttp = ">=3.14.4"
+# minimum versions of indirect dependencies with fixed security issues
 certifi = ">=2026.10.18"
 filelock = ">=4.3.0"
-h11 = ">=0.16.0"
-h2 = ">=4.4.1"
 idna = ">=3.15"
 multidict = ">=6.9.1"
 soupsieve = ">=4.1"
@@ -59,6 +50,16 @@ optional = true
 
 [tool.poetry.group.docs.dependencies]
 recommonmark = ">=0.7.1"
+
+# the release tests' clients and their checks of the bot's keys, see tests/requirements.txt
+[tool.poetry.group.tests]
+optional = true
+
+[tool.poetry.group.tests.dependencies]
+matrix-nio = { version = ">=0.26.0,<0.27.0", extras = ["e2e"] }
+pycryptodome = ">=3.19.1"
+vodozemac = ">=0.9.0.post2"
+maturin = ">=1.9"
 
 [tool.poetry.group.dev.dependencies]
 black = { version = ">=26.10.1", allow-prereleases = true }

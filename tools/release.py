@@ -40,7 +40,7 @@ TOKEN_FILE: Path = Path.home() / ".config" / "code.pack.rocks" / "token"
 IMAGE: str = "ghcr.io/pyo3/maturin"
 PLATFORM: str = "manylinux_2_28_x86_64"
 # the comment in requirements.txt and pyproject.toml followed by the line of the wheel
-WHEEL_COMMENT: str = "# the Rust client (matrix.backend: rust)"
+WHEEL_COMMENT: str = "# the Matrix client, the module smith_matrix"
 WHEEL_MARKER: str = 'sys_platform == "linux" and platform_machine == "x86_64"'
 
 
