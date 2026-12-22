@@ -9,7 +9,7 @@ from typing import Any
 
 from smith_api.errors import DeclarationError, MatrixRequestError
 from smith_api.host import Host
-from smith_api.types import Room, User
+from smith_api.types import Room, User, code
 
 TYPES: dict[type, str] = {str: "text", int: "a whole number", float: "a number", bool: "yes or no", User: "a user", Room: "a room"}
 # the start of links to users and rooms, as clients write them into messages
@@ -107,7 +107,7 @@ def convert(param: Parameter, value: str) -> Any:
             return param.type(value)
         except ValueError:
             pass
-    raise ArgumentError(f"`{value}` isn't {TYPES[param.type]} (`<{param.name}>`).")
+    raise ArgumentError(f"{code(value)} isn't {TYPES[param.type]} (`<{param.name}>`).")
 
 
 def parse(params: list[Parameter], args: list[str]) -> list[Any]:
@@ -133,7 +133,7 @@ def parse(params: list[Parameter], args: list[str]) -> list[Any]:
         else:
             break
     if remaining:
-        raise ArgumentError(f"Too many arguments: `{' '.join(remaining)}`.")
+        raise ArgumentError(f"Too many arguments: {code(' '.join(remaining))}.")
     return values
 
 
@@ -172,11 +172,11 @@ async def resolve_one(param: Parameter, value: Any, host: Host, room_id: str) ->
         for user_id, name in members.items():
             if name.lower() == text.lower():
                 return User(host, user_id, room_id)
-        raise ArgumentError(f"There's no `{value}` in this room (`<{param.name}>`), try their user id.")
+        raise ArgumentError(f"There's no {code(value)} in this room (`<{param.name}>`), try their user id.")
     found: str | None = await find_room(host, value)
     if found:
         return Room(host, found)
-    raise ArgumentError(f"`{value}` isn't a room (`<{param.name}>`), use its id or address (`#name:server`).")
+    raise ArgumentError(f"{code(value)} isn't a room (`<{param.name}>`), use its id or address (`#name:server`).")
 
 
 async def resolve_arguments(params: list[Parameter], values: list[Any], host: Host, room_id: str) -> list[Any]:

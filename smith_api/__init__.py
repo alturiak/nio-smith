@@ -34,7 +34,23 @@ from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixConnectionError, MatrixRequestError, PrivilegeError, UserError
 from smith_api.oldstate import OldCommand, OldHook, OldState, OldTimer
 from smith_api.plugin import API_VERSION, Plugin
-from smith_api.types import CommandSummary, Edit, Event, Member, NoticeSet, Message, PluginSummary, Profile, Reaction, Room, SentMessage, User
+from smith_api.types import (
+    CommandSummary,
+    Edit,
+    Event,
+    Member,
+    NoticeSet,
+    Message,
+    PluginSummary,
+    Profile,
+    Reaction,
+    Room,
+    SentMessage,
+    User,
+    code,
+    escape,
+    user_link,
+)
 
 __all__ = [
     "API_VERSION",
@@ -74,5 +90,8 @@ __all__ = [
     "User",
     "UserError",
     "Users",
+    "code",
+    "escape",
     "item",
+    "user_link",
 ]
