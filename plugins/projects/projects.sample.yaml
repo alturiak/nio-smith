@@ -10,12 +10,16 @@
 # max_issues: 100
 
 # Access tokens by host name, for private repositories and GitHub's rate limits. They're only sent over https, to other ports
-# than 443 only if the port is given. Everyone who is a moderator of a room with the bot, which includes direct chats, can
-# have it post the issues of any repository a token gives access to.
+# than 443 only if the port is given, and only used for the rooms in token_rooms.
 # tokens:
 #   github.com: "ghp_..."
 #   code.example.org: "..."
 #   "code.example.org:3000": "..."
+
+# Ids of the rooms the tokens are used for, none by default: a project's repository has to be set in one of them. The
+# moderators of these rooms can have the bot post the issues of any repository a token gives access to.
+# token_rooms:
+#   - "!roomid:example.org"
 
 # Allow repositories on loopback, private and other non-public addresses, e.g. in the bot's own network. Their issues
 # would be posted to the rooms, so only enable this if everyone allowed to register projects may see them (default: false)
