@@ -57,7 +57,7 @@ async def send_text_to_room(
     :return: RoomSendResponse, or RoomSendError if it couldn't be sent
     """
 
-    content: dict = messages.text_content(message, notice, markdown_convert, link_previews, mention_room, msgtype, mention_users)
+    content: dict = await messages.in_background(messages.text_content, message, notice, markdown_convert, link_previews, mention_room, msgtype, mention_users)
     return await client.room_send(room_id, "m.room.message", content)
 
 
