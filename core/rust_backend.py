@@ -22,6 +22,7 @@ from typing import Any, TypeVar
 
 from core import events, ratelimit, rust_migration, startuplog
 from core.backend import Backend, EventSink, RoomInfo
+from core.errors import ConfigError
 from core.messages import text_content
 from core.powerlevels import CREATOR_POWER_LEVEL
 from core.verification_messages import NOT_DIRECT, NOT_SET_UP, OLD_ROOM, OLD_ROOM_FORBIDDEN, UNREADABLE_NOTICE, emoji_message
@@ -143,16 +144,24 @@ class RustBackend(Backend):
         smith_matrix.set_log_level(logging.getLogger().getEffectiveLevel())
         self.__run_in_background(self.__forward_logs())
         config = self.__config
-        self.client = await call(
-            smith_matrix.Client.open(
-                config.homeserver_url,
-                self.store_path,
-                config.store_passphrase,
-                config.exclude_insecure_devices,
-                config.login_method == "device_code",
-                bool(config.key_backup),
+        try:
+            self.client = await call(
+                smith_matrix.Client.open(
+                    config.homeserver_url,
+                    self.store_path,
+                    config.store_passphrase,
+                    config.exclude_insecure_devices,
+                    config.login_method == "device_code",
+                    bool(config.key_backup),
+                )
             )
-        )
+        except MatrixRequestError as err:
+            if "store cipher" in str(err):
+                raise ConfigError(
+                    f"storage.store_passphrase isn't the one the store in {self.store_path} was created with, set it to that again. "
+                    "It can't be changed for an existing store"
+                ) from err
+            raise
         self.__migrated_at = rust_migration.migrated_at(self.store_path)
         if not self.client.logged_in and self.__migrated_at is None and config.login_method == "password" and not self.client.previous_device_id:
             # before logging in as a new device: raises ConfigError if it isn't clear which of matrix-nio's stores to move from

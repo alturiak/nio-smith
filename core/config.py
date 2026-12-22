@@ -131,7 +131,12 @@ class Config:
         # matrix-nio's device. matrix-rust-sdk creates its own device on its first start, moving from this one if there is one
         self.device_id: str | None = self._get_cfg(["matrix", "device_id"], required=self.backend == "nio")
         self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template" if self.backend == "nio" else "nio-smith")
-        self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=False)
+        self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=None, required=False)
+        if self.enable_encryption is None:
+            self.enable_encryption = False
+            logging.getLogger(__name__).warning(
+                "matrix.enable_encryption isn't set: encryption is off, the bot can't read or post in encrypted rooms. Set it to true or false in config.yaml"
+            )
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.exclude_insecure_devices = self._get_cfg(["matrix", "exclude_insecure_devices"], default=True, required=False)
         # with exclude_insecure_devices: reactions sent unencrypted to encrypted rooms, as some clients do, whose device can't be checked
