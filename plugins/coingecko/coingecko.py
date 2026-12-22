@@ -2,6 +2,7 @@ import asyncio
 from core.plugin import Plugin
 import logging
 from core.bot_commands import Command
+from smith_api import escape
 
 from pycoingecko import CoinGeckoAPI
 
@@ -57,7 +58,7 @@ class Coingecko:
                         await plugin.store_data("available_coins_list", await asyncio.to_thread(self.api.get_coins_list))
                         return await self.validate_coin(coin, False)
                     else:
-                        raise CoinNotFound(f"Coin '{coin}' not found.")
+                        raise CoinNotFound(f"Coin '{escape(coin)}' not found.")
                 else:
                     coin = next(filter(lambda c: c["symbol"].lower() == coin, available_coins_list))["id"]
             else:
@@ -80,7 +81,7 @@ class Coingecko:
                 await plugin.store_data("available_versus_currencies", await asyncio.to_thread(self.api.get_supported_vs_currencies))
                 return await self.validate_versus_currency(versus_currency, False)
             else:
-                raise VersusCurrencyNotFound(f"versus currency '{versus_currency}' not found")
+                raise VersusCurrencyNotFound(f"versus currency '{escape(versus_currency)}' not found")
         return versus_currency
 
     async def get_price_for_coin(self, coin: str, versus_currency: str) -> float:

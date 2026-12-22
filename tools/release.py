@@ -3,15 +3,19 @@ Helps preparing a release: sets the version everywhere, builds the wheel of the 
 it to the release on code.pack.rocks.
 
     python3 tools/release.py version 0.2.0   # set the version for the release commit
+    python3 tools/release.py lock            # resolve the Python packages again, into requirements.lock
     python3 tools/release.py wheel           # build the wheel into dist/, from the release commit, and set its checksum
     python3 tools/release.py upload v0.2.0   # attach it to the release (draft or published) of the tag
 
 `version` sets the version in pyproject.toml (the bot's), rust/Cargo.toml and rust/Cargo.lock (the module's, which has
 to match the bot's), the URL of the wheel in requirements.txt and pyproject.toml, and the tag in docs/SETUP.md.
 
+`lock` resolves the newest versions of all packages the bot and its bundled plugins require, for this system's version of
+Python, and writes them to requirements.lock with the checksums of all their files on PyPI. Run the release tests with them.
+
 `wheel` builds an abi3 wheel for Python 3.13 and later on Linux x86_64 (manylinux_2_28, glibc 2.28 and later) with
 maturin in its container (ghcr.io/pyo3/maturin) under Podman, and checks that it imports with the version of the bot.
-It adds the wheel's SHA-256 checksum to its URL in requirements.txt, which pip checks when installing it: commit that before
+It adds the wheel's SHA-256 checksum to its URL in requirements.txt and requirements.lock, which pip checks when installing it: commit that before
 tagging the release.
 Cargo's downloads are kept in the Podman volume `nio-smith-cargo`, its build in rust/target/manylinux.
 
@@ -36,6 +40,7 @@ import uuid
 from pathlib import Path
 
 REPOSITORY: Path = Path(__file__).resolve().parent.parent
+LOCK: Path = REPOSITORY / "requirements.lock"
 DIST: Path = REPOSITORY / "dist"
 API: str = "https://code.pack.rocks/api/v1/repos/alturiak/nio-smith"
 DOWNLOAD_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v{version}/{wheel}"
@@ -111,6 +116,7 @@ def set_version(version: str) -> None:
     # the line following the comment is the wheel's, added by the first release
     url = DOWNLOAD_URL.format(version=version, wheel=wheel_name(version))
     set_wheel_line(REPOSITORY / "requirements.txt", wheel_requirement(version))
+    set_wheel_line(LOCK, wheel_requirement(version))
     set_wheel_line(REPOSITORY / "pyproject.toml", f"smith_matrix = {{ url = \"{url}\", markers = '{WHEEL_MARKER}' }}")
     print(f"Set the version to {version}: pyproject.toml, rust/Cargo.toml, rust/Cargo.lock, requirements.txt, docs/SETUP.md")
 
@@ -168,7 +174,49 @@ def build_wheel(allow_dirty: bool) -> None:
         sys.exit(f"The wheel imports as version {imported.stdout.strip()!r}, expected {version}")
     print(f"Built {wheel.relative_to(REPOSITORY)} ({wheel.stat().st_size // 2**20} MB), it imports as version {version}")
     set_wheel_line(REPOSITORY / "requirements.txt", wheel_requirement(version, checksum(wheel)))
+    set_wheel_line(LOCK, wheel_requirement(version, checksum(wheel)))
     print("Set its checksum in requirements.txt: commit it before tagging the release")
+
+
+def requirements() -> str:
+    """The requirements of the bot and of all bundled plugins, without smith_matrix"""
+
+    files = [REPOSITORY / "requirements.txt", *sorted(REPOSITORY.glob("plugins/*/requirements.txt"))]
+    lines = {line.strip() for file in files for line in file.read_text().splitlines()}
+    return "\n".join(sorted(line for line in lines if line and not line.startswith(("#", "smith_matrix")))) + "\n"
+
+
+def checksums(name: str, version: str) -> list[str]:
+    """The SHA-256 checksums of all files of a package's version on PyPI"""
+
+    request = urllib.request.Request(f"https://pypi.org/pypi/{name}/{version}/json", headers={"User-Agent": "nio-smith release tool"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return sorted({file["digests"]["sha256"] for file in json.load(response)["urls"]})
+
+
+def lock() -> None:
+    """Resolve the packages for this system and version of Python, the checksums are of the files for all systems"""
+
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        (folder / "requirements.txt").write_text(requirements())
+        subprocess.run([sys.executable, "-m", "venv", folder / "venv"], check=True)
+        report = folder / "report.json"
+        pip = [folder / "venv/bin/python", "-m", "pip", "--disable-pip-version-check", "install", "--quiet", "--dry-run"]
+        subprocess.run([*pip, "--report", report, "--requirement", folder / "requirements.txt"], check=True)
+        packages = [package["metadata"] for package in json.loads(report.read_text())["install"]]
+    lines = [
+        "# All packages the bot and its bundled plugins require, with their checksums, for Linux and Python "
+        f"{sys.version_info.major}.{sys.version_info.minor}.",
+        "# Written by `tools/release.py lock`: pip install --require-hashes -r requirements.lock",
+    ]
+    for name, version in sorted((re.sub(r"[-_.]+", "-", package["name"]).lower(), package["version"]) for package in packages):
+        lines.append(f"{name}=={version} \\")
+        lines += [f"    --hash=sha256:{sha256} \\" for sha256 in checksums(name, version)]
+        lines[-1] = lines[-1].removesuffix(" \\")
+    wheels = [line for line in (REPOSITORY / "requirements.txt").read_text().splitlines() if line.startswith("smith_matrix")]
+    LOCK.write_text("\n".join([*lines, f"{WHEEL_COMMENT}, the wheel of the release", *wheels]) + "\n")
+    print(f"Locked {len(packages)} packages in {LOCK.name}")
 
 
 def token() -> str:
@@ -229,6 +277,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     version = commands.add_parser("version", help="set the version for the release commit")
     version.add_argument("version", help="the new version, e.g. 0.2.0")
+    commands.add_parser("lock", help="resolve the Python packages again, into requirements.lock")
     wheel = commands.add_parser("wheel", help="build the wheel into dist/")
     wheel.add_argument("--allow-dirty", action="store_true", help="build with uncommitted changes in rust/, e.g. to try the build")
     attach = commands.add_parser("upload", help="attach the wheel to the release of a tag")
@@ -237,6 +286,8 @@ def main() -> None:
 
     if args.command == "version":
         set_version(args.version)
+    elif args.command == "lock":
+        lock()
     elif args.command == "wheel":
         build_wheel(args.allow_dirty)
     else:

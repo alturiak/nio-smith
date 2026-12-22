@@ -8,7 +8,7 @@ PyYAML>=6.0.1
 # capped because all plugin data is stored with it and 5.0 changes defaults: test loading existing data before raising the cap
 jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
-requests>=2.33.0
+aiohttp>=3.14.4
 uvloop>=0.21.0; platform_system != "Windows"
 markdown-it-py>=4.4.0
 aiofiles
@@ -22,7 +22,6 @@ vodozemac>=0.9.0.post2
 smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=575ee14d4477fdf8a58803ca846328e209eca966874c4dd62d7c5c13e74481a1 ; sys_platform == "linux" and platform_machine == "x86_64"
 
 # minimum versions of indirect dependencies with fixed security issues
-aiohttp>=3.14.4
 certifi>=2026.10.18
 h11>=0.16.0
 h2>=4.4.1

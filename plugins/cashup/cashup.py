@@ -1,5 +1,6 @@
 # importing nio-stuff
 from core.plugin import Plugin
+from smith_api import escape
 import logging
 
 # importing cash up stuff
@@ -131,7 +132,7 @@ class GroupPayments:
         for payment in self.payments:
             name = payment["uid"]
             expense = payment["expenses"]
-            group_str += f"{name} spend {clean_print_currency(expense)}"
+            group_str += f"{escape(name)} spend {clean_print_currency(expense)}"
             if self.splits_evenly == False:
                 percentage = payment["percentage"] * 100
                 group_str += f" and will pay {percentage}% of the over all cost  \n"
@@ -241,7 +242,7 @@ class Cashup:
             sortedValuesPaid[j] -= debt
             # generate output string
             if debt != 0.0:
-                new_text = str(sortedPeople[i]) + " owes " + str(sortedPeople[j]) + " " + clean_print_currency(debt)
+                new_text = escape(str(sortedPeople[i])) + " owes " + escape(str(sortedPeople[j])) + " " + clean_print_currency(debt)
                 output_texts.append(new_text)
             if sortedValuesPaid[i] == 0:
                 i += 1
@@ -397,7 +398,7 @@ async def add_expense_for_user(command):
         await pg.save_group(command.room.room_id, loaded_group)
         await plugin.respond_message(
             command,
-            f"Successfully added {clean_print_currency(expense_float)} expense for {user_name}!",
+            f"Successfully added {clean_print_currency(expense_float)} expense for {escape(user_name)}!",
         )
     else:
         await plugin.respond_notice(command, response_input_error)
