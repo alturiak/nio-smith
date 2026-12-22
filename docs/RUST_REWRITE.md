@@ -727,6 +727,8 @@ Tracked in the milestone [Rust migration](https://code.pack.rocks/alturiak/nio-s
    `docs/SETUP.md` for bots kept on matrix-nio, and adds the device code login (see `docs/MSC4341_PLAN.md`). The live
    bot runs v0.2.0. The old plugin interface keeps working through the compatibility layer until 1.0.0, which removes it
    together with matrix-nio (decided 2026-12-21).
+   v0.3.0 (2026-12-23) is the last release with matrix-nio and the old plugin interface: it moves every bot to
+   matrix-rust-sdk (see "Forced switch" below).
    The upgrade paths in `docs/SETUP.md` then name the last release with matrix-nio as the one to run at least once on
    matrix-rust-sdk before 1.0.0: without matrix-nio, the migration can't take over the room keys of its store (messages
    from before the switch only from the key backup, those sent while the bot was down not at all).

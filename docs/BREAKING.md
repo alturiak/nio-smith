@@ -25,8 +25,9 @@ that has never run on matrix-rust-sdk has to run v0.3 once first, which always m
 - `requirements.txt` no longer installs matrix-nio, pycryptodome, vodozemac and aiofiles; uninstall them if nothing else
   needs them. The same goes for fuzzywuzzy and python-Levenshtein, replaced by rapidfuzz: without it, commands and names
   have to match exactly. Plugins federation_status, friendly_frontends, rss, uptimerobot and wiki need aiohttp, which
-  matrix-nio installed before (wiki needs wikipedia no longer): install their `requirements.txt` (see [SETUP.md](SETUP.md#install-python-dependencies)), otherwise
-  they're skipped with `Skipping plugin {name}, module aiohttp is missing.`
+  matrix-nio installed before (wiki needs wikipedia no longer): install their `requirements.txt` (see
+  [SETUP.md](SETUP.md#install-python-dependencies)), otherwise they're skipped with
+  `Skipping plugin {name}, module aiohttp is missing.`
 
 ### The old plugin interface is removed
 The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, `core.chat_functions`, `core.timer`, and
@@ -44,14 +45,31 @@ and `coingecko` the old plugin interface, both removed in 1.0.0. Their configura
 of the plugin kept in a plugin folder of your own (`--plugin-dir`) won't load anymore, as the old plugin interface is
 removed.
 
-### Deprecations
+## Recent
+### v0.3.0 (2026-12-23)
+#### The bot always runs on matrix-rust-sdk
+`matrix.backend: nio` is ignored, with a warning at every start: a bot kept on matrix-nio with it moves to
+matrix-rust-sdk on its first start, once, as bots without the option have since v0.2.0. It takes over the bot's
+cross-signing keys and room keys and logs out the old device, so users don't have to verify the bot again (see
+[Switching to matrix-rust-sdk](SETUP.md#switching-to-matrix-rust-sdk)). 1.0.0 removes matrix-nio and can't take over the
+room keys of its store anymore: a bot that has run v0.3 once can be upgraded to 1.0.0 without further steps. Before
+upgrading a bot with `matrix.backend: nio`:
+- Back up the store (`storage.store_filepath`) and the plugins' data.
+- Install `smith_matrix`, the module of the same version: `pip install -r requirements.txt` on Linux x86_64, built from
+  source elsewhere (see [SETUP.md](SETUP.md#smith_matrix)). Without it, the bot doesn't start. Keep matrix-nio installed
+  for the first start, which takes over the room keys of its store.
+- Keep `matrix.device_id` for that start if matrix-nio has stores of several devices.
+
+Afterwards, remove `matrix.backend` and `matrix.device_id` from `config.yaml`.
+
+#### Deprecations
+- `matrix.backend`: has no effect anymore, and is removed in 1.0.0.
 - The old plugin interface (`core.plugin.Plugin` and everything listed under v0.1.0's deprecations), deprecated since
   v0.1.0, is removed in 1.0.0, together with matrix-nio. Plugins using it keep working until then; their warning now
   names 1.0.0: `Plugin {name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in
   1.0.0.` To update a plugin of your own, see [PLUGINS.md](PLUGINS.md#moving-from-the-old-interface).
 - Plugins cashup, coingecko and sonarr: removed in 1.0.0.
 
-## Recent
 ### v0.2.0 (2026-12-21)
 #### matrix-rust-sdk is the default client
 Without `matrix.backend` in `config.yaml`, the bot runs on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
