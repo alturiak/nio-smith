@@ -9,7 +9,7 @@ import ipaddress
 import json
 import re
 import socket
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -31,6 +31,9 @@ class Config:
     max_issues: int = 100
     # access tokens by host name, or host:port for other ports than 443, only sent over https, for private repositories and GitHub's rate limits, e.g. {"github.com": "ghp_..."}
     tokens: dict[str, str] = field(default_factory=dict)
+    # ids of the rooms the tokens are used for: only for projects whose repository was set in one of them. Everyone is a
+    # moderator of their direct chat with the bot, and could have it post the issues of private repositories otherwise.
+    token_rooms: list[str] = field(default_factory=list)
     # allow repositories on loopback, private and other non-public addresses, e.g. in the bot's own network
     allow_private_addresses: bool = False
 
@@ -83,7 +86,8 @@ def new_store() -> dict:
              without ideas shown] and "resolved": whether it lists resolved ideas
              A project: {"name", "rooms": [ids of the rooms showing it, which all work with it the same way],
                          "owner": user id, "created": {"by", "at"},
-                         "repo": url or "", "label": label filter of pulled issues or "", "next_idea": id of its next idea,
+                         "repo": url or "", "repo_room": the room it was set in, if known (token_rooms),
+                         "label": label filter of pulled issues or "", "next_idea": id of its next idea,
                          "ideas": {id: idea}, "pull": {"at", "error"} after the last pull}
              An idea: {"text", "issue": issue number or None, "by": user id, None if pulled from the repository, "at",
                        "votes": [user ids], "repo_votes": thumbs-up of its issue on the repository,
@@ -699,6 +703,17 @@ def apply_issues(project: dict, issues: dict[int, dict], closed: dict[int, str] 
     return pulled
 
 
+def may_use_tokens(ctx: Context, project: dict) -> bool:
+    """
+    Whether the repository of a project was set in one of the token_rooms. Which room that was isn't known for repositories
+    set before v0.3.0: all rooms showing the project have to be among them then.
+    """
+
+    allowed: set[str] = {ctx.bot.resolve_room(room_id) for room_id in ctx.config.token_rooms}
+    rooms: list[str] = [project["repo_room"]] if project.get("repo_room") else project["rooms"]
+    return all(ctx.bot.resolve_room(room_id) in allowed for room_id in rooms)
+
+
 async def pull_project(ctx: Context, pid: str, label: str | None = None) -> Pulled:
     """
     Pull the open issues of a project's repository, and find out which issues of its unresolved ideas were closed
@@ -708,11 +723,14 @@ async def pull_project(ctx: Context, pid: str, label: str | None = None) -> Pull
 
     store: dict = await read_store(ctx)
     project: dict = store["projects"][pid]
+    config: Config = ctx.config if may_use_tokens(ctx, project) else replace(ctx.config, tokens={})
     try:
-        issues: dict[int, dict] = await fetch_issues(ctx.config, project["repo"], project["label"] if label is None else label)
+        issues: dict[int, dict] = await fetch_issues(config, project["repo"], project["label"] if label is None else label)
         # issues missing from the open ones may be closed, or just not have the label (anymore)
-        closed: dict[int, str] = await fetch_closed(ctx.config, project["repo"], open_issues_missing(project, issues))
+        closed: dict[int, str] = await fetch_closed(config, project["repo"], open_issues_missing(project, issues))
     except (RepoError, UserError) as err:
+        if ctx.config.tokens and not config.tokens:
+            ctx.log.warning(f"Pulled project {pid} without a token, as its repository wasn't set in one of the token_rooms: {err}")
         store = await read_store(ctx)
         if pid in store["projects"]:
             store["projects"][pid]["pull"] = {"at": now(), "error": str(err)}
@@ -811,6 +829,7 @@ async def project_add(ctx: CommandContext, words: list[str]):
         "owner": ctx.sender.id,
         "created": {"by": ctx.sender.id, "at": now()},
         "repo": repo,
+        "repo_room": ctx.room.id if repo else None,
         "label": label,
         "next_idea": 1,
         "ideas": {},
@@ -907,6 +926,7 @@ async def project_repo(ctx: CommandContext, words: list[str]):
     if repo:
         await require_moderator_for_repo(ctx)
     found["repo"], found["label"] = (normalized_repo(repo), " ".join(words[2:])) if repo else ("", "")
+    found["repo_room"] = ctx.room.id if repo else None
     found.pop("pull", None)
     await store_store(ctx, store)
     if not repo:

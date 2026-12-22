@@ -78,7 +78,9 @@ needs it. Links to `javascript:`, `vbscript:`, `file:` and `data:` addresses are
 
 #### projects: repositories and tokens
 Only moderators (`moderator_level`) can set a project's repository. The access tokens in `tokens` are only sent over https,
-and to other ports than 443 only if they're configured for `host:port` instead of the host.
+and to other ports than 443 only if they're configured for `host:port` instead of the host. They're only used for projects
+whose repository was set in one of the rooms in the new option `token_rooms`: add the ids of your rooms there, no token is
+used otherwise. For projects from before the update, all rooms showing them have to be listed, or the repository set again.
 
 #### Limits for messages
 The bot runs at most 10 commands per message, and sends texts of more than 10000 characters without converting them from

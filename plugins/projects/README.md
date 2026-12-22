@@ -171,9 +171,11 @@ Example: `!project unshare flux #lambda:example.org`
 - `moderator_level`: power level of moderators, who change owners and remove any project or idea (default: 50)
 - `max_issues`: most open issues pulled per repository (default: 100)
 - `tokens`: access tokens by host name, for private repositories and GitHub's rate limits, e.g.
-  `{"github.com": "ghp_..."}`. They're only sent over https, to other ports than 443 only with `host:port` as the name.
-  Everyone who is a moderator of a room with the bot, which includes direct chats, can have it post the issues of any
-  repository a token gives access to.
+  `{"github.com": "ghp_..."}`. They're only sent over https, to other ports than 443 only with `host:port` as the name, and
+  only used for the rooms in `token_rooms`.
+- `token_rooms`: ids of the rooms the tokens are used for (default: none). A project's repository has to be set in one of
+  them; a project from before v0.3.0 may only be shown in these rooms, or its repository has to be set again. The moderators
+  of these rooms can have the bot post the issues of any repository a token gives access to.
 - `allow_private_addresses`: allow repositories on loopback, private and other non-public addresses (default: false).
   The issues are posted to rooms, so by default the bot refuses urls that would let users read services in its own
   network.
