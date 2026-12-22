@@ -8,9 +8,7 @@ import datetime
 import json
 from typing import Any
 
-import jsonpickle
-
-from core import roommap
+from core import legacydata, roommap
 from smith_api.oldstate import OldCommand, OldHook, OldState, OldTimer
 
 # modules of the old plugin interface whose objects its state holds, removed in 1.0.0
@@ -71,8 +69,7 @@ def read_old_state(content: str) -> OldState:
     """
 
     try:
-        # only for files of the bot's own data directory: jsonpickle isn't safe for data from elsewhere
-        state: Any = jsonpickle.decode(json.dumps(function_names(json.loads(content))), keys=False)
+        state: Any = legacydata.decode(json.dumps(function_names(json.loads(content))), further=[f"{__name__}.OldObject"])
     except Exception as err:
         raise ValueError(f"it isn't a state of the old plugin interface: {err}") from err
     if not isinstance(state, (tuple, list)) or len(state) < 3:

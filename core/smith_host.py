@@ -3,7 +3,6 @@ The services of the bot for plugins written for the plugin interface `smith_api`
 whichever Matrix client it uses. core/smith_runtime.py runs the plugins.
 """
 
-import asyncio
 import datetime
 import io
 import logging
@@ -12,9 +11,7 @@ from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import requests
-
-from core import events, fuzzy, messages, paths, roommap
+from core import events, fuzzy, messages, paths, roommap, webfetch
 from core.backend import Backend, RoomInfo
 from core.version import BUILD, VERSION
 from PIL import Image
@@ -24,6 +21,9 @@ from smith_api.host import Host, SendOptions
 from smith_api.types import Message, Profile
 
 logger = logging.getLogger(__name__)
+
+# a small file can hold a huge image, which would use up the memory when it's decoded
+MAX_IMAGE_PIXELS: int = 50_000_000
 
 
 class BackendHost(Host):
@@ -162,9 +162,10 @@ class BackendHost(Host):
 
     async def fetch_image(self, url: str) -> Any:
         try:
-            response = await asyncio.to_thread(requests.get, url, timeout=30)
-            response.raise_for_status()
-            return Image.open(io.BytesIO(response.content))
+            image: Any = Image.open(io.BytesIO(await webfetch.fetch(url)))
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise ValueError(f"{image.width}x{image.height} is too large")
+            return image
         except Exception as err:
             logger.debug(f"Could not fetch an image from {url}: {err!r}")
             return None

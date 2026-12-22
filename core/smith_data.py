@@ -13,9 +13,8 @@ import os
 import shutil
 from typing import Any
 
-import jsonpickle
 
-from core import paths
+from core import legacydata, paths
 from core.files import preserve_damaged_file, write_file_atomically
 from smith_api.data import DataStore
 from smith_api.plugin import Plugin
@@ -91,10 +90,9 @@ class JsonFileStore(DataStore):
                 preserve_damaged_file(source)
                 raise DataLoadError(f"{source} lacks the version or the data")
         else:
-            # stored by the old interface, possibly with objects in it. Only for files of the bot's own data directory:
-            # jsonpickle isn't safe for data from elsewhere
+            # stored by the old interface, possibly with objects in it
             try:
-                values = jsonpickle.decode(content, keys=False)
+                values = legacydata.decode(content)
             except Exception as err:
                 preserve_damaged_file(source)
                 raise DataLoadError(f"Could not read {source}: {err}") from err
