@@ -60,7 +60,7 @@ class BackendHost(Host):
             await sleep(delay / 1000)
             await self.__backend.typing(room_id, False)
         if options.expanded:
-            text = messages.expandable_body(text, options.expanded)
+            text = await messages.in_background(messages.expandable_body, text, options.expanded)
         try:
             return await messages.send_text(
                 self.__backend,
@@ -85,7 +85,7 @@ class BackendHost(Host):
 
     async def edit(self, room_id: str, event_id: str, text: str, options: SendOptions) -> None:
         if options.expanded:
-            text = messages.expandable_body(text, options.expanded)
+            text = await messages.in_background(messages.expandable_body, text, options.expanded)
         try:
             await messages.edit_text(
                 self.__backend,
