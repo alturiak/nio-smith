@@ -10,7 +10,11 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### matrix-nio is removed
+None yet.
+
+## Recent
+### v1.0.0 (2026-12-24)
+#### matrix-nio is removed
 The bot always runs on matrix-rust-sdk, through the module `smith_matrix` of the same version (see
 [SETUP.md](SETUP.md#smith_matrix)). Without matrix-nio, the room keys of its store can't be taken over anymore: a bot
 that has never run on matrix-rust-sdk has to run v0.3 once first, which always moves it, see
@@ -29,7 +33,7 @@ that has never run on matrix-rust-sdk has to run v0.3 once first, which always m
   [SETUP.md](SETUP.md#install-python-dependencies)), otherwise they're skipped with
   `Skipping plugin {name}, module aiohttp is missing.`
 
-### The old plugin interface is removed
+#### The old plugin interface is removed
 The old plugin interface (`core.plugin.Plugin`, `core.bot_commands.Command`, `core.chat_functions`, `core.timer`, and
 the nio-like clients, rooms and events its plugins got), deprecated since v0.1.0, is removed together with matrix-nio. A
 plugin importing `core.plugin` or matrix-nio is skipped when the bot starts, with
@@ -38,14 +42,13 @@ installed. All bundled plugins use `smith_api`. To update a plugin of your own, 
 [Moving from the old interface](PLUGINS.md#moving-from-the-old-interface): a plugin rewritten for `smith_api` still takes
 over the data and the dynamic registrations the old interface stored, so you can rewrite it after upgrading.
 
-### Plugins cashup, coingecko and sonarr are removed
+#### Plugins cashup, coingecko and sonarr are removed
 Deprecated since v0.1.0, they're removed rather than ported to `smith_api`: `sonarr` used matrix-nio directly, `cashup`
 and `coingecko` the old plugin interface, both removed in 1.0.0. Their configuration and data in `plugins/cashup/`,
 `plugins/coingecko/` and `plugins/sonarr/` are left as they are, delete them when you don't need them anymore. A copy
 of the plugin kept in a plugin folder of your own (`--plugin-dir`) won't load anymore, as the old plugin interface is
 removed.
 
-## Recent
 ### v0.3.0 (2026-12-23)
 #### The bot always runs on matrix-rust-sdk
 `matrix.backend: nio` is ignored, with a warning at every start: a bot kept on matrix-nio with it moves to

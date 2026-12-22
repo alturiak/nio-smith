@@ -3,7 +3,7 @@ line-length = 160
 
 [tool.poetry]
 name = "nio-smith"
-version = "0.3.0"
+version = "1.0.0"
 description = "A plugin-based bot for @matrix-org"
 authors = ["alturiak"]
 license = "Apache-2.0"
@@ -29,7 +29,7 @@ urlextract = ">=1.9.0"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
 # the Matrix client, the module smith_matrix on matrix-rust-sdk: the wheel attached to the release, for Linux x86_64
 # only, other platforms build it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
-smith_matrix = { url = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl", markers = 'sys_platform == "linux" and platform_machine == "x86_64"' }
+smith_matrix = { url = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.0/smith_matrix-1.0.0-cp313-abi3-manylinux_2_28_x86_64.whl", markers = 'sys_platform == "linux" and platform_machine == "x86_64"' }
 yarl = ">=1.9.4"
 howlongtobeatpy = ">=1.0.24"
 # federation_status, friendly_frontends, projects, rss, translate, uptimerobot, wiki; 3.14.4 fixes its security issues
