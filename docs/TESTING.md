@@ -2690,6 +2690,12 @@ labelled `good-first-issue`, 44 (1 👍) `later`.
 - Check: ``registered as `(\d+)`, owned by alice\.\s+Pulled 2 open issues labelled good-first-issue as ideas\.``, {pb}
   is kept
 
+#### `project add with a repository by a user without power level`
+
+carol (power level 0) in main: `!project add Tea {time}` with the url of the repository
+
+- Reply: `m.notice` `Only moderators (power level 50) can set the repository of a project.`
+
 #### `pulled ideas with their repository votes`
 
 `!ideas {pb}`
