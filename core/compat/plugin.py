@@ -13,15 +13,15 @@ import datetime
 import math
 import time
 
-import requests
 import yaml
-from core import messages, paths, roommap
+from core import legacydata, messages, paths, roommap, webfetch
 from core.messages import expandable_body
 from asyncio import sleep
 import logging
 from core.files import preserve_damaged_file, write_file_atomically
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME
 from smith_api.errors import MatrixRequestError
+from smith_api.types import user_link
 from core.timer import Timer
 from core import fuzzy
 import copy
@@ -35,6 +35,9 @@ RoomMember = Any
 
 # the module plugins import it from, also the name of its log messages and of its classes in the plugins' state
 LEGACY_MODULE: str = "core.plugin"
+
+# larger images fetched for plugins are refused, as in core/smith_host.py
+MAX_IMAGE_PIXELS: int = 50_000_000
 
 logger = logging.getLogger(LEGACY_MODULE)
 
@@ -582,7 +585,7 @@ class Plugin:
 
         try:
             with open(filename) as file:
-                return jsonpickle.decode(file.read(), keys=False)
+                return legacydata.decode(file.read())
         except Exception as err:
             logger.critical(f"Could not load plugin_data for {self.name}: {err}")
             preserve_damaged_file(filename)
@@ -1160,7 +1163,7 @@ class Plugin:
 
         user: RoomMember
         if user := await self.is_user_in_room(client, room_id, display_name, strictness=strictness, fuzziness=fuzziness):
-            return f'<a href="https://matrix.to/#/{user.user_id}">{user.display_name}</a>'
+            return user_link(user.user_id, user.display_name)
         else:
             return display_name
 
@@ -1175,7 +1178,7 @@ class Plugin:
 
         user: RoomMember
         if user := await self.is_user_id_in_room(client, room_id, user_id):
-            return f'<a href="https://matrix.to/#/{user.user_id}">{user.display_name}</a>'
+            return user_link(user.user_id, user.display_name)
         else:
             return user_id
 
@@ -1346,7 +1349,7 @@ class Plugin:
         timers: list[Timer]
         buttons: dict[str, dict[str, PluginButton]] = {}
         try:
-            state: tuple = jsonpickle.decode(json_data, keys=False)
+            state: tuple = legacydata.decode(json_data, further=legacydata.OLD_INTERFACE_CLASSES, functions=True)
             # state files of earlier versions have no buttons
             dynamic_commands, dynamic_hooks, timers = state[:3]
             if len(state) > 3:
@@ -1398,10 +1401,8 @@ class Plugin:
         """
 
         try:
-            response = await asyncio.to_thread(requests.get, url, timeout=30)
-            response.raise_for_status()
-            image_bytes = io.BytesIO(response.content)
-            return Image.open(image_bytes)
+            image = Image.open(io.BytesIO(await webfetch.fetch(url)))
+            return image if image.width * image.height <= MAX_IMAGE_PIXELS else None
         except Exception:
             return None
 

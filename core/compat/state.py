@@ -7,9 +7,7 @@ import datetime
 import json
 from typing import Any
 
-import jsonpickle
-
-from core import roommap
+from core import legacydata, roommap
 from smith_api.oldstate import OldCommand, OldHook, OldState, OldTimer
 
 
@@ -51,7 +49,7 @@ def read_old_state(content: str) -> OldState:
     """
 
     try:
-        state: Any = jsonpickle.decode(json.dumps(function_names(json.loads(content))), keys=False)
+        state: Any = legacydata.decode(json.dumps(function_names(json.loads(content))), further=legacydata.OLD_INTERFACE_CLASSES)
     except Exception as err:
         raise ValueError(f"it isn't a state of the old plugin interface: {err}") from err
     if not isinstance(state, (tuple, list)) or len(state) < 3:
