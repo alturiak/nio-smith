@@ -71,18 +71,18 @@ The patches to matrix-rust-sdk (`rust/vendor/`) are checked with every new relea
 The tables are laid out for code.pack.rocks and may not render correctly elsewhere, e.g. on GitHub: [docs/MSCs.md on code.pack.rocks](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/MSCs.md).
 
 All 88 MSCs relevant for a bot:<br>
-Implemented: high (24/28), medium (13/23), low (5/37)
+Implemented: high (25/28), medium (13/23), low (5/37)
 
 <details open>
 <summary><strong>Upcoming</strong><br>
-Implemented: high (1/1), medium (1/7), low (0/3)</summary>
+Implemented: high (0/1), medium (1/7), low (0/3)</summary>
 
 Accepted, but not in a released version of the specification yet.
 
 <table>
 <thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="170">Support</th><th width="551">Notes</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4381">MSC4381</a></td><td>Remove plaintext sender key</td><td>high</td><td>✔ matrix-rust-sdk</td><td></td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4381">MSC4381</a></td><td>Remove plaintext sender key</td><td>high</td><td>◐ matrix-rust-sdk</td><td>the bot decrypts messages without the sender key and device ID, but still sends them, which the MSC advises against without forbidding it. Not changed yet, as leaving them out needs a patch to the encryption in matrix-rust-sdk, and clients still needing them, like those on matrix-nio, couldn't read the bot's messages anymore. The bot follows once matrix-rust-sdk leaves them out</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4095">MSC4095</a></td><td>Bundled URL previews</td><td>medium</td><td>✔ nio-smith</td><td><code>m.<wbr>url_<wbr>previews: []</code> to suppress link previews</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4186">MSC4186</a></td><td>Simplified Sliding Sync</td><td>medium</td><td>❌</td><td>matrix-rust-sdk supports it, the bot uses <code>/<wbr>sync</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4508">MSC4508</a></td><td>Sliding Sync Extensions: Common format and Typing</td><td>medium</td><td>❌</td><td></td></tr>
@@ -192,7 +192,7 @@ Implemented: high (3/3), medium (0/1), low (0/2)</summary>
 
 <details>
 <summary><strong>v1.15</strong> (2025-06-26)<br>
-Implemented: high (3/6), medium (1/1), low (0/2)</summary>
+Implemented: high (4/6), medium (1/1), low (0/2)</summary>
 
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.15.md)
 
@@ -201,10 +201,10 @@ Implemented: high (3/6), medium (1/1), low (0/2)</summary>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2965">MSC2965</a></td><td>OAuth 2.0 Authorization Server Metadata discovery</td><td>high</td><td>✔ matrix-rust-sdk</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2966">MSC2966</a></td><td>Usage of OAuth 2.0 Dynamic Client Registration in Matrix</td><td>high</td><td>✔ matrix-rust-sdk + nio-smith</td><td>the bot registers itself as a native client, once per OAuth 2.0 server</td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2967">MSC2967</a></td><td>API scopes</td><td>high</td><td>✔ matrix-rust-sdk</td><td>requested with every login with a device code</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4147">MSC4147</a></td><td>Including device keys with Olm-encrypted events</td><td>high</td><td>✔ matrix-rust-sdk</td><td></td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2964">MSC2964</a></td><td>Usage of OAuth 2.0 authorization code grant and refresh token grant</td><td>high</td><td>◐ matrix-rust-sdk</td><td>the refresh token grant, the bot logs in with a device code instead of the authorization code grant</td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3861">MSC3861</a></td><td>Next-generation auth for Matrix, based on OAuth 2.0/OIDC</td><td>high</td><td>◐ matrix-rust-sdk + nio-smith</td><td>with <code>matrix.<wbr>login: device_<wbr>code</code>, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341), not in a browser</td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2967">MSC2967</a></td><td>API scopes</td><td>high</td><td>❌</td><td></td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2964">MSC2964</a></td><td>Usage of OAuth 2.0 authorization code grant and refresh token grant</td><td>high</td><td>◐ matrix-rust-sdk</td><td>the refresh token grant, the bot logs in with a device code instead of the authorization code grant, which is planned for <a href="https://code.pack.rocks/alturiak/nio-smith/milestone/10">1.1.0</a> (<a href="https://code.pack.rocks/alturiak/nio-smith/issues/72">#72</a>)</td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3861">MSC3861</a></td><td>Next-generation auth for Matrix, based on OAuth 2.0/OIDC</td><td>high</td><td>◐ matrix-rust-sdk + nio-smith</td><td>with <code>matrix.<wbr>login: device_<wbr>code</code>, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341). Logging in with a browser (MSC2964) is planned for <a href="https://code.pack.rocks/alturiak/nio-smith/milestone/10">1.1.0</a> (<a href="https://code.pack.rocks/alturiak/nio-smith/issues/72">#72</a>)</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3266">MSC3266</a></td><td>Room summary API</td><td>medium</td><td>✔ nio-smith</td><td>checking invites to direct chats, <code>core/<wbr>roomsummary.<wbr>py</code></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3765">MSC3765</a></td><td>Rich text in room topics</td><td>low</td><td>❌</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/4254">MSC4254</a></td><td>Usage of RFC7009 Token Revocation for Matrix client logout</td><td>low</td><td>❌</td><td></td></tr>
@@ -383,7 +383,7 @@ Implemented: high (1/1), medium (0/1), low (0/1)</summary>
 
 <details>
 <summary><strong>v1.3</strong> (2022-06-15)<br>
-Implemented: high (1/2), medium (1/2)</summary>
+Implemented: high (2/2), medium (1/2)</summary>
 
 [Changelog](https://github.com/matrix-org/matrix-spec/blob/main/content/changelog/v1.3.md)
 
@@ -391,7 +391,7 @@ Implemented: high (1/2), medium (1/2)</summary>
 <thead><tr><th width="97">MSC</th><th width="290">Title</th><th width="105">Relevancy</th><th width="170">Support</th><th width="551">Notes</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2674">MSC2674</a></td><td>Event Relationships</td><td>high</td><td>✔ matrix-rust-sdk + nio-smith</td><td></td></tr>
-<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3700">MSC3700</a></td><td>Deprecate plaintext sender key</td><td>high</td><td>◐ matrix-rust-sdk</td><td>matrix-rust-sdk still sends the sender key, but doesn't need it to decrypt</td></tr>
+<tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3700">MSC3700</a></td><td>Deprecate plaintext sender key</td><td>high</td><td>✔ matrix-rust-sdk</td><td>matrix-rust-sdk ignores the sender key and device ID, and still sends them, as the MSC asks for</td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/3676">MSC3676</a></td><td>Transitioning away from reply fallbacks</td><td>medium</td><td>✔ nio-smith</td><td></td></tr>
 <tr><td><a href="https://github.com/matrix-org/matrix-spec-proposals/pull/2918">MSC2918</a></td><td>Refresh tokens</td><td>medium</td><td>❌</td><td>matrix-rust-sdk supports them, the bot doesn't request them</td></tr>
 </tbody>

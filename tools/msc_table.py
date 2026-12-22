@@ -207,8 +207,14 @@ RUST: dict[int, tuple[str, str, str]] = {
     4153: (Y, SDK_NS, "matrix-rust-sdk shares room keys only with cross-signed devices (`IdentityBasedStrategy`), nio-smith ignores events from others"),
     4147: (Y, SDK, ""),
     1719: (Y, SDK, ""),
-    3700: (P, SDK, "matrix-rust-sdk still sends the sender key, but doesn't need it to decrypt"),
-    4381: (Y, SDK, ""),
+    3700: (Y, SDK, "matrix-rust-sdk ignores the sender key and device ID, and still sends them, as the MSC asks for"),
+    4381: (
+        P,
+        SDK,
+        "the bot decrypts messages without the sender key and device ID, but still sends them, which the MSC advises against without "
+        "forbidding it. Not changed yet, as leaving them out needs a patch to the encryption in matrix-rust-sdk, and clients still needing "
+        "them, like those on matrix-nio, couldn't read the bot's messages anymore. The bot follows once matrix-rust-sdk leaves them out",
+    ),
     2732: (Y, SDK, ""),
     2399: (Y, SDK, "on matrix-rust-sdk, the reason is logged with messages the bot can't decrypt"),
     1946: (Y, SDK, ""),
@@ -228,9 +234,20 @@ RUST: dict[int, tuple[str, str, str]] = {
     4127: (Y, SDK, ""),
     3916: (Y, SDK, ""),
     # Matrix 2.0: authentication and sync
-    3861: (P, SDK_NS, "with `matrix.login: device_code`, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341), not in a browser"),
+    3861: (
+        P,
+        SDK_NS,
+        "with `matrix.login: device_code`, the bot logs in to OAuth 2.0 homeservers with a device code (MSC4341). Logging in with a browser (MSC2964) is "
+        "planned for [1.1.0](https://code.pack.rocks/alturiak/nio-smith/milestone/10) ([#72](https://code.pack.rocks/alturiak/nio-smith/issues/72))",
+    ),
     4341: (Y, SDK_NS, "`matrix.login: device_code`: the bot logs a URL and a code, an admin approves the login in a browser"),
-    2964: (P, SDK, "the refresh token grant, the bot logs in with a device code instead of the authorization code grant"),
+    2964: (
+        P,
+        SDK,
+        "the refresh token grant, the bot logs in with a device code instead of the authorization code grant, which is "
+        "planned for [1.1.0](https://code.pack.rocks/alturiak/nio-smith/milestone/10) ([#72](https://code.pack.rocks/alturiak/nio-smith/issues/72))",
+    ),
+    2967: (Y, SDK, "requested with every login with a device code"),
     2965: (Y, SDK, ""),
     2966: (Y, SDK_NS, "the bot registers itself as a native client, once per OAuth 2.0 server"),
     4312: (Y, SDK_NS, "after logging in with a device code, the bot logs the URL to approve replacing its keys and tries again"),

@@ -28,6 +28,10 @@ With every new release of matrix-sdk, check in its `src/room/futures.rs` (`prepa
 changelog whether it still skips encrypting reactions, and in `src/encryption/backups/mod.rs` whether a backup can be
 stopped without deleting it:
 
+Also check whether matrix-sdk-crypto still sends the deprecated `sender_key` and `device_id` with encrypted messages
+(MSC4381, `encrypt_inner()` in its `src/olm/group_sessions/outbound.rs`). They aren't patched out, as clients on
+matrix-nio, including those of the release tests, need them. Once it leaves them out, update `docs/MSCs.md`.
+
 - If neither part of the patch is needed anymore, remove `matrix-sdk/`, `matrix-sdk.patch` and the `[patch.crates-io]` entry in
   `Cargo.toml`, and this section.
 - Otherwise, replace `matrix-sdk/` with the new release and apply the patch again, adjusting it if needed:
