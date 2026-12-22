@@ -414,7 +414,8 @@ configuration, which the bot itself ignores. The tests have to pass on both. A r
    keys taken over from matrix-nio. Then `testenv.py start --key-backup on` again.
 
 `testenv.py start --backend rust` without `--migrate` keeps matrix-rust-sdk's store and session, for runs after changes
-to `smith_matrix`. The environment keeps both stores: matrix-rust-sdk's in `store/rust/`, matrix-nio's next to it. The
+to `smith_matrix`. After changes to the key backup, run the tests this way with `--key-backup off` after a run with it
+on, and with `--key-backup on` again. The environment keeps both stores: matrix-rust-sdk's in `store/rust/`, matrix-nio's next to it. The
 migration logs out matrix-nio's device, so when matrix-nio is started again afterwards, `testenv.py start` removes its
 store and sets `matrix.device_id` to a new device id (`matrix-nio's device {old} has been logged out by the migration to
 the Rust client, it logs in as the new device NIO{...}`), signed with the bot's cross-signing keys on start. With its
@@ -975,6 +976,14 @@ The room key of alice's message `echo in encrypted room`, which the bot received
 
 - Check: within 20s, the bot's key backup holds the room key of the session alice sent the message with, in main,
   decrypted with the backup key from the bot's secret storage, its `sender_key` being alice's device's identity key.
+
+#### `room keys not in key backup when it's off`
+
+Instead of the check above, with `matrix.key_backup: false`. On matrix-rust-sdk, run it on a store the bot has used with
+the key backup on (`testenv.py start --key-backup off` after a run with it on): matrix-sdk resumes the backup of its
+store by itself, only the module's setting keeps it from uploading (`rust/vendor/README.md`).
+
+- Check: within 10s, the bot's key backup on the homeserver doesn't hold the room key.
 
 #### `bot's messages unreadable on a device that isn't cross-signed`
 
@@ -3821,7 +3830,8 @@ sets Website up again.
 alice in status: `!uptime_downtime 2 off`
 
 - Reply: `m.notice` `Removed the downtime of Quiet Status, all outages will be posted.`
-- Check: `^Removed the downtime of Quiet Status, all outages will be posted\.$`
+- Check: `^Removed the downtime of Quiet Status, all outages will be posted\.( ‖ |$)`. The timer may post the recovery and the
+  outage of the next checks right after the reply, which then follow it.
 
 #### `uptimerobot posts recoveries`
 

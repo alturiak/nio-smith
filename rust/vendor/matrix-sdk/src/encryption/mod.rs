@@ -281,6 +281,11 @@ pub struct EncryptionSettings {
 
     /// Automatically create a backup version if no backup exists.
     pub auto_enable_backups: bool,
+
+    /// nio-smith: never upload room keys to the backup, not even to one the
+    /// store has the key of, which is resumed otherwise
+    /// (rust/vendor/README.md). Room keys can still be downloaded from it.
+    pub disable_backup_uploads: bool,
 }
 
 /// Settings for end-to-end encryption features.

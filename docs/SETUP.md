@@ -106,8 +106,11 @@ Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys
 ```
 Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
 bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
-using its backup instead of replacing it. It restores its room keys from
-the backup as well, keeping the bot's encrypted history.
+using its backup instead of replacing it. It restores its room keys from the backup as well, keeping the bot's encrypted
+history.
+
+With `matrix.key_backup: false`, the bot doesn't upload any keys. A backup from before stays on the homeserver as it is,
+turning the option on again continues it.
 
 ### Homeservers using OAuth 2.0
 

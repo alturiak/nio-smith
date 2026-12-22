@@ -2752,7 +2752,9 @@ async def run(args) -> bool:
             status_server.pages["quietstatus"]["monitors"].pop()
             # right after the timer has posted the outage, so that it doesn't check the status pages in the meantime
             status_server.set_status("teststatus", "Website", "success")
-            await expect("uptime_downtime off", alice, status, "uptime_downtime 2 off", r"^Removed the downtime of Quiet Status, all outages will be posted\.$")
+            await expect(
+                "uptime_downtime off", alice, status, "uptime_downtime 2 off", r"^Removed the downtime of Quiet Status, all outages will be posted\.( ‖ |$)"
+            )
             recovered = await wait_for(
                 status_posted(r"^Test Status\n● Website is Up again · down for (\d+ min|less than a minute)\n● All systems Operational$"), wait=150
             )

@@ -143,7 +143,12 @@ class RustBackend(Backend):
         config = self.__config
         self.client = await call(
             smith_matrix.Client.open(
-                config.homeserver_url, self.store_path, config.store_passphrase, config.exclude_insecure_devices, config.login_method == "device_code"
+                config.homeserver_url,
+                self.store_path,
+                config.store_passphrase,
+                config.exclude_insecure_devices,
+                config.login_method == "device_code",
+                bool(config.key_backup),
             )
         )
         self.__migrated_at = rust_migration.migrated_at(self.store_path)

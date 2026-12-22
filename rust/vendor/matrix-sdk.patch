@@ -66,3 +66,32 @@
      } else {
          Span::current().record("is_room_encrypted", false);
          trace!("Sending plaintext event because the room is NOT encrypted.");
+--- a/src/encryption/backups/mod.rs
++++ b/src/encryption/backups/mod.rs
+@@ -742,6 +742,12 @@
+     pub(crate) async fn backup_room_keys(&self) -> Result<(), Error> {
+         let _guard = self.client.locks().backup_upload_lock.lock().await;
+ 
++        // nio-smith: matrix.key_backup is off (rust/vendor/README.md)
++        if self.client.inner.e2ee.encryption_settings.disable_backup_uploads {
++            self.client.inner.e2ee.backup_state.upload_progress.set(UploadState::Done);
++            return Ok(());
++        }
++
+         let olm_machine = self.client.olm_machine().await;
+         let olm_machine = olm_machine.as_ref().ok_or(Error::NoOlmMachine)?;
+ 
+--- a/src/encryption/mod.rs
++++ b/src/encryption/mod.rs
+@@ -281,6 +281,11 @@
+ 
+     /// Automatically create a backup version if no backup exists.
+     pub auto_enable_backups: bool,
++
++    /// nio-smith: never upload room keys to the backup, not even to one the
++    /// store has the key of, which is resumed otherwise
++    /// (rust/vendor/README.md). Room keys can still be downloaded from it.
++    pub disable_backup_uploads: bool,
+ }
+ 
+ /// Settings for end-to-end encryption features.
