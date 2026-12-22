@@ -3,7 +3,7 @@ line-length = 160
 
 [tool.poetry]
 name = "nio-smith"
-version = "0.2.0"
+version = "0.3.0"
 description = "A plugin-based bot for @matrix-org"
 authors = ["alturiak"]
 license = "Apache-2.0"
@@ -39,7 +39,7 @@ vodozemac = ">=0.9.0.post2"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }
 # the Rust client (matrix.backend: rust), the wheel attached to the release, for Linux x86_64 only: other platforms build
 # it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
-smith_matrix = { url = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.2.0/smith_matrix-0.2.0-cp313-abi3-manylinux_2_28_x86_64.whl", markers = 'sys_platform == "linux" and platform_machine == "x86_64"' }
+smith_matrix = { url = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl", markers = 'sys_platform == "linux" and platform_machine == "x86_64"' }
 wikipedia = ">=1.4.0"
 yarl = ">=1.9.4"
 howlongtobeatpy = ">=1.0.24"

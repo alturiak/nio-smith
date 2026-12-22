@@ -10,7 +10,11 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
-### The bot always runs on matrix-rust-sdk
+None yet.
+
+## Recent
+### v0.3.0 (2026-12-23)
+#### The bot always runs on matrix-rust-sdk
 `matrix.backend: nio` is ignored, with a warning at every start: a bot kept on matrix-nio with it moves to
 matrix-rust-sdk on its first start, once, as bots without the option have since v0.2.0. It takes over the bot's
 cross-signing keys and room keys and logs out the old device, so users don't have to verify the bot again (see
@@ -25,7 +29,7 @@ upgrading a bot with `matrix.backend: nio`:
 
 Afterwards, remove `matrix.backend` and `matrix.device_id` from `config.yaml`.
 
-### Deprecations
+#### Deprecations
 - `matrix.backend`: has no effect anymore, and is removed in 1.0.0.
 - The old plugin interface (`core.plugin.Plugin` and everything listed under v0.1.0's deprecations), deprecated since
   v0.1.0, is removed in 1.0.0, together with matrix-nio. Plugins using it keep working until then; their warning now
@@ -33,7 +37,6 @@ Afterwards, remove `matrix.backend` and `matrix.device_id` from `config.yaml`.
   1.0.0.` To update a plugin of your own, see [PLUGINS.md](PLUGINS.md#moving-from-the-old-interface).
 - Plugins cashup, coingecko and sonarr: removed in 1.0.0.
 
-## Recent
 ### v0.2.0 (2026-12-21)
 #### matrix-rust-sdk is the default client
 Without `matrix.backend` in `config.yaml`, the bot runs on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
