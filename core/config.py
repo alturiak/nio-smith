@@ -97,7 +97,12 @@ class Config:
         self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-smith")
         # start on a matrix-nio store the bot hasn't moved from, losing the room keys only in it (core/rust_migration.py)
         self.accept_nio_room_key_loss: bool = self._get_cfg(["matrix", "accept_nio_room_key_loss"], default=False, required=False) is True
-        self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=False)
+        self.enable_encryption = self._get_cfg(["matrix", "enable_encryption"], default=None, required=False)
+        if self.enable_encryption is None:
+            self.enable_encryption = False
+            logging.getLogger(__name__).warning(
+                "matrix.enable_encryption isn't set: encryption is off, the bot can't read or post in encrypted rooms. Set it to true or false in config.yaml"
+            )
         self.replace_cross_signing_keys = self._get_cfg(["matrix", "replace_cross_signing_keys"], default=False, required=False)
         self.exclude_insecure_devices = self._get_cfg(["matrix", "exclude_insecure_devices"], default=True, required=False)
         # with exclude_insecure_devices: reactions sent unencrypted to encrypted rooms, as some clients do, whose device can't be checked

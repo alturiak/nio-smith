@@ -26,6 +26,7 @@ from typing import Any, TypeVar
 from core import events, ratelimit, rust_migration, startuplog
 from core.backend import Backend, EventSink, RoomInfo
 from core.loginlistener import LoginListener
+from core.errors import ConfigError
 from core.messages import text_content
 from core.powerlevels import CREATOR_POWER_LEVEL
 from core.verification_messages import NOT_DIRECT, NOT_SET_UP, OLD_ROOM, OLD_ROOM_FORBIDDEN, UNREADABLE_NOTICE, emoji_message
@@ -160,16 +161,24 @@ class RustBackend(Backend):
 
     async def __open_client(self) -> None:
         config = self.__config
-        self.client = await call(
-            smith_matrix.Client.open(
-                config.homeserver_url,
-                self.store_path,
-                config.store_passphrase,
-                config.exclude_insecure_devices,
-                config.login_method,
-                bool(config.key_backup),
+        try:
+            self.client = await call(
+                smith_matrix.Client.open(
+                    config.homeserver_url,
+                    self.store_path,
+                    config.store_passphrase,
+                    config.exclude_insecure_devices,
+                    config.login_method,
+                    bool(config.key_backup),
+                )
             )
-        )
+        except MatrixRequestError as err:
+            if "store cipher" in str(err):
+                raise ConfigError(
+                    f"storage.store_passphrase isn't the one the store in {self.store_path} was created with, set it to that again. "
+                    "It can't be changed for an existing store"
+                ) from err
+            raise
 
     async def __forward_logs(self) -> None:
         """Log the records of the module and the SDK, those of ROUTINE_LOGGERS at DEBUG"""
