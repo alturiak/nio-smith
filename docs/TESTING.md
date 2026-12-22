@@ -58,7 +58,7 @@ running bot as it is.
 It runs on Linux and macOS. `setup` and `start` first check what's needed and list everything missing before changing
 anything: Python 3.13 or later, matrix-nio with encryption for the test users' clients (`tests/requirements.txt`,
 `pip install -r tests/requirements.txt`, which the bot itself doesn't need since 1.0.0), a Rust toolchain ([rustup](https://rustup.rs)) and maturin
-(`pip install maturin`) for the Rust module, fuzzywuzzy (optional for the bot, but the tests check fuzzy
+(`pip install maturin`) for the Rust module, rapidfuzz (optional for the bot, but the tests check fuzzy
 matching), `openssl`, `localhost` resolving to `127.0.0.1`, the IPv6 loopback `::1` and free ports. The requirements of
 all plugins are installed by `setup` into the virtualenv it's run with, if any are missing, `start` only checks them. If no prebuilt Synapse package is available for the system, pip builds it from
 source, which needs a Rust toolchain.
@@ -929,8 +929,8 @@ alice in plain: `!echo @room, I am the Gatekeeper`
 - Check: `m.mentions` of the reply is `{}`.
 
 Fuzzy matching only considers the commands offered in the room, so a close match isn't lost to a command restricted to
-other rooms. `fuzzy matching` needs fuzzywuzzy, which is optional for the bot. Without it, the bot logs
-`core.fuzzy [INFO] fuzzywuzzy is not installed, fuzzy matching of commands and display names is disabled. …` on start
+other rooms. `fuzzy matching` needs rapidfuzz, which is optional for the bot. Without it, the bot logs
+`core.fuzzy [INFO] rapidfuzz is not installed, fuzzy matching of commands and display names is disabled. …` on start
 and doesn't answer misspelled commands.
 
 #### `space after the prefix`

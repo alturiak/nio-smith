@@ -118,8 +118,8 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 - [requests](https://pypi.org/project/requests/) for fetching images
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
-- optional: [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy) for fuzzy command matching and nick linking (yes, it's
-  worth it), with [python-Levenshtein](https://pypi.org/project/python-Levenshtein/) to speed it up. Without it,
+- optional: [rapidfuzz](https://github.com/rapidfuzz/RapidFuzz) for fuzzy command matching and nick linking (yes, it's
+  worth it). Without it,
   commands have to be spelled correctly and nicks have to match display names exactly, except for case.
 
 See [plugins/README.md](plugins/README.md) for further details on additional plugin requirements.

@@ -19,12 +19,11 @@ dateparser = ">=1.2.0"
 # federation_status: SRV records of homeservers, 2.9.2 fixes its security issues
 dnspython = ">=2.9.2"
 feedparser = ">=6.0.11"
-# optional: fuzzy matching of commands and display names, disabled if fuzzywuzzy isn't installed
-fuzzywuzzy = ">=0.18.0"
+# optional: fuzzy matching of commands and display names, disabled if rapidfuzz isn't installed
+rapidfuzz = ">=4.0.0"
 humanize = ">=4.9.0"
 jsonpickle = ">=3.0.2,<5"
 python = ">=3.13,<4.0.0"
-python-Levenshtein = ">=0.26.1"
 requests = ">=2.33.0"
 urlextract = ">=1.9.0"
 uvloop = { version = ">=0.21.0", markers = 'platform_system != "Windows"' }

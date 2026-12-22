@@ -35,7 +35,7 @@ class Users:
 
         :param name: the display name
         :param strictness: `strict` (exactly the name), `loose` (ignoring case) or `fuzzy` (the closest similar name, loose if
-                           fuzzywuzzy isn't installed)
+                           rapidfuzz isn't installed)
         :param fuzziness: how similar a name has to be for fuzzy matching, in percent
         :return: the member, None if none matches
         """

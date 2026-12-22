@@ -876,9 +876,9 @@ class Environment:
             )
 
         # optional for the bot, but checked by the tests ("fuzzy matching")
-        if importlib.util.find_spec("fuzzywuzzy") is None:
+        if importlib.util.find_spec("rapidfuzz") is None:
             problems.append(
-                f"fuzzywuzzy is missing, which the tests' fuzzy command matching needs: install requirements.txt ({sys.executable} -m pip install fuzzywuzzy python-Levenshtein)."
+                f"rapidfuzz is missing, which the tests' fuzzy command matching needs: install requirements.txt ({sys.executable} -m pip install rapidfuzz)."
             )
 
         # installed by the setup

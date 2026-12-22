@@ -84,7 +84,7 @@ async def rss_add(ctx: CommandContext, url: str, label: str = ""):
   (`Usage: !rss_add <url> [<label>]`), the handler isn't run. Help lists commands with their usage lines.
 - `ctx.args` has the arguments as given, `ctx.command` the command's name, `ctx.event` the message containing it.
 - `power_level` is what users need in the room, `rooms` the rooms the command is offered in (all if not given).
-- Mistyped commands are matched against the commands offered in the room, if fuzzywuzzy is installed.
+- Mistyped commands are matched against the commands offered in the room, if rapidfuzz is installed.
 
 ## Events
 
