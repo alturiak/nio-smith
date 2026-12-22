@@ -4,6 +4,7 @@ and tell the room what has to be changed manually.
 
 Settings are only moved if the upgrade is legitimate and doesn't allow anyone to use commands they couldn't use before:
 - the new room names the old one as its predecessor and has been created by the user who closed the old room,
+- if botmasters are configured (`matrix.botmasters`), one of them has closed the old room or invited the bot to the new one,
 - for commands restricted to the old room which require a power level: the upgrading user had that power level, and nobody
   gains it through the upgrade.
 """
@@ -12,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Iterable
 from time import time
 
 from core import roommap
@@ -72,7 +74,7 @@ class RoomState:
 
 
 class RoomUpgrader:
-    def __init__(self, backend: Backend, store_dir: str, follow: bool = True, leave_old_room: bool = True):
+    def __init__(self, backend: Backend, store_dir: str, follow: bool = True, leave_old_room: bool = True, botmasters: Iterable[str] = ()):
         """
         Loads the known upgrades, so this has to be instantiated before the plugins are loaded.
 
@@ -84,10 +86,14 @@ class RoomUpgrader:
             follow (bool): whether to follow upgrades automatically
 
             leave_old_room (bool): whether to leave the old room after a successful upgrade
+
+            botmasters (Iterable[str]): the users allowed to invite the bot, everybody if empty: the bot only joins the
+                replacement of a room by itself if one of them has upgraded the room
         """
         self.backend: Backend = backend
         self.follow: bool = follow
         self.leave_old_room: bool = leave_old_room
+        self.botmasters: set[str] = set(botmasters)
         self.path: str = os.path.join(store_dir, "room_upgrades.json")
         self.plugin_loader = None
 
@@ -95,6 +101,9 @@ class RoomUpgrader:
         self.upgrades: dict[str, dict] = {}
         self.__next_attempt: dict[str, float] = {}
         self.__deferred_invites: dict[str, float] = {}
+        # replacement rooms the bot has been invited to, by a botmaster or by others
+        self.__invited: set[str] = set()
+        self.__unauthorised_invites: set[str] = set()
         self.__running: set[str] = set()
         # upgrades to process again right after the running attempt, see invited()
         self.__restart: set[str] = set()
@@ -142,13 +151,16 @@ class RoomUpgrader:
         """The rooms the bot has joined"""
         return [room for room_id in self.backend.rooms() if (room := self.backend.room(room_id))]
 
-    def invited(self, room_id: str):
+    def invited(self, room_id: str, authorised: bool):
         """
         Called if the bot has been invited to the replacement of a room: try to join without further delay
         :param room_id: the replacement room
+        :param authorised: whether the inviter is allowed to invite the bot. If not, the bot only joins if the room has been
+                           upgraded by a botmaster, and rejects the invite otherwise.
         :return:
         """
 
+        (self.__invited if authorised else self.__unauthorised_invites).add(room_id)
         # upgrades which haven't been recorded yet are started by on_sync() at the end of this sync
         for room in self.__rooms():
             if room.replacement_room == room_id:
@@ -202,8 +214,9 @@ class RoomUpgrader:
                 if not new_room_id or new_room_id == room.room_id:
                     continue
                 upgrade: dict | None = self.upgrades.get(room.room_id)
-                # a refused upgrade is only considered again if the room points to another replacement
-                if upgrade is None or (upgrade["status"] == REFUSED and upgrade["new"] != new_room_id):
+                # a refused upgrade, or one nobody has invited the bot for, is only considered again if the room points to another replacement
+                replaceable: bool = upgrade is not None and (upgrade["status"] == REFUSED or upgrade.get("needs_invite", False))
+                if upgrade is None or (replaceable and upgrade["new"] != new_room_id):
                     self.upgrades.pop(room.room_id, None)
                     self.upgrades[room.room_id] = {"new": new_room_id, "status": WAITING}
                     self.__save()
@@ -220,7 +233,7 @@ class RoomUpgrader:
         for room_id, since in list(self.__deferred_invites.items()):
             if self.is_replacement(room_id):
                 del self.__deferred_invites[room_id]
-                self.invited(room_id)
+                self.invited(room_id, authorised=False)
             elif time() - since >= INVITE_GRACE_SECONDS:
                 del self.__deferred_invites[room_id]
                 if room_id not in self.backend.rooms():
@@ -266,6 +279,8 @@ class RoomUpgrader:
                 return
 
             if new_room_id not in self.backend.rooms():
+                if not manual and not await self.__may_join(old_room_id, upgrade):
+                    return
                 if await self.__join(old_room_id, new_room_id):
                     # continue as soon as the room is part of a sync response
                     upgrade["joined"] = True
@@ -300,6 +315,39 @@ class RoomUpgrader:
         upgrade["status"] = DONE
         self.__save()
         logger.info(f"Moved settings of room {old_room_id} to {target}")
+
+    async def __may_join(self, old_room_id: str, upgrade: dict) -> bool:
+        """
+        Whether the bot may join the replacement of a room: anyone sharing a room with it can close that room and point to any
+        other, which mustn't get the bot into rooms only botmasters may invite it to
+        """
+
+        new_room_id: str = upgrade["new"]
+        if not self.botmasters or new_room_id in self.__invited:
+            return True
+        if not upgrade.get("needs_invite"):
+            state: RoomState | None = await self.__get_state(old_room_id)
+            if state is None:
+                self.__next_attempt[old_room_id] = time() + RETRY_SECONDS
+                return False
+            tombstone: dict = state.events.get("m.room.tombstone", {})
+            upgrader: str = tombstone.get("sender", "")
+            if upgrader in self.botmasters and tombstone.get("content", {}).get("replacement_room") == new_room_id:
+                return True
+            logger.warning(f"Not joining {new_room_id}, the replacement of {old_room_id}, without an invite by a botmaster: {upgrader} isn't one")
+            # kept, so that the room is only told once
+            upgrade["needs_invite"] = True
+            self.__save()
+            await self.__post(
+                old_room_id,
+                f"This room has been replaced by `{new_room_id}`. I only follow if one of my botmasters invites me there, as the room wasn't upgraded by one.",
+            )
+        if new_room_id in self.__unauthorised_invites:
+            # a botmaster can't invite the bot as long as there's another invite
+            self.__unauthorised_invites.discard(new_room_id)
+            logger.warning(f"Rejecting invite to {new_room_id} due to unauthorised invite.")
+            await self.backend.leave(new_room_id)
+        return False
 
     async def __refuse(self, old_room_id: str, upgrade: dict, reason: str, leave: bool = False):
         """

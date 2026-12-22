@@ -69,7 +69,7 @@ room upgrader looks for upgraded rooms.
 
 `on_invite` processes invites and decides whether to
 join the room. Invites by botmasters (or by anyone, if there are none), to direct
-chats and to the replacements of upgraded rooms are accepted, all others are
+chats and to the replacements of rooms upgraded by a botmaster are accepted, all others are
 rejected without joining. Whether a room is a direct chat is checked using its
 summary before joining, and again after joining, counting invited members too;
 the bot leaves again if the room has other members.
