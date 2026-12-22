@@ -12,7 +12,7 @@
 ## Examples
 - Examples in code and documentation (sample messages, names, quotes, test data) and release titles
   (`v<version> – <title>`, e.g. `v0.2.0 – Where we're going, we don't need passwords`) use iconic references to these,
-  or similarly nerdy works of fiction and fantasy:
+  or similarly nerdy works of fiction and fantasy. Check the titles of earlier releases, so none is used twice:
   - Alien
   - Avatar
   - Back to the Future
