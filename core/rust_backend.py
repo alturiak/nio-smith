@@ -130,7 +130,9 @@ class RustBackend(Backend):
         # the first sync after logging in as a new device has no token: its timeline holds the rooms' latest events, which
         # have been handled before or are too old, so they aren't handed over
         self.__initial_sync: bool = False
+        # whether the encryption has been set up, or trying to has failed for good, and whether it has succeeded
         self.__encryption_ready: bool = False
+        self.__encryption_set_up: bool = False
         self.__cross_signed: bool = False
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
@@ -838,6 +840,7 @@ class RustBackend(Backend):
                     # lets users verify the bot in direct chats
                     self.client.start_verification()
                     self.__run_in_background(self.__verification_reports())
+                    self.__encryption_set_up = True
                 startuplog.summarize()
                 logger.info(f"Logged in as {self.user_id}")
                 while True:
@@ -846,6 +849,8 @@ class RustBackend(Backend):
             except MatrixConnectionError as err:
                 logger.debug(f"Connection error: {err!r}", exc_info=True)
                 logger.warning(f"Unable to connect to homeserver, retrying in {RECONNECT_SECONDS}s...")
+                # tried again if it was interrupted
+                self.__encryption_ready = self.__encryption_set_up
                 await asyncio.sleep(RECONNECT_SECONDS)
             except MatrixRequestError as err:
                 if err.errcode == "M_UNKNOWN_TOKEN":
@@ -861,6 +866,8 @@ class RustBackend(Backend):
                         logger.error(f"Could not log in again: {login_error}")
                         return False
                     await self.__restore_device_keys()
+                    # tried again if it failed as the session had ended while the bot was stopped
+                    self.__encryption_ready = self.__encryption_set_up
                     continue
                 logger.error(f"Error while connected to the homeserver, trying again in {RECONNECT_SECONDS}s: {err}")
                 await asyncio.sleep(RECONNECT_SECONDS)
