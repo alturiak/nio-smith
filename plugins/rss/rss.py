@@ -1,6 +1,7 @@
 import asyncio
 import calendar
 import datetime
+import io
 import ipaddress
 import logging
 import re
@@ -370,8 +371,12 @@ async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, mod
         raise FeedError(f"no response within {FETCH_TIMEOUT_SECONDS}s") from err
     except aiohttp.ClientError as err:
         raise FeedError(f"connection failed ({type(err).__name__})") from err
+    except ValueError as err:
+        # e.g. redirected to a malformed url
+        raise FeedError(f"invalid address ({err})") from err
 
-    parsed = await asyncio.to_thread(feedparser.parse, bytes(body), response_headers={"content-location": url, "content-type": content_type})
+    # as a stream: feedparser takes bytes for the name of a file or a url first, so that a server could have it read others
+    parsed = await asyncio.to_thread(feedparser.parse, io.BytesIO(body), response_headers={"content-location": url, "content-type": content_type})
     if not parsed.get("version") and not parsed.entries:
         raise FeedError("not an RSS or Atom feed")
     return parsed, new_etag, new_modified
@@ -643,6 +648,10 @@ async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[t
                 return await fetch_feed(url, allow_private, etag, modified)
             except FeedError as err:
                 return err
+            except Exception as err:
+                # the other feeds are still checked
+                ctx.log.exception(f"Checking feed {url} failed:")
+                return FeedError(f"unexpected error ({type(err).__name__})")
 
     # the cache validators are only sent if all subscriptions of a url have the same ones, e.g. not if posting the new
     # items failed in one of the rooms: the server would answer that nothing has changed, and they'd never be posted
