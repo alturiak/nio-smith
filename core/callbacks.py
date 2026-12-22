@@ -94,22 +94,23 @@ class Callbacks(EventSink):
     async def on_invite(self, room_id: str, inviter: str, is_direct: bool) -> None:
         """
         Decides whether to join the room, which is only done if
-        - the room is the replacement of an upgraded room,
-        - the inviter is a botmaster or no botmasters are configured, or
-        - it is an invite to a direct chat with the inviter.
+        - the inviter is a botmaster or no botmasters are configured,
+        - it is an invite to a direct chat with the inviter, or
+        - the room is the replacement of a room upgraded by a botmaster.
         Unauthorised invites are rejected without joining the room.
         """
 
         logger.info(f"Got invite to {room_id} from {inviter}.")
         upgrader = self.plugin_loader.room_upgrader
+        authorised: bool = not self.config.botmasters or inviter in self.config.botmasters
 
-        if upgrader and upgrader.is_replacement(room_id):
+        if authorised and upgrader and upgrader.is_replacement(room_id):
             # joined and verified by the upgrader
-            upgrader.invited(room_id)
+            upgrader.invited(room_id, authorised=True)
 
         # joining and leaving may have to wait for the homeserver's rate limits, which must not delay the processing of the
         # sync response
-        elif not self.config.botmasters or inviter in self.config.botmasters:
+        elif authorised:
             self.__run_in_background(self.join_room(room_id))
 
         elif is_direct:

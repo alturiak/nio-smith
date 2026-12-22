@@ -143,7 +143,9 @@ async def main():
         exit(1)
 
     # has to be instantiated before the plugins, as their configuration may refer to rooms which have been upgraded
-    room_upgrader = RoomUpgrader(backend, config.store_filepath, follow=config.follow_room_upgrades, leave_old_room=config.leave_upgraded_rooms)
+    room_upgrader = RoomUpgrader(
+        backend, config.store_filepath, follow=config.follow_room_upgrades, leave_old_room=config.leave_upgraded_rooms, botmasters=config.botmasters or []
+    )
 
     plugin_loader = PluginLoader(config, backend, plugin_dirs)
     plugin_loader.load()
