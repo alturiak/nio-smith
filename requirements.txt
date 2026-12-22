@@ -19,7 +19,7 @@ pycryptodome>=3.19.1
 vodozemac>=0.9.0.post2
 # the Rust client (matrix.backend: rust), the wheel attached to the release, for Linux x86_64 only: other platforms build
 # it from source, see docs/SETUP.md. tools/release.py sets the line with each release.
-smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64"
+smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=575ee14d4477fdf8a58803ca846328e209eca966874c4dd62d7c5c13e74481a1 ; sys_platform == "linux" and platform_machine == "x86_64"
 
 # minimum versions of indirect dependencies with fixed security issues
 aiohttp>=3.14.4
