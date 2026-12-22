@@ -2542,6 +2542,13 @@ async def run(args) -> bool:
             f"project add {heart} {towel_url} good-first-issue",
             r"registered as `(\d+)`, owned by alice\.\s+Pulled 2 open issues labelled good-first-issue as ideas\.",
         )
+        await expect(
+            "project add with a repository by a user without power level",
+            carol,
+            main,
+            f"project add Tea {stamp} {towel_url}",
+            r"^Only moderators \(power level 50\) can set the repository of a project\.$",
+        )
         added = re.search(r"registered as `(\d+)`", text(events))
         pid_towel = added[1] if added else "0"
         await expect(

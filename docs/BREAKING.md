@@ -76,6 +76,10 @@ It replaces commonmark for converting the bot's messages from Markdown: install 
 (`pip install -r requirements.txt`), the bot doesn't start without it. commonmark can be uninstalled if nothing else
 needs it. Links to `javascript:`, `vbscript:`, `file:` and `data:` addresses are shown as text now.
 
+#### projects: repositories and tokens
+Only moderators (`moderator_level`) can set a project's repository. The access tokens in `tokens` are only sent over https,
+and to other ports than 443 only if they're configured for `host:port` instead of the host.
+
 #### Limits for messages
 The bot runs at most 10 commands per message, and sends texts of more than 10000 characters without converting them from
 Markdown.
