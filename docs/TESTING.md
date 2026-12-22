@@ -1005,7 +1005,7 @@ carol (power level 0) in main, one message with 5 commands `!quote_del 0` to `!q
 
 #### `long texts aren't converted from Markdown`
 
-alice in main: `!echo` with `[a](b` 3000 times, which would keep commonmark busy for 10 seconds and more.
+alice in main: `!echo` with `[a](b` 3000 times, which takes some converters of Markdown long.
 
 - Log: `core.messages [WARNING] Not converting a text of 15000 characters from Markdown, the limit is 10000`
 - Reply: the text as it is, within 5s.
@@ -1689,7 +1689,8 @@ alice in feeds: `!rss_add http://127.0.0.1:{port}/page`
 #### `rss_add of a page naming a feed`, `rss_add of a malformed redirect`
 
 alice in feeds: `!rss_add` of a page whose text is the feed's url, which mustn't be followed (`not an RSS or Atom feed`), and
-of one redirecting to an address with an invalid port (`invalid address`).
+of one redirecting to an address with an invalid port (`connection failed`, or `invalid address` if private addresses aren't
+allowed).
 
 #### `rss_add of an unsupported url`
 
@@ -3376,6 +3377,16 @@ alice upgrades upgrade to version 12 using the server's upgrade API, then invite
 After posting the moved settings, the bot leaves upgrade (`room_upgrades.leave_old_room: true`, the default).
 
 - Check: the bot's membership in upgrade becomes `leave` within 30s.
+
+#### `upgrade by non-botmaster: ...`
+
+With the late checks: carol (not a botmaster) starts a direct chat with the bot and upgrades it.
+
+- Log: `core.roomupgrade [WARNING] Not joining {new}, the replacement of {old}, without an invite by a botmaster: @carol:localhost:8481 isn't one`
+- `bot doesn't follow`: the bot isn't a member of the new room.
+- `bot rejects the invite`: carol invites the bot to the new room, its membership becomes `leave`.
+- `bot joins if a botmaster invites it`: carol invites alice, who invites the bot.
+- `settings moved after the invite`: the bot posts `This room replaces ...` to the new room.
 
 #### `dates moved to the replacement room`
 

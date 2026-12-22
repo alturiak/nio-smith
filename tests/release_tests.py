@@ -1605,7 +1605,7 @@ async def run(args) -> bool:
         check("at most 10 commands per message", {text([e]) for e in events} == {f"limit {n}" for n in range(10)}, text(events))
         events = await carol.ask(main, "\n\n".join(f"{p}quote_del {n}" for n in range(5)), wait=NO_REPLY_WAIT, count=5)
         check("power level not met: told once per message", text(events) == "Required power level for command quote_del 0 not met", text(events))
-        # takes commonmark 10s and more, unless it isn't converted
+        # crafted to take converters of Markdown long
         started: float = time.monotonic()
         events = await alice.ask(main, f"{p}echo {'[a](b' * 3000}", wait=30)
         check("long texts aren't converted from Markdown", text(events) == "[a](b" * 3000 and time.monotonic() - started < 5, text(events)[:100])
@@ -2018,7 +2018,11 @@ async def run(args) -> bool:
             "rss_add of a page naming a feed", alice, feeds, f"rss_add {feed_server.url}/file", r"^Could not subscribe to .*/file: not an RSS or Atom feed$"
         )
         await expect(
-            "rss_add of a malformed redirect", alice, feeds, f"rss_add {feed_server.url}/redirect", r"^Could not subscribe to .*/redirect: invalid address"
+            "rss_add of a malformed redirect",
+            alice,
+            feeds,
+            f"rss_add {feed_server.url}/redirect",
+            r"^Could not subscribe to .*/redirect: (invalid address|connection failed)",
         )
         await expect(
             "rss_add of an unsupported url",
@@ -3022,6 +3026,29 @@ async def run(args) -> bool:
             ok = await wait_for(lambda: carol.is_member(group, bot, "leave"), wait=100)
             check("invite to group room by non-botmaster rejected", ok, await carol.membership(group, bot) or "")
 
+        async def late_upgrade():
+            """A room upgraded by somebody who isn't a botmaster: the bot only follows once a botmaster invites it"""
+
+            old: str = await carol.create_room("", [bot], is_direct=True, room_version="11")
+            await wait_for(lambda: carol.is_member(old, bot, "join"), wait=MEMBERSHIP_WAIT)
+            new: str = await carol.upgrade_room(old, "11")
+            line: str = f"Not joining {new}, the replacement of {old}, without an invite by a botmaster: {carol.user_id} isn't one"
+
+            async def logged() -> bool:
+                with open(environment.bot_output) as f:
+                    return line in f.read()
+
+            check("upgrade by non-botmaster: bot doesn't follow", await wait_for(logged, wait=30) and not await carol.is_member(new, bot, "join"), line)
+            await carol.client.room_invite(new, bot)
+            ok = await wait_for(lambda: carol.is_member(new, bot, "leave"), wait=30)
+            check("upgrade by non-botmaster: bot rejects the invite", ok, await carol.membership(new, bot) or "")
+            await carol.client.room_invite(new, alice.user_id)
+            await alice.join(new)
+            await alice.client.room_invite(new, bot)
+            check("upgrade by non-botmaster: bot joins if a botmaster invites it", await wait_for(lambda: carol.is_member(new, bot, "join"), wait=30))
+            ok = await wait_for(lambda: as_awaitable(any(r == new and "This room replaces" in text([e]) for r, e in carol.received)), wait=30)
+            check("upgrade by non-botmaster: settings moved after the invite", ok)
+
         async def late_rss():
             async def feed_posted() -> bool:
                 pattern = (
@@ -3132,7 +3159,7 @@ async def run(args) -> bool:
             ok = "Build a hyperdrive" not in text(events) and "*1 resolved idea not shown" in text(events)
             check("resolved pulled ideas stay resolved", ok, text(events))
 
-        await asyncio.gather(late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects())
+        await asyncio.gather(late_upgrade(), late_dates(), late_invite(), late_rss(), late_uptimerobot(), late_projects())
 
         # --- what 1.0.0 refuses since matrix-nio is gone
         await removed_matrix_nio(check, environment)
