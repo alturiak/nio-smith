@@ -8,9 +8,10 @@ import io
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from html.parser import HTMLParser
 from io import StringIO
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import unquote
 
 import commonmark
@@ -20,6 +21,14 @@ from core.backend import Backend
 from smith_api.errors import MatrixRequestError
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+# The time commonmark takes grows with the square of the length for some texts, and users decide about parts of the bot's
+# messages: longer texts are sent as they are, instead of converting them from Markdown
+MAX_MARKDOWN_LENGTH: int = 10_000
+# longer texts are converted in the background (in_background()), shorter ones take 0.1s at most
+MAX_BLOCKING_LENGTH: int = 1000
 
 # the key of a message's content under which plugins attach JSON values to the bot's messages, by plugin name, e.g. the item
 # a message shows for commands replying to it (smith_api: send(ref=), Message.ref)
@@ -65,9 +74,9 @@ class MLStripper(HTMLParser):
         return self.text.getvalue()
 
 
-def strip_tags(html):
+def strip_tags(text):
     s = MLStripper()
-    s.feed(html)
+    s.feed(text)
     return s.get_data()
 
 
@@ -89,6 +98,27 @@ def mentions(formatted_body: str, room: bool = False, users: bool = True) -> dic
     return result
 
 
+def to_html(text: str) -> str:
+    """
+    :param text: Markdown
+    :return: the HTML, texts longer than MAX_MARKDOWN_LENGTH only with their line breaks. HTML is kept as it is, like
+             commonmark does
+    """
+
+    if len(text) > MAX_MARKDOWN_LENGTH:
+        logger.warning(f"Not converting a text of {len(text)} characters from Markdown, the limit is {MAX_MARKDOWN_LENGTH}")
+        return text if text.lstrip().startswith("<") else text.replace("\n", "<br>\n")
+    return commonmark.commonmark(text)
+
+
+async def in_background(function: Callable[..., T], text: str, *args: Any) -> T:
+    """Call a function converting a text, in a thread if it's long, so that the bot goes on with everything else meanwhile"""
+
+    if len(text) + sum(len(arg) for arg in args if isinstance(arg, str)) <= MAX_BLOCKING_LENGTH:
+        return function(text, *args)
+    return await asyncio.to_thread(function, text, *args)
+
+
 def expandable_body(header: str, body: str) -> str:
     """
     HTML of a message of which only a part is shown until it's expanded
@@ -97,7 +127,7 @@ def expandable_body(header: str, body: str) -> str:
     :return: the HTML
     """
 
-    return f"<details><summary>{commonmark.commonmark(header)}</summary><br>{commonmark.commonmark(body)}</details>"
+    return f"<details><summary>{to_html(header)}</summary><br>{to_html(body)}</details>"
 
 
 def text_content(
@@ -123,7 +153,7 @@ def text_content(
     :param ref: what plugins attach to it, by plugin name (REF_KEY)
     """
 
-    formatted: str = commonmark.commonmark(text) if markdown else text
+    formatted: str = to_html(text) if markdown else text
     content: dict = {
         "msgtype": msgtype or ("m.notice" if notice else "m.text"),
         "body": strip_tags(text),
@@ -162,7 +192,7 @@ def replacement_content(
         "msgtype": message_type,
         "format": "org.matrix.custom.html",
         "body": strip_tags(text),
-        "formatted_body": commonmark.commonmark(text),
+        "formatted_body": to_html(text),
     }
     # the new content replaces the original one: what plugins attached is kept
     current_ref: Any = current_content.get(REF_KEY)
@@ -218,7 +248,7 @@ async def send_text(
     :raises MatrixRequestError: if it couldn't be sent
     """
 
-    content: dict = text_content(text, notice, markdown, link_previews, mention_room, msgtype, mention_users, ref)
+    content: dict = await in_background(text_content, text, notice, markdown, link_previews, mention_room, msgtype, mention_users, ref)
     return await backend.send(room_id, "m.room.message", content)
 
 
@@ -283,7 +313,9 @@ async def edit_text(
     if not original or not events.content(original):
         return None
     current: dict = await latest_content(backend, room_id, original)
-    content: dict | None = replacement_content(event_id, text, message_type, link_previews, mention_room, mention_users, current, ref)
+    content: dict | None = await in_background(
+        lambda new: replacement_content(event_id, new, message_type, link_previews, mention_room, mention_users, current, ref), text
+    )
     if content is None:
         return None
     return await backend.send(room_id, "m.room.message", content)
@@ -346,7 +378,7 @@ async def send_image(backend: Backend, room_id: str, image: Any, caption: str = 
                 "filename": filename,
                 "body": strip_tags(caption),
                 "format": "org.matrix.custom.html",
-                "formatted_body": commonmark.commonmark(caption) if markdown else caption,
+                "formatted_body": await in_background(to_html, caption) if markdown else caption,
             }
         )
         content["m.mentions"] = mentions(content["formatted_body"])
