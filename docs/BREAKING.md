@@ -50,6 +50,50 @@ of the plugin kept in a plugin folder of your own (`--plugin-dir`) won't load an
 removed.
 
 ### v0.3.0 (2026-12-23)
+#### Security fixes that change what users can do
+- `!youtube`, `!federation_update` and `!federation global` need power level 50 (`power_level` in the plugins'
+  configurations).
+- Commands, clicks on buttons, direct chats and invites are limited per user, see `limits` in `sample.config.yaml`. Set them to
+  0 for the behaviour before.
+- The bot leaves direct chats others are invited to later, if `matrix.botmasters` is set. This only applies to direct
+  chats it joins from this version on.
+- Plugin sample is only loaded if `plugins.allowlist` names it.
+- Users the bot has verified whose identity changes are ignored in encrypted rooms until they verify it again.
+- `storage.store_passphrase` also encrypts the recovery key and the bot's session. Earlier versions can't read them: going back
+  needs a new login and `matrix.recovery_key`. `main.py --show-recovery-key` shows the key.
+- The recovery key and the texts of messages aren't logged anymore, and all files the bot writes are only readable for its
+  own user, including the log file.
+
+#### Plugin manage_bot: not loaded without rooms
+An empty `manage_bot_rooms` offered its commands everywhere, also in direct chats, where everyone is an admin. List at least
+one room.
+
+#### Plugin federation_status: private addresses
+Servers on private and other non-public addresses are only checked with `allow_private_addresses: true`. Set it if your
+homeserver has such an address in the bot's network, it's reported as offline otherwise.
+
+#### Plugin dates: birthdays
+Adding a birthday that's stored already needs the permission to change it. The whole room is only notified (`@room`) of
+birthdays the birthday person or a user with `power_level` has added, not of those stored before the plugin kept who added
+them: they have to be added again for that.
+
+#### Plugins quote and projects: sharing with other rooms
+`!quote_share` needs power level 50 in the other room too, `!project share` the power level of its moderators.
+
+#### Plugins echo and pick: answers are notices
+Other bots don't react to notices, so nobody can use the bot to send them commands. Markdown in the text is shown as it is.
+
+#### Data of the old plugin interface
+Data is only read if it consists of objects of the plugins' own classes, dates, times and simple values, as other classes
+could run code. This is the case for all bundled plugins. The same goes for plugins of
+your own using the old interface: for the state, only functions of plugins are restored besides that. A file with anything
+else is kept as a copy, named in the log, and the plugin starts without it.
+
+#### Mentions in plugins
+Only links made with `User.link()`, `Member.link()` or `user_link()` mention users, links to matrix.to in other text don't
+anymore, e.g. in text from users or websites. See
+[Text from users and websites](PLUGINS.md#text-from-users-and-websites).
+
 #### The bot always runs on matrix-rust-sdk
 `matrix.backend: nio` is ignored, with a warning at every start: a bot kept on matrix-nio with it moves to
 matrix-rust-sdk on its first start, once, as bots without the option have since v0.2.0. It takes over the bot's

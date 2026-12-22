@@ -46,6 +46,13 @@ To install all plugin requirements (specified in each plugin's `requirements.txt
 find plugins -name requirements.txt -exec pip install -r {} \;
 ```
 
+To install exactly the packages the release was tested with instead, those of the bot and of all bundled plugins, checking
+their checksums (Linux x86_64 and aarch64, Python 3.13 and 3.14):
+
+```
+pip install --require-hashes -r requirements.lock
+```
+
 ### `smith_matrix`
 
 The bot's Matrix client on matrix-rust-sdk is the Python module
@@ -91,14 +98,38 @@ Edit the config file. The `matrix` section must be modified at least.
 ### Recovery key
 
 With encryption enabled, the bot backs up its keys on the homeserver (`matrix.key_backup`), encrypted with a recovery
-key, which it creates on its first start, logs once and saves in its store as `recovery_key`:
+key, which it creates on its first start and saves in its store as `recovery_key`:
 ```
-Created the recovery key of @bot:example.org: EsTc ... - with it, the bot's keys can be restored ...
+Created the recovery key of @bot:example.org in /home/bot/store/recovery_key: with it, the bot's keys can be restored ...
 ```
 Keep a copy outside the store, e.g. in a password manager. If the store is lost, set it as `matrix.recovery_key`: the
 bot restores its cross-signing keys from secret storage with it, so that users don't have to verify it again, and keeps
 using its backup instead of replacing it. It restores its room keys from the backup as well, keeping the bot's encrypted
 history.
+
+If `storage.store_passphrase` is set, the file is encrypted with it: show the key with
+`python main.py --show-recovery-key`, with the same configuration as the bot. The passphrase also encrypts the bot's session
+(`rust/session.json`). Without a passphrase, whoever can read the store has the bot's keys and session.
+
+### Who can use the bot
+- `matrix.botmasters` limits who can have the bot join rooms, not who can use it: everyone in a room it's in can, and
+  direct chats are accepted from anyone, unless others are invited to them. In a direct chat, everyone has the power level
+  of an admin: restrict commands to rooms in the plugins' configuration if that matters.
+- `limits` in `config.yaml` limits the commands, direct chats and invites of a single user.
+- All plugins found are loaded, unless `plugins.allowlist` names those to load, or `plugins.denylist` others. Some send
+  what users write or link to other services, see their READMEs. A new release may bring new plugins.
+
+### Verifying the bot
+The bot can't compare emoji: it posts those it sees and confirms the verification by itself, so it's the user who has to
+compare them. That protects the user against someone pretending to be the bot, not the bot against someone pretending to be
+the user. The bot trusts every device cross-signed by its owner anyway, whether verified or not. To be sure without emoji,
+compare the bot's master key, which it logs when it's created, with the one your client shows.
+
+If the identity of a user the bot has verified changes, e.g. as they have reset it, the bot ignores their messages in
+encrypted rooms until they verify it again, and logs a warning
+([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)). Reactions some clients send unencrypted are
+accepted even in encrypted rooms, although nothing proves who sent them: set `matrix.accept_unencrypted_reactions: false` if
+that matters more to you than buttons working for users of these clients.
 
 ### Homeservers using OAuth 2.0
 

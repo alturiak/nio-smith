@@ -48,6 +48,25 @@ set (see `docs/SETUP.md`, "Switching to matrix-rust-sdk").
 What the backend keeps about rate limits: one queue per kind of request, so that retries don't compete, and whether a
 kind has been rate-limited within the last minute (`Backend.rate_limited`).
 
+#### `core/limits.py`
+
+How often a single user may have the bot do something, e.g. run commands (`Limiter`), used by `core/callbacks.py`.
+
+#### `core/webfetch.py`
+
+Fetches images from addresses users or websites decide about: only public ones, checked for each redirect and by the name
+resolution of the connection itself, and up to a maximum size.
+
+#### `core/legacydata.py`
+
+Reads data and state of the old plugin interface (jsonpickle): only the plugins' own classes, dates and times, nothing that
+would run code.
+
+#### `core/storedjson.py`
+
+Small values the bot keeps next to its store: the direct chats joined without a botmaster (`direct_chats.json`), and the
+users whose identity has changed (`changed_identities.json`).
+
 #### `core/events.py`
 
 Converts events as JSON to the types of `smith_api` (`Message`, `Reaction`, `Edit`), and tells edits apart, for every

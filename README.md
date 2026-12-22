@@ -35,7 +35,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 - ✔ the bot's device keys go with its encrypted to-device messages
   ([MSC4147](https://github.com/matrix-org/matrix-spec-proposals/pull/4147))
 - ✔ key backup, on by default: the bot backs up its cross-signing keys and room keys on the homeserver (secret storage
-  and server-side key backup), encrypted with a recovery key it creates and logs once (`matrix.key_backup`,
+  and server-side key backup), encrypted with a recovery key it creates (`matrix.key_backup`,
   `matrix.recovery_key`)
 - ✔ recovery of the cross-signing keys: if they're lost with the store directory, the bot restores them from secret
   storage with its recovery key (`matrix.recovery_key`), instead of replacing them

@@ -117,6 +117,8 @@ FEDERATION_TESTER_PORT = 8492
 # credentials of plugins which don't load without any. The tests don't use the services they're for
 DUMMY_CREDENTIAL = "release-tests"
 
+# the options of setup and release_tests.py for them, saved in the environment
+SERVED_PORTS: dict[str, int] = {"uptimerobot_port": UPTIMEROBOT_PORT, "frontends_port": FRONTENDS_PORT, "federation_tester_port": FEDERATION_TESTER_PORT}
 # plugin files that are kept in the copy: data and configuration of the test environment (except the samples, which are
 # copied along with the code)
 KEEP_PATTERNS = ["*.json", "*.json.bak.*", "*.yaml"]
@@ -253,6 +255,10 @@ class Environment:
 
     def server_name(self, i: int) -> str:
         return f"localhost:{self.settings[f'hs{i}_federation_port']}"
+
+    def served_port(self, name: str) -> int:
+        """The port of a service release_tests.py serves for the plugins"""
+        return self.settings.get(name, SERVED_PORTS[name])
 
     def client_url(self, i: int) -> str:
         return f"http://localhost:{self.settings[f'hs{i}_client_port']}"
@@ -617,6 +623,8 @@ class Environment:
         config["command_prefix"] = "!"
         # relative to the environment's directory, in which the bot is started
         config["storage"].update({"store_filepath": "./store"})
+        if self.settings.get("store_passphrase"):
+            config["storage"]["store_passphrase"] = self.settings["store_passphrase"]
         # no longer used by the bot
         config["storage"].pop("database_filepath", None)
         # checked by the room upgrade tests, environments set up before it became the default have it disabled
@@ -628,6 +636,11 @@ class Environment:
         # Google Translate refuses the bot's requests since 2026-12-22 (429), further ones could make it worse: not loaded
         # until that's solved. Together with TEST_TRANSLATE in release_tests.py
         config["plugins"]["denylist"].append("translate")
+        # sample is only loaded if it's allowed by name, which leaves out all plugins that aren't
+        plugin_dirs: list[str] = [os.path.join(REPO, "plugins"), os.path.join(self.dir, OLD_PLUGINS_DIR)]
+        config["plugins"]["allowlist"] = sorted({name for path in plugin_dirs if os.path.isdir(path) for name in os.listdir(path)})
+        # the tests send more than any user does, their limits are checked in unit_tests.py
+        config["limits"] = {"commands_per_minute": 0, "direct_chats_per_user": 0, "invites_per_hour": 0}
         with open(config_path, "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
@@ -637,7 +650,9 @@ class Environment:
         its cross-signing keys, as the release tests start it with a new store each time
         """
 
-        self.configure_extra_bot(OAUTH_BOT_DIR, user_id=self.oauth_bot_id, login="device_code", homeserver_url=self.client_url(3), device_name="nio-smith-oauth")
+        self.configure_extra_bot(
+            OAUTH_BOT_DIR, user_id=self.oauth_bot_id, login="device_code", homeserver_url=self.client_url(3), device_name="nio-smith-oauth"
+        )
 
     def configure_extra_bot(self, folder: str, **matrix):
         """
@@ -658,6 +673,27 @@ class Environment:
         config["logging"] = {"level": "INFO", "file_logging": {"enabled": False}, "console_logging": {"enabled": True}}
         with open(os.path.join(self.dir, folder, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
+
+    def admin_room(self) -> str:
+        """The room the bot is managed from, created by alice, with the bot and carol, once per environment"""
+
+        path = os.path.join(self.dir, "admin_room")
+        if os.path.exists(path):
+            with open(path) as f:
+                return f.read().strip()
+
+        def request(api: str, content: dict, token: str = "") -> dict:
+            headers = {"Content-Type": "application/json"} | ({"Authorization": f"Bearer {token}"} if token else {})
+            with urllib.request.urlopen(urllib.request.Request(self.client_url(1) + api, json.dumps(content).encode(), headers), timeout=30) as response:
+                return json.load(response)
+
+        login = request("/_matrix/client/v3/login", {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": "alice"}, "password": "alice"})
+        invited = [self.bot_id, f"@carol:{self.server_name(1)}"]
+        room_id = request("/_matrix/client/v3/createRoom", {"name": "admin", "invite": invited}, login["access_token"])["room_id"]
+        request("/_matrix/client/v3/logout", {}, login["access_token"])
+        with open(path, "w") as f:
+            f.write(room_id)
+        return room_id
 
     def __configure_plugins(self):
         """
@@ -686,9 +722,6 @@ class Environment:
                 with open(config_path, "w") as f:
                     yaml.safe_dump({key: value for key, value in config.items() if key not in names}, f, sort_keys=False)
 
-        # the rooms are created by each run, so the commands aren't restricted to any room. They still need power level
-        # 100, which alice has as the creator of the rooms
-        configure("manage_bot", {"manage_bot_rooms": []})
         # alice's special item always reaches level 11, which links her with her name in upper case
         configure("meter", {"special_items": [["it", "wimdy"], ["alice", "wimdy"]]})
         # the reminders of dates added for today are checked right away, whenever the tests run, and birthday persons are
@@ -705,15 +738,23 @@ class Environment:
         # the tests serve the API of UptimeRobot's status pages, release_tests.py --uptimerobot-port
         # checked every 30 seconds, the shortest interval the plugin loader runs timers at, so the checks of outages and
         # recoveries wait less
-        configure("uptimerobot", {"base_url": f"http://127.0.0.1:{UPTIMEROBOT_PORT}", "check_interval": 0.5})
+        configure("uptimerobot", {"base_url": f"http://127.0.0.1:{self.served_port('uptimerobot_port')}", "check_interval": 0.5})
         # the homeservers' certificates are self-signed, as for federation between them. The tests serve the federation
         # tester, release_tests.py --federation-tester-port
-        configure("federation_status", {"verify_certificates": False, "federation_tester_url": f"http://127.0.0.1:{FEDERATION_TESTER_PORT}"})
+        configure(
+            "federation_status",
+            {
+                "verify_certificates": False,
+                "allow_private_addresses": True,
+                "federation_tester_url": f"http://127.0.0.1:{self.served_port('federation_tester_port')}",
+            },
+        )
         # the tests serve the frontends, release_tests.py --frontends-port
-        frontends = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("fast", "slow", "hanging")]
-        down = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("down", "offline", "blocked")]
-        without_content = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("error", "missing")]
-        unmarked = [f"http://127.0.0.1:{FRONTENDS_PORT}/{name}" for name in ("tarpit", "botcheck")]
+        frontends_port: int = self.served_port("frontends_port")
+        frontends = [f"http://127.0.0.1:{frontends_port}/{name}" for name in ("fast", "slow", "hanging")]
+        down = [f"http://127.0.0.1:{frontends_port}/{name}" for name in ("down", "offline", "blocked")]
+        without_content = [f"http://127.0.0.1:{frontends_port}/{name}" for name in ("error", "missing")]
+        unmarked = [f"http://127.0.0.1:{frontends_port}/{name}" for name in ("tarpit", "botcheck")]
         configure(
             "friendly_frontends",
             {
@@ -1284,6 +1325,9 @@ class Environment:
         self.plant_old_songlinks_state()
         self.plant_old_plugins()
         self.start_homeservers()
+        # the only room which isn't created by each run: manage_bot isn't loaded without one
+        with open(os.path.join(self.dir, "plugins", "manage_bot", "manage_bot.yaml"), "w") as f:
+            yaml.safe_dump({"manage_bot_rooms": [self.admin_room()]}, f)
         self.start_bot()
         log(f"Run the tests with: {self.test_command()}")
 
@@ -1447,6 +1491,7 @@ class Environment:
                 f"--bot {self.bot_id}",
                 f"--hs1 {self.client_url(1)} --hs1-name {self.server_name(1)}",
                 f"--hs2 {self.client_url(2)} --hs2-name {self.server_name(2)}",
+                *(f"--{name.replace('_', '-')} {self.served_port(name)}" for name in SERVED_PORTS),
             ]
         )
 
@@ -1465,6 +1510,9 @@ def main():
     group.add_argument("--hs3-federation-port", type=int, default=8483, help="also part of hs3's server name (default: %(default)s)")
     group.add_argument("--mas-port", type=int, default=8493, help="MAS, hs3's OAuth 2.0 server (default: %(default)s)")
     group.add_argument("--postgres-port", type=int, default=8494, help="MAS's PostgreSQL cluster, only on its Unix socket (default: %(default)s)")
+    for name, port in SERVED_PORTS.items():
+        group.add_argument(f"--{name.replace('_', '-')}", type=int, default=port, help="served by the tests for the plugins (default: %(default)s)")
+    group.add_argument("--store-passphrase", help="the bot's storage.store_passphrase, only for a new environment (default: none)")
     group.add_argument("--mas-version", default=MAS_VERSION, help="MAS version to download (default: %(default)s)")
     group = parser.add_argument_group("start only, kept in the bot's configuration for later starts")
     group.add_argument("--key-backup", choices=["on", "off"], help="matrix.key_backup (default: as before, initially on)")
@@ -1486,7 +1534,9 @@ def main():
             "hs3_federation_port": args.hs3_federation_port,
             "mas_port": args.mas_port,
             "postgres_port": args.postgres_port,
+            **{name: getattr(args, name) for name in SERVED_PORTS},
             "mas_version": args.mas_version,
+            **({"store_passphrase": args.store_passphrase} if args.store_passphrase else {}),
         }
         # the server names are part of all ids and can't be changed once the servers have been created
         for key in ("hs1_federation_port", "hs2_federation_port", "hs3_federation_port"):
