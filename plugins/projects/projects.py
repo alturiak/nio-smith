@@ -6,6 +6,7 @@ or Forgejo repository, whose thumbs-up count as votes too. Projects can be share
 import asyncio
 import datetime
 import ipaddress
+import json
 import re
 import socket
 from dataclasses import dataclass, field
@@ -24,11 +25,11 @@ class Config:
 
     # minutes between automatic pulls of the projects' repositories, at least 1, 0 to pull only with `project pull`
     check_interval: float = 60
-    # power level of moderators, who can change a project's owner and remove projects and ideas
+    # power level of moderators, who can set repositories, change a project's owner and remove projects and ideas
     moderator_level: int = item(default=50, old_names=["power_level"])
     # most open issues pulled per repository
     max_issues: int = 100
-    # access tokens by host name, for private repositories and GitHub's rate limits, e.g. {"github.com": "ghp_..."}
+    # access tokens by host name, or host:port for other ports than 443, only sent over https, for private repositories and GitHub's rate limits, e.g. {"github.com": "ghp_..."}
     tokens: dict[str, str] = field(default_factory=dict)
     # allow repositories on loopback, private and other non-public addresses, e.g. in the bot's own network
     allow_private_addresses: bool = False
@@ -45,6 +46,9 @@ plugin = Plugin(
 FETCH_TIMEOUT_SECONDS: int = 20
 PAGE_SIZE: int = 50
 PARALLEL_REQUESTS: int = 5
+MAX_RESPONSE_BYTES: int = 10 * 1024 * 1024
+MAX_EXTRA_PAGES: int = 20
+"""pages of issues read beyond those max_issues needs: GitHub lists pull requests among them, which are left out"""
 USER_AGENT: str = "nio-smith projects plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 
 VOTE_REACTION: str = "👍"
@@ -424,6 +428,12 @@ async def is_moderator(ctx: CommandContext) -> bool:
     return await ctx.room.power_level(ctx.sender.id) >= ctx.config.moderator_level
 
 
+async def require_moderator_for_repo(ctx: CommandContext):
+    """The bot sends requests to the repository's host, possibly with a configured token"""
+    if not await is_moderator(ctx):
+        raise UserError(f"Only moderators (power level {ctx.config.moderator_level}) can set the repository of a project.")
+
+
 # --- repositories
 
 
@@ -437,7 +447,12 @@ def parse_repo(url: str) -> tuple[str, str, str, str]:
     :raises UserError: if it isn't the url of a repository
     """
 
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        # raises ValueError if it isn't a port number
+        parts.port
+    except ValueError as err:
+        raise UserError(f"{escape(url)} isn't a valid url.") from err
     path: list[str] = [part for part in parts.path.split("/") if part]
     if parts.scheme not in ("http", "https") or not parts.hostname or len(path) != 2:
         raise UserError(f"{escape(url)} isn't the url of a GitHub or Forgejo repository, e.g. `https://github.com/owner/repository`.")
@@ -472,6 +487,23 @@ async def check_address(url: str, allow_private: bool):
             raise RepoError(f"{parts.hostname} is not a public address")
 
 
+class PublicResolver(aiohttp.ThreadedResolver):
+    """
+    Resolves host names for connections, refusing non-public addresses: check_address() resolves the name separately, a server
+    could give it another address than the connection
+    """
+
+    async def resolve(self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET) -> list[Any]:
+        results = await super().resolve(host, port, family)
+        if not all(ipaddress.ip_address(result["host"].split("%")[0]).is_global for result in results):
+            raise OSError(f"{host} is not a public address")
+        return results
+
+
+def connector(allow_private: bool) -> aiohttp.TCPConnector:
+    return aiohttp.TCPConnector() if allow_private else aiohttp.TCPConnector(resolver=PublicResolver())
+
+
 async def get_json(session: aiohttp.ClientSession, url: str, allow_private: bool):
     await check_address(url, allow_private)
     try:
@@ -480,13 +512,34 @@ async def get_json(session: aiohttp.ClientSession, url: str, allow_private: bool
                 raise RepoError("repository not found")
             if response.status != 200:
                 raise RepoError(f"HTTP status {response.status}")
-            return await response.json(content_type=None)
+            body: bytearray = bytearray()
+            async for chunk in response.content.iter_chunked(64 * 1024):
+                body += chunk
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise RepoError(f"the answer is larger than {MAX_RESPONSE_BYTES // 1024 // 1024} MiB")
+            return json.loads(body)
     except TimeoutError as err:
         raise RepoError(f"no response within {FETCH_TIMEOUT_SECONDS}s") from err
     except aiohttp.ClientError as err:
         raise RepoError(f"connection failed ({type(err).__name__})") from err
-    except ValueError as err:
+    except (ValueError, RecursionError) as err:
         raise RepoError("the answer isn't JSON") from err
+
+
+def repo_token(config: Config, kind: str, base: str) -> str | None:
+    """
+    The access token for a repository's host, which users choose: it's only sent encrypted, and to other ports than the
+    default one only if it's configured for them ("host:port")
+    """
+
+    parts = urlsplit(base)
+    host: str = parts.hostname or ""
+    if kind == "github":
+        # always asked at https://api.github.com
+        return config.tokens.get(host)
+    if parts.scheme != "https":
+        return None
+    return config.tokens.get(host if parts.port in (None, 443) else f"{host}:{parts.port}")
 
 
 def repo_session(config: Config, repo: str) -> tuple[str, str, aiohttp.ClientSession]:
@@ -496,12 +549,15 @@ def repo_session(config: Config, repo: str) -> tuple[str, str, aiohttp.ClientSes
     """
 
     kind, base, owner, name = parse_repo(repo)
-    host: str = urlsplit(base).hostname or ""
     headers: dict[str, str] = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    if token := config.tokens.get(host):
+    if token := repo_token(config, kind, base):
         headers["Authorization"] = f"token {token}"
     api: str = f"https://api.github.com/repos/{quote(owner)}/{quote(name)}" if kind == "github" else f"{base}/api/v1/repos/{quote(owner)}/{quote(name)}"
-    return kind, api, aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers)
+    return (
+        kind,
+        api,
+        aiohttp.ClientSession(connector=connector(config.allow_private_addresses), timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers),
+    )
 
 
 async def fetch_closed(config: Config, repo: str, numbers: list[int]) -> dict[int, str]:
@@ -545,7 +601,7 @@ async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]
     issues: dict[int, dict] = {}
     async with session:
         page: int = 1
-        while len(issues) < config.max_issues:
+        while len(issues) < config.max_issues and page <= config.max_issues // PAGE_SIZE + MAX_EXTRA_PAGES:
             if kind == "github":
                 url: str = f"{api}/issues?state=open&per_page={PAGE_SIZE}&page={page}{filtered}"
             else:
@@ -745,6 +801,7 @@ async def project_add(ctx: CommandContext, words: list[str]):
     if any(found["name"].lower() == name.lower() for found in visible_projects(store, ctx.room.id).values()):
         raise UserError(f"This room has a project named {escape(name)} already.")
     if repo:
+        await require_moderator_for_repo(ctx)
         repo = normalized_repo(repo)
     pid: str = str(store["next_id"])
     store["next_id"] += 1
@@ -847,6 +904,8 @@ async def project_repo(ctx: CommandContext, words: list[str]):
     pid, found = find_project(store, ctx.room.id, words[0])
     require_owner(ctx, found, "change its repository")
     repo: str = words[1] if len(words) > 1 else ""
+    if repo:
+        await require_moderator_for_repo(ctx)
     found["repo"], found["label"] = (normalized_repo(repo), " ".join(words[2:])) if repo else ("", "")
     found.pop("pull", None)
     await store_store(ctx, store)

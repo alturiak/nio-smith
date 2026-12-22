@@ -100,7 +100,7 @@ Manage the projects of this room, with the actions below. Without one, the usage
 
 #### project add
 Usage: `!project add <name> [<repository url> [<label>]]`  
-Register a project in this room, owned by you, optionally with a repository whose open issues (with the label) are
+Register a project in this room, owned by you, optionally (moderators only) with a repository whose open issues (with the label) are
 pulled as ideas.
 
 Example: `!project add Flux Capacitor`
@@ -139,7 +139,7 @@ Example: `!project owner flux Doc`
 #### project repo
 Usage: `!project repo <project> [<repository url> [<label>]]`  
 Set the repository of a project and the label of the issues pulled from it, and pull them; without a url, remove the
-repository (owner only). Ideas pulled before are kept.
+repository (owner only, who has to be a moderator to set one). Ideas pulled before are kept.
 
 #### project pull
 Usage: `!project pull <project> [<label>]`  
@@ -171,7 +171,9 @@ Example: `!project unshare flux #lambda:example.org`
 - `moderator_level`: power level of moderators, who change owners and remove any project or idea (default: 50)
 - `max_issues`: most open issues pulled per repository (default: 100)
 - `tokens`: access tokens by host name, for private repositories and GitHub's rate limits, e.g.
-  `{"github.com": "ghp_..."}`
+  `{"github.com": "ghp_..."}`. They're only sent over https, to other ports than 443 only with `host:port` as the name.
+  Everyone who is a moderator of a room with the bot, which includes direct chats, can have it post the issues of any
+  repository a token gives access to.
 - `allow_private_addresses`: allow repositories on loopback, private and other non-public addresses (default: false).
   The issues are posted to rooms, so by default the bot refuses urls that would let users read services in its own
   network.
