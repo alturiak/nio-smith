@@ -3,20 +3,25 @@ Helps preparing a release: sets the version everywhere, builds the wheels of the
 image and the Debian packages, and attaches wheels and packages to the release on code.pack.rocks.
 
     python3 tools/release.py version 1.0.0   # set the version for the release commit
+    python3 tools/release.py lock            # resolve the Python packages again, into requirements.lock
     python3 tools/release.py wheel           # build the wheels into dist/, from the release commit, and set their checksums
     python3 tools/release.py image           # build the container image nio-smith:<version> for all architectures
     python3 tools/release.py deb             # build the Debian packages into dist/
     python3 tools/release.py push            # publish the container image and the APT packages
     python3 tools/release.py upload v1.0.0   # attach wheels and packages to the release (draft or published) of the tag
 
-All of them take `--arch x86_64` or `--arch aarch64` for only one architecture, except `version` and `upload`.
+All of them take `--arch x86_64` or `--arch aarch64` for only one architecture, except `version`, `lock` and `upload`.
 
 `version` sets the version in pyproject.toml (the bot's), rust/Cargo.toml and rust/Cargo.lock (the module's, which has
 to match the bot's), the URLs of the wheels in requirements.txt and pyproject.toml, and the tag in docs/SETUP.md.
 
+`lock` resolves the newest versions of all packages the bot and its bundled plugins require, for the versions in PYTHONS on
+Linux x86_64 and aarch64, and writes them to requirements.lock with the checksums of all their files on PyPI. `image` and
+`deb` install exactly these. Run the release tests with them.
+
 `wheel` builds abi3 wheels for Python 3.13 and later on Linux x86_64 and aarch64 (manylinux_2_28, glibc 2.28 and later)
 with maturin in its container (ghcr.io/pyo3/maturin) under Podman, for aarch64 with zig as the cross compiler, and checks
-that they import with the version of the bot. It adds their SHA-256 checksums to their URLs in requirements.txt, which pip
+that they import with the version of the bot. It adds their SHA-256 checksums to their URLs in requirements.txt and requirements.lock, which pip
 checks when installing them: commit that before tagging the release. Cargo's downloads are kept in the Podman volume
 `nio-smith-cargo`, its build in rust/target/manylinux.
 
@@ -61,6 +66,7 @@ APT_COMPONENT: str = "main"
 MAINTAINER: str = "alturiak <alturiak@code.pack.rocks>"
 RELEASE_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/tag/v{version}"
 PACKAGING: Path = REPOSITORY / "packaging"
+LOCK: Path = REPOSITORY / "requirements.lock"
 API: str = "https://code.pack.rocks/api/v1/repos/alturiak/nio-smith"
 DOWNLOAD_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/download/v{version}/{wheel}"
 TOKEN_FILE: Path = Path.home() / ".config" / "code.pack.rocks" / "token"
@@ -144,7 +150,8 @@ def set_version(version: str) -> None:
     replace(REPOSITORY / "docs" / "SETUP.md", r"(--branch |git checkout )v\d+\.\d+\.\d+", rf"\1v{version}", count=2)
 
     # the lines following the comment are the wheels', without checksums until they're built
-    set_wheel_lines(REPOSITORY / "requirements.txt", [wheel_requirement(version, arch) for arch in ARCHITECTURES])
+    for path in (REPOSITORY / "requirements.txt", LOCK):
+        set_wheel_lines(path, [wheel_requirement(version, arch) for arch in ARCHITECTURES])
     urls = ", ".join(f"{{ url = \"{wheel_url(version, arch)}\", markers = '{WHEEL_MARKER.format(arch=arch)}' }}" for arch in ARCHITECTURES)
     set_wheel_lines(REPOSITORY / "pyproject.toml", [f"smith_matrix = [{urls}]"])
     print(f"Set the version to {version}: pyproject.toml, rust/Cargo.toml, rust/Cargo.lock, requirements.txt, docs/SETUP.md")
@@ -222,7 +229,7 @@ def set_checksums(version: str) -> None:
 def export(folder: Path, version: str) -> None:
     """Write the bot's files of the current commit to a folder, with the file BUILD naming it (core/version.py)"""
 
-    if git("status", "--porcelain", "--", *APP_FILES, "requirements.txt", "packaging"):
+    if git("status", "--porcelain", "--", *APP_FILES, "requirements.txt", "requirements.lock", "packaging"):
         print("Warning: uncommitted changes aren't included")
     folder.mkdir(parents=True)
     archive = subprocess.run(["git", "-C", str(REPOSITORY), "archive", "HEAD", *APP_FILES], check=True, capture_output=True)
@@ -242,6 +249,60 @@ def requirements() -> str:
     return "\n".join(sorted(line for line in lines if line and not line.startswith(("#", "smith_matrix")))) + "\n"
 
 
+def locked() -> str:
+    """The packages in requirements.lock with their checksums, without smith_matrix"""
+
+    lines = LOCK.read_text().splitlines()
+    return "\n".join(line for line in lines if not line.startswith(("#", "smith_matrix"))) + "\n"
+
+
+def pip_platforms(arch: str) -> list[str]:
+    tags = [f"manylinux_{tag}_{arch}" for tag in ("2_17", "2_28", "2_34")] + [f"manylinux2014_{arch}"]
+    return [option for tag in tags for option in ("--platform", tag)]
+
+
+def pip_python(python: str) -> list[str]:
+    return ["--python-version", python, "--implementation", "cp", "--abi", f"cp{python.replace('.', '')}", "--abi", "abi3", "--abi", "none"]
+
+
+def checksums(name: str, version: str) -> list[str]:
+    """The SHA-256 checksums of all files of a package's version on PyPI"""
+
+    request = urllib.request.Request(f"https://pypi.org/pypi/{name}/{version}/json", headers={"User-Agent": "nio-smith release tool"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return sorted({file["digests"]["sha256"] for file in json.load(response)["urls"]})
+
+
+def lock() -> None:
+    versions: dict[str, set[str]] = {}
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        (folder / "requirements.txt").write_text(requirements())
+        subprocess.run([sys.executable, "-m", "venv", folder / "venv"], check=True)
+        for arch in ARCHITECTURES:
+            for python in PYTHONS:
+                report = folder / f"{arch}-{python}.json"
+                pip = [folder / "venv/bin/python", "-m", "pip", "--disable-pip-version-check", "install", "--quiet", "--dry-run", "--ignore-installed"]
+                target = ["--only-binary=:all:", "--target", folder / "target", *pip_python(python), *pip_platforms(arch)]
+                run(*pip, *target, "--report", report, "--requirement", folder / "requirements.txt")
+                for package in json.loads(report.read_text())["install"]:
+                    name = re.sub(r"[-_.]+", "-", package["metadata"]["name"]).lower()
+                    versions.setdefault(name, set()).add(package["metadata"]["version"])
+    if different := {name: found for name, found in versions.items() if len(found) > 1}:
+        sys.exit(f"Different versions for the architectures or versions of Python: {different}")
+    lines = [
+        "# All packages the bot and its bundled plugins require, with their checksums, for Linux x86_64 and aarch64 and Python",
+        f"# {' and '.join(PYTHONS)}. Written by `tools/release.py lock`: pip install --require-hashes -r requirements.lock",
+    ]
+    for name, (version,) in sorted(versions.items()):
+        lines.append(f"{name}=={version} \\")
+        lines += [f"    --hash=sha256:{sha256} \\" for sha256 in checksums(name, version)]
+        lines[-1] = lines[-1].removesuffix(" \\")
+    wheels = [line for line in (REPOSITORY / "requirements.txt").read_text().splitlines() if line.startswith("smith_matrix")]
+    LOCK.write_text("\n".join([*lines, f"{WHEEL_COMMENT} of the release", *wheels]) + "\n")
+    print(f"Locked {len(versions)} packages in {LOCK.name}")
+
+
 def existing_wheel(version: str, arch: str) -> Path:
     wheel = DIST / wheel_name(version, arch)
     if not wheel.exists():
@@ -255,7 +316,7 @@ def build_image(architectures: list[str]) -> None:
     with tempfile.TemporaryDirectory() as temporary:
         context = Path(temporary)
         export(context / "app", version)
-        (context / "requirements-all.txt").write_text(requirements())
+        (context / "requirements.lock").write_text(locked())
         for arch in architectures:
             wheels = context / "wheels" / ARCHITECTURES[arch]
             wheels.mkdir(parents=True)
@@ -319,14 +380,13 @@ def bundle(folder: Path, arch: str, wheel: Path) -> None:
     """
 
     wheels = {python: folder.parent / f"wheels-{python}" for python in PYTHONS}
-    platforms = [option for tag in ("2_17", "2_28", "2_34") for option in ("--platform", f"manylinux_{tag}_{arch}")] + ["--platform", f"manylinux2014_{arch}"]
     subprocess.run([sys.executable, "-m", "venv", folder.parent / "venv"], check=True)
     pip = [folder.parent / "venv/bin/python", "-m", "pip", "--disable-pip-version-check"]
-    listed = folder.parent / "requirements.txt"
-    listed.write_text(requirements())
+    listed = folder.parent / "requirements.lock"
+    listed.write_text(locked())
     for python, target in wheels.items():
-        options = ["--python-version", python, "--implementation", "cp", "--abi", f"cp{python.replace('.', '')}", "--abi", "abi3", "--abi", "none"]
-        run(*pip, "download", "--quiet", "--only-binary=:all:", *options, *platforms, "--dest", target, "--requirement", listed)
+        options = ["--require-hashes", "--no-deps", "--only-binary=:all:", *pip_python(python), *pip_platforms(arch)]
+        run(*pip, "download", "--quiet", *options, "--dest", target, "--requirement", listed)
     names = {python: {file.name for file in target.iterdir()} for python, target in wheels.items()}
     # the same file for all versions: pure Python, or abi3
     common = {name for name in set.intersection(*names.values())}
@@ -477,6 +537,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     version = commands.add_parser("version", help="set the version for the release commit")
     version.add_argument("version", help="the new version, e.g. 1.0.0")
+    commands.add_parser("lock", help="resolve the Python packages again, into requirements.lock")
     wheel = commands.add_parser("wheel", help="build the wheels of smith_matrix into dist/ and set their checksums")
     wheel.add_argument("--allow-dirty", action="store_true", help="build with uncommitted changes in rust/, e.g. to try the build")
     image = commands.add_parser("image", help="build the container image")
@@ -491,6 +552,8 @@ def main() -> None:
 
     if args.command == "version":
         set_version(args.version)
+    elif args.command == "lock":
+        lock()
     elif args.command == "wheel":
         build_wheels(args.arch or list(ARCHITECTURES), args.allow_dirty)
     elif args.command == "image":

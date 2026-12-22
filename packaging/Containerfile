@@ -4,9 +4,10 @@ FROM docker.io/library/python:3.13-slim-trixie
 
 ARG TARGETARCH
 COPY wheels/${TARGETARCH}/ /tmp/wheels/
-COPY requirements-all.txt /tmp/
-RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check --only-binary=:all: -r /tmp/requirements-all.txt /tmp/wheels/*.whl \
-    && rm -r /tmp/wheels /tmp/requirements-all.txt \
+COPY requirements.lock /tmp/
+RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check --only-binary=:all: --require-hashes -r /tmp/requirements.lock \
+    && pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check --no-deps /tmp/wheels/*.whl \
+    && rm -r /tmp/wheels /tmp/requirements.lock \
     && useradd --uid 1000 --home-dir /data --no-create-home --shell /usr/sbin/nologin nio-smith \
     && install -d -o nio-smith -g nio-smith -m 700 /data \
     && install -d /config

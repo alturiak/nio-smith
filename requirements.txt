@@ -4,7 +4,7 @@ PyYAML>=6.0.1
 # capped because all plugin data is stored with it and 5.0 changes defaults: test loading existing data before raising the cap
 jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
-requests>=2.33.0
+aiohttp>=3.14.4
 uvloop>=0.21.0; platform_system != "Windows"
 markdown-it-py>=4.4.0
 # the Matrix client, the module smith_matrix on matrix-rust-sdk: the wheel attached to the release, for Linux x86_64
@@ -15,4 +15,4 @@ smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0
 # minimum versions of indirect dependencies with fixed security issues
 certifi>=2026.10.18
 idna>=3.15
-urllib3>=2.8.0
+multidict>=6.9.1
