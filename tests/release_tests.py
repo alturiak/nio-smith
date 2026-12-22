@@ -1626,6 +1626,15 @@ async def run(args) -> bool:
                 'See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.'
             )
             check(f"plugin of {'matrix-nio' if imported == 'nio' else 'the old interface'} skipped", line in bot_output, f"{name}: {line}")
+
+        # anyone can send events with fields of the wrong type, the bot has to survive them
+        for body in (5, ["x"], {"x": 1}):
+            relation: dict = {"rel_type": "m.replace", "event_id": alice.last_sent}
+            await alice.send(
+                main, "", content={"msgtype": "m.text", "body": "* x", "m.new_content": {"msgtype": "m.text", "body": body}, "m.relates_to": relation}
+            )
+        await alice.send_reaction(main, {"m.relates_to": {"rel_type": "m.annotation", "event_id": {"x": 1}, "key": ["x"]}})
+        await expect("bot survives malformed events", alice, main, "echo still here", r"^still here$")
         await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
         # the empty item is picked at random: try until it has been, at most 15 times (missing it every time: 1 in 32768)
