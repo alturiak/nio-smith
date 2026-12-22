@@ -786,7 +786,8 @@ impl MatrixAuth {
     ///
     /// # Panic
     ///
-    /// Panics if authentication data was already set.
+    /// Panics if authentication data of the other authentication API was
+    /// already set.
     async fn set_session(
         &self,
         session: MatrixSession,
@@ -795,11 +796,25 @@ impl MatrixAuth {
     ) -> Result<()> {
         // This API doesn't have any data but by setting this variant we protect
         // the user from using both authentication APIs at once.
-        self.client
-            .auth_ctx()
-            .auth_data
-            .set(AuthData::Matrix)
-            .expect("Client authentication data was already set");
+        if matches!(self.client.auth_ctx().auth_data.get(), Some(AuthData::Matrix)) {
+            // Logged in again, e.g. after the access token was invalidated: only the tokens
+            // are new, like in `OAuth::load_session()`.
+            if let Some(current_meta) = self.client.session_meta() {
+                if session.meta != *current_meta {
+                    return Err(Error::UnknownError(
+                        "the client was already logged in with a different session".into(),
+                    ));
+                }
+                self.client.auth_ctx().set_session_tokens(session.tokens);
+                return Ok(());
+            }
+        } else {
+            self.client
+                .auth_ctx()
+                .auth_data
+                .set(AuthData::Matrix)
+                .expect("Client authentication data was already set");
+        }
         self.client.auth_ctx().set_session_tokens(session.tokens);
         self.client
             .activate(
