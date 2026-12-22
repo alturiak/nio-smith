@@ -59,6 +59,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 - ✔ configurable command prefix
 - ✔ fuzzy command matching, for the autocorrect victims among us
 - ✔ unknown commands are ignored silently, so the bot doesn't clash with other bots using the same prefix
+- ✔ up to 10 commands per message, one per paragraph
 - ✔ `help` lists the commands of the plugins available in the room it's asked in
 
 ### Behaviour in rooms

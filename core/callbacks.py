@@ -12,6 +12,9 @@ logger = logging.getLogger(__name__)
 # time after joining a direct chat until its members are checked again
 DIRECT_CHAT_RECHECK_SECONDS = 10
 
+# commands run per message: a single one could keep the bot busy for hours otherwise, waiting for the homeserver's rate limits
+MAX_COMMANDS_PER_MESSAGE = 10
+
 
 class Callbacks(EventSink):
     """Receives the events from the backend and dispatches them to the plugin loader, decides about invites"""
@@ -59,11 +62,15 @@ class Callbacks(EventSink):
         command_lines: list[str] = self.__command_lines(message.body)
         if command_lines:
             # we actually found lines containing commands
-            for line in command_lines:
+            if len(command_lines) > MAX_COMMANDS_PER_MESSAGE:
+                logger.warning(f"Running only {MAX_COMMANDS_PER_MESSAGE} of {len(command_lines)} commands of {message.sender} in {message.room_id}")
+            # the user is only told once that their power level is too low
+            refused: bool = False
+            for line in command_lines[:MAX_COMMANDS_PER_MESSAGE]:
                 line = line[len(self.command_prefix) :]
                 line = line.lstrip()
                 if line != "":
-                    await self.plugin_loader.run_command(line, message)
+                    refused = await self.plugin_loader.run_command(line, message, tell_refusal=not refused) == 2 or refused
 
         else:
             # no commands found, pass the message to the hooks
