@@ -11,7 +11,20 @@ from typing import Any
 
 from dateparser.date import DateDataParser
 
-from smith_api import CommandContext, Context, EventContext, MatrixRequestError, Message, OldState, Plugin, Room, TimerContext, UpgradeContext, UserError
+from smith_api import (
+    CommandContext,
+    Context,
+    EventContext,
+    MatrixRequestError,
+    Message,
+    OldState,
+    Plugin,
+    Room,
+    TimerContext,
+    UpgradeContext,
+    UserError,
+    escape,
+)
 
 # the plugin's logger, as ctx.log, for the functions without a context
 logger = logging.getLogger("plugins.dates")
@@ -804,6 +817,14 @@ def room_entries(rooms: dict[str, dict[str, dict[str, dict]]], room_id: str | No
     ]
 
 
+async def may_mention_room(ctx: Context, room: Room, entry: Entry) -> bool:
+    """:return: whether a birthday is announced to everyone: if the birthday person or a user with the configured power level added it"""
+
+    if not entry.added_by:
+        return False
+    return entry.added_by == entry.key or await room.power_level(entry.added_by) >= ctx.config.power_level
+
+
 async def may_change(ctx: CommandContext, entry: Entry) -> bool:
     """
     Check whether the sender of a command may change or delete an entry: the user who added it, the birthday person and
@@ -818,8 +839,8 @@ async def may_change(ctx: CommandContext, entry: Entry) -> bool:
     if await ctx.room.power_level(sender) >= power_level:
         return True
     names: dict[str, str] = await display_names(ctx.room)
-    added_by: str = f", added by {names.get(entry.added_by) or localpart(entry.added_by)}," if entry.added_by else ""
-    await ctx.reply(f"Changing {entry_name(entry, names)}{added_by} requires power level {power_level}.")
+    added_by: str = f", added by {escape(names.get(entry.added_by) or localpart(entry.added_by))}," if entry.added_by else ""
+    await ctx.reply(f"Changing {escape(entry_name(entry, names))}{added_by} requires power level {power_level}.")
     await react(ctx, "❌")
     return False
 
@@ -1153,7 +1174,7 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
 
     member = await ctx.users.find(room_id, name, strictness="strict")
     if member and repeat not in (None, "yearly"):
-        await ctx.reply(f"{html.escape(name)} is a member of this room: birthdays recur yearly.")
+        await ctx.reply(f"{escape(name)} is a member of this room: birthdays recur yearly.")
         await react(ctx, "❌")
         return
 
@@ -1175,17 +1196,20 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
     if existing and not entry.birthday:
         await ctx.reply(f"Error: date {html.escape(name)} already exists:<br>\n{date_line(existing, {})}", markdown=False, ref=entries_ref([existing]))
         return
+    # adding a birthday again changes it
+    if existing and not await may_change(ctx, existing):
+        return
     await store_entry(ctx, entry)
 
     if entry.birthday:
         names: dict[str, str] = {member.id: member.display_name}
         if existing:
-            message: str = f"Birthday of {entry_name(entry, names)} changed from {stored_date(existing)} to {summary(entry, names)}."
+            message: str = f"Birthday of {escape(entry_name(entry, names))} changed from {stored_date(existing)} to {summary(entry, names)}."
         else:
-            message = f"Birthday of {entry_name(entry, names)} added for {summary(entry, names)}."
+            message = f"Birthday of {escape(entry_name(entry, names))} added for {summary(entry, names)}."
     else:
         kind: str = f"{entry.repeat.capitalize()} date" if entry.repeat else "Date"
-        message = f"{kind} {entry.key} added for {summary(entry, {})}.{past_note(entry)}"
+        message = f"{kind} {escape(entry.key)} added for {summary(entry, {})}.{past_note(entry)}"
     await skip_past_reminders(ctx, entry)
     await ctx.reply(message, ref=entries_ref([entry]))
     await react(ctx, "✅")
@@ -1342,9 +1366,9 @@ async def date_edit(ctx: CommandContext, *args: str):
     await store_entry(ctx, entry)
     names = await display_names(ctx.room) if entry.birthday else {}
     kind: str = (
-        f"Birthday of {entry_name(entry, names)}"
+        f"Birthday of {escape(entry_name(entry, names))}"
         if entry.birthday
-        else f"{entry.repeat.capitalize()} date {entry.key}" if entry.repeat else f"Date {entry.key}"
+        else f"{entry.repeat.capitalize()} date {escape(entry.key)}" if entry.repeat else f"Date {escape(entry.key)}"
     )
     await skip_past_reminders(ctx, entry)
     await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}", ref=entries_ref([entry]))
@@ -1489,9 +1513,13 @@ async def post_reminders(ctx: Context):
             if entry.birthday:
                 room: Room | None = room_of(ctx, entry.room)
                 member = await room.member(entry.key) if room else None
-                user_link: str = member.link() if member else entry.key
+                user_link: str = member.link() if member else escape(entry.key)
                 birthday: str = f"{ordinal(years)} birthday" if years else "birthday"
-                sent = await ctx.send(entry.room, f"🎉 @room, it's {user_link}'s {birthday}! 🎉  \n", notice=False, mention_room=True)
+                # not for birthdays anyone in the room has added for someone else
+                everyone: bool = room is not None and await may_mention_room(ctx, room, entry)
+                sent = await ctx.send(
+                    entry.room, f"🎉 {'@room, it' if everyone else 'It'}'s {user_link}'s {birthday}! 🎉  \n", notice=False, mention_room=everyone
+                )
                 # post 3 to 6 random emoji
                 for emoji in random.sample(celebratory_emoji, random.randint(3, 6)):
                     await sent.react(emoji)

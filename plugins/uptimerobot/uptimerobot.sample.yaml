@@ -9,6 +9,9 @@
 # Maximum number of status pages per room (default: 10)
 # max_dashboards: 10
 
+# Maximum number of status pages of all rooms (default: 50)
+# max_dashboards_total: 50
+
 # Number of days shown as bars of the monitors' uptime in the overview, 0 to leave them out (default: 30)
 # bar_days: 30
 

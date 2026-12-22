@@ -653,7 +653,7 @@ async def quote_command(ctx: CommandContext, *search: str):
 
         matching: list[str] = [quote_id for quote_id, quote in quotes.items() if matches(quote, terms)]
         if not matching:
-            raise UserError(f"No quote found matching {terms}")
+            raise UserError(f"No quote found matching {escape(str(terms))}")
         match_index: int = match_id if 0 < match_id <= len(matching) else random.randint(1, len(matching))
         quote_id = matching[match_index - 1]
         await post_quote(ctx, quote_id, quotes[quote_id], settings, match_index, len(matching))
@@ -724,7 +724,7 @@ async def quote_search_command(ctx: CommandContext, *search: str):
     terms: list[str] = split_terms(" ".join(search))
     matching: list[str] = [quote_id for quote_id, quote in quotes.items() if matches(quote, terms)]
     if not matching:
-        raise UserError(f"No quote found matching {terms}")
+        raise UserError(f"No quote found matching {escape(str(terms))}")
     message: str = f"**{len(matching)} {'quote matches' if len(matching) == 1 else 'quotes match'}** {escape(' '.join(terms))}:  \n"
     message += "".join(f"{quote_id}: {snippet(quotes[quote_id], terms)}  \n" for quote_id in matching[:LISTED])
     if len(matching) > LISTED:
@@ -909,7 +909,11 @@ async def quote_del_annotations_command(ctx: CommandContext, quote_id: int):
     await change_lines(ctx, quote_id, lines)
 
 
-@plugin.command("quote_share", power_level=50, rooms=manage_rooms)
+# needed in both rooms
+SHARE_POWER_LEVEL: int = 50
+
+
+@plugin.command("quote_share", power_level=SHARE_POWER_LEVEL, rooms=manage_rooms)
 async def quote_share_command(ctx: CommandContext, room: Room | None = None):
     """
     Share the quotes of the room with another room, or list the rooms they're shared with
@@ -942,6 +946,8 @@ async def quote_share_command(ctx: CommandContext, room: Room | None = None):
         raise UserError(f"Error: I'm not in the room `{other_id}`, quotes not shared")
     if not await other.member(ctx.sender.id):
         raise UserError(f"Error: you're not in the room `{other_id}`, quotes not shared")
+    if await other.power_level(ctx.sender.id) < SHARE_POWER_LEVEL:
+        raise UserError(f"Error: sharing quotes with `{other_id}` needs power level {SHARE_POWER_LEVEL} there too, quotes not shared")
 
     store = await read_store(ctx)
     shared_with = get_room(store, room_id).setdefault("shared_with", [])

@@ -171,7 +171,7 @@ Example: `!date_del towel_day`, or replying `!date_del 2` to the list
 The bot reacts to the command with ✅. A date that can't be found is answered as by `!date <name>`.
 
 Everyone can delete the dates they have added and their own birthday, entries added by others need power level 50
-(`power_level`). Otherwise, the bot answers e.g. `Changing towel_day, added by arthur, requires power level 50.` and ❌.
+(`power_level`), also to replace a birthday by adding it again. Otherwise, the bot answers e.g. `Changing towel_day, added by arthur, requires power level 50.` and ❌.
 
 ### date_add, date_list, date_next, date_show
 Deprecated, they'll be removed in a later release: `!date_add` works like `!date <name> <date>`, `!date_list` like
@@ -196,6 +196,9 @@ On a birthday, at 08:00 (`reminder_time`), the bot mentions the room and reacts 
 (🎉, 🎈, 🍺, …), naming the age if the year of birth is known:
 > 🎉 @room, it's [marty](https://matrix.to/#/@marty:example.org)'s 59th birthday! 🎉
 
+The whole room is only notified (`@room`) if the birthday was added by the birthday person or a user with the configured
+`power_level`. Others are announced without it.
+
 During the birthday, when the birthday person posts a message, someone mentions them or writes their current display
 name, the bot answers with a random
 [chat effect](https://github.com/element-hq/element-web/blob/develop/apps/web/src/effects/index.ts) of Element (Web and
@@ -211,7 +214,8 @@ who has the room open. Other clients, including Element X, show the emoji.
   time zone, quoted, as YAML reads times like 18:30 as numbers otherwise (default: `"08:00"`)
 - `leap_day`: when yearly dates and birthdays on February 29 occur in years without one: `february_28`, `march_1` or
   `leap_years_only` (default: `february_28`)
-- `power_level`: power level required to change or delete entries added by others (default: 50)
+- `power_level`: power level required to change or delete entries added by others, and for birthdays added for others to
+  be announced to the whole room (default: 50)
 - `celebration_interval`: minimum number of minutes between the chat effects celebrating birthday persons in a room
   (default: 60)
 - `date_order`: the order of day, month and year in numeric dates: `DMY` (`10.01.2027` is January 10), `MDY`

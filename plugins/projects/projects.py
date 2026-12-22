@@ -994,6 +994,10 @@ async def project_share(ctx: CommandContext, words: list[str]):
         raise UserError(f"I'm not in the room `{escape(other_id)}`, project not shared.")
     if not await other.member(ctx.sender.id):
         raise UserError(f"You're not in the room `{escape(other_id)}`, project not shared.")
+    if await other.power_level(ctx.sender.id) < ctx.config.moderator_level:
+        raise UserError(
+            f"Only moderators (power level {ctx.config.moderator_level}) of `{escape(other_id)}` can have a project shown there, project not shared."
+        )
     if any(shown["name"].lower() == found["name"].lower() for shown in visible_projects(store, other_id).values()):
         raise UserError(f"{room_name(ctx, other_id)} has a project named {escape(found['name'])} already.")
     found["rooms"].append(other_id)

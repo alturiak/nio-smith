@@ -5,7 +5,7 @@ __author__ = "Dingo"
 import random
 import re
 
-from smith_api import CommandContext, Plugin
+from smith_api import CommandContext, Plugin, escape
 
 plugin = Plugin("pick", category="General", description="Plugin to provide a simple, randomized !pick")
 
@@ -89,9 +89,9 @@ async def pick(ctx: CommandContext, *items: str):
         )
     if saystring:
         if any(mark in saystring for mark in ("%s", "%S", "%n", "%N")):
-            text = saystring
+            text = escape(saystring)
         else:
-            text = "%s " + saystring
+            text = "%s " + escape(saystring)
     else:
         if len(picks) == 1 and picks[0].lower() in (
             "flower",
@@ -117,16 +117,16 @@ async def pick(ctx: CommandContext, *items: str):
     chosen = random.choice(picks)
     if picks != [""]:
         msg = text
-        msg = msg.replace("%u", await ctx.sender.display_name())
-        msg = msg.replace("%c", ctx.room.name)
+        msg = msg.replace("%u", escape(await ctx.sender.display_name()))
+        msg = msg.replace("%c", escape(ctx.room.name))
         # an empty item (e.g. in `, not: the cake is %s a lie`) inserts nothing, markdown would show "****" otherwise
-        msg = msg.replace("%S", f"**{chosen.upper()}**" if chosen else "")
-        msg = msg.replace("%s", f"**{chosen}**" if chosen else "")
-        msg = msg.replace("%N", chosen.upper())
-        msg = msg.replace("%n", chosen)
+        msg = msg.replace("%S", f"**{escape(chosen.upper())}**" if chosen else "")
+        msg = msg.replace("%s", f"**{escape(chosen)}**" if chosen else "")
+        msg = msg.replace("%N", escape(chosen.upper()))
+        msg = msg.replace("%n", escape(chosen))
         if not chosen:
             msg = re.sub(r" {2,}", " ", msg).strip()
     else:
         return None
 
-    await ctx.reply(msg, notice=False, delay=200)
+    await ctx.reply(msg, delay=200)

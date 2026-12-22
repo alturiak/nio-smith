@@ -5,7 +5,7 @@ import requests
 import wikipedia
 from urllib3.exceptions import NewConnectionError
 
-from smith_api import CommandContext, Plugin
+from smith_api import CommandContext, Plugin, escape
 
 
 @dataclass
@@ -64,7 +64,7 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
             page = await asyncio.to_thread(wikipedia.page, query, auto_suggest=True)
         summary: str = await asyncio.to_thread(wikipedia.summary, page.title, sentences=3, auto_suggest=False)
     except wikipedia.exceptions.DisambiguationError as e:
-        await ctx.reply(f"Error: Disambiguation. You may want to try {' | '.join(e.options[:10])}. ")
+        await ctx.reply(f"Error: Disambiguation. You may want to try {' | '.join(escape(option) for option in e.options[:10])}. ")
         return
     except wikipedia.exceptions.PageError:
         await ctx.reply("Error: No article found.")
@@ -85,4 +85,4 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
         await ctx.reply("Error: Invalid response from wikipedia, try again later.")
         return
 
-    await ctx.reply(f"[{page.title}]({page.url}): {summary}")
+    await ctx.reply(f"[{escape(page.title)}]({page.url}): {escape(summary)}")

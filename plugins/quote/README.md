@@ -151,6 +151,8 @@ on. Both the bot and the user sharing the quotes need to be members of the other
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
 Usage: `!quote_share [<room>]`, the other room by its id, address (`#name:server`) or a link to it
 
+Power level 50 is needed in the other room too.
+
 Example: `!quote_share !mkCvbnQAQkRKbBzWan:pack.rocks`
 > Quotes of this room are now shared with Basement (`!mkCvbnQAQkRKbBzWan:pack.rocks`): they're shown there, but can only
 > be changed here.

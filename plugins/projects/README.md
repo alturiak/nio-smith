@@ -151,7 +151,7 @@ only), and resolve the ideas whose issue was closed.
 #### project share
 Usage: `!project share <project> [<room>]`  
 Share a project with another room, given by its id or address, or list the rooms showing it (owner only). The owner and
-the bot have to be members of the other room, where the bot announces the share.
+the bot have to be members of the other room, where the bot announces the share and the owner has to be a moderator.
 
 Example: `!project share flux #hill-valley:example.org`
 > **Flux Capacitor** is now shared with Hill Valley (`!hillvalley:example.org`).

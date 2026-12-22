@@ -9,5 +9,8 @@
 # List of room ids the command youtube is offered in (if empty, all rooms)
 # room_list: []
 
+# Power level required to turn the previews on and off (default: 50, moderators)
+# power_level: 50
+
 # Optional documentation url
 # doc_url: "https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/youtube/README.md"
