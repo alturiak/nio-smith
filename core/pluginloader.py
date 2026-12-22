@@ -500,11 +500,12 @@ class PluginLoader:
             self.__command_index = index
         return self.__command_index
 
-    async def run_command(self, line: str, message: Message) -> int:
+    async def run_command(self, line: str, message: Message, tell_refusal: bool = True) -> int:
         """
         Start a command
         :param line: the command line, without the prefix
         :param message: the message containing it
+        :param tell_refusal: whether to reply if the user's power level is too low
         :return:    0 if command was found and started
                     1 if command was not found (or not valid for room)
                     2 if command was found, but required power_level was not met
@@ -546,12 +547,17 @@ class PluginLoader:
         if await self.__backend.power_level(message.room_id, message.sender) >= command.power_level:
             self.__start_task(self.__run_locked(plugin, plugin.command_call(run_command, line, message)))
             return 0
+        if tell_refusal:
+            # in the background, as it may have to wait for the homeserver's rate limits
+            self.__start_task(self.__refuse(line, message.room_id))
+        return 2
+
+    async def __refuse(self, line: str, room_id: str) -> None:
         try:
-            await send_text(self.__backend, message.room_id, f"Required power level for command {line} not met")
+            await send_text(self.__backend, room_id, f"Required power level for command {line} not met")
         except MatrixRequestError:
             # logged by the backend
             pass
-        return 2
 
     def count_message(self, room_id: str, event_id: str, sender: str, is_edit: bool):
         """
