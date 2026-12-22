@@ -114,9 +114,9 @@
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
   (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and
   `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.
-- After tagging the release commit, build the wheel of `smith_matrix` from the tag on dev, the only build
-  environment, with `tools/release.py wheel` in a clean checkout of the tag (`git worktree add --detach <dir>
-  v<version>`), create the release on code.pack.rocks as a draft, attach the wheel with `tools/release.py upload
+- Build the wheel of `smith_matrix` from the release commit on dev, the only build environment, with `tools/release.py
+  wheel` in a clean checkout (`git worktree add --detach <dir> <commit>`). It sets the wheel's checksum in
+  `requirements.txt`: commit that, tag this commit, create the release on code.pack.rocks as a draft, attach the wheel with `tools/release.py upload
   v<version>`, and publish the release only then, so its copy on GitHub includes the wheel.
 - `docs/SETUP.md` ("Upgrade paths") lists, by the release someone comes from, which releases they have to run at least
   once to have their data converted. Keep it up to date with each release: when a release drops the conversion of an
