@@ -135,6 +135,14 @@
   - "Past": older releases. Move releases from "Recent" to "Past" once they're older than two months, e.g. when
     preparing a release.
 
+## Dependency security check
+- With every release, and every few days in between: check the minimum, installed and locked versions of all
+  dependencies (`requirements.txt`, `pyproject.toml`, the plugins' `requirements.txt`, `rust/Cargo.lock`) for known
+  vulnerabilities.
+- Flag unmaintained dependencies as well. RustSec has advisories for crates; Python packages have none, so check the
+  date of the latest release and the state of the project of each direct dependency. Unmaintained crates only used
+  through matrix-rust-sdk are reported and accepted. For unmaintained direct dependencies, propose alternatives.
+
 ## Maintenance releases
 - After 1.0.0, v0.3 is kept alive and secure for six months after 1.0.0's release ("Supported versions" in `README.md`),
   only so that people have a chance to migrate their plugins to `smith_api`. The branch `release-0.3.x` is created from
