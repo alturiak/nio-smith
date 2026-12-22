@@ -399,8 +399,10 @@ bug.
 
 ### Backends
 
-The bot runs on matrix-nio or on matrix-rust-sdk (`matrix.backend`), the tests have to pass on both. A release is
-tested with three runs, each started from the previous one's state:
+The bot always runs on matrix-rust-sdk since v0.3.0, and moves to it from matrix-nio on its first start. To test the
+move, the tests have to run it on matrix-nio before, which only the environment variable `NIO_SMITH_TEST_BACKEND=nio`
+still does: `testenv.py start --backend nio` sets it. The environment keeps the choice as `matrix.backend` in the bot's
+configuration, which the bot itself ignores. The tests have to pass on both. A release is tested with three runs, each started from the previous one's state:
 
 1. `testenv.py start --backend nio`, then the tests: on matrix-nio, which also gives the next run a populated
    matrix-nio store, with the room keys of the run's rooms.
@@ -451,9 +453,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `394/394 passed in <m:ss>`, with `--migrate` `398/398`, with the key
-   backup off one less (`393/393`, `397/397`). Without the OAuth 2.0 part, the 14 checks of the
-   [device code login](#device-code-login) are skipped: `380/380`, `384/384`, `379/379`, `383/383`.
+1. All checks print `PASS`, and the summary says `393/393 passed in <m:ss>`, with `--migrate` `398/398`, with the key
+   backup off one less (`392/392`, `397/397`). Without the OAuth 2.0 part, the 13 checks of the
+   [device code login](#device-code-login) are skipped: `380/380`, `385/385`, `379/379`, `384/384`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -623,10 +625,9 @@ core.compat.deprecation [WARNING] Plugin coingecko uses the old plugin interface
 Without these lines, plugins of the old interface would stop working when it's removed without their admins having been
 warned.
 
-On matrix-nio, the bot warns before loading the plugins, at every start, that matrix-nio is removed in 1.0.0:
-`__main__ [WARNING] The bot runs on matrix-nio (matrix.backend: nio), which is removed in 1.0.0. 1.0.0 can't take over the room keys of matrix-nio's store: switch the bot to matrix-rust-sdk before, see "Switching to matrix-rust-sdk" in docs/SETUP.md.`
-Without this line, a bot kept on matrix-nio with `matrix.backend: nio` could reach 1.0.0 unmigrated, losing the room keys
-of its store. matrix-rust-sdk doesn't log it.
+On matrix-nio, the bot warns before loading the plugins, at every start:
+`__main__ [WARNING] The bot runs on matrix-nio (NIO_SMITH_TEST_BACKEND), which is only meant for the release tests`
+matrix-rust-sdk doesn't log it.
 
 `sonarr` is skipped for its missing configuration, which is logged before these lines. It is deprecated and logs that
 first:
@@ -757,10 +758,19 @@ alice: `!echo before the switch`, still answered by matrix-nio.
 - Reply: `m.text` `before the switch`
 - Check: this reply
 
+#### `matrix.backend: nio ignored`
+
+The script stops the bot and starts it again as described under the next check. The bot moves to matrix-rust-sdk although
+its configuration has `matrix.backend: nio`, as every bot has to before 1.0.0 (`testenv.py` sets the option for this
+start only).
+
+- Log: `core.config [WARNING] matrix.backend: nio is ignored: since v0.3.0, the bot always runs on matrix-rust-sdk, as 1.0.0 removes matrix-nio. Remove the option from config.yaml`
+- Check: this line
+
 #### `command sent while the bot was down answered once`
 
 The script stops the bot (`testenv.py`), alice sends `!echo while the bot was down`, and the script starts the bot with
-`--backend rust --migrate`. matrix-nio syncs one last time for the room key of alice's message, matrix-rust-sdk takes
+`--backend rust --migrate`, with `matrix.backend: nio` in its configuration. matrix-nio syncs one last time for the room key of alice's message, matrix-rust-sdk takes
 over the bot's cross-signing and room keys, and its first sync continues from matrix-nio's last one.
 
 - Log, before `core.rust_backend [INFO] Logged in as @bot:localhost:8481`:
@@ -877,14 +887,11 @@ token of the bot, and start the bot again:
 
 Not scripted, as the bot doesn't start or the module would have to be replaced. With another value, e.g.
 `matrix.backend: libolm`, the bot exits with `core.errors.ConfigError: matrix.backend must be one of nio, rust, not libolm`.
-With `matrix.backend: nio`, it starts on matrix-nio. Without the option, and with `matrix.backend: rust`, it starts on
-matrix-rust-sdk (`testenv.py setup` sets `matrix.backend: nio` in environments that don't set it, so that the tests
-start on matrix-nio as before). With `matrix.backend: rust`:
+`nio` is ignored with a warning, see [Moving to matrix-rust-sdk](#moving-to-matrix-rust-sdk---migrate), `rust` has no
+effect.
 - Without the module `smith_matrix` (`pip uninstall smith_matrix`), the bot exits before loading plugins with
-  `__main__ [CRITICAL] matrix.backend: rust needs the module smith_matrix, which isn't installed: see "smith_matrix" in docs/SETUP.md. Until 1.0.0, `matrix.backend: nio` keeps the bot on matrix-nio.`,
-  without the option with `__main__ [CRITICAL] matrix-rust-sdk, the default client (matrix.backend: rust), needs the module smith_matrix, ...`.
-  Without this line, a bot on a platform without the prebuilt module would fail after the change of the default without
-  saying how to keep it running.
+  `__main__ [CRITICAL] The bot needs the module smith_matrix, which isn't installed: see "smith_matrix" in docs/SETUP.md.`
+  Without this line, a bot on a platform without the prebuilt module would fail without saying what's missing.
 - With a module of another version than the bot's, e.g. built before raising the version, it starts after
   `core.rust_backend [WARNING] The module smith_matrix has version {version}, the bot {version}: install the matching one with `pip install -r requirements.txt`, or build it from rust/ (see docs/SETUP.md)`.
   `testenv.py start` builds it again in that case, so try it by starting the bot by hand.
@@ -4043,14 +4050,6 @@ Not scripted, as MAS's codes expire after 20 minutes. Start the second bot insta
 minutes it logs `core.rust_backend [WARNING] The code expired without approval, the bot requests a new one` and a new
 code right away, after the next 20 minutes `... requests a new one in 1 minute`, then in 5, 15 and 60 minutes, and
 every 60 minutes after that. Approving one of the later codes logs the bot in as usual.
-
-#### `matrix.login: device_code refused with matrix-nio`
-
-The script starts the bot with a copy of the second instance's configuration in `oauth-bot/nio-config/`, with
-`matrix.backend: nio`.
-
-- Log: the bot exits with `core.errors.ConfigError: matrix.login: device_code needs matrix.backend: rust, matrix-nio can only log in with a password`
-- Check: the message, and an exit code other than 0.
 
 #### `all of the bot's messages could be decrypted`
 

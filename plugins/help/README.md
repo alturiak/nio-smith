@@ -8,7 +8,7 @@ Automatically gather all allowed commands in a room and present them as a help m
 Usage: `!help [name of a plugin]`  
 Display all plugins valid for the room and their description, and the bot's version, with the number of commits since its
 release and the latest commit if it runs newer code (`+5 (6b03953)`), and the Matrix client it runs on (matrix-nio or
-matrix-rust-sdk, `matrix.backend`). If supplied with a plugin-name, display all commands 
+matrix-rust-sdk). If supplied with a plugin-name, display all commands 
 of the plugin and their respective help texts. Commands are shown with the bot's command prefix (`command_prefix`).
 
 Example: display the general help menu consisting of all plugins valid for the room  

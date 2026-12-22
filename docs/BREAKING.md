@@ -10,7 +10,23 @@ they aren't listed here.
 ## Unreleased
 Breaking changes on the `master` branch that haven't been released yet.
 
+### The bot always runs on matrix-rust-sdk
+`matrix.backend: nio` is ignored, with a warning at every start: a bot kept on matrix-nio with it moves to
+matrix-rust-sdk on its first start, once, as bots without the option have since v0.2.0. It takes over the bot's
+cross-signing keys and room keys and logs out the old device, so users don't have to verify the bot again (see
+[Switching to matrix-rust-sdk](SETUP.md#switching-to-matrix-rust-sdk)). 1.0.0 removes matrix-nio and can't take over the
+room keys of its store anymore: a bot that has run v0.3 once can be upgraded to 1.0.0 without further steps. Before
+upgrading a bot with `matrix.backend: nio`:
+- Back up the store (`storage.store_filepath`) and the plugins' data.
+- Install `smith_matrix`, the module of the same version: `pip install -r requirements.txt` on Linux x86_64, built from
+  source elsewhere (see [SETUP.md](SETUP.md#smith_matrix)). Without it, the bot doesn't start. Keep matrix-nio installed
+  for the first start, which takes over the room keys of its store.
+- Keep `matrix.device_id` for that start if matrix-nio has stores of several devices.
+
+Afterwards, remove `matrix.backend` and `matrix.device_id` from `config.yaml`.
+
 ### Deprecations
+- `matrix.backend`: has no effect anymore, and is removed in 1.0.0.
 - The old plugin interface (`core.plugin.Plugin` and everything listed under v0.1.0's deprecations), deprecated since
   v0.1.0, is removed in 1.0.0, together with matrix-nio. Plugins using it keep working until then; their warning now
   names 1.0.0: `Plugin {name} uses the old plugin interface (core.plugin), which is deprecated and will be removed in

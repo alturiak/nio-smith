@@ -7,7 +7,7 @@ import os
 import signal
 from core.backend import Backend
 from core.callbacks import Callbacks
-from core.config import Config
+from core.config import TEST_BACKEND_VARIABLE, Config
 from core.errors import ConfigError
 from smith_api.errors import MatrixRequestError
 from core import fuzzy
@@ -27,33 +27,20 @@ plugin_loader: PluginLoader
 
 
 def create_backend(config: Config) -> Backend | None:
-    """The Matrix client chosen by `matrix.backend`, None if it isn't available"""
+    """The Matrix client: matrix-rust-sdk, or matrix-nio for the release tests. None if it isn't available"""
 
     if config.backend == "rust":
         from core import rust_backend
 
         if not rust_backend.available():
-            setting: str = "matrix.backend: rust" if config.backend_configured else "matrix-rust-sdk, the default client (matrix.backend: rust),"
-            logger.fatal(
-                f'{setting} needs the module smith_matrix, which isn\'t installed: see "smith_matrix" in docs/SETUP.md. '
-                "Until 1.0.0, `matrix.backend: nio` keeps the bot on matrix-nio."
-            )
+            logger.fatal('The bot needs the module smith_matrix, which isn\'t installed: see "smith_matrix" in docs/SETUP.md.')
             return None
         rust_backend.check_version()
         return rust_backend.RustBackend(config)
     from core.nio_backend import NioBackend
 
-    warn_nio_removal()
+    logger.warning(f"The bot runs on matrix-nio ({TEST_BACKEND_VARIABLE}), which is only meant for the release tests")
     return NioBackend(config)
-
-
-def warn_nio_removal() -> None:
-    """Warn on every start on matrix-nio that 1.0.0 removes it, and can't take over the room keys of its store then"""
-
-    logger.warning(
-        "The bot runs on matrix-nio (matrix.backend: nio), which is removed in 1.0.0. 1.0.0 can't take over the room keys of matrix-nio's store: "
-        'switch the bot to matrix-rust-sdk before, see "Switching to matrix-rust-sdk" in docs/SETUP.md.'
-    )
 
 
 def parse_arguments() -> argparse.Namespace:

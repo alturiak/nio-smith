@@ -1,5 +1,5 @@
 """
-The backend (core/backend.py) on the Rust module `smith_matrix` (rust/, on matrix-sdk), chosen by `matrix.backend: rust`.
+The backend (core/backend.py) on the Rust module `smith_matrix` (rust/, on matrix-sdk), the bot's Matrix client.
 
 The module keeps the client's state and keys in an SQLite store in `<store>/rust/`, so the rooms are known right after
 a restart. Each sync returns its events with how the bot can trust their senders, which this module decides by
@@ -789,13 +789,16 @@ class RustBackend(Backend):
                     logger.info(f"Logged in as {self.device_id}")
                     await self.__restore_device_keys()
                 elif config.login_method == "device_code":
-                    if rust_migration.pending(config, self.store_path):
+                    nio_device: str | None = rust_migration.nio_device(config) if rust_migration.pending(config, self.store_path) else None
+                    if nio_device:
                         logger.info(
                             "Not moving from matrix-nio's device, which needs a password login: the bot logs in as a new device, its keys come from "
                             "the key backup if there is one"
                         )
                     if not await self.__device_login():
                         return False
+                    if nio_device:
+                        rust_migration.note_moved(self.store_path, nio_device, self.device_id)
                     logger.info(f"Logged in as a new device {self.device_id}")
                 elif rust_migration.pending(config, self.store_path):
                     await rust_migration.migrate(self.client, config, self.store_path)

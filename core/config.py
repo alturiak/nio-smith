@@ -10,8 +10,10 @@ from core.scheduler import timezone
 
 logger = logging.getLogger()
 
-# the Matrix clients matrix.backend chooses from
+# the values matrix.backend may have, although the bot always runs on matrix-rust-sdk (`rust`) since v0.3.0
 BACKENDS: tuple[str, ...] = ("nio", "rust")
+# set to `nio`, runs the bot on matrix-nio, only for the release tests: they move a bot from it to matrix-rust-sdk
+TEST_BACKEND_VARIABLE: str = "NIO_SMITH_TEST_BACKEND"
 # how the bot logs in (matrix.login): with its password, or with the device authorization grant (MSC4341)
 LOGIN_METHODS: tuple[str, ...] = ("password", "device_code")
 
@@ -115,13 +117,17 @@ class Config:
             raise ConfigError(f"matrix.login must be one of {', '.join(LOGIN_METHODS)}, not {self.login_method}")
         self.user_password: str | None = self._get_cfg(["matrix", "user_password"], required=self.login_method == "password")
         self.homeserver_url = self._get_cfg(["matrix", "homeserver_url"], required=True)
-        # the Matrix client: the Rust module on matrix-rust-sdk (core/rust_backend.py), or matrix-nio until 1.0.0
-        self.backend_configured: bool = self._get_cfg(["matrix", "backend"], default=None, required=False) is not None
-        self.backend: str = self._get_cfg(["matrix", "backend"], default="rust", required=False)
-        if self.backend not in BACKENDS:
-            raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {self.backend}")
-        if self.login_method == "device_code" and self.backend == "nio":
-            raise ConfigError("matrix.login: device_code needs matrix.backend: rust, matrix-nio can only log in with a password")
+        # the Matrix client: always the Rust module on matrix-rust-sdk (core/rust_backend.py) since v0.3.0, so that every
+        # bot has moved from matrix-nio before 1.0.0, which can't take over the room keys of its store
+        configured_backend: str = self._get_cfg(["matrix", "backend"], default="rust", required=False)
+        if configured_backend not in BACKENDS:
+            raise ConfigError(f"matrix.backend must be one of {', '.join(BACKENDS)}, not {configured_backend}")
+        self.backend: str = "nio" if os.environ.get(TEST_BACKEND_VARIABLE) == "nio" else "rust"
+        if configured_backend == "nio" and self.backend != "nio":
+            logging.getLogger(__name__).warning(
+                "matrix.backend: nio is ignored: since v0.3.0, the bot always runs on matrix-rust-sdk, as 1.0.0 removes matrix-nio. "
+                "Remove the option from config.yaml"
+            )
         # matrix-nio's device. matrix-rust-sdk creates its own device on its first start, moving from this one if there is one
         self.device_id: str | None = self._get_cfg(["matrix", "device_id"], required=self.backend == "nio")
         self.device_name = self._get_cfg(["matrix", "device_name"], default="nio-template" if self.backend == "nio" else "nio-smith")

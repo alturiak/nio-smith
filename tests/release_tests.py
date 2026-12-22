@@ -27,7 +27,6 @@ import json
 import logging
 import os
 import re
-import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -1122,26 +1121,6 @@ async def device_code_login(check: "Check", environment: testenv.Environment, al
         await asyncio.to_thread(environment.stop_oauth_bot)
         alice.bots.discard(bot)
 
-    # matrix-nio can't log in with a device code: the configuration is refused
-    config_dir: str = os.path.join(environment.oauth_bot_dir, "nio-config")
-    os.makedirs(config_dir, exist_ok=True)
-    with open(os.path.join(environment.oauth_bot_dir, "config.yaml")) as f:
-        config: dict = yaml.safe_load(f)
-    config["matrix"]["backend"] = "nio"
-    config["matrix"]["device_id"] = "DEEPTHOUGHT"
-    with open(os.path.join(config_dir, "config.yaml"), "w") as f:
-        yaml.safe_dump(config, f)
-    result = await asyncio.to_thread(
-        subprocess.run,
-        [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
-        cwd=config_dir,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    refused: bool = result.returncode != 0 and "matrix.login: device_code needs matrix.backend: rust" in result.stdout + result.stderr
-    check("matrix.login: device_code refused with matrix-nio", refused, (result.stdout + result.stderr).strip()[-300:])
-
 
 async def run(args) -> bool:
     check = Check()
@@ -1190,6 +1169,10 @@ async def run(args) -> bool:
             down_start: int = len(alice.received)
             await alice.send(switch, f"{p}echo while the bot was down")
             await asyncio.to_thread(environment.start, "rust", None, True)
+            # the bot has been started with matrix.backend: nio in its configuration, which no longer keeps it on matrix-nio
+            with open(os.path.join(environment.dir, "bot.out")) as f:
+                forced: bool = "matrix.backend: nio is ignored: since v0.3.0, the bot always runs on matrix-rust-sdk" in f.read()
+            check("matrix.backend: nio ignored", forced)
 
             def answers(pattern: str) -> list:
                 return [e for r, e in alice.received[down_start:] if r == switch and isinstance(e, RoomMessageText) and re.search(pattern, e.body)]

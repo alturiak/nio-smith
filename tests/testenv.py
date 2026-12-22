@@ -129,6 +129,8 @@ LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
 # takes over
 OLD_STATE_ROOM = "!songlinks:localhost"
 BACKENDS = ["nio", "rust"]
+# makes the bot run on matrix-nio, see core/config.py
+TEST_BACKEND_VARIABLE = "NIO_SMITH_TEST_BACKEND"
 # matrix-rust-sdk's store in the bot's store (core/rust_backend.py), and its note of the migration (core/rust_migration.py)
 RUST_STORE = "rust"
 MIGRATION_FILE = "migration.json"
@@ -1204,17 +1206,24 @@ class Environment:
         except (OSError, ValueError):
             return None
 
-    def start_bot(self):
+    def start_bot(self, backend: str = "rust"):
+        """:param backend: the Matrix client to run the bot on, `nio` or `rust`"""
+
         if self.__bot_pid():
             log("The bot is running already")
             return
         output = os.path.join(self.dir, "bot.out")
         log(f"Starting the bot, its output goes to {output}")
+        environment: dict[str, str] = bot_environment()
+        # since v0.3.0, the bot ignores matrix.backend: nio, and only runs on matrix-nio with this variable
+        environment.pop(TEST_BACKEND_VARIABLE, None)
+        if backend == "nio":
+            environment[TEST_BACKEND_VARIABLE] = "nio"
         with open(output, "w") as out:
             process = subprocess.Popen(
                 [sys.executable, os.path.join(REPO, "main.py"), "config.yaml"],
                 cwd=self.dir,
-                env=bot_environment(),
+                env=environment,
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -1423,7 +1432,13 @@ class Environment:
             self.prepare_nio()
         elif migrate and not running:
             self.prepare_migration()
-        self.start_bot()
+        if migrate and not running:
+            # moved as a bot kept on matrix-nio until v0.3.0: its matrix.backend: nio is ignored
+            self.configure_backend("nio", None)
+        try:
+            self.start_bot(backend)
+        finally:
+            self.configure_backend(backend, None)
         log(f"Running on the backend {backend}. Run the tests with: {self.test_command()}")
 
     def stop(self):
@@ -1562,7 +1577,7 @@ def main():
     group.add_argument("--postgres-port", type=int, default=8494, help="MAS's PostgreSQL cluster, only on its Unix socket (default: %(default)s)")
     group.add_argument("--mas-version", default=MAS_VERSION, help="MAS version to download (default: %(default)s)")
     group = parser.add_argument_group("start only, kept in the bot's configuration for later starts")
-    group.add_argument("--backend", choices=BACKENDS, help="matrix.backend, the bot's Matrix client (default: as before, initially nio)")
+    group.add_argument("--backend", choices=BACKENDS, help="the bot's Matrix client, kept as matrix.backend (default: as before, initially nio)")
     group.add_argument("--key-backup", choices=["on", "off"], help="matrix.key_backup (default: as before, initially on)")
     group.add_argument(
         "--migrate", action="store_true", help="with --backend rust: move the bot from matrix-nio's store again, as on the first start after switching"

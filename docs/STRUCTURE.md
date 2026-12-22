@@ -3,7 +3,7 @@ Project structure
 
 #### `main.py`
 
-Reads the configuration, creates the backend chosen by `matrix.backend` (`core/backend.py`), the room upgrader and the
+Reads the configuration, creates the backend on matrix-rust-sdk (`core/backend.py`), the room upgrader and the
 plugin loader, and runs the backend with `core/callbacks.py` receiving its events: it logs in and syncs indefinitely.
 It runs the plugins through their lifecycle: `PluginLoader.load()`
 (find and import them), `start()` (data, state, start handlers), `start_scheduler()` after the first sync, and `stop()`
@@ -33,14 +33,15 @@ plugins are loaded.
 
 #### `core/nio_backend.py`
 
-The backend on matrix-nio (`NioBackend`): creates the client, restores its room state (`core/roomcache.py`), converts
+The backend on matrix-nio (`NioBackend`), since v0.3.0 only for the release tests, which move a bot from it to
+matrix-rust-sdk (environment variable `NIO_SMITH_TEST_BACKEND=nio`): creates the client, restores its room state (`core/roomcache.py`), converts
 its events, sets up cross-signing, verification, key backup and excluding insecure devices, logs in and syncs, logging
 in again after connection errors. The other matrix-nio specific modules (`core/niosend.py`, `core/membership.py`,
 `core/powerlevels.py`, `core/roomsummary.py`, `core/niofixes.py`, `core/devicestore.py`) are only used behind it.
 
 #### `core/rust_backend.py`
 
-The backend on the Rust module `smith_matrix` (`RustBackend`, `matrix.backend: rust`, see `rust/` below): keeps
+The backend on the Rust module `smith_matrix` (`RustBackend`, see `rust/` below): keeps
 the joined rooms as each sync returns them, decides by `matrix.exclude_insecure_devices` whose events to hand over from
 the trust each event comes with, retries sending, redacting, joining and leaving while the homeserver rate-limits them
 (`core/ratelimit.py`), sets up cross-signing, secret storage and key backup with the module, posts the verification

@@ -1,5 +1,5 @@
 """
-Moving the bot from matrix-nio to matrix-rust-sdk, on its first start with `matrix.backend: rust`, once and without the
+Moving the bot from matrix-nio to matrix-rust-sdk, on its first start on matrix-rust-sdk, once and without the
 admin's help (see "Migration" in docs/RUST_REWRITE.md):
 
 1. matrix-nio syncs the old device one last time, without handling events, to receive the room keys of messages sent
@@ -99,6 +99,22 @@ def forget_sync_token(rust_store: str) -> None:
         json.dump(state, file)
 
 
+def note_moved(rust_store: str, old_device: str | None, new_device: str, token: str | None = None) -> None:
+    """
+    Note that the bot has moved from matrix-nio, so it doesn't move again. 1.0.0 refuses to start on a matrix-nio store
+    without this note
+
+    :param token: matrix-nio's last sync token, see nio_sync_token()
+    """
+
+    state: dict = {"migrated_at": int(time.time() * 1000), "old_device": old_device, "new_device": new_device}
+    if token:
+        state["nio_sync_token"] = token
+    descriptor = os.open(os.path.join(rust_store, MIGRATION_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        json.dump(state, file)
+
+
 def pending(config: Any, rust_store: str) -> bool:
     """Whether the bot has run on matrix-nio, and hasn't moved to matrix-rust-sdk yet"""
     return migrated_at(rust_store) is None and nio_device(config) is not None
@@ -177,8 +193,7 @@ async def migrate(client: Any, config: Any, rust_store: str) -> None:
     device: str | None = nio_device(config)
     if device is None:
         raise RuntimeError("There's no matrix-nio store to move from, check pending() first")
-    reason: str = "" if getattr(config, "backend_configured", True) else " matrix-rust-sdk is the default client now, as matrix.backend isn't set."
-    logger.warning(f"Moving the bot from its matrix-nio session {device} to a new session of matrix-rust-sdk. This happens only once.{reason}")
+    logger.warning(f"Moving the bot from its matrix-nio session {device} to a new session of matrix-rust-sdk. This happens only once.")
     export_path: str = os.path.join(rust_store, EXPORT_FILE)
     passphrase: str = secrets.token_urlsafe(32)
     exported, token = await export_from_nio(config, device, export_path, passphrase) if config.enable_encryption else (False, None)
@@ -202,12 +217,7 @@ async def migrate(client: Any, config: Any, rust_store: str) -> None:
             finally:
                 os.remove(export_path)
 
-    descriptor = os.open(os.path.join(rust_store, MIGRATION_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w") as file:
-        state: dict = {"migrated_at": int(time.time() * 1000), "old_device": device, "new_device": client.device_id}
-        if token:
-            state["nio_sync_token"] = token
-        json.dump(state, file)
+    note_moved(rust_store, device, client.device_id, token)
 
     # senders would keep encrypting for the old device, and a copy of the old store could read new messages
     try:
