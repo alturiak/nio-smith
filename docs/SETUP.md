@@ -206,7 +206,8 @@ python main.py myconfig.yaml --plugin-dir ~/myplugins
 
 Instead of `--plugin-dir`, the further folders may be set in the environment variable `NIO_SMITH_PLUGIN_DIRS`, separated
 by `:`. Each plugin is a subfolder with a file of the same name, e.g. `~/myplugins/portal/portal.py`, imported as
-`plugins.portal.portal`. If plugins of the same name are found in several folders, the first one is loaded.
+`plugins.portal.portal`. If plugins of the same name are found in several folders, the first one is loaded. See
+[Installing other plugins](../plugins/README.md#installing-other-plugins), also for the container and the Debian package.
 
 ### Configuration and data folders
 
@@ -242,7 +243,8 @@ docker logs -f nio-smith
 ```
 There's an example for Docker Compose in [`packaging/compose.yaml`](../packaging/compose.yaml). A folder mounted to
 `/data` instead of a volume has to belong to the user 1000. Set the time zone of the plugins' timers with e.g.
-`-e TZ=Europe/Berlin`. To upgrade, pull the new image and create the container again.
+`-e TZ=Europe/Berlin`. To upgrade, pull the new image and create the container again. For plugins of your own, see
+[Installing other plugins](../plugins/README.md#docker-and-podman).
 
 ## Debian package
 Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, in an APT repository. They run the bot as the
@@ -269,7 +271,8 @@ and the plugins' data are in `/var/lib/nio-smith`. Both are kept when the packag
 `apt upgrade` installs new releases and restarts the bot.
 
 The packages are also attached to the [releases](https://code.pack.rocks/alturiak/nio-smith/releases), to install them
-without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`.
+without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`. For plugins of your own, see
+[Installing other plugins](../plugins/README.md#debian-package).
 
 ## Upgrading
 If you've checked out a tag in step 1, switch to the latest tag.

@@ -10,8 +10,15 @@ Configuration: copy the sample and edit it, then start the bot:
     journalctl -u nio-smith
 
 Plugins are configured in /etc/nio-smith/plugins/<name>/<name>.yaml, samples are in
-/usr/share/doc/nio-smith/examples/plugins. Plugins of your own go into any folder, set with NIO_SMITH_PLUGIN_DIRS
-(`systemctl edit nio-smith`).
+/usr/share/doc/nio-smith/examples/plugins.
+
+Plugins of your own belong in a folder like /opt/nio-smith-plugins, set with `systemctl edit nio-smith`:
+
+    [Service]
+    Environment=NIO_SMITH_PLUGIN_DIRS=/opt/nio-smith-plugins
+
+How to install their requirements is described in "Installing other plugins" on
+https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/README.md
 
 The bot's store with its encryption keys, its log and the plugins' data are in /var/lib/nio-smith: back it up. Removing
 the package, even with `apt purge`, keeps it and /etc/nio-smith.

@@ -13,7 +13,7 @@ a plugin importing `core.plugin` or matrix-nio is skipped with an error. See
 
 ## A first plugin
 
-A plugin is a folder in one of the plugin folders (see [SETUP.md](SETUP.md)) with a module of the same name, defining the
+A plugin is a folder in one of the plugin folders (see [Installing other plugins](../plugins/README.md#installing-other-plugins)) with a module of the same name, defining the
 object `plugin`: `plugins/echo/echo.py`.
 
 ```python

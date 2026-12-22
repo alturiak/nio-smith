@@ -66,6 +66,66 @@ Until 1.0.0, aiohttp was installed with matrix-nio: it's listed by the plugins u
   - [yarl](https://pypi.org/project/yarl/)
   - [urlextract](https://pypi.org/project/urlextract/)
 
+## Installing other plugins
+Plugins that aren't included belong in a folder of their own, not in the bot's `plugins` folder, so that upgrading the
+bot doesn't affect them. Each plugin is a subfolder with a file of the same name, e.g. `my-plugins/portal/portal.py`, and
+may be a git repository of its own: `git clone <repository> my-plugins/portal`. Included plugins come first: another
+plugin of the same name isn't loaded.
+
+Plugins run with all of the bot's rights and can read its messages and keys: only install those you trust. Restart the
+bot after adding or changing one. Its log lists the plugins it has loaded, and says why it skipped one, e.g. as a
+requirement is missing. If you use `plugins.allowlist`, add the plugin to it.
+
+| | plugins | their configuration | their data |
+|---|---|---|---|
+| git clone | any folder, e.g. `~/my-plugins` | `plugins/<name>/<name>.yaml` next to `config.yaml` | `plugins/<name>/` in the working directory |
+| Docker, Podman | `/plugins` | `/config/plugins/<name>/<name>.yaml` | `/data/plugins/<name>/` |
+| Debian package | `/opt/nio-smith-plugins` | `/etc/nio-smith/plugins/<name>/<name>.yaml` | `/var/lib/nio-smith/plugins/<name>/` |
+
+The folders for Docker and Debian are examples, any other works as well if the bot's user can read it.
+
+### git clone
+Install the plugins' requirements into the bot's virtual environment, and name the folder when starting the bot, or in
+the environment variable `NIO_SMITH_PLUGIN_DIRS` (several are separated by `:`):
+```
+pip install -r ~/my-plugins/portal/requirements.txt
+python main.py --plugin-dir ~/my-plugins
+```
+
+### Docker and Podman
+Plugins without requirements of their own, or only those of the included plugins, just need their folder mounted:
+```
+docker run ... -v ./my-plugins:/plugins:ro -e NIO_SMITH_PLUGIN_DIRS=/plugins code.pack.rocks/alturiak/nio-smith:1
+```
+For plugins with further requirements, build an image of your own with this `Dockerfile` next to `my-plugins`, and build
+it again with each upgrade of the bot (`docker build --pull -t my-nio-smith .`):
+```
+FROM code.pack.rocks/alturiak/nio-smith:1
+USER root
+COPY my-plugins/ /plugins/
+RUN find /plugins -name requirements.txt -exec pip install --no-cache-dir -r {} \;
+USER nio-smith
+ENV NIO_SMITH_PLUGIN_DIRS=/plugins
+```
+
+### Debian package
+Put the plugins into `/opt/nio-smith-plugins` (the service can't read `/home`), and name the folder with
+`systemctl edit nio-smith`:
+```
+[Service]
+Environment=NIO_SMITH_PLUGIN_DIRS=/opt/nio-smith-plugins
+```
+If a plugin needs a Python package the bot doesn't bring along, install Debian's, e.g. `apt install python3-tabulate`.
+For those Debian doesn't have, or only in a version that's too old, install them with pip (`apt install python3-pip`)
+into a folder next to the plugins:
+```
+pip install --target /opt/nio-smith-plugins/.packages -r /opt/nio-smith-plugins/portal/requirements.txt
+```
+and add it with `systemctl edit nio-smith`: `Environment=PYTHONPATH=/opt/nio-smith-plugins/.packages`. Do that again after
+upgrading Debian to a release with a newer Python. The bot's own packages come first, in their versions.
+
+Then restart the bot: `systemctl restart nio-smith`.
+
 ## Writing plugins
 [docs/PLUGINS.md](../docs/PLUGINS.md) describes the plugin interface, the [sample plugin](sample/sample.py) shows most of
 it and serves as a template. Plugins should
