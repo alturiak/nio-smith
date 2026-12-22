@@ -80,6 +80,9 @@ MAS_URL = "https://github.com/element-hq/matrix-authentication-service/releases/
 # the account of the second bot instance on hs3, in MAS: its password is its name, the tests log in with it to approve
 OAUTH_BOT = "bot"
 OAUTH_BOT_DIR = "oauth-bot"
+# the account on hs1 and the folder of the bot whose password login the tests check, created by them (its password is its name)
+PASSWORD_BOT = "loginbot"
+PASSWORD_BOT_DIR = "password-bot"
 # lifetime of MAS's access tokens, short so the release tests see the bot refresh its token
 MAS_ACCESS_TOKEN_TTL = 60  # seconds
 
@@ -223,7 +226,8 @@ class Environment:
         self.settings = settings
         self.synapse_python = os.path.join(self.dir, "synapse-venv", "bin", "python")
         # the bot logging in with a device code, if started by this process: waited for, so it doesn't linger as a zombie
-        self.__oauth_bot: subprocess.Popen | None = None
+        # further instances of the bot started by the tests, by their folder
+        self.__extra_bots: dict[str, subprocess.Popen] = {}
         self.mas_cli = os.path.join(self.dir, f"mas-{settings.get('mas_version', MAS_VERSION)}", "mas-cli")
 
     # --- settings
@@ -269,10 +273,6 @@ class Environment:
     @property
     def oauth_bot_id(self) -> str:
         return f"@{OAUTH_BOT}:{self.server_name(3)}"
-
-    @property
-    def oauth_bot_dir(self) -> str:
-        return os.path.join(self.dir, OAUTH_BOT_DIR)
 
     @property
     def mas_url(self) -> str:
@@ -631,13 +631,18 @@ class Environment:
         its cross-signing keys, as the release tests start it with a new store each time
         """
 
-        os.makedirs(self.oauth_bot_dir, exist_ok=True)
+        self.configure_extra_bot(OAUTH_BOT_DIR, user_id=self.oauth_bot_id, login="device_code", homeserver_url=self.client_url(3), device_name="nio-smith-oauth")
+
+    def configure_extra_bot(self, folder: str, **matrix):
+        """
+        Write the configuration of a further bot instance: the bot's, with only the echo plugin and a matrix section of its own
+        :param matrix: settings of the matrix section, in addition to those all of these bots have
+        """
+
+        os.makedirs(os.path.join(self.dir, folder), exist_ok=True)
         config: dict = self.bot_config()
         config["matrix"] = {
-            "user_id": self.oauth_bot_id,
-            "login": "device_code",
-            "homeserver_url": self.client_url(3),
-            "device_name": "nio-smith-oauth",
+            **matrix,
             "enable_encryption": True,
             "replace_cross_signing_keys": True,
             "botmasters": [f"@alice:{self.server_name(1)}"],
@@ -645,7 +650,7 @@ class Environment:
         config["plugins"] = {"allowlist": ["echo"]}
         config["storage"] = {"store_filepath": "./store"}
         config["logging"] = {"level": "INFO", "file_logging": {"enabled": False}, "console_logging": {"enabled": True}}
-        with open(os.path.join(self.oauth_bot_dir, "config.yaml"), "w") as f:
+        with open(os.path.join(self.dir, folder, "config.yaml"), "w") as f:
             yaml.safe_dump(config, f, sort_keys=False)
 
     def __configure_plugins(self):
@@ -1278,59 +1283,62 @@ class Environment:
 
     def stop(self):
         if self.oauth:
-            self.stop_oauth_bot()
+            self.stop_extra_bot(OAUTH_BOT_DIR)
         self.stop_bot()
         self.stop_homeservers()
 
-    # --- the bot logging in with a device code, started and stopped by the release tests
+    # --- further bot instances, e.g. the one logging in with a device code, started and stopped by the release tests
 
-    @property
-    def oauth_bot_output(self) -> str:
-        return os.path.join(self.oauth_bot_dir, "bot.out")
+    def extra_bot_file(self, folder: str, *path: str) -> str:
+        return os.path.join(self.dir, folder, *path)
 
-    def start_oauth_bot(self, new_store: bool = False):
+    def extra_bot_output(self, folder: str) -> str:
+        return self.extra_bot_file(folder, "bot.out")
+
+    def start_extra_bot(self, folder: str, new_store: bool = False):
         """
-        Start the second bot instance, without waiting for it to log in: on its first start it waits for the login's
-        approval, see approve_device_login()
+        Start a further bot instance, without waiting for it to log in: with OAuth 2.0, on its first start it waits for the
+        login's approval, see approve_device_login()
+        :param folder: its folder in the environment, see configure_extra_bot()
         :param new_store: start with a new store, so the bot logs in as a new device
         """
 
-        self.stop_oauth_bot()
+        self.stop_extra_bot(folder)
         if new_store:
-            shutil.rmtree(os.path.join(self.oauth_bot_dir, "store"), ignore_errors=True)
-        with open(self.oauth_bot_output, "w") as out:
+            shutil.rmtree(self.extra_bot_file(folder, "store"), ignore_errors=True)
+        with open(self.extra_bot_output(folder), "w") as out:
             process = subprocess.Popen(
                 [sys.executable, os.path.join(REPO, "main.py"), "config.yaml"],
-                cwd=self.oauth_bot_dir,
+                cwd=self.extra_bot_file(folder),
                 env=bot_environment(),
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-        with open(os.path.join(self.oauth_bot_dir, "bot.pid"), "w") as f:
+        with open(self.extra_bot_file(folder, "bot.pid"), "w") as f:
             f.write(str(process.pid))
-        self.__oauth_bot = process
+        self.__extra_bots[folder] = process
 
-    def oauth_bot_running(self) -> bool:
-        if self.__oauth_bot:
-            return self.__oauth_bot.poll() is None
-        return self.__running_pid(os.path.join(self.oauth_bot_dir, "bot.pid")) is not None
+    def extra_bot_running(self, folder: str) -> bool:
+        if folder in self.__extra_bots:
+            return self.__extra_bots[folder].poll() is None
+        return self.__running_pid(self.extra_bot_file(folder, "bot.pid")) is not None
 
-    def stop_oauth_bot(self):
-        if self.__oauth_bot:
-            if self.__oauth_bot.poll() is None:
-                log("Stopping the bot logging in with a device code")
-                self.__oauth_bot.terminate()
-                try:
-                    self.__oauth_bot.wait(30)
-                except subprocess.TimeoutExpired:
-                    self.__oauth_bot.kill()
-                    self.__oauth_bot.wait()
-            self.__oauth_bot = None
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(os.path.join(self.oauth_bot_dir, "bot.pid"))
+    def stop_extra_bot(self, folder: str):
+        process: subprocess.Popen | None = self.__extra_bots.pop(folder, None)
+        if not process:
+            self.__stop_process(self.extra_bot_file(folder, "bot.pid"), f"the bot in {folder}")
             return
-        self.__stop_process(os.path.join(self.oauth_bot_dir, "bot.pid"), "the bot logging in with a device code")
+        if process.poll() is None:
+            log(f"Stopping the bot in {folder}")
+            process.terminate()
+            try:
+                process.wait(30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.extra_bot_file(folder, "bot.pid"))
 
     def __mas_web_session(self, user: str) -> urllib.request.OpenerDirector:
         """A browser's session on MAS's web pages, logged in as user with their password (their name)"""
@@ -1378,6 +1386,15 @@ class Environment:
 
         user_id: str = graphql("query { viewer { ... on User { id } } }", {})["viewer"]["id"]
         graphql("mutation($id: ID!) { allowUserCrossSigningReset(input: {userId: $id}) { user { id } } }", {"id": user_id})
+
+    def oauth_bot_password_session(self, device_id: str) -> dict:
+        """A session of the bot on hs3 as from a password login, as saved in session.json: MAS issues it, hs3 has no such login"""
+
+        result = self.mas("manage", "issue-compatibility-token", OAUTH_BOT, device_id)
+        token = re.search(r"\bmct_\w+", result.stdout + result.stderr)
+        if not token:
+            raise RuntimeError("MAS issued no compatibility token")
+        return {"user_id": self.oauth_bot_id, "device_id": device_id, "access_token": token.group(0)}
 
     def end_oauth_bot_sessions(self):
         """End all sessions of the bot on hs3, as an admin would, e.g. when the bot's access was revoked"""
