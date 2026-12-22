@@ -245,11 +245,20 @@ There's an example for Docker Compose in [`packaging/compose.yaml`](../packaging
 `-e TZ=Europe/Berlin`. To upgrade, pull the new image and create the container again.
 
 ## Debian package
-Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, attached to the
-[releases](https://code.pack.rocks/alturiak/nio-smith/releases). They run the bot as the systemd service `nio-smith`,
-with a user of its own, and bring the Python packages the bot and the bundled plugins require, as Debian's are too old.
+Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, in an APT repository. They run the bot as the
+systemd service `nio-smith`, with a user of its own, and bring the Python packages the bot and the bundled plugins
+require, as Debian's are too old. As root:
 ```
-apt install ./nio-smith_<version>-1_amd64.deb
+curl -fsSL https://code.pack.rocks/api/packages/alturiak/debian/repository.key -o /etc/apt/keyrings/code.pack.rocks-alturiak.asc
+cat > /etc/apt/sources.list.d/nio-smith.sources <<EOF
+Types: deb
+URIs: https://code.pack.rocks/api/packages/alturiak/debian
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/code.pack.rocks-alturiak.asc
+EOF
+apt update
+apt install nio-smith
 cp /usr/share/doc/nio-smith/examples/sample.config.yaml /etc/nio-smith/config.yaml
 chown root:nio-smith /etc/nio-smith/config.yaml
 chmod 640 /etc/nio-smith/config.yaml
@@ -257,7 +266,10 @@ chmod 640 /etc/nio-smith/config.yaml
 Edit `/etc/nio-smith/config.yaml`, then start the bot with `systemctl start nio-smith` and see its log with
 `journalctl -u nio-smith`. The plugins' configuration belongs in `/etc/nio-smith/plugins/<name>/<name>.yaml`, the store
 and the plugins' data are in `/var/lib/nio-smith`. Both are kept when the package is removed, even with `apt purge`.
-Installing a newer package restarts the bot.
+`apt upgrade` installs new releases and restarts the bot.
+
+The packages are also attached to the [releases](https://code.pack.rocks/alturiak/nio-smith/releases), to install them
+without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`.
 
 ## Upgrading
 If you've checked out a tag in step 1, switch to the latest tag.

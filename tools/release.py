@@ -6,7 +6,7 @@ image and the Debian packages, and attaches wheels and packages to the release o
     python3 tools/release.py wheel           # build the wheels into dist/, from the release commit, and set their checksums
     python3 tools/release.py image           # build the container image nio-smith:<version> for all architectures
     python3 tools/release.py deb             # build the Debian packages into dist/
-    python3 tools/release.py push            # push the container image as <version>, <major> and latest
+    python3 tools/release.py push            # publish the container image and the APT packages
     python3 tools/release.py upload v1.0.0   # attach wheels and packages to the release (draft or published) of the tag
 
 All of them take `--arch x86_64` or `--arch aarch64` for only one architecture, except `version` and `upload`.
@@ -29,6 +29,9 @@ aarch64 images and wheels are run with QEMU on x86_64 (Debian: qemu-user-binfmt)
 `upload` attaches the files to the release of the tag, replacing earlier uploads of the same names. Attach them to the
 draft before publishing the release, the workflow copying releases to GitHub copies them with it. Needs a token
 of code.pack.rocks with write access to the repository in CODE_PACK_ROCKS_TOKEN, or in ~/.config/code.pack.rocks/token.
+
+`push` publishes the image as <version>, <major> and latest in the container registry of code.pack.rocks, and the packages
+in its APT repository, which it signs: only do that once the release is published. Its token needs write access to packages.
 """
 
 import argparse
@@ -50,7 +53,11 @@ from pathlib import Path
 
 REPOSITORY: Path = Path(__file__).resolve().parent.parent
 DIST: Path = REPOSITORY / "dist"
-IMAGE_NAME: str = "code.pack.rocks/alturiak/nio-smith"
+SERVER: str = "https://code.pack.rocks"
+OWNER: str = "alturiak"
+# one distribution for all versions of Debian, as the package supports them all
+APT_DISTRIBUTION: str = "stable"
+APT_COMPONENT: str = "main"
 MAINTAINER: str = "alturiak <alturiak@code.pack.rocks>"
 RELEASE_URL: str = "https://code.pack.rocks/alturiak/nio-smith/releases/tag/v{version}"
 PACKAGING: Path = REPOSITORY / "packaging"
@@ -268,8 +275,11 @@ def build_image(architectures: list[str]) -> None:
     print(f"Built {name} for {platforms}: push it with `tools/release.py push`")
 
 
-def push_image(name: str) -> None:
-    """Push the image of all architectures, as <version>, <major> and latest, with the login of `podman login`"""
+def push(server: str) -> None:
+    """
+    Push the image of all architectures, as <version>, <major> and latest, and the Debian packages to the APT repository.
+    Both belong to the owner of the repository on code.pack.rocks. The token needs write access to packages
+    """
 
     version = bot_version()
     local = f"localhost/nio-smith:{version}"
@@ -277,8 +287,29 @@ def push_image(name: str) -> None:
     built = {image["platform"]["architecture"] for image in inspected["manifests"]}
     if built != set(ARCHITECTURES.values()):
         sys.exit(f"{local} only has {', '.join(sorted(built))}, build it with `tools/release.py image`")
-    for tag in (version, version.split(".")[0], "latest"):
-        run("podman", "manifest", "push", "--all", local, f"docker://{name}:{tag}")
+    packages = [DIST / deb_name(version, arch) for arch in ARCHITECTURES]
+    if missing := [str(package.relative_to(REPOSITORY)) for package in packages if not package.exists()]:
+        sys.exit(f"{', '.join(missing)} missing, build with `tools/release.py deb`")
+
+    for package in packages:
+        url = f"{server}/api/packages/{OWNER}/debian/pool/{APT_DISTRIBUTION}/{APT_COMPONENT}/upload"
+        headers = {"Authorization": f"token {token()}", "Content-Type": "application/octet-stream"}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=package.read_bytes(), method="PUT", headers=headers), timeout=600):
+                print(f"Added {package.name} to the APT repository")
+        except urllib.error.HTTPError as e:
+            # a version can't be replaced, so that pushing again after a failure continues with the rest
+            if e.code != 409:
+                sys.exit(f"Uploading {package.name} failed: {e.code} {e.read().decode(errors='replace')[:500]}")
+            print(f"{package.name} is in the APT repository already")
+
+    registry = urllib.parse.urlsplit(server).netloc
+    insecure = [] if server.startswith("https://") else ["--tls-verify=false"]
+    with tempfile.TemporaryDirectory() as temporary:
+        login = ["--authfile", f"{temporary}/auth.json", *insecure]
+        subprocess.run(["podman", "login", *login, "--username", OWNER, "--password-stdin", registry], input=token(), text=True, check=True)
+        for tag in (version, version.split(".")[0], "latest"):
+            run("podman", "manifest", "push", *login, "--all", local, f"docker://{registry}/{OWNER}/nio-smith:{tag}")
 
 
 def bundle(folder: Path, arch: str, wheel: Path) -> None:
@@ -452,8 +483,8 @@ def main() -> None:
     deb = commands.add_parser("deb", help="build the Debian packages into dist/")
     for command in (wheel, image, deb):
         command.add_argument("--arch", choices=list(ARCHITECTURES), action="append", help="only for this architecture (default: all)")
-    push = commands.add_parser("push", help="push the container image")
-    push.add_argument("name", nargs="?", default=IMAGE_NAME, help=f"registry and name (default: {IMAGE_NAME})")
+    push_command = commands.add_parser("push", help="publish the container image and the Debian packages in the APT repository")
+    push_command.add_argument("--server", default=SERVER, help=f"the Forgejo server, e.g. for a test (default: {SERVER})")
     attach_command = commands.add_parser("upload", help="attach wheels and Debian packages to the release of a tag")
     attach_command.add_argument("tag", help="the tag of the release, e.g. v1.0.0")
     args = parser.parse_args()
@@ -465,7 +496,7 @@ def main() -> None:
     elif args.command == "image":
         build_image(args.arch or list(ARCHITECTURES))
     elif args.command == "push":
-        push_image(args.name)
+        push(args.server)
     elif args.command == "deb":
         for arch in args.arch or list(ARCHITECTURES):
             build_deb(arch)

@@ -119,7 +119,8 @@
   checksums in `requirements.txt`: commit that and tag this commit. From the tag, build the Debian packages and the
   container image with `tools/release.py deb` and `image`. Create the release on code.pack.rocks as a draft, attach
   wheels and packages with `tools/release.py upload v<version>`, and publish the release only then, so its copy on
-  GitHub includes them. Push the image with `tools/release.py push` right after that.
+  GitHub includes them. Publish the image and the APT packages with `tools/release.py push` right after
+  that.
 - `docs/SETUP.md` ("Upgrade paths") lists, by the release someone comes from, which releases they have to run at least
   once to have their data converted. Keep it up to date with each release: when a release drops the conversion of an
   old format of the bot's or a bundled plugin's data, state or store (e.g. matrix-nio's store with matrix-nio's
