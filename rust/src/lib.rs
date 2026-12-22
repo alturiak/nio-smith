@@ -12,6 +12,7 @@
 mod client;
 mod convert;
 mod logging;
+mod secrets;
 mod verification;
 
 use pyo3::{exceptions::PyException, prelude::*};
@@ -30,6 +31,7 @@ fn smith_matrix(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<client::Client>()?;
     m.add("RequestError", m.py().get_type::<RequestError>())?;
     m.add("ConnectionError", m.py().get_type::<ConnectionError>())?;
+    m.add_function(wrap_pyfunction!(client::read_secret, m)?)?;
     m.add_function(wrap_pyfunction!(logging::set_log_level, m)?)?;
     m.add_function(wrap_pyfunction!(logging::next_logs, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

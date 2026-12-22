@@ -24,7 +24,7 @@ use matrix_sdk::{
     utils::UrlOrQuery,
 };
 use matrix_sdk_base::crypto::{
-    CollectStrategy, DecryptionSettings, TrustRequirement,
+    CollectStrategy, DecryptionSettings, OlmError, SessionRecipientCollectionError, TrustRequirement,
     types::{CrossSigningSecrets, SecretsBundle},
 };
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -40,6 +40,7 @@ use tokio::sync::{
 use crate::{
     ConnectionError, RequestError,
     convert::{Json, error, http_error, sdk_error, timeline_event},
+    secrets::{Secrets, write_private_file},
     verification,
 };
 
@@ -60,6 +61,7 @@ const SUMMARY_ENDPOINTS: [&str; 2] = ["/_matrix/client/v1/room_summary/", "/_mat
 pub struct Inner {
     pub sdk: SdkClient,
     store: PathBuf,
+    secrets: Arc<Secrets>,
     http: reqwest::Client,
     pub reports: UnboundedSender<Value>,
     report_receiver: Mutex<UnboundedReceiver<Value>>,
@@ -128,6 +130,27 @@ async fn snapshot(room: &Room) -> Value {
 }
 
 impl Inner {
+    async fn withdraw_verification(&self, user_id: &UserId) -> PyResult<()> {
+        let identity = self
+            .sdk
+            .encryption()
+            .get_user_identity(user_id)
+            .await
+            .map_err(|e| error(format!("Could not read the identity of {user_id}: {e}")))?;
+        if let Some(identity) = identity
+            && identity.has_verification_violation()
+        {
+            identity
+                .withdraw_verification()
+                .await
+                .map_err(|e| error(format!("Could not withdraw the verification of {user_id}: {e}")))?;
+            let _ = self
+                .reports
+                .send(json!({"kind": "identity_changed", "room_id": "", "user_id": user_id.to_string()}));
+        }
+        Ok(())
+    }
+
     /// A request the SDK has no method for, with the bot's access token, without retries
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> PyResult<Value> {
         let token = self.sdk.access_token().ok_or_else(|| error("not logged in"))?;
@@ -168,7 +191,7 @@ impl Inner {
     }
 
     fn save_session(&self) -> PyResult<()> {
-        save_session(&self.sdk, &self.store).map_err(error)
+        save_session(&self.sdk, &self.store, &self.secrets).map_err(error)
     }
 
     /// Ask for the password once the homeserver requires user-interactive authentication
@@ -190,28 +213,38 @@ impl Inner {
     }
 }
 
+/// The users because of whose changed identities the SDK didn't send an event
+fn changed_identities(err: &matrix_sdk::Error) -> Vec<matrix_sdk::ruma::OwnedUserId> {
+    if let matrix_sdk::Error::OlmError(err) = err
+        && let OlmError::SessionRecipientCollectionError(SessionRecipientCollectionError::VerifiedUserChangedIdentity(users)) = &**err
+    {
+        return users.clone();
+    }
+    Vec::new()
+}
+
+/// The content of a file with a secret without opening the store, None if it doesn't exist, see secrets.rs
+#[pyfunction]
+#[pyo3(signature = (path, passphrase=None))]
+pub fn read_secret(path: PathBuf, passphrase: Option<&str>) -> PyResult<Option<String>> {
+    Secrets::new(passphrase).map_err(error)?.read(&path).map_err(error)
+}
+
 /// Write a file only the bot's user may read, e.g. with an access token
 fn write_private(path: &std::path::Path, text: &str) -> PyResult<()> {
     write_private_file(path, text).map_err(error)
 }
 
-fn write_private_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    file.write_all(text.as_bytes())
-}
-
 /// Save the client's session: a password login's as the SDK serializes it (the format of earlier versions), an
 /// OAuth 2.0 login's as {"auth": "oauth", "session": ...}. Also called by the SDK after refreshing the access token.
-fn save_session(sdk: &SdkClient, store: &std::path::Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn save_session(sdk: &SdkClient, store: &std::path::Path, secrets: &Secrets) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let text = match sdk.session() {
         Some(AuthSession::Matrix(session)) => serde_json::to_string(&session)?,
         Some(AuthSession::OAuth(session)) => serde_json::to_string(&json!({"auth": "oauth", "session": *session}))?,
         Some(_) => return Err("unknown kind of session".into()),
         None => return Err("no session after login".into()),
     };
-    write_private_file(&store.join(SESSION_FILE), &text)?;
-    Ok(())
+    secrets.write(&store.join(SESSION_FILE), &text)
 }
 
 /// A saved session, see save_session()
@@ -271,7 +304,12 @@ fn registered_clients(store: &std::path::Path) -> HashMap<String, RegisteredClie
     std::fs::read_to_string(store.join(OAUTH_CLIENT_FILE))
         .ok()
         .and_then(|text| serde_json::from_str::<HashMap<String, Value>>(&text).ok())
-        .map(|clients| clients.iter().filter_map(|(issuer, client)| Some((issuer.clone(), RegisteredClient::parse(client)?))).collect())
+        .map(|clients| {
+            clients
+                .iter()
+                .filter_map(|(issuer, client)| Some((issuer.clone(), RegisteredClient::parse(client)?)))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -333,7 +371,10 @@ fn device_login_error(context: &str, err: &DeviceCodeLoginError) -> PyErr {
         DeviceCodeLoginError::AccessDenied => "access_denied",
         DeviceCodeLoginError::ExpiredToken => "expired_token",
         DeviceCodeLoginError::DeviceAuthorization(RequestTokenError::ServerResponse(response))
-            if matches!(response.error(), BasicErrorResponseType::InvalidClient | BasicErrorResponseType::UnauthorizedClient) =>
+            if matches!(
+                response.error(),
+                BasicErrorResponseType::InvalidClient | BasicErrorResponseType::UnauthorizedClient
+            ) =>
         {
             "client_refused"
         }
@@ -415,17 +456,19 @@ impl Client {
                 builder = builder.with_room_key_recipient_strategy(CollectStrategy::IdentityBasedStrategy);
             }
             let sdk = builder.build().await.map_err(error)?;
+            let secrets = Arc::new(Secrets::new(passphrase.as_deref()).map_err(error)?);
             let saving_store = store.clone();
+            let saving_secrets = secrets.clone();
             sdk.set_session_callbacks(
                 // only needed when several processes share the store
                 Box::new(|_| Err("reloading the session isn't supported".into())),
                 // the refreshed tokens of an OAuth 2.0 login
-                Box::new(move |client| save_session(&client, &saving_store)),
+                Box::new(move |client| save_session(&client, &saving_store, &saving_secrets)),
             )
             .map_err(error)?;
             let session_file = store.join(SESSION_FILE);
             let mut previous_device_id = None;
-            if let Ok(saved) = std::fs::read_to_string(&session_file) {
+            if let Some(saved) = secrets.read(&session_file).map_err(error)? {
                 let session = saved_session(&saved).map_err(error)?;
                 let device_id = match &session {
                     AuthSession::OAuth(oauth_session) => Some(oauth_session.user.meta.device_id.to_string()),
@@ -449,6 +492,7 @@ impl Client {
                 inner: Arc::new(Inner {
                     sdk,
                     store,
+                    secrets,
                     http: reqwest::Client::new(),
                     reports,
                     report_receiver: Mutex::new(report_receiver),
@@ -599,7 +643,9 @@ impl Client {
             let mut redirect_uri = registered_uri.clone();
             redirect_uri.set_port(Some(port)).map_err(|_| error("invalid redirect URI"))?;
             // also for device codes if the server has them, so the bot can change to them without logging in again
-            let mut grants = vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![registered_uri] }];
+            let mut grants = vec![OAuthGrantType::AuthorizationCode {
+                redirect_uris: vec![registered_uri],
+            }];
             if metadata.device_authorization_endpoint.is_some() {
                 grants.push(OAuthGrantType::DeviceCode);
             }
@@ -615,10 +661,19 @@ impl Client {
                 .map_err(|e| error(format!("Could not start logging in: {e}")))?;
             if saved_client.is_some() {
                 // a server which doesn't know the client anymore, e.g. as it was set up again, would only tell the browser
-                let status = inner.http.get(login.url.clone()).timeout(REQUEST_TIMEOUT).send().await.map(|response| response.status().as_u16());
+                let status = inner
+                    .http
+                    .get(login.url.clone())
+                    .timeout(REQUEST_TIMEOUT)
+                    .send()
+                    .await
+                    .map(|response| response.status().as_u16());
                 if let Ok(status @ (400 | 401)) = status {
                     save_client(&inner.store, metadata.issuer.as_str(), &RegisteredClient::Refused)?;
-                    return Err(login_error(format!("The OAuth 2.0 server refused the bot's client ({status})"), "client_refused"));
+                    return Err(login_error(
+                        format!("The OAuth 2.0 server refused the bot's client ({status})"),
+                        "client_refused",
+                    ));
                 }
             } else if let Some(client_id) = oauth.client_id() {
                 save_client(&inner.store, metadata.issuer.as_str(), &RegisteredClient::Browser(client_id.to_string()))?;
@@ -784,14 +839,41 @@ impl Client {
         run!(self, py, |inner| {
             let room = room_of(&inner.sdk, &room_id)?;
             let content: Value = serde_json::from_str(&content).map_err(error)?;
-            let response = room
-                .send_raw(&event_type, content)
-                .with_transaction_id(&OwnedTransactionId::from(transaction_id))
-                .with_request_config(RequestConfig::new().disable_retry())
-                .await
-                .map_err(|e| sdk_error(&format!("Could not send {event_type} to {room_id}"), &e))?;
+            let transaction_id = OwnedTransactionId::from(transaction_id);
+            let send = |content: Value| {
+                room.send_raw(&event_type, content)
+                    .with_transaction_id(&transaction_id)
+                    .with_request_config(RequestConfig::new().disable_retry())
+                    .into_future()
+            };
+            let mut result = send(content.clone()).await;
+            // the SDK refuses to send to a room while the identity of a member the bot had verified has changed
+            let changed = result.as_ref().err().map(changed_identities).unwrap_or_default();
+            if !changed.is_empty() {
+                for user_id in &changed {
+                    inner.withdraw_verification(user_id).await?;
+                }
+                result = send(content).await;
+            }
+            let response = result.map_err(|e| sdk_error(&format!("Could not send {event_type} to {room_id}"), &e))?;
             Ok(response.response.event_id.to_string())
         })
+    }
+
+    /// Forget that the bot has verified a user whose identity changed since: their new one is one the bot hasn't verified.
+    /// Without it, the SDK refuses to send to encrypted rooms with them. Reported as `identity_changed`
+    fn withdraw_verification<'py>(&self, py: Python<'py>, user_id: String) -> PyResult<Bound<'py, PyAny>> {
+        run!(self, py, |inner| inner.withdraw_verification(&user(&user_id)?).await)
+    }
+
+    /// The content of a file with a secret, None if it doesn't exist, see secrets.rs
+    fn read_secret(&self, path: PathBuf) -> PyResult<Option<String>> {
+        self.inner.secrets.read(&path).map_err(error)
+    }
+
+    /// Write a file with a secret, encrypted if the store has a passphrase
+    fn write_secret(&self, path: PathBuf, text: &str) -> PyResult<()> {
+        self.inner.secrets.write(&path, text).map_err(error)
     }
 
     /// Send an event without encrypting it, also to an encrypted room, e.g. a notice for a device that can't read the

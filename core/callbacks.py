@@ -1,8 +1,12 @@
 import asyncio
+import contextlib
 import logging
+import os
 from typing import Any
-from core import events
-from core.backend import Backend, EventSink
+from core import events, roommap, storedjson
+from core.backend import Backend, EventSink, RoomInfo
+from core.limits import Limiter
+from core.messages import send_text
 from core.pluginloader import PluginLoader
 from smith_api.errors import MatrixRequestError
 from smith_api.types import Message, Reaction
@@ -11,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 # time after joining a direct chat until its members are checked again
 DIRECT_CHAT_RECHECK_SECONDS = 10
+
+# the direct chats joined although their inviter isn't a botmaster, left once they aren't direct chats anymore
+DIRECT_CHATS_FILE = "direct_chats.json"
 
 # commands run per message: a single one could keep the bot busy for hours otherwise, waiting for the homeserver's rate limits
 MAX_COMMANDS_PER_MESSAGE = 10
@@ -30,12 +37,51 @@ class Callbacks(EventSink):
         self.plugin_loader: PluginLoader = plugin_loader
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
+        self.__direct_chats_path: str = os.path.join(config.store_filepath, DIRECT_CHATS_FILE)
+        # their inviters, by room
+        self.__direct_chats: dict[str, str] = storedjson.read(self.__direct_chats_path, {})
+        self.__commands: Limiter = Limiter(config.commands_per_minute, 60)
+        self.__invites: Limiter = Limiter(config.invites_per_hour, 3600)
+        # who has been told about the limit of commands, once until they may run the next one
+        self.__told: set[str] = set()
+        # those being checked, or which just turned out to have too many members
+        self.__checking: set[str] = set()
 
     async def on_sync(self) -> None:
         # the plugins' timers start after the first sync, once the bot is connected
         self.plugin_loader.start_scheduler()
         if self.plugin_loader.room_upgrader:
             await self.plugin_loader.room_upgrader.on_sync()
+        self.__check_direct_chats()
+
+    def __check_direct_chats(self) -> None:
+        """Leave direct chats others have been invited to since, as only botmasters may have the bot join other rooms"""
+
+        if not self.config.botmasters:
+            return
+        for chat_id in list(self.__direct_chats):
+            # an upgraded chat's replacement is one as well
+            room_id: str = roommap.resolve(chat_id)
+            room: RoomInfo | None = self.backend.room(room_id)
+            if room and room.member_count > 2 and room_id not in self.__checking:
+                self.__checking.add(room_id)
+                self.__run_in_background(self.__leave_former_direct_chat(chat_id, room_id))
+
+    async def __leave_former_direct_chat(self, chat_id: str, room_id: str) -> None:
+        try:
+            if await self.leave_if_not_direct(room_id):
+                self.__set_direct_chat(chat_id, None)
+        finally:
+            self.__checking.discard(room_id)
+
+    def __set_direct_chat(self, room_id: str, inviter: str | None) -> None:
+        if self.__direct_chats.get(room_id) == inviter:
+            return
+        if inviter:
+            self.__direct_chats[room_id] = inviter
+        else:
+            del self.__direct_chats[room_id]
+        storedjson.write(self.__direct_chats_path, self.__direct_chats)
 
     async def on_notice(self, notice: Message) -> None:
         """Notices are only counted for expiring hooks: commands and hooks are only run for messages"""
@@ -67,6 +113,15 @@ class Callbacks(EventSink):
             # the user is only told once that their power level is too low
             refused: bool = False
             for line in command_lines[:MAX_COMMANDS_PER_MESSAGE]:
+                if not self.__allowed(message.sender, self.__commands):
+                    if message.sender not in self.__told:
+                        self.__told.add(message.sender)
+                        logger.warning(
+                            f"Ignoring commands of {message.sender}: more than {self.config.commands_per_minute} per minute (limits.commands_per_minute)"
+                        )
+                        self.__run_in_background(self.__tell_limit(message))
+                    break
+                self.__told.discard(message.sender)
                 line = line[len(self.command_prefix) :]
                 line = line.lstrip()
                 if line != "":
@@ -89,7 +144,16 @@ class Callbacks(EventSink):
         if reaction.sender == self.backend.user_id:
             return
         await self.plugin_loader.run_hooks(reaction)
-        await self.plugin_loader.run_buttons(reaction)
+        await self.plugin_loader.run_buttons(reaction, lambda: self.__allowed(reaction.sender, self.__commands))
+
+    def __allowed(self, user_id: str, limiter: Limiter) -> bool:
+        return user_id in (self.config.botmasters or []) or limiter.allow(user_id)
+
+    async def __tell_limit(self, message: Message) -> None:
+        seconds: int = self.__commands.wait_seconds(message.sender)
+        with contextlib.suppress(MatrixRequestError):
+            # logged by the backend
+            await send_text(self.backend, message.room_id, f"That's too many commands at once, please wait {seconds}s.")
 
     async def on_invite(self, room_id: str, inviter: str, is_direct: bool) -> None:
         """
@@ -103,6 +167,10 @@ class Callbacks(EventSink):
         logger.info(f"Got invite to {room_id} from {inviter}.")
         upgrader = self.plugin_loader.room_upgrader
         authorised: bool = not self.config.botmasters or inviter in self.config.botmasters
+        if not self.__allowed(inviter, self.__invites):
+            logger.warning(f"Rejecting invite to {room_id} from {inviter}: more than {self.config.invites_per_hour} per hour (limits.invites_per_hour)")
+            self.__run_in_background(self.backend.leave(room_id))
+            return
 
         if authorised and upgrader and upgrader.is_replacement(room_id):
             # joined and verified by the upgrader
@@ -111,6 +179,8 @@ class Callbacks(EventSink):
         # joining and leaving may have to wait for the homeserver's rate limits, which must not delay the processing of the
         # sync response
         elif authorised:
+            # invited again by a botmaster, e.g. after leaving it
+            self.__set_direct_chat(room_id, None)
             self.__run_in_background(self.join_room(room_id))
 
         elif is_direct:
@@ -138,6 +208,14 @@ class Callbacks(EventSink):
         :return:
         """
 
+        limit: int = self.config.direct_chats_per_user
+        joined: list[str] = self.backend.rooms()
+        chats: int = sum(1 for chat_id, user_id in self.__direct_chats.items() if user_id == inviter and roommap.resolve(chat_id) in joined)
+        if limit and chats >= limit:
+            logger.warning(f"Rejecting invite to {room_id} from {inviter}: they have {chats} direct chats with the bot (limits.direct_chats_per_user)")
+            await self.reject_invite(room_id, inviter)
+            return
+
         member_count: int | None = await self.backend.joined_member_count(room_id, inviter)
         if member_count is not None and member_count != 1:
             logger.warning(f"{room_id} is not a direct chat, it has {member_count} members.")
@@ -146,7 +224,10 @@ class Callbacks(EventSink):
 
         if member_count is None:
             logger.info(f"Could not get the summary of {room_id}, joining to verify that it is a direct chat.")
-        if await self.join_room(room_id) and await self.leave_if_not_direct(room_id) is False:
+        if not await self.join_room(room_id):
+            return
+        self.__set_direct_chat(room_id, inviter)
+        if await self.leave_if_not_direct(room_id) is False:
             # the server sends the invites of a new room one after another, the bot's may have been the first
             await asyncio.sleep(DIRECT_CHAT_RECHECK_SECONDS)
             await self.leave_if_not_direct(room_id)

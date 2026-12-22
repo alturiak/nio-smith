@@ -19,12 +19,13 @@ def write_file_atomically(filename: str, content: str):
     target: str = os.path.realpath(filename)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     temp_filename: str = f"{target}.tmp"
-    with open(temp_filename, "w") as file:
+    with open(os.open(temp_filename, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
         file.write(content)
         file.flush()
         os.fsync(file.fileno())
     if os.path.isfile(target):
-        shutil.copymode(target, temp_filename)
+        # never for other users, also if an earlier version created the file readable for them
+        os.chmod(temp_filename, os.stat(target).st_mode & 0o700)
     os.replace(temp_filename, target)
 
 
@@ -38,6 +39,7 @@ def preserve_damaged_file(filename: str):
     copy_filename: str = f"{filename}.damaged.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
     try:
         shutil.copy2(filename, copy_filename)
+        os.chmod(copy_filename, 0o600)
         logger.critical(f"A copy of the unreadable file {filename} has been saved as {copy_filename}")
     except OSError as err:
         logger.critical(f"Could not save a copy of the unreadable file {filename}: {err}")

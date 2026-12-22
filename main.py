@@ -58,7 +58,26 @@ def parse_arguments() -> argparse.Namespace:
         help=f"the data folder: the store, the log file and plugins/<name>/ with the plugins' data; replaces {paths.DATA_DIR_VARIABLE} (default: the "
         "working directory)",
     )
+    parser.add_argument(
+        "--show-recovery-key",
+        action="store_true",
+        help="print the recovery key of the bot's keys, also if it's encrypted with storage.store_passphrase, and exit",
+    )
     return parser.parse_args()
+
+
+def show_recovery_key(config: Config) -> int:
+    """Print the recovery key, for keeping a copy. Returns the exit code"""
+
+    import smith_matrix
+
+    try:
+        key: str | None = config.recovery_key or smith_matrix.read_secret(os.path.join(config.store_filepath, "recovery_key"), config.store_passphrase)
+    except smith_matrix.RequestError as err:
+        print(err.args[0])
+        return 1
+    print(key.strip() if key else "The bot has no recovery key yet.")
+    return 0 if key else 1
 
 
 def request_stop(sig: signal.Signals, main_task: asyncio.Task) -> None:
@@ -122,6 +141,8 @@ async def main():
 
     # Read config file
     config = Config(config_path)
+    if arguments.show_recovery_key:
+        exit(show_recovery_key(config))
     fuzzy.log_availability()
 
     # restores the room state of the last run, before the plugins are loaded
@@ -154,6 +175,8 @@ async def main():
 async def run() -> None:
     """Run the bot until it's stopped by a signal"""
 
+    # everything the bot writes is only for its own user: the plugins' data, the log and the store
+    os.umask(0o077)
     try:
         await main()
     except asyncio.CancelledError:
