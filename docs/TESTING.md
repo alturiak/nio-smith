@@ -468,9 +468,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `453/453 passed in <m:ss>`, with the key backup off one less
-   (`452/452`). Without the OAuth 2.0 part, the 44 checks of the [device code login](#device-code-login) and the
-   [browser login](#browser-login) are skipped: `409/409`, `408/408`.
+1. All checks print `PASS`, and the summary says `454/454 passed in <m:ss>`, with the key backup off one less
+   (`453/453`). Without the OAuth 2.0 part, the 44 checks of the [device code login](#device-code-login) and the
+   [browser login](#browser-login) are skipped: `410/410`, `409/409`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
@@ -3547,8 +3547,8 @@ carol in main: `!bot_rooms_list`
 The checks of this section wait for timers of different plugins, so the script runs five groups of them at the same time:
 the dates reminders, the rejection of carol's invite, rss, uptimerobot and the projects pull. Within a group, the checks run in the order
 listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
-The last check, `all of the bot's messages could be decrypted`, runs after all of them and the
-[checks of the logins](#logins).
+The last checks, `all of the bot's messages could be decrypted` and `mentions of all of the bot's messages are valid`, run
+after all of them and the [checks of the logins](#logins).
 
 #### `date reminder posted for a date today`
 
@@ -4223,3 +4223,9 @@ waiting for: use the address it logged last.` To see it sooner, lower `BROWSER_L
 - Check: none of the events the bot sent to alice, bob and carol during the run is undecryptable (`MegolmEvent`), nor
   those the bots of the [logins](#logins) sent to alice. `alice-unsigned` isn't checked, as it doesn't get the room
   keys.
+
+#### `mentions of all of the bot's messages are valid`
+
+- Check: `m.mentions` of everything the bot sent during the run, also of its edits and the captions of images, has a list
+  of user ids (`user_ids`) and a flag (`room`), both optional. Some clients, e.g. Sable, can't show a message with
+  malformed mentions, while others, e.g. Element, do. The bot itself logs `Error deserializing event` for it.

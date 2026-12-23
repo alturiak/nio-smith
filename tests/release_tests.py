@@ -502,6 +502,15 @@ def shown(e, key: str = "body") -> str | None:
     return content.get(key)
 
 
+def valid_mentions(mentions: object) -> bool:
+    """Whether the m.mentions of a message are as specified: a list of user ids and a flag for the room, both optional"""
+
+    if not isinstance(mentions, dict):
+        return False
+    user_ids: object = mentions.get("user_ids", [])
+    return isinstance(user_ids, list) and all(isinstance(user_id, str) for user_id in user_ids) and isinstance(mentions.get("room", False), bool)
+
+
 def text(events: list) -> str:
     """Readable summary of events sent by the bot"""
     texts = []
@@ -3283,6 +3292,17 @@ async def run(args) -> bool:
             e for u in users if u is not alice_unsigned for r, e in u.received if isinstance(e, MegolmEvent) and e.server_timestamp >= run_start_ms
         ]
         check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
+
+        # some clients, e.g. Sable, can't show a message with malformed mentions
+        malformed = [
+            content["m.mentions"]
+            for u in users
+            for r, e in u.received
+            if e.sender == bot and e.server_timestamp >= run_start_ms
+            for content in (e.source.get("content", {}), e.source.get("content", {}).get("m.new_content") or {})
+            if "m.mentions" in content and not valid_mentions(content["m.mentions"])
+        ]
+        check("mentions of all of the bot's messages are valid", not malformed, str(malformed[:3]))
 
     finally:
         await exit_stack.aclose()

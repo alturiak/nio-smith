@@ -17,6 +17,7 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import jsonpickle  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from core import callbacks, files, legacydata, limits, messages, rust_backend, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
@@ -70,6 +71,30 @@ def test_messages() -> None:
     edited = messages.replacement_content("$1", f"Hi {link}", "m.text", True, False, True, {})
     check("edits mention linked users", edited["m.new_content"]["m.mentions"] == {"user_ids": ["@ripley:example.org"]}, edited)
     check("the mark isn't in edits", "data-mention" not in json.dumps(edited), edited)
+
+
+async def test_captions() -> None:
+    class ImageBackend:
+        def room(self, room_id):
+            return RoomInfo(room_id, room_id, "12", False, 2, False)
+
+        async def upload(self, *_):
+            return "mxc://example.org/observatory", None
+
+        async def send(self, room_id, event_type, content):
+            self.content = content
+            return "$1"
+
+    backend = ImageBackend()
+    image = Image.new("RGB", (8, 8))
+    # some clients can't show the message if the mentioned users aren't a list
+    await messages.send_image(backend, "!nostromo:example.org", image, '<a href="https://xkcd.com/3341/">xkcd 3341</a>', markdown=False)
+    check("a caption without users mentions nobody", backend.content["m.mentions"] == {}, backend.content)
+    link: str = user_link("@ripley:example.org", "Ripley")
+    await messages.send_image(backend, "!nostromo:example.org", image, f"Hello {link}")
+    check("users linked in a caption are mentioned", backend.content["m.mentions"] == {"user_ids": ["@ripley:example.org"]}, backend.content)
+    check("the mark isn't in captions", "data-mention" not in json.dumps(backend.content), backend.content)
+    check("plain text of a caption", backend.content["body"] == "Hello Ripley", backend.content)
 
 
 # --- fetching images (core/webfetch.py)
@@ -385,6 +410,7 @@ async def test_backend() -> None:
 
 async def main() -> None:
     test_messages()
+    await test_captions()
     await test_webfetch()
     test_legacydata()
     test_limits()

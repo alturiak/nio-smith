@@ -371,6 +371,7 @@ async def send_image(backend: Backend, room_id: str, image: Any, caption: str = 
     else:
         content["url"] = uri
     if caption:
+        caption, mentioned = split_mentions(caption)
         # a body differing from the filename is the caption (Matrix 1.10)
         content.update(
             {
@@ -380,7 +381,7 @@ async def send_image(backend: Backend, room_id: str, image: Any, caption: str = 
                 "formatted_body": await in_background(to_html, caption) if markdown else caption,
             }
         )
-        content["m.mentions"] = mentions(content["formatted_body"])
+        content["m.mentions"] = mentions(mentioned)
         if not link_previews:
             content.update(NO_LINK_PREVIEWS)
     return await backend.send(room_id, "m.room.message", content)
