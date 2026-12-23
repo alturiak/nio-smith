@@ -1,5 +1,5 @@
 # The image of nio-smith for linux/amd64 and linux/arm64, built by `tools/release.py image` from an export of the commit, so
-# that nothing else of the working directory, e.g. a configuration, gets into it. See docs/SETUP.md, "Container".
+# that nothing else of the working directory, e.g. a configuration, gets into it. See docs/SETUP.md, "Docker image".
 FROM docker.io/library/python:3.13-slim-trixie
 
 ARG TARGETARCH

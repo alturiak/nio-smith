@@ -101,7 +101,8 @@ After nearly abandoning the project, I recently picked it up again, making good 
 in case that doesn't fit your expectations: release v0.0.10 is the last one without significant AI contributions.
 
 ## Setup
-[docs/SETUP.md](docs/SETUP.md) contains a short guide on getting you started with the bot.
+[docs/SETUP.md](docs/SETUP.md) describes how to set up and upgrade the bot, with the Docker image, the Debian package or
+from source.
 
 ## Requirements
 

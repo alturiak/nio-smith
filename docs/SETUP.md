@@ -1,7 +1,110 @@
 Setup
 ===
+There are three ways to run the bot. The Docker image and the Debian package bring everything it needs, running it from
+source is for other systems, and for changing its code.
 
-## Clone the repository
+## Table of contents
+- [Docker image](#docker-image): Docker or Podman on amd64 and arm64
+  - [Upgrading](#upgrading)
+- [Debian package](#debian-package): Debian 13 (trixie) and later on amd64 and arm64
+  - [Upgrading](#upgrading-1)
+- [Running from source](#running-from-source): everything else
+  - [Upgrading](#upgrading-2)
+
+For all of them:
+- [Configuration](#configuration)
+  - [Recovery key](#recovery-key)
+  - [Who can use the bot](#who-can-use-the-bot)
+  - [Verifying the bot](#verifying-the-bot)
+  - [Homeservers using OAuth 2.0](#homeservers-using-oauth-20)
+  - [Configuration and data folders](#configuration-and-data-folders)
+- [Upgrade paths](#upgrade-paths): which releases to run in between when coming from an older one
+  - [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk)
+
+## Docker image
+Since 1.0.0, there's an image for amd64 and arm64 with the bot, the included plugins and all they require, for Docker and
+Podman: `code.pack.rocks/alturiak/nio-smith`, with the tags `1.0.0` (one release), `1` (the latest 1.x release) and
+`latest`.
+
+Put the configuration into a folder, here `config`, readable by the user with the id 1000, as which the bot runs, but best
+not by others, as it contains the bot's password. Start with the sample:
+```
+mkdir config
+docker run --rm code.pack.rocks/alturiak/nio-smith:1 cat /app/sample.config.yaml > config/config.yaml
+```
+Edit `config/config.yaml`, see [Configuration](#configuration), then start the bot and watch its log:
+```
+docker run -d --name nio-smith --restart unless-stopped -v ./config:/config:ro -v nio-smith-data:/data code.pack.rocks/alturiak/nio-smith:1
+docker logs -f nio-smith
+```
+The bot's store with its encryption keys and the plugins' data are kept in the volume mounted to `/data`: back it up. A
+folder mounted there instead of a volume has to belong to the user 1000. Set the time zone of the plugins' timers with
+e.g. `-e TZ=Europe/Berlin`.
+
+There's an example for Docker Compose in [`packaging/compose.yaml`](../packaging/compose.yaml).
+
+### Upgrading
+Coming from a release before 1.0.0, see [Upgrade paths](#upgrade-paths) first. Back up the bot's data, pull the new
+image, and create the container again with the same options:
+```
+docker stop nio-smith
+docker run --rm --volumes-from nio-smith code.pack.rocks/alturiak/nio-smith:1 tar -C /data -czf - . > nio-smith-backup.tar.gz
+docker pull code.pack.rocks/alturiak/nio-smith:1
+docker rm nio-smith
+docker run -d --name nio-smith ...
+```
+With Docker Compose, that's `docker compose pull` and `docker compose up -d`. The tag `1` never brings a new major
+version: change the tag for that. [BREAKING.md](BREAKING.md) lists what to do for a new release, if anything.
+
+**Plugins:** how to configure the included ones and install others is described in
+[Plugins with the Docker image](../plugins/README.md#docker-image).
+
+## Debian package
+Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, in an APT repository. They run the
+bot as the systemd service `nio-smith`, with a user of its own, and use Debian's Python packages, so that Debian's security updates
+cover them. Only what Debian doesn't have is part of the package: `howlongtobeatpy`, `urlextract`, the Rust module
+`smith_matrix`, and a newer version of `dateparser`. As root:
+```
+curl -fsSL https://code.pack.rocks/api/packages/alturiak/debian/repository.key -o /etc/apt/keyrings/code.pack.rocks-alturiak.asc
+cat > /etc/apt/sources.list.d/nio-smith.sources <<EOF
+Types: deb
+URIs: https://code.pack.rocks/api/packages/alturiak/debian
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/code.pack.rocks-alturiak.asc
+EOF
+apt update
+apt install nio-smith
+cp /usr/share/doc/nio-smith/examples/sample.config.yaml /etc/nio-smith/config.yaml
+chown root:nio-smith /etc/nio-smith/config.yaml
+chmod 640 /etc/nio-smith/config.yaml
+```
+Edit `/etc/nio-smith/config.yaml`, see [Configuration](#configuration), then start the bot with
+`systemctl start nio-smith` and see its log with `journalctl -u nio-smith`. The bot's store with its encryption keys and
+the plugins' data are in `/var/lib/nio-smith`: back it up. It's kept when the package is removed, as is `/etc/nio-smith`, even with `apt purge`.
+
+The packages are also attached to the [releases](https://code.pack.rocks/alturiak/nio-smith/releases), to install them
+without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`.
+
+### Upgrading
+Coming from a release before 1.0.0, see [Upgrade paths](#upgrade-paths) first. Back up the bot's data, then upgrade the
+package:
+```
+systemctl stop nio-smith
+cp -a /var/lib/nio-smith /root/nio-smith-backup
+apt update
+apt install nio-smith
+systemctl start nio-smith
+```
+`apt upgrade` installs new releases as well, together with those of all other packages, including new major versions: read
+[BREAKING.md](BREAKING.md) before. Without the repository, install the new release's package as before.
+
+**Plugins:** how to configure the included ones and install others is described in
+[Plugins with the Debian package](../plugins/README.md#debian-package).
+
+## Running from source
+
+### Clone the repository
 Clone the repository to a path of your choice, e.g. `nio-smith`. For a more stable experience, it's recommended to check
 out the latest tag:
 ```
@@ -12,7 +115,6 @@ If you really want the latest development commits, e.g. to submit PRs, check out
 ```
 git clone https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
-## Dependencies
 
 ### Install Python dependencies
 
@@ -41,12 +143,10 @@ environment (Poetry creates one of its own if none is active):
 poetry install --no-root
 ```
 
-To install all plugin requirements (specified in each plugin's `requirements.txt`), you may optionally run:
-```
-find plugins -name requirements.txt -exec pip install -r {} \;
-```
+The plugins' requirements aren't part of these, see
+[Plugins when running from source](../plugins/README.md#running-from-source).
 
-To install exactly the packages the release was tested with instead, those of the bot and of all bundled plugins, checking
+To install exactly the packages the release was tested with instead, those of the bot and of all included plugins, checking
 their checksums (Linux x86_64 and aarch64, Python 3.13 and 3.14):
 
 ```
@@ -58,9 +158,9 @@ pip install --require-hashes -r requirements.lock
 The bot's Matrix client on matrix-rust-sdk is the Python module
 `smith_matrix`, built from `rust/`. Its version has to match the bot's.
 
-On Linux x86_64 and aarch64 (64-bit ARM, e.g. a Raspberry Pi with a 64-bit system) with glibc 2.28 or later, `requirements.txt` (or `poetry install --no-root`) installs it from
-the release on code.pack.rocks, for the release you've checked out. If you've checked out HEAD, that's the module of the
-latest release, the bot logs a warning if its version doesn't match: build it from source then.
+On Linux x86_64 and aarch64 (64-bit ARM, e.g. a Raspberry Pi with a 64-bit system) with glibc 2.28 or later,
+`requirements.txt` (or `poetry install --no-root`) installs it from the release on code.pack.rocks, for
+the release you've checked out. If you've checked out HEAD, that's the module of the latest release, the bot logs a warning if its version doesn't match: build it from source then.
 
 On other platforms (macOS, 32-bit ARM, musl, Windows), build it from source. This needs a Rust toolchain from
 [rustup](https://rustup.rs), a C compiler (e.g. `apt install build-essential`), several GB of RAM and some minutes:
@@ -70,30 +170,84 @@ pip install ./rust
 ```
 Repeat `pip install ./rust` after upgrading the bot.
 
-### Switching to matrix-rust-sdk
+### Running
 
-Since 1.0.0, the bot always runs on matrix-rust-sdk: matrix-nio has been removed. A bot that still runs on matrix-nio,
-on a release before v0.3.0, has to run the last release with matrix-nio (v0.3) once first, see
-[Upgrade paths](#upgrade-paths): it always moves the bot to matrix-rust-sdk, taking over the room keys of matrix-nio's
-store, which 1.0.0 can't. The switch is described in its `docs/SETUP.md`.
+Change to the bot's directory if you haven't already:
+```
+cd nio-smith
+```
 
-1.0.0 refuses to start if it finds a matrix-nio store (`<store_filepath>/<user_id>_<device_id>.db`) the bot hasn't moved
-from, i.e. without `<store_filepath>/rust/migration.json`, naming the upgrade path. If you can't run v0.3 first, set
-`matrix.accept_nio_room_key_loss: true`: the bot then moves to a new device of matrix-rust-sdk on its first start, signed
-with the bot's cross-signing keys, and logs out matrix-nio's device, but only the room keys in the key backup are kept.
-Messages from before the switch whose keys aren't in it, and those sent while the bot was down, can't be decrypted.
-`matrix.device_id` names the store of matrix-nio's device to move from; without it, the bot moves from the only device
-matrix-nio has a store of. A bot without a matrix-nio store, or which has moved from it, starts as usual.
-
-## Configuration
-
-Copy the sample configuration file to a new `config.yaml` file.
-
+Before the first start, copy the sample configuration file and edit it, see [Configuration](#configuration):
 ```
 cp sample.config.yaml config.yaml
 ```
 
-Edit the config file. The `matrix` section must be modified at least.
+Make sure to source your python environment if you haven't already:
+
+```
+source env/bin/activate
+```
+
+Then simply run the bot with:
+
+```
+python main.py
+```
+
+By default, the bot will run with the config file at `./config.yaml` and load all plugins from the `plugins`-directory
+next to `main.py`. You may optionally specify a different config-file, and further folders of plugins, which are searched
+after `plugins` in the order given:
+```
+python main.py [configfile [plugins_directory]] [--plugin-dir <folder> ...] [--config-dir <folder>] [--data-dir <folder>]
+```
+e.g.
+```
+python main.py myconfig.yaml --plugin-dir ~/myplugins
+```
+
+Instead of `--plugin-dir`, the further folders may be set in the environment variable `NIO_SMITH_PLUGIN_DIRS`, separated
+by `:`. Each plugin is a subfolder with a file of the same name, e.g. `~/myplugins/portal/portal.py`, imported as
+`plugins.portal.portal`. If plugins of the same name are found in several folders, the first one is loaded. See
+[Installing other plugins](../plugins/README.md#installing-other-plugins).
+
+### Upgrading
+See [Upgrade paths](#upgrade-paths) for the releases to run in between when coming from an older one, and back up the bot's
+store and the plugins' data. If you've checked out a tag, switch to the latest one:
+```
+git fetch
+git checkout v1.0.0
+```
+
+If you've checked out HEAD, just do
+```
+git pull
+```
+
+`!help` shows the bot's version, and the number of commits since its release and the latest commit if the bot runs newer
+code, read with git. If you deploy the bot's code without its git repository, e.g. by copying it to a server, write them
+to the file `BUILD` next to `main.py` when deploying:
+```
+git describe --tags --long --dirty --match "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --abbrev=7 > BUILD
+```
+
+Run `pip install -r requirements.txt` (or `poetry install --no-root`) again with every upgrade: each release changes
+it, as it installs `smith_matrix` of the same version. If you've built `smith_matrix` from source, build it again.
+Install the plugins' requirements again as well, as they may have changed.
+
+Then [start the bot](#running) as usual.
+
+**Plugins:** how to configure the included ones, install their requirements, and install others is described in
+[Plugins when running from source](../plugins/README.md#running-from-source).
+
+## Configuration
+The bot is configured in `config.yaml`, a copy of [`sample.config.yaml`](../sample.config.yaml), whose comments describe
+all options. The `matrix` section must be modified at least. Where the file belongs:
+
+| | `config.yaml` | store and plugins' data |
+|---|---|---|
+| Docker image | `/config`, mounted from a folder | `/data`, a volume |
+| Debian package | `/etc/nio-smith` | `/var/lib/nio-smith` |
+| Running from source | the working directory | the working directory |
 
 ### Recovery key
 
@@ -107,9 +261,14 @@ bot restores its cross-signing keys from secret storage with it, so that users d
 using its backup instead of replacing it. It restores its room keys from the backup as well, keeping the bot's encrypted
 history.
 
-If `storage.store_passphrase` is set, the file is encrypted with it: show the key with
-`python main.py --show-recovery-key`, with the same configuration as the bot. The passphrase also encrypts the bot's session
-(`rust/session.json`). Without a passphrase, whoever can read the store has the bot's keys and session.
+If `storage.store_passphrase` is set, the file is encrypted with it. To show the key:
+- Docker image: `docker exec nio-smith python /app/main.py --show-recovery-key`
+- Debian package, as root: `runuser -u nio-smith -- env NIO_SMITH_CONFIG_DIR=/etc/nio-smith
+  NIO_SMITH_DATA_DIR=/var/lib/nio-smith nio-smith --show-recovery-key`
+- Running from source: `python main.py --show-recovery-key`, with the same options as the bot
+
+The passphrase also encrypts the bot's session (`rust/session.json`). Without a passphrase, whoever can read the store has
+the bot's keys and session.
 
 ### Who can use the bot
 - `matrix.botmasters` limits who can have the bot join rooms, not who can use it: everyone in a room it's in can, and
@@ -202,43 +361,12 @@ browser can't open that page. Either:
   ssh -L 8765:127.0.0.1:8765 <bot's machine>
   ```
 
-The bot only listens on `127.0.0.1` and only while it waits for a login. In a container, `127.0.0.1` is the container's own:
-run `curl` in it (e.g. `docker exec`). Everything else is as with a device code.
-
-## Running
-
-Change to the bots directory if you haven't already:
+The bot only listens on `127.0.0.1` and only while it waits for a login. With the Docker image, `127.0.0.1` is the
+container's own, and there's no `curl` in it. Open the copied address with Python there instead:
 ```
-cd nio-smith
+docker exec nio-smith python -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1])" '<address>'
 ```
-
-Make sure to source your python environment if you haven't already:
-
-```
-source env/bin/activate
-```
-
-Then simply run the bot with:
-
-```
-python main.py
-```
-
-By default, the bot will run with the config file at `./config.yaml` and load all plugins from the `plugins`-directory
-next to `main.py`. You may optionally specify a different config-file, and further folders of plugins, which are searched
-after `plugins` in the order given:
-```
-python main.py [configfile [plugins_directory]] [--plugin-dir <folder> ...] [--config-dir <folder>] [--data-dir <folder>]
-```
-e.g.
-```
-python main.py myconfig.yaml --plugin-dir ~/myplugins
-```
-
-Instead of `--plugin-dir`, the further folders may be set in the environment variable `NIO_SMITH_PLUGIN_DIRS`, separated
-by `:`. Each plugin is a subfolder with a file of the same name, e.g. `~/myplugins/portal/portal.py`, imported as
-`plugins.portal.portal`. If plugins of the same name are found in several folders, the first one is loaded. See
-[Installing other plugins](../plugins/README.md#installing-other-plugins), also for the container and the Debian package.
+Everything else is as with a device code.
 
 ### Configuration and data folders
 
@@ -255,86 +383,14 @@ A plugin's configuration and data are found by its name, whichever plugin folder
 these folders but where they were before, in `plugins/<name>/` in the working directory or next to the plugin's code,
 they're read from there, with a warning naming where they belong: move them there. Data is written to the data folder.
 
-This allows running the bot in a container, with its code in the image and its configuration and data in volumes, e.g.
-`-v ./config:/config:ro -v ./data:/data` with `NIO_SMITH_CONFIG_DIR=/config` and `NIO_SMITH_DATA_DIR=/data`, and
-`-v ./plugins:/plugins:ro` with `NIO_SMITH_PLUGIN_DIRS=/plugins` for plugins that aren't bundled. Plugins writing files
-next to their code themselves don't work with a read-only plugin folder.
+The Docker image and the Debian package set both folders. Plugins writing files next to their code themselves don't work
+with a read-only plugin folder.
 
-## Container
-Since 1.0.0, there's an image for amd64 and arm64 with the bot, the bundled plugins and all they require, for Docker and
-Podman: `code.pack.rocks/alturiak/nio-smith`, with the tags `1.0.0` (one release), `1` (the latest 1.x release) and
-`latest`.
-
-Put `config.yaml` (see [Configuration](#configuration)) and the plugins' `plugins/<name>/<name>.yaml` into a folder,
-here `config`, readable by the user with the id 1000, as which the bot runs. Its store with the encryption keys and the
-plugins' data are kept in the volume mounted to `/data`: back it up.
-```
-docker run -d --name nio-smith --restart unless-stopped -v ./config:/config:ro -v nio-smith-data:/data code.pack.rocks/alturiak/nio-smith:1
-docker logs -f nio-smith
-```
-There's an example for Docker Compose in [`packaging/compose.yaml`](../packaging/compose.yaml). A folder mounted to
-`/data` instead of a volume has to belong to the user 1000. Set the time zone of the plugins' timers with e.g.
-`-e TZ=Europe/Berlin`. To upgrade, pull the new image and create the container again. For plugins of your own, see
-[Installing other plugins](../plugins/README.md#docker-and-podman).
-
-## Debian package
-Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, in an APT repository. They run the bot as the
-systemd service `nio-smith`, with a user of its own, and use Debian's Python packages, so that Debian's security updates
-cover them. Only what Debian doesn't have is part of the package: `howlongtobeatpy`, `urlextract`, the Rust module
-`smith_matrix`, and a newer version of `dateparser`. As root:
-```
-curl -fsSL https://code.pack.rocks/api/packages/alturiak/debian/repository.key -o /etc/apt/keyrings/code.pack.rocks-alturiak.asc
-cat > /etc/apt/sources.list.d/nio-smith.sources <<EOF
-Types: deb
-URIs: https://code.pack.rocks/api/packages/alturiak/debian
-Suites: stable
-Components: main
-Signed-By: /etc/apt/keyrings/code.pack.rocks-alturiak.asc
-EOF
-apt update
-apt install nio-smith
-cp /usr/share/doc/nio-smith/examples/sample.config.yaml /etc/nio-smith/config.yaml
-chown root:nio-smith /etc/nio-smith/config.yaml
-chmod 640 /etc/nio-smith/config.yaml
-```
-Edit `/etc/nio-smith/config.yaml`, then start the bot with `systemctl start nio-smith` and see its log with
-`journalctl -u nio-smith`. The plugins' configuration belongs in `/etc/nio-smith/plugins/<name>/<name>.yaml`, the store
-and the plugins' data are in `/var/lib/nio-smith`. Both are kept when the package is removed, even with `apt purge`.
-`apt upgrade` installs new releases and restarts the bot.
-
-The packages are also attached to the [releases](https://code.pack.rocks/alturiak/nio-smith/releases), to install them
-without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`. For plugins of your own, see
-[Installing other plugins](../plugins/README.md#debian-package).
-
-## Upgrading
-If you've checked out a tag in step 1, switch to the latest tag.
-```
-git fetch
-git checkout v1.0.0
-```
-
-If you've checked out HEAD, just do
-```
-git pull
-```
-
-`!help` shows the bot's version, and the number of commits since its release and the latest commit if the bot runs newer
-code, read with git. If you deploy the bot's code without its git repository, e.g. by copying it to a server, write them
-to the file `BUILD` next to `main.py` when deploying:
-```
-git describe --tags --long --dirty --match "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --abbrev=7 > BUILD
-```
-
-Run `pip install -r requirements.txt` (or `poetry install --no-root`) again with every upgrade: each release changes
-it, as it installs `smith_matrix` of the same version. Install the plugins' requirements again if they
-changed. If you've built `smith_matrix` from source, build it again.
-
-Proceed with "Running" as usual.
-
-### Upgrade paths
+## Upgrade paths
 The bot and its plugins convert their data and state when a new version first reads them, but conversions from very old
 formats are dropped after a while. Coming from an older release, run each release listed on your way at least once,
-starting the bot until it has logged in, before moving on to the next one:
+starting the bot until it has logged in, before moving on to the next one. As the Docker
+image and the Debian package only exist since 1.0.0, earlier releases have to be [run from source](#running-from-source):
 
 - **From v0.0.1:** run [v0.0.2](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.2), then
   [v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11). v0.0.2 converts the plugins' pickle files
@@ -352,3 +408,18 @@ starting the bot until it has logged in, before moving on to the next one:
 
 Back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder) before upgrading: earlier versions
 can't read converted data, see [BREAKING.md](BREAKING.md) for what each release changes.
+
+### Switching to matrix-rust-sdk
+
+Since 1.0.0, the bot always runs on matrix-rust-sdk: matrix-nio has been removed. A bot that still runs on matrix-nio,
+on a release before v0.3.0, has to run the last release with matrix-nio (v0.3) once first, see
+[Upgrade paths](#upgrade-paths): it always moves the bot to matrix-rust-sdk, taking over the room keys of matrix-nio's
+store, which 1.0.0 can't. The switch is described in its `docs/SETUP.md`.
+
+1.0.0 refuses to start if it finds a matrix-nio store (`<store_filepath>/<user_id>_<device_id>.db`) the bot hasn't moved
+from, i.e. without `<store_filepath>/rust/migration.json`, naming the upgrade path. If you can't run v0.3 first, set
+`matrix.accept_nio_room_key_loss: true`: the bot then moves to a new device of matrix-rust-sdk on its first start, signed
+with the bot's cross-signing keys, and logs out matrix-nio's device, but only the room keys in the key backup are kept.
+Messages from before the switch whose keys aren't in it, and those sent while the bot was down, can't be decrypted.
+`matrix.device_id` names the store of matrix-nio's device to move from; without it, the bot moves from the only device
+matrix-nio has a store of. A bot without a matrix-nio store, or which has moved from it, starts as usual.

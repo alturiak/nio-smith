@@ -17,7 +17,7 @@ Plugins of your own belong in a folder like /opt/nio-smith-plugins, set with `sy
     [Service]
     Environment=NIO_SMITH_PLUGIN_DIRS=/opt/nio-smith-plugins
 
-How to install their requirements is described in "Installing other plugins" on
+How to install their requirements is described in "Debian package" on
 https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/README.md
 
 The bot's store with its encryption keys, its log and the plugins' data are in /var/lib/nio-smith: back it up. Removing
