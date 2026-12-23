@@ -58,7 +58,9 @@
   **Users:** one or two sentences on what users of the bot will notice: new or changed commands, plugins, messages.
 
   **Admins:** one or two sentences on what admins running the bot need to know: requirement changes (e.g. a new minimum
-  Python or matrix-nio version), new config options, changed defaults, required actions.
+  Python or matrix-nio version), new config options, changed defaults, required actions. With security fixes, start with
+  the number of issues and advise everyone to upgrade: "this release fixes 3 security issues: **please upgrade to v0.3.0 now,
+  whichever version you're running**."
 
   **Developers:** one or two sentences on what plugin developers need to know: new or changed plugin api, hooks,
   helpers, deprecations.
@@ -75,7 +77,8 @@
 
   🔒 Security
   ===
-  - ...
+  - One entry per fixed security issue, with its number. All of them are listed here, none under "Bug Fixes", "Plugins" or "Internal": what was possible, and what's different now (found by [<name>](https://code.pack.rocks/<name>), #86, https://code.pack.rocks/alturiak/nio-smith/commit/<full hash>)
+  - [<plugin>](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/<plugin>): those of plugins start with the plugin's name
 
   🐛 Bug Fixes
   ===
