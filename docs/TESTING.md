@@ -173,6 +173,9 @@ plus the bot's `store/`.
 
 ### OAuth 2.0 setup (hs3 with MAS)
 
+With `NIO_SMITH_TEST_BOT` set for `testenv.py` and `release_tests.py`, another command runs the bot, e.g.
+`/usr/bin/nio-smith` with the Debian package installed, which uses Debian's older Python packages.
+
 PostgreSQL's server programs are in `/usr/lib/postgresql/<version>/bin/` on Debian and Ubuntu. A cluster of the
 environment's own, listening only on a Unix socket in the environment:
 

@@ -39,6 +39,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -89,6 +90,8 @@ WRONG_ACCOUNT = "zaphod"
 # the account on hs1 and the folder of the bot whose password login the tests check, created by them (its password is its name)
 PASSWORD_BOT = "loginbot"
 PASSWORD_BOT_DIR = "password-bot"
+# the command running the bot, e.g. NIO_SMITH_TEST_BOT=/usr/bin/nio-smith to test the Debian package's
+BOT_COMMAND = shlex.split(os.environ.get("NIO_SMITH_TEST_BOT", "")) or [sys.executable, os.path.join(REPO, "main.py")]
 # lifetime of MAS's access tokens, short so the release tests see the bot refresh its token
 MAS_ACCESS_TOKEN_TTL = 60  # seconds
 
@@ -1145,7 +1148,7 @@ class Environment:
         log(f"Starting the bot, its output goes to {output}")
         with open(output, "w") as out:
             process = subprocess.Popen(
-                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml", "--plugin-dir", OLD_PLUGINS_DIR],
+                [*BOT_COMMAND, "config.yaml", "--plugin-dir", OLD_PLUGINS_DIR],
                 cwd=self.dir,
                 env=bot_environment(),
                 stdout=out,
@@ -1357,7 +1360,7 @@ class Environment:
             shutil.rmtree(self.extra_bot_file(folder, "store"), ignore_errors=True)
         with open(self.extra_bot_output(folder), "w") as out:
             process = subprocess.Popen(
-                [sys.executable, os.path.join(REPO, "main.py"), "config.yaml"],
+                [*BOT_COMMAND, "config.yaml"],
                 cwd=self.extra_bot_file(folder),
                 env=bot_environment(),
                 stdout=out,

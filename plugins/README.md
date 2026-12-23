@@ -115,14 +115,15 @@ Put the plugins into `/opt/nio-smith-plugins` (the service can't read `/home`), 
 [Service]
 Environment=NIO_SMITH_PLUGIN_DIRS=/opt/nio-smith-plugins
 ```
-If a plugin needs a Python package the bot doesn't bring along, install Debian's, e.g. `apt install python3-tabulate`.
+If a plugin needs a Python package the bot doesn't depend on, install Debian's, e.g. `apt install python3-tabulate`.
 For those Debian doesn't have, or only in a version that's too old, install them with pip (`apt install python3-pip`)
 into a folder next to the plugins:
 ```
 pip install --target /opt/nio-smith-plugins/.packages -r /opt/nio-smith-plugins/portal/requirements.txt
 ```
 and add it with `systemctl edit nio-smith`: `Environment=PYTHONPATH=/opt/nio-smith-plugins/.packages`. Do that again after
-upgrading Debian to a release with a newer Python. The bot's own packages come first, in their versions.
+upgrading Debian to a release with a newer Python. Packages in this folder take precedence over Debian's, also for the bot:
+only install what the plugin needs there.
 
 Then restart the bot: `systemctl restart nio-smith`.
 

@@ -1434,7 +1434,7 @@ async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
     try:
         result = await asyncio.to_thread(
             subprocess.run,
-            [sys.executable, os.path.join(testenv.REPO, "main.py"), "config.yaml"],
+            [*testenv.BOT_COMMAND, "config.yaml"],
             cwd=folder,
             capture_output=True,
             text=True,

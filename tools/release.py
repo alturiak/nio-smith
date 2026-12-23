@@ -27,7 +27,7 @@ checks when installing them: commit that before tagging the release. Cargo's dow
 
 `image` and `deb` contain the files of the current commit, the wheels in dist/ and all packages the bot and its plugins
 require. `image` makes a manifest list with an image per architecture, see packaging/Containerfile. `deb` needs dpkg-deb.
-The packages bring the Python packages for the Python versions in PYTHONS, as Debian's are too old, see packaging/debian/.
+The packages depend on Debian's Python packages (DEBIAN_PACKAGES) and only contain those Debian doesn't have, or only too old (BUNDLED).
 
 aarch64 images and wheels are run with QEMU on x86_64 (Debian: qemu-user-binfmt).
 
@@ -75,6 +75,32 @@ IMAGE: str = "ghcr.io/pyo3/maturin"
 ARCHITECTURES: dict[str, str] = {"x86_64": "amd64", "aarch64": "arm64"}
 # the versions of Python the Debian packages support: of Debian 13 (stable) and 14 (testing)
 PYTHONS: list[str] = ["3.13", "3.14"]
+# the Debian packages of the requirements, by their names on PyPI, with the versions in Debian stable, which the release
+# tests are run with. They're older than the ones in requirements.txt, but Debian fixes their security issues
+DEBIAN_PACKAGES: dict[str, tuple[str, str]] = {
+    "aiohttp": ("python3-aiohttp", "3.11.16"),
+    "certifi": ("python3-certifi", "2025.1.31"),
+    "cryptography": ("python3-cryptography", "43.0.0"),
+    "dnspython": ("python3-dnspython", "2.7.0"),
+    "feedparser": ("python3-feedparser", "6.0.11"),
+    "filelock": ("python3-filelock", "3.18.0"),
+    "humanize": ("python3-humanize", "4.12.1"),
+    "idna": ("python3-idna", "3.10"),
+    "jsonpickle": ("python3-jsonpickle", "4.0.2"),
+    "markdown-it-py": ("python3-markdown-it", "3.0.0"),
+    "multidict": ("python3-multidict", "6.4.3"),
+    "pillow": ("python3-pil", "11.1.0"),
+    "pyyaml": ("python3-yaml", "6.0.2"),
+    "rapidfuzz": ("python3-rapidfuzz", "3.12.2"),
+    "requests": ("python3-requests", "2.32.3"),
+    "soupsieve": ("python3-soupsieve", "2.7"),
+    "uvloop": ("python3-uvloop", "0.21.0"),
+    "yarl": ("python3-yarl", "1.19.0"),
+}
+# those Debian doesn't have, or only in a version the bot doesn't work with (dateparser: e.g. "next friday 8pm"), part of
+# the package. Their own requirements are in BUNDLED_REQUIRE
+BUNDLED: list[str] = ["dateparser", "howlongtobeatpy", "urlextract"]
+BUNDLED_REQUIRE: str = "python3-bs4, python3-dateutil, python3-platformdirs, python3-regex (>= 0.1.20240911), python3-tz, python3-tzlocal, python3-uritools"
 # the files of a commit the bot needs to run
 APP_FILES: list[str] = ["LICENSE", "core", "main.py", "plugins", "pyproject.toml", "sample.config.yaml", "smith_api"]
 # the comment in requirements.txt and pyproject.toml followed by the line of the wheel
@@ -372,34 +398,32 @@ def push(server: str) -> None:
             run("podman", "manifest", "push", *login, "--all", local, f"docker://{registry}/{OWNER}/nio-smith:{tag}")
 
 
-def bundle(folder: Path, arch: str, wheel: Path) -> None:
-    """
-    Install the required packages for each of PYTHONS into <folder>/python<version>/, those for any version, like
-    smith_matrix, into <folder>/python3/
-    """
+def debian_dependencies() -> str:
+    """Debian's packages for the requirements of the bot and its plugins, with the versions of Debian stable"""
 
-    wheels = {python: folder.parent / f"wheels-{python}" for python in PYTHONS}
+    names = {re.split(r"[^A-Za-z0-9_.-]", line)[0].lower() for line in requirements().splitlines()}
+    if unknown := names - set(DEBIAN_PACKAGES) - set(BUNDLED):
+        sys.exit(f"Add Debian's packages of {', '.join(sorted(unknown))} to DEBIAN_PACKAGES, or those it doesn't have to BUNDLED")
+    return ", ".join(f"{package} (>= {version})" for package, version in sorted(DEBIAN_PACKAGES[name] for name in names if name in DEBIAN_PACKAGES))
+
+
+def bundle(folder: Path, arch: str, wheel: Path) -> None:
+    """Install smith_matrix and the packages of BUNDLED, which run with any version of Python, into <folder>/python3/"""
+
+    downloads = folder.parent / "wheels"
     subprocess.run([sys.executable, "-m", "venv", folder.parent / "venv"], check=True)
     pip = [folder.parent / "venv/bin/python", "-m", "pip", "--disable-pip-version-check"]
+    # the entries of BUNDLED in requirements.lock, with their checksums
+    entries = re.findall(r"^[^\s#].*(?:\n    .*)*", locked(), re.MULTILINE)
     listed = folder.parent / "requirements.lock"
-    listed.write_text(locked())
-    for python, target in wheels.items():
-        options = ["--require-hashes", "--no-deps", "--only-binary=:all:", *pip_python(python), *pip_platforms(arch)]
-        run(*pip, "download", "--quiet", *options, "--dest", target, "--requirement", listed)
-    names = {python: {file.name for file in target.iterdir()} for python, target in wheels.items()}
-    # the same file for all versions: pure Python, or abi3
-    common = {name for name in set.intersection(*names.values())}
-    groups = {"python3": [wheels[PYTHONS[0]] / name for name in sorted(common)] + [wheel]}
-    groups |= {f"python{python}": [wheels[python] / name for name in sorted(names[python] - common)] for python in PYTHONS}
-    for name, files in groups.items():
-        for file in files:
-            subprocess.run([sys.executable, "-m", "zipfile", "-e", str(file), str(folder / name)], check=True)
-        # files wheels install elsewhere, e.g. in bin/ or share/
-        for data in (folder / name).glob("*.data"):
-            for part in data.iterdir():
-                if part.name in ("purelib", "platlib"):
-                    shutil.copytree(part, folder / name, dirs_exist_ok=True)
-            shutil.rmtree(data)
+    listed.write_text("\n".join(entry for entry in entries if entry.split("==")[0] in BUNDLED) + "\n")
+    options = ["--require-hashes", "--no-deps", "--only-binary=:all:", *pip_python(PYTHONS[0]), *pip_platforms(arch)]
+    run(*pip, "download", "--quiet", *options, "--dest", downloads, "--requirement", listed)
+    files = sorted(downloads.iterdir())
+    if len(files) != len(BUNDLED) or any(not file.name.endswith("-none-any.whl") for file in files):
+        sys.exit(f"Expected a pure Python wheel for each of {', '.join(BUNDLED)}, got {', '.join(file.name for file in files)}")
+    for file in [*files, wheel]:
+        subprocess.run([sys.executable, "-m", "zipfile", "-e", str(file), str(folder / "python3")], check=True)
 
 
 def build_deb(arch: str) -> None:
@@ -444,21 +468,19 @@ def build_deb(arch: str) -> None:
         for script in ("postinst", "prerm", "postrm"):
             shutil.copy(debian / script, control / script)
         size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file()) // 1024
-        # above the newest supported Python: 3.14 -> 3.15~, so that apt keeps the package from breaking with a newer one
-        newest = int(PYTHONS[-1].split(".")[1]) + 1
         fields = {
             "Package": "nio-smith",
             "Version": f"{version}-1",
             "Architecture": ARCHITECTURES[arch],
             "Maintainer": MAINTAINER,
             "Installed-Size": str(size),
-            "Depends": f"python3 (>= {PYTHONS[0]}), python3 (<< 3.{newest}~), libc6 (>= 2.34), libgcc-s1, libstdc++6, ca-certificates, tzdata, "
+            "Depends": f"python3 (>= {PYTHONS[0]}), {debian_dependencies()}, {BUNDLED_REQUIRE}, libc6 (>= 2.28), libgcc-s1, ca-certificates, tzdata, "
             "systemd | systemd-standalone-sysusers | systemd-sysusers",
             "Section": "net",
             "Priority": "optional",
             "Homepage": "https://code.pack.rocks/alturiak/nio-smith",
             "Description": "modular Matrix bot\n nio-smith is a bot for Matrix rooms, with end-to-end encryption and\n plugins, e.g. for quotes, dates, dice, RSS feeds and polls about ideas.\n"
-            " It runs as a systemd service.\n .\n The package brings the Python packages the bot needs.",
+            " It runs as a systemd service.\n .\n It uses Debian's Python packages, which are updated with the system.",
         }
         (control / "control").write_text("".join(f"{key}: {value}\n" for key, value in fields.items()))
         DIST.mkdir(exist_ok=True)

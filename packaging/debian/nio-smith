@@ -1,12 +1,7 @@
 #!/bin/sh
-# Starts nio-smith with the Python packages it brings along, for the Python version of the system
+# Starts nio-smith with Debian's Python packages, and the few it brings along
 set -e
 root=/usr/lib/nio-smith
-version=$(/usr/bin/python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
-if [ ! -d "$root/python$version" ]; then
-    echo "nio-smith doesn't support Python $version yet, install a newer version of the package" >&2
-    exit 1
-fi
-PYTHONPATH="$root/python$version:$root/python3${PYTHONPATH:+:$PYTHONPATH}"
+PYTHONPATH="$root/python3${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONPATH
 exec /usr/bin/python3 -s "$root/main.py" "$@"

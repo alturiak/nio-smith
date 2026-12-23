@@ -279,8 +279,9 @@ There's an example for Docker Compose in [`packaging/compose.yaml`](../packaging
 
 ## Debian package
 Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, in an APT repository. They run the bot as the
-systemd service `nio-smith`, with a user of its own, and bring the Python packages the bot and the bundled plugins
-require, as Debian's are too old. As root:
+systemd service `nio-smith`, with a user of its own, and use Debian's Python packages, so that Debian's security updates
+cover them. Only what Debian doesn't have is part of the package: `howlongtobeatpy`, `urlextract`, the Rust module
+`smith_matrix`, and a newer version of `dateparser`. As root:
 ```
 curl -fsSL https://code.pack.rocks/api/packages/alturiak/debian/repository.key -o /etc/apt/keyrings/code.pack.rocks-alturiak.asc
 cat > /etc/apt/sources.list.d/nio-smith.sources <<EOF
