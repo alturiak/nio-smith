@@ -637,8 +637,7 @@ class Environment:
         # until that's solved. Together with TEST_TRANSLATE in release_tests.py
         config["plugins"]["denylist"].append("translate")
         # sample is only loaded if it's allowed by name, which leaves out all plugins that aren't
-        plugin_dirs: list[str] = [os.path.join(REPO, "plugins"), os.path.join(self.dir, OLD_PLUGINS_DIR)]
-        config["plugins"]["allowlist"] = sorted({name for path in plugin_dirs if os.path.isdir(path) for name in os.listdir(path)})
+        config["plugins"]["allowlist"] = sorted({*os.listdir(os.path.join(REPO, "plugins")), *OLD_PLUGINS})
         # the tests send more than any user does, their limits are checked in unit_tests.py
         config["limits"] = {"commands_per_minute": 0, "direct_chats_per_user": 0, "invites_per_hour": 0}
         with open(config_path, "w") as f:
