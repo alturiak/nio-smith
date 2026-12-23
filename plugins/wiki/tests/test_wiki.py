@@ -117,7 +117,8 @@ async def main() -> None:
         await expect("unknown language", "!wiki xx towel", warning, towel())
         await expect("language of a closed wiki", "!wiki aa towel", warning, towel())
         await expect("found by the search", "!w towels", towel())
-        guide = f"[The Hitchhiker's Guide to the Galaxy]({wikipedia.url}/en/wiki/The Hitchhiker's Guide to the Galaxy): Don't panic."
+        # text from wikipedia is escaped, see smith_api.escape()
+        guide = f"[The Hitchhiker&#39;s Guide to the Galaxy]({wikipedia.url}/en/wiki/The Hitchhiker's Guide to the Galaxy): Don&#39;t panic."
         await expect("found with the suggested spelling", "!w hitchikers gide", guide)
         await expect("no article", "!w xyzzy", "Error: No article found.")
         await expect("title of another wiki", "!w de:towel", "Error: No article found.")
