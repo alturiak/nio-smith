@@ -1991,4 +1991,4 @@ yarl==1.25.1 \
     --hash=sha256:f61964f235a43738bfac50da46fc4254943a7eea3051aeb0b6fc7c992c29fadc \
     --hash=sha256:fe01645169a2112aa1d4ebc3e4c5f029c5c8f97adfc32e5d37c993b39a994d75
 # the Rust client (matrix.backend: rust), the wheel of the release
-smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=575ee14d4477fdf8a58803ca846328e209eca966874c4dd62d7c5c13e74481a1 ; sys_platform == "linux" and platform_machine == "x86_64"
+smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v0.3.0/smith_matrix-0.3.0-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=02bbc680b697c675fcd1b37e092f463decc0d9b0a42027feaa55c38f13e06ee0 ; sys_platform == "linux" and platform_machine == "x86_64"
