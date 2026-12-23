@@ -1277,7 +1277,7 @@ async def run(args) -> bool:
             check("matrix.backend: nio ignored", forced)
 
             def answers(pattern: str) -> list:
-                return [e for r, e in alice.received[down_start:] if r == switch and isinstance(e, RoomMessageText) and re.search(pattern, e.body)]
+                return [e for r, e in alice.received[down_start:] if r == switch and isinstance(e, RoomMessageNotice) and re.search(pattern, e.body)]
 
             await wait_for(lambda: as_awaitable(bool(answers(r"^while the bot was down$"))), wait=30)
             # time for a second answer, and for answers to commands handled before the switch

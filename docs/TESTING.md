@@ -804,7 +804,7 @@ over the bot's cross-signing and room keys, and its first sync continues from ma
   ```
   With both numbers the same. After it:
   `core.rust_backend [INFO] Continued from the last sync of matrix-nio, handing over the {n} events since`.
-- Reply: `m.text` `while the bot was down`
+- Reply: `m.notice` `while the bot was down`
 - Check: exactly one such reply, within 30s and 3s more for a second one
 
 #### `command sent before the switch not answered again`

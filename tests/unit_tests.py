@@ -274,6 +274,26 @@ async def test_invites() -> None:
         await bot.on_sync()
         await settle()
         check("a botmaster's room stays", "!room" in backend.joined)
+        # a direct chat is upgraded, a botmaster invites the bot to its replacement, which others are in
+        await bot.on_invite("!old", HAL, True)
+        await settle()
+        upgrader = types.SimpleNamespace(is_replacement=lambda room_id: room_id == "!new", invited=lambda *args, **kwargs: None, follow=True)
+
+        async def nothing() -> None:
+            pass
+
+        upgrader.on_sync, upgrader.cancel_rejection = nothing, lambda room_id: None
+        bot.plugin_loader.room_upgrader = upgrader
+        await bot.on_invite("!new", DAVE, False)
+        del backend.joined["!old"]
+        backend.joined["!new"] = 3
+        resolve, callbacks.roommap.resolve = callbacks.roommap.resolve, lambda room_id: "!new" if room_id == "!old" else room_id
+        for _ in range(2):
+            await bot.on_sync()
+            await settle()
+        callbacks.roommap.resolve = resolve
+        bot.plugin_loader.room_upgrader = None
+        check("the replacement of a direct chat stays if a botmaster invites the bot", "!new" in backend.joined, backend.left)
         for number in range(3):
             await bot.on_invite(f"!dm{number}", HAL, True)
             await settle()
