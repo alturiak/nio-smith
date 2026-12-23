@@ -38,7 +38,7 @@ class Callbacks(EventSink):
         # references to running tasks, without them they might be garbage-collected before they're done
         self.__tasks: set[asyncio.Task] = set()
         self.__direct_chats_path: str = os.path.join(config.store_filepath, DIRECT_CHATS_FILE)
-        # their inviters, by room
+        # their inviters, by room, "" for the replacement of an upgraded one a botmaster has invited the bot to
         self.__direct_chats: dict[str, str] = storedjson.read(self.__direct_chats_path, {})
         self.__commands: Limiter = Limiter(config.commands_per_minute, 60)
         self.__invites: Limiter = Limiter(config.invites_per_hour, 3600)
@@ -59,9 +59,14 @@ class Callbacks(EventSink):
 
         if not self.config.botmasters:
             return
-        for chat_id in list(self.__direct_chats):
-            # an upgraded chat's replacement is one as well
+        for chat_id, inviter in list(self.__direct_chats.items()):
+            if not inviter:
+                continue
+            # an upgraded chat's replacement is one as well, unless a botmaster has invited the bot there
             room_id: str = roommap.resolve(chat_id)
+            if self.__direct_chats.get(room_id) == "":
+                self.__set_direct_chat(chat_id, None)
+                continue
             room: RoomInfo | None = self.backend.room(room_id)
             if room and room.member_count > 2 and room_id not in self.__checking:
                 self.__checking.add(room_id)
@@ -77,7 +82,7 @@ class Callbacks(EventSink):
     def __set_direct_chat(self, room_id: str, inviter: str | None) -> None:
         if self.__direct_chats.get(room_id) == inviter:
             return
-        if inviter:
+        if inviter is not None:
             self.__direct_chats[room_id] = inviter
         else:
             del self.__direct_chats[room_id]
@@ -173,7 +178,8 @@ class Callbacks(EventSink):
             return
 
         if authorised and upgrader and upgrader.is_replacement(room_id):
-            # joined and verified by the upgrader
+            # joined and verified by the upgrader. Which room it replaces is only known once it has been joined
+            self.__set_direct_chat(room_id, "")
             upgrader.invited(room_id, authorised=True)
 
         # joining and leaving may have to wait for the homeserver's rate limits, which must not delay the processing of the
