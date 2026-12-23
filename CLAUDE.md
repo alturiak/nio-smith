@@ -111,8 +111,9 @@
 - Versions follow semantic versioning, see "Versions" in `README.md` for the public interface it covers. Before 1.0.0, a
   release with entries under "Unreleased" in `docs/BREAKING.md` raises the minor version (v0.1.0 → v0.2.0), others the
   patch version (v0.1.0 → v0.1.1). 1.0.0 is the release completing the Rust rewrite, removing matrix-nio and the old
-  plugin interface; from then on, breaking changes raise the major version, deprecations and new features the minor
-  version, fixes alone the patch version. A release adding to `smith_api` raises `smith_api.API_VERSION` by one, however
+  plugin interface; from then on, breaking changes to the public interface raise the major version, deprecations and new
+  features the minor version, fixes alone the patch version. Breaking changes in bundled plugins aren't API changes: they
+  never raise the major version, only the minor version, and get their entry in `docs/BREAKING.md` as usual. A release adding to `smith_api` raises `smith_api.API_VERSION` by one, however
   many additions it has, and `docs/PLUGINS.md` (`api`) lists what it added.
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
   (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and

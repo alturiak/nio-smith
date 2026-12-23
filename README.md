@@ -155,11 +155,13 @@ Element Matrix Services (EMS), depend on their configuration: they work if they 
 nio-smith follows [semantic versioning](https://semver.org). Its public interface, which breaking changes are about:
 - `smith_api`, the plugin interface ([PLUGINS.md](docs/PLUGINS.md)). `smith_api.API_VERSION` rises with each release
   adding to it, so that plugins can require the version they're written for (`Plugin(api=)`).
-- `config.yaml`, the configuration files of the bundled plugins, the command line of `main.py` and its environment
-  variables ([SETUP.md](docs/SETUP.md)).
-- The data and state the bot and the bundled plugins keep. Upgrading converts them, but earlier versions may not be able
-  to read them afterwards.
-- The requirements: raising the minimum version of Python or a plugin's requirements is a breaking change.
+- `config.yaml`, the command line of `main.py` and its environment variables ([SETUP.md](docs/SETUP.md)).
+- The data and state the bot keeps. Upgrading converts them, but earlier versions may not be able to read them afterwards.
+- The requirements of the bot: raising the minimum version of Python is a breaking change.
+
+The bundled plugins aren't part of it: breaking changes in them, e.g. to their commands, configuration, data or
+requirements, or removing one, don't raise the major version, but the minor version. They're still listed in
+[BREAKING.md](docs/BREAKING.md) and in the release notes.
 
 Everything else in `core/` isn't part of it. The old plugin interface (`core.plugin`) was removed in 1.0.0, together with
 matrix-nio (see [BREAKING.md](docs/BREAKING.md)). What users see of the bundled plugins' commands is described in the
@@ -167,8 +169,8 @@ release notes.
 
 Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0.2.0), others the patch version (0.1.0 →
 0.1.1). 1.0.0 is the release completing the rewrite of the core in Rust, removing matrix-nio and the old plugin
-interface. From then on, breaking changes raise the major version, deprecations and new features the minor version, and
-fixes alone the patch version.
+interface. From then on, breaking changes to the public interface raise the major version, breaking changes in bundled
+plugins, deprecations and new features the minor version, and fixes alone the patch version.
 
 ### Supported versions
 The latest release gets all fixes. After 1.0.0, the last release series with matrix-nio and the old plugin interface,
