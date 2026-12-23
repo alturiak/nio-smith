@@ -1593,5 +1593,5 @@ yarl==1.25.1 \
     --hash=sha256:f61964f235a43738bfac50da46fc4254943a7eea3051aeb0b6fc7c992c29fadc \
     --hash=sha256:fe01645169a2112aa1d4ebc3e4c5f029c5c8f97adfc32e5d37c993b39a994d75
 # the Matrix client, the module smith_matrix of the release
-smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.0/smith_matrix-1.0.0-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=f3781301f92ff011c51e1b55e40e8d750f16b23760c3f118bc0f26c8d1e2150e ; sys_platform == "linux" and platform_machine == "x86_64"
-smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.0/smith_matrix-1.0.0-cp313-abi3-manylinux_2_28_aarch64.whl#sha256=38ee0c1cbe700b90279cfe8fa3b4880c50d6ec07fab64bb41177dbe6cd586409 ; sys_platform == "linux" and platform_machine == "aarch64"
+smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.0/smith_matrix-1.0.0-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=1d7b1e6e692eecc8bfb43a81afa0d538097668003c02d1bcfa7187d8c7b5a29c ; sys_platform == "linux" and platform_machine == "x86_64"
+smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.0/smith_matrix-1.0.0-cp313-abi3-manylinux_2_28_aarch64.whl#sha256=e2db86c7a3c7666e81682e60969d9d917692e0e27a5d59b2155b9b839c4ec91b ; sys_platform == "linux" and platform_machine == "aarch64"
