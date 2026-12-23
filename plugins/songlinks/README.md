@@ -21,7 +21,7 @@ Sent again, it answers `Automatic songlinks disabled.`
 ### Songlinks
 Once enabled, a message containing a link to a supported music platform, e.g.
 `https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT`, is answered with a link to the song on musiclink.one, which
-links it on all streaming services:
+links it on all streaming services. Clients don't show a preview of the link:
 > Listen on your favorite streaming service: [Rick Astley - Never Gonna Give You Up](https://musiclink.one/…)
 
 When the message is edited within an hour, the songlinks are edited along with it: those for links no longer in the

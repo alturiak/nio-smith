@@ -128,7 +128,7 @@ async def update_songlinks(ctx: EventContext, body: str, posted: dict[str, str] 
     :return: the songlinks posted for it now, event ids by link
     """
 
-    notices = ctx.notices(lambda url: song_message(ctx, url), posted=posted)
+    notices = ctx.notices(lambda url: song_message(ctx, url), posted=posted, link_previews=False)
     return await notices.update(find_song_urls(ctx.config, body))
 
 

@@ -3006,7 +3006,8 @@ Translations disabled.`, and the checks of translations fail. Run the tests agai
 #### `youtube enabled`, `youtube disabled`, `songlinks enabled`, `songlinks disabled`
 
 alice in previews: `!youtube` twice, then `!songlinks` twice. Previews of links, and following their edits, aren't
-checked, as they need API keys.
+checked, as they need API keys. `plugins/songlinks/tests/test_songlinks.py` checks the songlinks posted, that they're
+edited with the message, and that clients don't show previews of them, with a stand-in for musiclink.one.
 
 - Replies: `m.notice` `Automatic youtube previews enabled.`, `Automatic youtube previews disabled.`,
   `Automatic songlinks enabled.`, `Automatic songlinks disabled.`
