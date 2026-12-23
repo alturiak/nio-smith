@@ -15,7 +15,7 @@ the client shuts down. A second signal stops the bot right away.
 The sample configuration file. People running your bot should be advised to
 copy this file to `config.yaml`, then edit it according to their needs. Be sure
 never to check the edited `config.yaml` into source control since it'll likely
-contain sensitive details like an access token!
+contain sensitive details like the bot's password!
 
 #### `core/backend.py`
 
@@ -101,12 +101,12 @@ under the same module name.
 
 #### `core/config.py`
 
-This file reads a config file at a given path (hardcoded as `config.yaml` in
-`main.py`), processes everything in it and makes the values available to the
+This file reads a config file at a given path (`config.yaml` in the configuration
+folder, unless `main.py` is given another one), processes everything in it and makes the values available to the
 rest of the bot's code so it knows what to do. Most of the options in the given
 config file have default values, so things will continue to work even if an
 option is left out of the config file. Obviously there are some config values
-that are required though, like the homeserver URL, username, access token etc.
+that are required though, like the homeserver URL, user ID and password.
 Otherwise the bot can't function.
 
 #### `core/startuplog.py`
@@ -119,6 +119,15 @@ loaded don't scroll by unnoticed.
 
 Custom error types for the bot. Currently there's only one special type that's
 defined for when a error is found while the config file is being processed.
+
+#### `core/fuzzy.py`
+
+Fuzzy matching of commands and display names with rapidfuzz, if it's installed. Without it, they have to match exactly.
+
+#### `core/version.py`
+
+The bot's version from `pyproject.toml`, and the number of commits since its release, read with git or from the file
+`BUILD`.
 
 #### `core/files.py`
 
@@ -251,15 +260,18 @@ refuses others, reporting each step to Python. `src/logging.rs` queues the log r
 nothing calls into Python from the SDK's threads. `src/convert.rs` turns JSON into Python objects, and failed requests
 into `smith_matrix.RequestError` (`ConnectionError` if the homeserver couldn't be reached) with the HTTP status, the
 Matrix error code and how long to wait if rate-limited. `vendor/matrix-sdk/` is matrix-sdk with a patch
-(`vendor/matrix-sdk.patch`) encrypting reactions, which matrix-sdk sends unencrypted, and adding a setting to stop
-uploads to the key backup, used instead of the release on crates.io; `vendor/README.md` says how to check and re-apply
+(`vendor/matrix-sdk.patch`) encrypting reactions, which matrix-sdk sends unencrypted, adding a setting to stop
+uploads to the key backup, and letting the bot log in again with its password after its session ended, used instead of
+the release on crates.io; `vendor/README.md` says how to check and re-apply
 it with each new release of matrix-sdk.
 
 #### `tools/release.py`
 Helps preparing a release: sets the version in `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`,
-`requirements.txt` (the URLs of the wheels) and `docs/SETUP.md`, builds the wheels of `smith_matrix` for Linux x86_64 and
+`requirements.txt` and `requirements.lock` (the URLs of the wheels) and `docs/SETUP.md`, locks the versions of all Python
+packages in `requirements.lock`, builds the wheels of `smith_matrix` for Linux x86_64 and
 aarch64 with maturin in its container under Podman, sets their checksums in `requirements.txt`, builds the container
-image and the Debian packages, attaches wheels and packages to the release on code.pack.rocks, and pushes the image.
+image and the Debian packages, attaches wheels and packages to the release on code.pack.rocks, and publishes the
+image and the APT packages.
 
 #### `packaging/`
 `Containerfile` of the container image, `compose.yaml`, an example of running it, and `debian/`: the start script,

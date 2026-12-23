@@ -130,9 +130,10 @@ posted once two checks in a row haven't found it:
 - `check_interval`: minutes between checks of the status pages, at least 0.5 (default: 1)
 - `power_level`: power level required for `uptime_add`, `uptime_remove` and `uptime_downtime` (default: 50)
 - `max_dashboards`: maximum number of status pages per room (default: 10)
+- `max_dashboards_total`: maximum number of status pages of all rooms (default: 50)
 - `bar_days`: number of days shown as bars in the overview, 0 to leave them out (default: 30)
 - `base_url`: where status pages are served (default: `https://stats.uptimerobot.com`). Only status pages there can
   be added, the tests serve their own.
 
 ## External Requirements
-None, it uses [aiohttp](https://pypi.org/project/aiohttp/), which comes with matrix-nio.
+- [aiohttp](https://pypi.org/project/aiohttp/) to query UptimeRobot's status pages

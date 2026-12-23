@@ -129,6 +129,7 @@ Without text, the bot answers ``Usage: `!quote_add <quote_text>` ``.
 
 ### quote_del (Power Level: 50)
 Delete (hide) a quote by id. The quote can be restored by `quote_restore`.  
+Only usable on configured rooms, if `manage_quote_rooms` is set.  
 Usage: `!quote_del 1`
 > Quote 1 deleted
 
@@ -138,6 +139,7 @@ An unknown id is answered with the nearest ids of the room's own quotes, e.g. `Q
 
 ### quote_restore (Power Level: 50)
 Restore (unhide) a quote by id deleted by `quote_del`.  
+Only usable on configured rooms, if `manage_quote_rooms` is set.  
 Usage: `!quote_restore 1`
 > Quote 1 restored
 

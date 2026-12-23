@@ -113,9 +113,11 @@ Feeds set to titles only (`rss_titles`, `rss_add --titles`) post one line per it
 - `max_items`: maximum number of new items posted per feed and check (default: 5)
 - `preview_length`: maximum length of an item's preview, in characters (default: 300)
 - `max_feeds`: maximum number of feeds per room (default: 20)
+- `max_feeds_total`: maximum number of feeds of all rooms (default: 200)
 - `allow_private_addresses`: allow feeds on loopback, private and other non-public addresses (default: false). Feeds'
   content is posted to the room, so by default the bot refuses urls that would let room moderators read services in
   its own network. Redirects are checked as well.
 
 ## External Requirements
 - [feedparser](https://pypi.org/project/feedparser/) to read RSS and Atom feeds
+- [aiohttp](https://pypi.org/project/aiohttp/) to fetch them

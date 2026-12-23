@@ -62,7 +62,7 @@ Sensible defaults can be provided in `translate.yaml`:
   a single message by replying to it needs none
 - `default_source`: list of default source language(s) to translate messages from,
 if not specified when using `translate` (default: ['any'])  
-- `default_dest`: default destination language to translate messages from, if not specified when using `translate` 
+- `default_dest`: default destination language to translate messages to, if not specified when using `translate` 
 (default: en)  
 - `default_bidirectional`: default to bidirectional translation, if not specified when using !translate (default: 
   False)  

@@ -235,17 +235,6 @@ rate-limited with `(rate-limited)`
 
 and so on, up to `Message #20`.
 
-## Configuration
-
-Configuration options in `sample.yaml`
-
-- `default_message`: a string to read from the configuration when the `sample_read_config` command is used (default: "this
-  is the default message")
-
-## External Requirements
-
-- none
-
 ### sample_read_reply
 Usage: `!sample_read_reply`, as a reply to a message  
 Quote the message the command replies to, read from the room's history. In an encrypted room this needs the room key of
@@ -267,3 +256,14 @@ message itself instead of the plugin's data. Edits keep them.
 
 Example: `!sample_ref 1.21 gigawatts`
 > Words attached to this message, edited: 1.21 gigawatts
+
+## Configuration
+
+Configuration options in `sample.yaml`
+
+- `default_message`: a string to read from the configuration when the `sample_read_config` command is used (default: "this
+  is the default message")
+
+## External Requirements
+
+- none

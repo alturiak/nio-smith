@@ -17,9 +17,10 @@ Steps to reproduce the behavior:
 A clear and concise description of what you expected to happen.
 
 **Environment**
+* nio-smith version (see `!help`): 
+* Installed with (Docker image, Debian package, from source): 
 * OS: 
 * Python version: 
-* matrix-nio version: 
 
 **Additional context**
 Add any other context about the problem here.

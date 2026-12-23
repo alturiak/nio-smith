@@ -6,7 +6,7 @@ source is for other systems, and for changing its code.
 ## Table of contents
 - [Docker image](#docker-image): Docker or Podman on amd64 and arm64
   - [Upgrading](#upgrading)
-- [Debian package](#debian-package): Debian 13 (trixie) and later on amd64 and arm64
+- [Debian package](#debian-package): Debian 13 (trixie) and later, and Ubuntu 26.04 and later, on amd64 and arm64
   - [Upgrading](#upgrading-1)
 - [Running from source](#running-from-source): everything else
   - [Upgrading](#upgrading-2)
@@ -86,6 +86,11 @@ the plugins' data are in `/var/lib/nio-smith`: back it up. It's kept when the pa
 The packages are also attached to the [releases](https://code.pack.rocks/alturiak/nio-smith/releases), to install them
 without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`.
 
+**Ubuntu:** the same packages and commands are for Ubuntu 26.04 and later: Ubuntu 26.04 and 26.10 have all packages they need
+in the required versions, though the bot hasn't been tested there yet. Ubuntu 24.04's Python is too old. The component
+`universe` has to be enabled, as it is by default on most installations. Some of the Python packages, e.g.
+`python3-aiohttp`, are in `universe`, whose security updates are mostly part of Ubuntu Pro.
+
 ### Upgrading
 Coming from a release before 1.0.0, see [Upgrade paths](#upgrade-paths) first. Back up the bot's data, then upgrade the
 package:
@@ -143,8 +148,9 @@ environment (Poetry creates one of its own if none is active):
 poetry install --no-root
 ```
 
-The plugins' requirements aren't part of these, see
-[Plugins when running from source](../plugins/README.md#running-from-source).
+`requirements.txt` doesn't include the plugins' requirements, see
+[Plugins when running from source](../plugins/README.md#running-from-source). Poetry installs those of the included plugins
+as well.
 
 To install exactly the packages the release was tested with instead, those of the bot and of all included plugins, checking
 their checksums (Linux x86_64 and aarch64, Python 3.13 and 3.14):

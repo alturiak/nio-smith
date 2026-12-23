@@ -84,7 +84,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 
 ### Running the bot
 - ✔ lightweight: one `config.yaml` and a store directory, no database, web interface or container needed
-- ✔ container image and Debian package for amd64 and arm64
+- ✔ container image and package for Debian and Ubuntu, for amd64 and arm64
 - ✔ survives temporary homeserver outages, e.g. during restarts
 - ✔ follows Debian stable: never needs a newer Python or newer system libraries than Debian stable ships, and keeps
   running on the previous one for six months after a new release
@@ -93,7 +93,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 - ❌ user management
 
 ## Plugins
-See [plugins/README.md](plugins/README.md) for further details on plugin capabilities. New plugins are written with the
+See [plugins/README.md](plugins/README.md) for further details on plugin capabilities. Plugins are written with the
 plugin interface `smith_api`, see [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ## AI-Use in development
@@ -121,7 +121,7 @@ Debian's own packages. Optional dependencies, e.g. those of single plugins, may 
 - [jsonpickle](https://pypi.org/project/jsonpickle/) for storing plugin data (below 5.0)
 - [markdown-it-py](https://pypi.org/project/markdown-it-py/) for formatting messages written in Markdown
 - [Pillow](https://pypi.org/project/Pillow/) for image-handling
-- [requests](https://pypi.org/project/requests/) for fetching images
+- [aiohttp](https://pypi.org/project/aiohttp/) for fetching images
 - optional: [uvloop](https://pypi.org/project/uvloop/) for a faster event loop, used if installed (not available on
   Windows)
 - optional: [rapidfuzz](https://github.com/rapidfuzz/RapidFuzz) for fuzzy command matching and nick linking (yes, it's

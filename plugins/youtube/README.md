@@ -8,7 +8,7 @@ If dislikes are enabled, the sample size
 
 ### youtube
 
-Usage: `!youtube`  
+Usage: `!youtube` (Power Level: 50)  
 Enable/disable automatic youtube link preview
 
 Example: `!youtube`

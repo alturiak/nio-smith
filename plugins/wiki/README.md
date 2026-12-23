@@ -51,7 +51,7 @@ Sensible defaults can be provided in `wiki.yaml`:
 - `default_lang`: Language code the `wiki`-command uses by default. 
 
 ## External Requirements
-None
+- [aiohttp](https://pypi.org/project/aiohttp/) to query wikipedia's API
 
 ## Tests
 `plugins/wiki/tests/test_wiki.py` checks the plugin against a local server answering like wikipedia's API:

@@ -68,7 +68,7 @@ source, which needs a Rust toolchain.
 With the OAuth 2.0 part, `setup` also downloads MAS (`MAS_VERSION` in the script, or `--mas-version`, its checksum
 checked against the release's), creates its PostgreSQL cluster in `postgres/`, generates its configuration and hs3's,
 and registers its account; `start` and `stop` start and stop PostgreSQL, MAS and hs3 with the other homeservers. The
-second bot instance is started and stopped by the script, not by `start`.
+bot instances of the [checks of the logins](#logins) are started and stopped by the script, not by `start`.
 
 `setup` keeps existing accounts, rooms, plugin data and sessions, and can be run on an environment set up manually.
 `--dir` and the port options (`--help`) allow several environments side by side, e.g. to try a setup from scratch
@@ -173,9 +173,6 @@ plus the bot's `store/`.
 
 ### OAuth 2.0 setup (hs3 with MAS)
 
-With `NIO_SMITH_TEST_BOT` set for `testenv.py` and `release_tests.py`, another command runs the bot, e.g.
-`/usr/bin/nio-smith` with the Debian package installed, which uses Debian's older Python packages.
-
 PostgreSQL's server programs are in `/usr/lib/postgresql/<version>/bin/` on Debian and Ubuntu. A cluster of the
 environment's own, listening only on a Unix socket in the environment:
 
@@ -258,7 +255,6 @@ matrix:
   user_id: '@bot:localhost:8483'
   login: device_code
   homeserver_url: http://localhost:8083
-  backend: rust
   device_name: nio-smith-oauth
   enable_encryption: true
   # the script starts it with a new store, its cross-signing keys of the previous run can't be read anymore
@@ -309,16 +305,21 @@ code change: it keeps test data and configuration, but updates the code.
 - `command_prefix: "!"`
 - `storage.store_filepath: "./store"`
 - `room_upgrades.leave_old_room: true`
-- `plugins.denylist: [translate]`: the tests use the `sample` plugin, which the sample configuration doesn't load. `translate`
+- `plugins.allowlist`: the names of all plugins, those in `old-plugins/` included, as `sample`, which the tests use, is only
+  loaded if it's listed
+- `limits`: `commands_per_minute`, `direct_chats_per_user` and `invites_per_hour` are 0, as the tests send more than any
+  user does. The limits are checked by the [unit tests](#unit-tests)
+- `plugins.denylist: [translate]`: `translate`
   is denied for now, as Google Translate refuses the bot's requests (see its checks below)
 
 The plugins' sample configurations are used as they are, except for:
 - `plugins/dates/dates.yaml`: `reminder_time: "00:00"`, so that the reminders of dates added for today are posted right
   away, whenever the tests run, and `celebration_interval: 0`, so that birthday persons are celebrated with chat effects
   several times in a row, not once an hour.
-- `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms: []`. Each run creates new rooms, so the commands aren't
-  restricted to an admin room. They still need power level 100 (the default `manage_bot_power_level`), which alice has
-  as the creator of the rooms.
+- `plugins/manage_bot/manage_bot.yaml`: `manage_bot_rooms` lists the room admin, as the plugin isn't loaded without a room.
+  It's the only room which isn't created by each run: `testenv.py start` creates it once per environment as alice, inviting
+  the bot and carol, and keeps its id in `admin_room`. The commands need power level 100 there (the default
+  `manage_bot_power_level`), which alice has as its creator.
 - `plugins/meter/meter.yaml`: `special_items: [["it", "wimdy"], ["alice", "wimdy"]]`, so that `meter alice wimdy`
   always reaches level 11.
 - `plugins/quote/quote.yaml`: `legacy_room: "!legacy-quotes:localhost"`, a room which doesn't exist, which the quotes
@@ -332,7 +333,7 @@ The plugins' sample configurations are used as they are, except for:
   `check_interval: 0.5`, the shortest interval the plugin allows, so that outages and recoveries are posted within 30
   seconds.
 - `plugins/federation_status/federation_status.yaml`: `verify_certificates: false`, as the homeservers' certificates
-  are self-signed, and `federation_tester_url: http://127.0.0.1:8492`, where the script serves the API of the
+  are self-signed, `allow_private_addresses: true`, as they run on localhost, and `federation_tester_url: http://127.0.0.1:8492`, where the script serves the API of the
   federation tester (`--federation-tester-port`, the port has to be free while the tests run), as the public one can't
   reach the test servers.
 - `plugins/friendly_frontends/friendly_frontends.yaml`: the script serves the frontends (`--frontends-port`, the port
@@ -368,6 +369,9 @@ folder holding two plugins written for what 1.0.0 removed, which the bot skips (
 `testenv.py start` each time: `delorean/delorean.py` imports `Plugin` from `core.plugin` (the old plugin interface),
 `wopr/wopr.py` declares a `smith_api` plugin but imports `AsyncClient` from matrix-nio. `testenv.py start`
 writes its output to `~/nio-smith-test/bot.out`.
+
+With `NIO_SMITH_TEST_BOT` set for `testenv.py` and `release_tests.py`, another command runs the bot, e.g.
+`/usr/bin/nio-smith` with the Debian package installed, which uses Debian's older Python packages.
 
 ## Running the tests
 
@@ -861,18 +865,24 @@ leaves, either at once or when checking again 10s later.
   ```
 - Check: the bot's membership becomes `leave` within 120s.
 
+#### `direct chat others are invited to later: bot leaves`
+
+carol creates a direct chat inviting only the bot. 12 seconds after the bot has joined, when it has checked the members
+twice, she invites bob.
+
+- Check: the bot's membership becomes `leave` within 120s.
+
 The rejection of the invite to carol's group room is checked [at the end](#invite-to-group-room-by-non-botmaster-rejected).
 
 ### Commands
 
-echo is written for the new plugin interface `smith_api` (see `core/smith_runtime.py`), the other commands checked here
-for the current one, so these checks cover commands of both. Each command is logged when it's run:
+Each command is logged when it's run:
 
 ```
 core.pluginloader [DEBUG] Running Command {command line without the prefix} with args {arguments as a Python list}
 ```
 
-| Check                                     | Sent by | Room       | Message                         | Log (`core.pluginloader [DEBUG]`)                          | Reply (`m.text`) |
+| Check                                     | Sent by | Room       | Message                         | Log (`core.pluginloader [DEBUG]`)                          | Reply (`m.notice`) |
 |-------------------------------------------|---------|------------|---------------------------------|------------------------------------------------------------|------------------|
 | `echo in encrypted room`                  | alice   | main       | `!echo hello alice`             | `Running Command echo hello alice with args ['hello', 'alice']` | `hello alice` |
 | `echo in encrypted room from other server`| bob     | main       | `!echo hello bob`               | `Running Command echo hello bob with args ['hello', 'bob']` | `hello bob`      |
@@ -958,7 +968,8 @@ clients send it. As the device can't read the bot's encrypted answers, the bot w
 
 carol verifies the bot with emoji in dm_carol (`tests/emoji_verification.py`), as Element does: `emoji verification` checks
 that both sides finish and that the bot confirms its master key, `emoji verification: same emoji` that the bot posts the emoji
-carol's client has. Then carol replaces her cross-signing keys, as after resetting the identity in Element:
+carol's client has, `verified user answered` that it answers `!echo Leeloo` in dm_carol
+afterwards. Then carol replaces her cross-signing keys, as after resetting the identity in Element:
 
 - `verified user whose identity has changed ignored`: `!echo Zorg` in dm_carol with a new encryption session isn't answered.
   Messages of a session the bot got before the change are still from the identity it has verified, and are answered.
@@ -1174,7 +1185,7 @@ a list as `key`, then `!echo still here`.
 
 `!pick python, java`
 
-- Reply: `m.text`, one of the following with `{pick}` being `python` or `java`:
+- Reply: `m.notice`, one of the following with `{pick}` being `python` or `java`:
   `The computer simulation recommends **{pick}**.`, `Result: **{pick}**`, `The answer is **{pick}**.`,
   `Optimal choice: **{pick}**`
 - Check: `\*\*(python|java)\*\*`
@@ -1183,21 +1194,21 @@ a list as `key`, then `!echo still here`.
 
 `!pick python, java: is the better language`
 
-- Reply: `m.text` `**python** is the better language` or `**java** is the better language`
+- Reply: `m.notice` `**python** is the better language` or `**java** is the better language`
 - Check: `^\*\*(python|java)\*\* is the better language$`
 
 #### `pick with empty item and placeholder`
 
 `!pick , not: python is %s useful`, sent again until the empty item has been picked, at most 15 times.
 
-- Reply to each: `m.text` `python is **not** useful` or `python is useful`, never `python is **** useful`.
+- Reply to each: `m.notice` `python is **not** useful` or `python is useful`, never `python is **** useful`.
 - Check: every reply matches `python is (\*\*not\*\* )?useful` exactly, and one is `python is useful`.
 
 #### `pick with the sender's name`
 
 `!pick nose`
 
-- Reply: `m.text` `Eeeew! alice, do that somewhere private!`, `%u` replaced with the sender's display name
+- Reply: `m.notice` `Eeeew! alice, do that somewhere private!`, `%u` replaced with the sender's display name
 - Check: `^Eeeew! alice, do that somewhere private!$`
 
 #### `roll`
@@ -3441,7 +3452,7 @@ alice in the replacement: `!dates`
 - Reply: `m.text`
   ```
   Dates of this room
-  📅 upgrade_test · 2031-01-01 · in {n} years
+  1. 📅 upgrade_test · Mi., 01.01.2031 · in {n} years
   1 date
   ```
 - Check: `upgrade_test`
@@ -3467,9 +3478,15 @@ alice in the replacement: `!quote_del x`. alice created the version 12 room and 
 
 ### Managing the bot
 
+#### `bot_rooms_list: only in the configured rooms`
+
+alice in main: `!bot_rooms_list`
+
+- Check: no table of rooms, as the command is only offered in the room admin (`manage_bot_rooms`).
+
 #### `bot_rooms_list: group rooms`
 
-alice in main: `!bot_rooms_list`, after the room upgrade.
+alice in admin: `!bot_rooms_list`, after the room upgrade.
 
 - Replies: two `m.notice`s, one table each: the group rooms, then the direct chats. Both list the rooms of earlier runs
   too, sorted by member count, the largest rooms first, and by name. A table of more than 100 rooms, e.g. the group rooms
@@ -3496,8 +3513,7 @@ alice in main: `!bot_rooms_list`, after the room upgrade.
   bob	{dm_bob}	12	2	bob (@bob:localhost:8482)
   carol	{dm_carol}	12	2	carol (@carol:localhost:8481)
   ```
-  The replacement has 3 members, as bob is invited but doesn't join, and has version 12: nio rejects the create events
-  of rooms replacing others since version 12 without `core/niofixes.py`, listing them with version 1.
+  The replacement has 3 members, as bob is invited but doesn't join, and has version 12.
 - Check: the rows of main, plain, reminders and the replacement in the group rooms table are as above.
 
 #### `bot_rooms_list: direct chats`
@@ -3923,7 +3939,7 @@ Started with a new store and `matrix.login: password`.
 alice in the encrypted room `password login {time}`: `!echo I'd far rather be happy than right any day`, `Time is an
 illusion`, `Lunchtime doubly so` and `The answer is forty-two`, each after the check before it.
 
-- Reply: `m.text` with the words, nothing else
+- Reply: `m.notice` with the words, nothing else
 
 #### `password login: session restored after a restart`
 
@@ -4043,7 +4059,7 @@ hs3 asks for the admin's approval (MSC4312), unless the keys were replaced less 
 alice creates the encrypted room `device code login {time}` and invites `@bot:localhost:8483`, which joins (alice is its
 botmaster). alice in it: `!echo So long, and thanks for all the fish`
 
-- Reply: `m.text` `So long, and thanks for all the fish`
+- Reply: `m.notice` `So long, and thanks for all the fish`
 - Check: `^So long, and thanks for all the fish$`
 
 #### `device code login: session restored after a restart`
@@ -4058,7 +4074,7 @@ The bot is restarted with its store.
 
 alice in it: `!echo Don't panic`
 
-- Reply: `m.text` `Don't panic`
+- Reply: `m.notice` `Don't panic`
 - Check: `^Don't panic$`
 
 #### `device code login: bot answers after its access token expired`
@@ -4066,7 +4082,7 @@ alice in it: `!echo Don't panic`
 The script waits 70s, longer than the access tokens' lifetime in the environment (60s). The SDK refreshes the bot's
 access token with its refresh token when the homeserver rejects it. alice in it: `!echo Mostly harmless`
 
-- Reply: `m.text` `Mostly harmless`
+- Reply: `m.notice` `Mostly harmless`
 - Check: `^Mostly harmless$`
 
 #### `device code login: refreshed access token saved`
@@ -4107,7 +4123,7 @@ next check.
 
 alice in it: `!echo Share and enjoy`
 
-- Reply: `m.text` `Share and enjoy`
+- Reply: `m.notice` `Share and enjoy`
 - Check: `^Share and enjoy$`
 
 #### `switching from device codes to the browser: bot logs in as the same device`
@@ -4123,7 +4139,7 @@ which logged in with one are, and MAS refuses to log in such a client with a bro
 
 alice in it: `!echo Resistance is useless`
 
-- Reply: `m.text` `Resistance is useless`
+- Reply: `m.notice` `Resistance is useless`
 
 #### `device code login: session goes on after switching to browser and back`
 

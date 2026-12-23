@@ -17,7 +17,7 @@ A plugin is a folder in one of the plugin folders (see [Installing other plugins
 object `plugin`: `plugins/echo/echo.py`.
 
 ```python
-from smith_api import CommandContext, Plugin
+from smith_api import CommandContext, Plugin, escape
 
 plugin = Plugin("echo", category="General", description="A very simple Echo plugin")
 
@@ -25,10 +25,11 @@ plugin = Plugin("echo", category="General", description="A very simple Echo plug
 @plugin.command()
 async def echo(ctx: CommandContext, *words: str):
     """make someone agree with you for once"""
-    await ctx.reply(" ".join(words), notice=False)
+    await ctx.reply(escape(" ".join(words)))
 ```
 
-`!echo Great Scott` makes the bot answer `Great Scott`. The first paragraph of the docstring is the command's help text.
+`!echo Great Scott` makes the bot answer `Great Scott`. The first paragraph of the docstring is the command's help text,
+`escape()` shows the text as it is, see [Text from users and websites](#text-from-users-and-websites).
 All handlers are coroutine functions (`async def`).
 
 `Plugin(name, category=, description=, config=, data_version=, concurrent=, privileged=, api=)`:

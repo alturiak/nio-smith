@@ -58,7 +58,7 @@
   **Users:** one or two sentences on what users of the bot will notice: new or changed commands, plugins, messages.
 
   **Admins:** one or two sentences on what admins running the bot need to know: requirement changes (e.g. a new minimum
-  Python or matrix-nio version), new config options, changed defaults, required actions. With security fixes, start with
+  Python version), new config options, changed defaults, required actions. With security fixes, start with
   the number of issues and advise everyone to upgrade: "this release fixes 3 security issues: **please upgrade to v0.3.0 now,
   whichever version you're running**."
 
@@ -117,11 +117,11 @@
   adding to `smith_api` raises `smith_api.API_VERSION` by one, however many additions it has, and `docs/PLUGINS.md`
   (`api`) lists what it added.
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
-  (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheel's URL in `requirements.txt` and
-  `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.
+  (`pyproject.toml`, `rust/Cargo.toml` and `rust/Cargo.lock`, the wheels' URLs in `requirements.txt`,
+  `requirements.lock` and `pyproject.toml`, the tag in `docs/SETUP.md`), and updates `docs/BREAKING.md`.
 - Build the wheels of `smith_matrix` (x86_64 and aarch64) from the release commit on dev, the only build environment,
   with `tools/release.py wheel` in a clean checkout (`git worktree add --detach <dir> <commit>`). It sets the wheels'
-  checksums in `requirements.txt`: commit that and tag this commit. From the tag, build the Debian packages and the
+  checksums in `requirements.txt` and `requirements.lock`: commit that and tag this commit. From the tag, build the Debian packages and the
   container image with `tools/release.py deb` and `image`. Create the release on code.pack.rocks as a draft, attach
   wheels and packages with `tools/release.py upload v<version>`, and publish the release only then, so its copy on
   GitHub includes them. Publish the image and the APT packages with `tools/release.py push` right after

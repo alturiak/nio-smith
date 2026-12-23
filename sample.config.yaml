@@ -56,7 +56,7 @@ matrix:
   accept_unencrypted_reactions: true
   # With encryption enabled, the bot backs up its cross-signing keys and room keys on the homeserver, encrypted with a
   # recovery key. With it, the bot restores its cross-signing keys if they're lost, keeping its identity, so that users
-  # don't have to verify it again. With `rust`, it restores its room keys as well, keeping its encrypted history. The
+  # don't have to verify it again. It restores its room keys as well, keeping its encrypted history. The
   # bot creates the recovery key on its first start with this and saves it in the store as recovery_key:
   # keep a copy outside the store, e.g. in a password manager. Set this to false to turn the backup off.
   key_backup: true
@@ -76,7 +76,7 @@ storage:
   # The path to a directory for internal bot storage
   # containing encryption keys, sync tokens, etc.
   store_filepath: "./store"
-  # Encrypts the store of the `rust` client (<store_filepath>/rust/), optional. It can't be read without it anymore
+  # Encrypts the store of matrix-rust-sdk (<store_filepath>/rust/), optional. It can't be read without it anymore
   # The recovery key and the session next to it are encrypted with it too: show the key with main.py --show-recovery-key
   #store_passphrase: ""
 

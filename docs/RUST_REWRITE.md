@@ -9,8 +9,10 @@ data, dynamic registrations, scheduler, plugin folders, lifecycle and configurat
 `docs/PLUGINS.md`, and the bundled plugins rewritten for it, with the old interface deprecated. Phase 4, the key backup on
 matrix-nio, and phase 5, the backend boundary, are done on `master` as well. Phases 6 to 8 followed on that branch, merged
 into `master` together (see [Phases](#phases)): phase 6, the Rust module and the migration, phase 7, the builds, and
-phase 8, the tests, are done. Phase 9, the releases, has begun: v0.1.1 added matrix-rust-sdk as an optional backend,
-v0.2.0 (2026-12-21) made it the default. What 1.0.0 removes is listed in
+phase 8, the tests, are done. Phase 9, the releases, is completed by 1.0.0: v0.1.1 added matrix-rust-sdk as an optional
+backend, v0.2.0 (2026-12-21) made it the default, v0.3.0 (2026-12-23) moved every bot to it, and 1.0.0 (2026-12-24)
+removes matrix-nio and the old plugin interface. This document is kept as the record of the plan and its decisions, and
+describes the bot as it was at the time. What 1.0.0 removes is listed in
 [Removing matrix-nio and the old plugin interface (1.0.0)](#removing-matrix-nio-and-the-old-plugin-interface-100).
 
 ## Goals
@@ -571,7 +573,8 @@ expect. Once the bot runs on matrix-rust-sdk, it continues the same backup and s
 
 - **Installation:** the bot needs the `smith_matrix` wheel for the installed version, installed with
   `pip install -r requirements.txt` from the release on code.pack.rocks. A prebuilt wheel is provided for Linux x86_64
-  only (glibc 2.28 or later, which includes Debian 11 and newer, decided 2026-12-19). Other platforms (aarch64, macOS,
+  only (glibc 2.28 or later, which includes Debian 11 and newer, decided 2026-12-19), since 1.0.0 for aarch64 as well
+  (#83). Other platforms (macOS,
   32-bit ARM, musl, Windows) build it from source with `pip install ./rust`, which needs a Rust toolchain from
   [rustup](https://rustup.rs), several GB of RAM and some minutes.
 - **Deployments copying the checkout** (rsync, `git pull`) have to install the matching wheel in the bot's virtualenv as
@@ -763,8 +766,10 @@ branched off it (see [Versions](../README.md#versions)). Found while doing it:
 - `smith_matrix` still offers `import_room_keys()`, which nothing calls anymore: left for a later release of the
   module, as removing it changes the wheel.
 - `docs/TESTING.md` still gives many log lines as matrix-nio logged them, with the table of how the bot logs them on
-  matrix-rust-sdk ("Log lines of matrix-nio"): rewriting them is left for later. Tracked in the milestone "1.0.0" on code.pack.rocks: #70 lists
-the steps, #64 to #69 and #71 hold them. The old plugin interface goes too (decided 2026-12-21): once the deprecated
+  matrix-rust-sdk ("Log lines of matrix-nio"): rewriting them is left for later.
+
+Tracked in the milestone "1.0.0" on code.pack.rocks: #70 lists the steps, #64 to #69 and #71 hold them. The old plugin
+interface goes too (decided 2026-12-21): once the deprecated
 plugins are removed, no bundled plugin uses it, so its compatibility layer would stay untested, kept only for plugins
 from other sources, and removing it later would take a major release of its own.
 
@@ -880,6 +885,7 @@ Questions answered while planning (2026-12-11, #61):
   backend boundary doesn't depend on Rust, and on `master` later core changes don't have to be merged across it. The
   Rust module only reaches `master` with the builds publishing its wheels and the tests running against both backends,
   so installing the bot never needs a Rust toolchain.
-- Phase 7 (2026-12-19): only Linux x86_64 gets a prebuilt wheel for now, built locally on parzival rather than on the
+- Phase 7 (2026-12-19): only Linux x86_64 gets a prebuilt wheel for now (aarch64 since 1.0.0), built
+  locally on parzival rather than on the
   Forgejo runner on otter, and attached to the release rather than published to the package registry, so a release
   holds everything it needs.

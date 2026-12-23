@@ -12,8 +12,8 @@ tests from `Cargo.toml`, which aren't vendored.
 them unencrypted ("Reactions are currently famously not encrypted", `prepare_message_like_event()` in
 `src/room/futures.rs`), and offers no public way to encrypt an event otherwise. Element encrypts reactions, and the bot
 ignores unencrypted events in encrypted rooms, as their sender's device can't be checked (MSC4153), so other instances
-of the bot would ignore its reactions, e.g. on buttons. The matrix-nio backend does the same (`core/niosend.py`,
-`send_encrypted_reaction()`).
+of the bot would ignore its reactions, e.g. on buttons. The bot did the same on matrix-nio, before
+1.0.0.
 
 **Turning the key backup off:** the patch adds `EncryptionSettings::disable_backup_uploads`, which the module sets with
 `matrix.key_backup: false`. matrix-sdk keeps the key of a backup in its store and resumes the backup by itself, already
@@ -32,7 +32,7 @@ in `src/authentication/matrix/mod.rs`), which ends the bot.
 With every new release of matrix-sdk, check in its `src/room/futures.rs` (`prepare_message_like_event()`) and its
 changelog whether it still skips encrypting reactions, and in `src/encryption/backups/mod.rs` whether a backup can be
 stopped without deleting it, and in `src/authentication/matrix/mod.rs` (`set_session()`) whether it still panics if the
-client has a session:
+client has a session.
 
 Also check whether matrix-sdk-crypto still sends the deprecated `sender_key` and `device_id` with encrypted messages
 (MSC4381, `encrypt_inner()` in its `src/olm/group_sessions/outbound.rs`). They aren't patched out, as clients on
