@@ -118,7 +118,10 @@ Since 1.0.0, the repository is a [Nix flake](https://wiki.nixos.org/wiki/Flakes)
 module, for x86_64 and aarch64. The module runs the bot as the systemd service `nio-smith`, with a user of its own. The
 Python packages are those of NixOS 26.11, and the Rust module `smith_matrix` is built from source, as there's no binary
 cache: that takes ten minutes or more. The release tests pass with the flake's package on x86_64, it hasn't been built on
-aarch64 yet. `!help` always shows the commit it was built from, also for a release. Add the flake and its module to the system's `flake.nix`:
+aarch64 yet. `!help` always shows the commit it was built from, also for a release.
+
+Flakes have to be enabled, with `nix.settings.experimental-features = [ "nix-command" "flakes" ];` in the NixOS
+configuration. Add the flake and its module to the system's `flake.nix`:
 ```nix
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";

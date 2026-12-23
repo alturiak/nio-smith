@@ -113,6 +113,9 @@ released, the previous one stays supported for six more months, then these minim
 allows. Python packages installed with `pip install -r requirements.txt` aren't affected and may be newer than
 Debian's own packages. Optional dependencies, e.g. those of single plugins, may require newer versions too.
 
+The Docker image, the package for Debian and Ubuntu, and the Nix flake (with the packages of NixOS 26.11) bring all of
+the following. It only has to be installed for running the bot from source:
+
 - python 3.13 or later (be aware that specific plugins might require newer python versions).
 - `smith_matrix`, nio-smith's module on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), the bot's
   Matrix client, installed from the release on Linux x86_64 and aarch64, built from source elsewhere (see
