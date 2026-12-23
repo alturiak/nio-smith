@@ -84,7 +84,7 @@ All accepted MSCs and how far the bot supports them: [docs/MSCs.md](docs/MSCs.md
 
 ### Running the bot
 - ✔ lightweight: one `config.yaml` and a store directory, no database, web interface or container needed
-- ✔ container image and package for Debian and Ubuntu, for amd64 and arm64
+- ✔ container image, package for Debian and Ubuntu, and Nix flake with a NixOS module, for amd64 and arm64
 - ✔ survives temporary homeserver outages, e.g. during restarts
 - ✔ follows Debian stable: never needs a newer Python or newer system libraries than Debian stable ships, and keeps
   running on the previous one for six months after a new release
@@ -101,8 +101,8 @@ After nearly abandoning the project, I recently picked it up again, making good 
 in case that doesn't fit your expectations: release v0.0.10 is the last one without significant AI contributions.
 
 ## Setup
-[docs/SETUP.md](docs/SETUP.md) describes how to set up and upgrade the bot, with the Docker image, the Debian package or
-from source.
+[docs/SETUP.md](docs/SETUP.md) describes how to set up and upgrade the bot, with the Docker image, the Debian package, on
+NixOS or from source.
 
 ## Requirements
 

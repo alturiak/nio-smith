@@ -1,15 +1,17 @@
 Setup
 ===
-There are three ways to run the bot. The Docker image and the Debian package bring everything it needs, running it from
-source is for other systems, and for changing its code.
+There are four ways to run the bot. The Docker image, the Debian package and the Nix flake bring everything it needs,
+running it from source is for other systems, and for changing its code.
 
 ## Table of contents
 - [Docker image](#docker-image): Docker or Podman on amd64 and arm64
   - [Upgrading](#upgrading)
 - [Debian package](#debian-package): Debian 13 (trixie) and later, and Ubuntu 26.04 and later, on amd64 and arm64
   - [Upgrading](#upgrading-1)
-- [Running from source](#running-from-source): everything else
+- [NixOS](#nixos): the Nix flake for NixOS on x86_64 and aarch64, also for running the bot with Nix elsewhere
   - [Upgrading](#upgrading-2)
+- [Running from source](#running-from-source): everything else
+  - [Upgrading](#upgrading-3)
 
 For all of them:
 - [Configuration](#configuration)
@@ -87,9 +89,13 @@ The packages are also attached to the [releases](https://code.pack.rocks/alturia
 without the repository: `apt install ./nio-smith_<version>-1_amd64.deb`.
 
 **Ubuntu:** the same packages and commands are for Ubuntu 26.04 and later: Ubuntu 26.04 and 26.10 have all packages they need
-in the required versions, though the bot hasn't been tested there yet. Ubuntu 24.04's Python is too old. The component
+in the required versions, and the release tests pass on both. Ubuntu 24.04's Python is too old. The component
 `universe` has to be enabled, as it is by default on most installations. Some of the Python packages, e.g.
-`python3-aiohttp`, are in `universe`, whose security updates are mostly part of Ubuntu Pro.
+`python3-aiohttp`, are in `universe`, whose security updates are mostly part of Ubuntu Pro. Minimal installations, e.g. in
+containers, leave out `/usr/share/doc`: download the sample configuration instead of copying it:
+```
+curl -fsSL https://code.pack.rocks/alturiak/nio-smith/raw/tag/v1.0.0/sample.config.yaml -o /etc/nio-smith/config.yaml
+```
 
 ### Upgrading
 Coming from a release before 1.0.0, see [Upgrade paths](#upgrade-paths) first. Back up the bot's data, then upgrade the
@@ -106,6 +112,66 @@ systemctl start nio-smith
 
 **Plugins:** how to configure the included ones and install others is described in
 [Plugins with the Debian package](../plugins/README.md#debian-package).
+
+## NixOS
+Since 1.0.0, the repository is a [Nix flake](https://wiki.nixos.org/wiki/Flakes) with a package of the bot and a NixOS
+module, for x86_64 and aarch64. The module runs the bot as the systemd service `nio-smith`, with a user of its own. The
+Python packages are those of NixOS 26.11, and the Rust module `smith_matrix` is built from source, as there's no binary
+cache: that takes ten minutes or more. The release tests pass with the flake's package on x86_64, it hasn't been built on
+aarch64 yet. `!help` always shows the commit it was built from, also for a release. Add the flake and its module to the system's `flake.nix`:
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.nio-smith.url = "git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v1.0.0";
+
+  outputs = { nixpkgs, nio-smith, ... }: {
+    nixosConfigurations.heart-of-gold = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        nio-smith.nixosModules.default
+        { services.nio-smith.enable = true; }
+      ];
+    };
+  };
+}
+```
+After `nixos-rebuild switch`, as root:
+```
+install -m 640 -g nio-smith /run/current-system/sw/share/nio-smith/sample.config.yaml /etc/nio-smith/config.yaml
+```
+Edit `/etc/nio-smith/config.yaml`, see [Configuration](#configuration), then start the bot with
+`systemctl start nio-smith` and see its log with `journalctl -u nio-smith`. The file isn't part of the NixOS
+configuration, as it contains the bot's password, which every user of the system could read in the Nix store. The bot's
+store with its encryption keys and the plugins' data are in `/var/lib/nio-smith`: back it up.
+
+| Option of `services.nio-smith` | Default | |
+|---|---|---|
+| `enable` | `false` | run the bot |
+| `configDir` | `"/etc/nio-smith"` | the folder of `config.yaml` and the plugins' configuration |
+| `pluginDirs` | `[ ]` | folders with [other plugins](../plugins/README.md#nixos) |
+| `extraPythonPackages` | `ps: [ ]` | Python packages other plugins need, e.g. `ps: [ ps.tabulate ]` |
+| `package` | the flake's | the package to run |
+
+By default, the flake uses the version of nixpkgs it was tested with, whose Python packages only get security updates with
+the bot's releases. To get them with those of the system, add
+`inputs.nio-smith.inputs.nixpkgs.follows = "nixpkgs";`: NixOS 26.11 or later is needed then.
+
+Without NixOS, the package runs with Nix on other Linux systems, using the working directory like when
+[running from source](#running): `nix run "git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v1.0.0"`.
+
+### Upgrading
+Coming from a release before 1.0.0, see [Upgrade paths](#upgrade-paths) first, and read [BREAKING.md](BREAKING.md). Back up
+the bot's data, set the new release's tag in the system's `flake.nix`, then upgrade:
+```
+systemctl stop nio-smith
+cp -a /var/lib/nio-smith /root/nio-smith-backup
+nix flake update nio-smith
+nixos-rebuild switch
+systemctl start nio-smith
+```
+
+**Plugins:** how to configure the included ones and install others is described in
+[Plugins on NixOS](../plugins/README.md#nixos).
 
 ## Running from source
 
@@ -252,7 +318,7 @@ all options. The `matrix` section must be modified at least. Where the file belo
 | | `config.yaml` | store and plugins' data |
 |---|---|---|
 | Docker image | `/config`, mounted from a folder | `/data`, a volume |
-| Debian package | `/etc/nio-smith` | `/var/lib/nio-smith` |
+| Debian package, NixOS | `/etc/nio-smith` | `/var/lib/nio-smith` |
 | Running from source | the working directory | the working directory |
 
 ### Recovery key
@@ -271,6 +337,7 @@ If `storage.store_passphrase` is set, the file is encrypted with it. To show the
 - Docker image: `docker exec nio-smith python /app/main.py --show-recovery-key`
 - Debian package, as root: `runuser -u nio-smith -- env NIO_SMITH_CONFIG_DIR=/etc/nio-smith
   NIO_SMITH_DATA_DIR=/var/lib/nio-smith nio-smith --show-recovery-key`
+- NixOS, as root: `nio-smith-admin --show-recovery-key`
 - Running from source: `python main.py --show-recovery-key`, with the same options as the bot
 
 The passphrase also encrypts the bot's session (`rust/session.json`). Without a passphrase, whoever can read the store has
@@ -389,14 +456,15 @@ A plugin's configuration and data are found by its name, whichever plugin folder
 these folders but where they were before, in `plugins/<name>/` in the working directory or next to the plugin's code,
 they're read from there, with a warning naming where they belong: move them there. Data is written to the data folder.
 
-The Docker image and the Debian package set both folders. Plugins writing files next to their code themselves don't work
+The Docker image, the Debian package and the NixOS module set both folders. Plugins writing files next to their code themselves don't work
 with a read-only plugin folder.
 
 ## Upgrade paths
 The bot and its plugins convert their data and state when a new version first reads them, but conversions from very old
 formats are dropped after a while. Coming from an older release, run each release listed on your way at least once,
 starting the bot until it has logged in, before moving on to the next one. As the Docker
-image and the Debian package only exist since 1.0.0, earlier releases have to be [run from source](#running-from-source):
+image, the Debian package and the Nix flake only exist since 1.0.0, earlier releases have to be
+[run from source](#running-from-source):
 
 - **From v0.0.1:** run [v0.0.2](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.2), then
   [v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11). v0.0.2 converts the plugins' pickle files

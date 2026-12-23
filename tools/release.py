@@ -173,7 +173,7 @@ def set_version(version: str) -> None:
     replace(REPOSITORY / "pyproject.toml", r'^(version = )"[^"]*"', rf'\1"{version}"')
     replace(REPOSITORY / "rust" / "Cargo.toml", r'^(version = )"[^"]*"', rf'\1"{version}"')
     replace(REPOSITORY / "rust" / "Cargo.lock", r'^(name = "smith_matrix"\nversion = )"[^"]*"', rf'\1"{version}"')
-    replace(REPOSITORY / "docs" / "SETUP.md", r"(--branch |git checkout )v\d+\.\d+\.\d+", rf"\1v{version}", count=2)
+    replace(REPOSITORY / "docs" / "SETUP.md", r"(--branch |git checkout |refs/tags/|raw/tag/)v\d+\.\d+\.\d+", rf"\1v{version}", count=5)
 
     # the lines following the comment are the wheels', without checksums until they're built
     for path in (REPOSITORY / "requirements.txt", LOCK):

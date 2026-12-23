@@ -275,7 +275,12 @@ image and the APT packages.
 
 #### `packaging/`
 `Containerfile` of the container image, `compose.yaml`, an example of running it, and `debian/`: the start script,
-systemd service, maintainer scripts and documentation of the Debian package. `tools/release.py` builds both.
+systemd service, maintainer scripts and documentation of the Debian package. `tools/release.py` builds both. `nix/` has
+the package (`package.nix`), the NixOS module (`module.nix`) and its test in a virtual machine (`test.nix`) of the flake.
+
+#### `flake.nix`
+The Nix flake, with the version of nixpkgs locked in `flake.lock`. Nix builds it from the repository, nothing is attached
+to releases.
 
 #### `tools/msc_table.py`
 Generates [MSCs.md](MSCs.md), the accepted MSCs with their relevance for the bot and its support, from the list of

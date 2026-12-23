@@ -373,6 +373,11 @@ writes its output to `~/nio-smith-test/bot.out`.
 With `NIO_SMITH_TEST_BOT` set for `testenv.py` and `release_tests.py`, another command runs the bot, e.g.
 `/usr/bin/nio-smith` with the Debian package installed, which uses Debian's older Python packages.
 
+The Nix flake has a test of its own, `packaging/nix/test.nix`: a NixOS virtual machine with Synapse and the bot, run by the
+module, which joins a room and answers. `nix flake check` runs it, faster with KVM. Nix only sees files known to git:
+`git add` new ones before. If the release tests are run with the flake's package, `help` fails, as the package always
+names its commit, also for a release.
+
 ## Running the tests
 
 With the servers and the bot running, `tests/testenv.py command` prints the command running the tests with the
@@ -463,9 +468,9 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `427/427 passed in <m:ss>`, with the key backup off one less
-   (`426/426`). Without the OAuth 2.0 part, the 43 checks of the [device code login](#device-code-login) and the
-   [browser login](#browser-login) are skipped: `384/384`, `383/383`.
+1. All checks print `PASS`, and the summary says `453/453 passed in <m:ss>`, with the key backup off one less
+   (`452/452`). Without the OAuth 2.0 part, the 44 checks of the [device code login](#device-code-login) and the
+   [browser login](#browser-login) are skipped: `409/409`, `408/408`.
 2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell

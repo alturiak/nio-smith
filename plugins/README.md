@@ -10,6 +10,7 @@ see [Moving from the old interface](../docs/PLUGINS.md#moving-from-the-old-inter
 - [Setup](#setup): configuring the included plugins and installing others with
   - the [Docker image](#docker-image)
   - the [Debian package](#debian-package)
+  - [NixOS](#nixos)
   - the bot [running from source](#running-from-source)
 - [Writing plugins](#writing-plugins)
 
@@ -43,8 +44,8 @@ their configuration belongs.
 
 ### Included plugins' 3rd party requirements
 Each plugin lists them in its `requirements.txt`. Plugins whose requirements aren't installed are skipped on start.
-The Docker image and the Debian package contain or install all of them.
-Until 1.0.0, aiohttp was installed with matrix-nio: it's listed by the plugins using it now.
+The Docker image, the Debian package and the Nix flake contain or install all of them. aiohttp is required by the bot as
+well.
 - `dates`:
   - [dateparser](https://pypi.org/project/dateparser/) to allow for almost arbitrary input format of dates
 - `federation_status`:
@@ -102,6 +103,7 @@ included plugin that can be configured has a sample, `<name>.sample.yaml`.
 |---|---|---|---|
 | [Docker image](#docker-image) | `/plugins` | `/config/plugins/<name>/<name>.yaml` | `/data/plugins/<name>/` |
 | [Debian package](#debian-package) | `/opt/nio-smith-plugins` | `/etc/nio-smith/plugins/<name>/<name>.yaml` | `/var/lib/nio-smith/plugins/<name>/` |
+| [NixOS](#nixos) | `services.nio-smith.pluginDirs`, e.g. `/opt/nio-smith-plugins` | `/etc/nio-smith/plugins/<name>/<name>.yaml` | `/var/lib/nio-smith/plugins/<name>/` |
 | [Running from source](#running-from-source) | any folder, e.g. `~/my-plugins` | `plugins/<name>/<name>.yaml` next to `config.yaml` | `plugins/<name>/` in the working directory |
 
 The folders of other plugins for Docker and Debian are examples, any other works as well if the bot's user can read it.
@@ -167,6 +169,28 @@ Then restart the bot: `systemctl restart nio-smith`.
 
 **Upgrading** the package upgrades the included plugins. After upgrading Debian to a release with a newer Python, install
 the packages in `.packages` again.
+
+### NixOS
+How to set up the bot itself: [SETUP.md](../docs/SETUP.md#nixos).
+
+**Included plugins** have all they require installed with the package. To configure one, copy its sample, edit it and
+restart the bot, e.g. for `rss`, as root:
+```
+install -d -m 750 -g nio-smith /etc/nio-smith/plugins /etc/nio-smith/plugins/rss
+install -m 640 -g nio-smith /run/current-system/sw/share/nio-smith/plugins/rss/rss.sample.yaml /etc/nio-smith/plugins/rss/rss.yaml
+systemctl restart nio-smith
+```
+
+**Other plugins** belong in a folder like `/opt/nio-smith-plugins` (the service can't read `/home`). Name it in the NixOS
+configuration, together with the Python packages they need and the bot doesn't depend on, by their names in nixpkgs:
+```nix
+services.nio-smith = {
+  pluginDirs = [ "/opt/nio-smith-plugins" ];
+  extraPythonPackages = ps: [ ps.tabulate ];
+};
+```
+
+**Upgrading** the bot upgrades the included plugins.
 
 ### Running from source
 How to set up the bot itself: [SETUP.md](../docs/SETUP.md#running-from-source).

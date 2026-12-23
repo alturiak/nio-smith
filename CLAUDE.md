@@ -122,7 +122,9 @@
 - Build the wheels of `smith_matrix` (x86_64 and aarch64) from the release commit on dev, the only build environment,
   with `tools/release.py wheel` in a clean checkout (`git worktree add --detach <dir> <commit>`). It sets the wheels'
   checksums in `requirements.txt` and `requirements.lock`: commit that and tag this commit. From the tag, build the Debian packages and the
-  container image with `tools/release.py deb` and `image`. Create the release on code.pack.rocks as a draft, attach
+  container image with `tools/release.py deb` and `image`, and test the Nix flake with `nix flake check` (before tagging,
+  update `flake.lock` with `nix flake update`, and howlongtobeatpy in `packaging/nix/package.nix` to `requirements.lock`'s
+  version). Create the release on code.pack.rocks as a draft, attach
   wheels and packages with `tools/release.py upload v<version>`, and publish the release only then, so its copy on
   GitHub includes them. Publish the image and the APT packages with `tools/release.py push` right after
   that.
