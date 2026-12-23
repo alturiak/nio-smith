@@ -43,6 +43,8 @@
 - When adding or changing functionality (core or plugins), add or adjust the matching checks in
   `tests/release_tests.py` and their description in `docs/TESTING.md` in the same commit: new commands, hooks,
   timers, config options, changed behaviour or messages checked there.
+- All tests fail on errors and warnings in the log which they don't expect (`tests/expected_log.py`). Find out where an
+  unexpected one comes from before adding it to the expected ones, and don't expect more than the check provokes.
 - `tests/testenv.py` sets up, starts and stops the test environment. Keep it in line with the setup described in
   `docs/TESTING.md`.
 - When preparing a new release, set up the test environment with `tests/testenv.py setup`, start it and run

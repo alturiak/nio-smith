@@ -20,11 +20,14 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
+sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+from expected_log import LogWatch  # noqa: E402
 from federation_status.federation_status import canonical_json, keys_signed  # noqa: E402
 
 SERVER = "aperture-science.example"
 KEY_ID = "ed25519:glados"
 
+log = LogWatch()
 failures: list[str] = []
 
 
@@ -101,6 +104,9 @@ def main() -> None:
     two_keys["signatures"][SERVER][KEY_ID] = "AAAA"
     check("one valid signature among broken ones is enough", keys_signed(two_keys, SERVER))
 
+    unexpected = log.unexpected()
+    check("no unexpected errors or warnings", not unexpected)
+    print("\n".join(unexpected))
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 

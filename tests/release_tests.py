@@ -37,6 +37,8 @@ from collections.abc import Awaitable, Callable
 from nio import (
     AsyncClient,
     AsyncClientConfig,
+    BadEvent,
+    Event,
     MatrixRoom,
     MegolmEvent,
     ReactionEvent,
@@ -48,6 +50,7 @@ from nio import (
     RoomMessageText,
     RoomMessageUnknown,
     RoomSendResponse,
+    UnknownBadEvent,
     WhoamiResponse,
 )
 import smith_matrix
@@ -60,8 +63,10 @@ from urllib.parse import quote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from crosssigning import KEY_USAGES, CrossSigning, SigningKey, decode_base64, verify_signature  # noqa: E402
 from emoji_verification import verify_bot  # noqa: E402
+from expected_log import Expected, entries, unexpected  # noqa: E402
 from keybackup import backup_public_key, decode_recovery_key, decrypt_secret, decrypt_session, matches_description  # noqa: E402
 from core.version import BUILD, VERSION  # noqa: E402
+import event_format  # noqa: E402
 import testenv  # noqa: E402
 
 # replies to a command are only accepted if sent after it, minus this margin for differing clocks (milliseconds)
@@ -94,6 +99,104 @@ TEST_TRANSLATE: bool = False
 ADMIN = "admin"
 # the number of commands sent at once to check the rate limit, the most the bot runs for one message
 RATE_LIMIT_BURST = 10
+
+# The errors and warnings the bots log because of the checks and the test environment, everything else fails the checks of
+# their logs: a new check provoking one adds it here
+CONFIG_READABLE = Expected(r"core\.config \[WARNING\] config\.yaml is accessible for every user of this system, it contains the bot's password: .*")
+RATE_LIMIT = Expected(r"core\.rust_backend \[WARNING\] Ratelimit hit trying to [^\n]+, trying again in [\d.]+s \(homeserver, retry: \d+/\d+\)\.", None)
+# while the bot starts, before the tests
+EXPECTED_AT_START: list[Expected] = [
+    CONFIG_READABLE,
+    Expected(r"core\.config \[WARNING\] matrix\.backend: nio is ignored, as the bot always runs on matrix-rust-sdk: .*"),
+    Expected(r"core\.pluginloader \[ERROR\] Skipping plugin delorean in \S+/old-plugins: it imports core\.plugin, [^\n]*"),
+    Expected(r"core\.pluginloader \[ERROR\] Skipping plugin wopr in \S+/old-plugins: it imports nio, [^\n]*"),
+    Expected(r"core\.smith_data \[WARNING\] Converted the data of plugin dates from version 1 to 2, [^\n]*"),
+    Expected(r"core\.smith_data \[WARNING\] Converted the data of plugin quote from version 1 to 2, [^\n]*"),
+    # on the first start in a new environment, the SDK looks up the device before it has uploaded its keys
+    Expected(r"core\.rust_backend \[WARNING\] Created the recovery key of @bot:\S+[ ,][^\n]*"),
+    Expected(r"matrix_sdk_crypto\.identities\.manager \[WARNING\] Our own device might have been deleted user_id=\"@bot:[^\n]*"),
+    # the script, which serves the federation tester, isn't running yet
+    Expected(r"plugins\.federation_status \[WARNING\] Connection to federation tester failed: Cannot connect to host 127\.0\.0\.1:[^\n]*", None),
+]
+# during the tests
+FORBIDDEN: str = r"Could not send m\.room\.message to \S+: the server returned an error: \[403 / M_FORBIDDEN\] You don't have permission to post that to the room\."
+EXPECTED_IN_TESTS: list[Expected] = [
+    RATE_LIMIT,
+    # direct chats with several members, the group room and the room upgraded by carol
+    Expected(r"core\.callbacks \[WARNING\] Leaving \S+ due to unauthorised invite, it is not a direct chat \(3 joined or invited members\)\.", 2),
+    Expected(r"core\.roomupgrade \[WARNING\] Rejecting invite to \S+ due to unauthorised invite\.", 2),
+    # emoji verification
+    Expected(r"core\.rust_backend \[WARNING\] The device \S+ @alice:\S+ requested verification with in \S+ isn't cross-signed by them, [^\n]*"),
+    Expected(r"core\.rust_backend \[WARNING\] The identity of @carol:\S+, whom the bot had verified, has changed: [^\n]*"),
+    # too many commands in one message, and a text too long to convert
+    Expected(r"core\.callbacks \[WARNING\] Running only 10 of 15 commands of @alice:\S+ in \S+"),
+    Expected(r"core\.messages \[WARNING\] Not converting a text of 39000 characters from Markdown, the limit is 10000"),
+    # "bot survives malformed events": the three bodies which aren't a string, each may be reported twice
+    Expected(
+        r"matrix_sdk\.event_handler \[WARNING\] Failed to deserialize event, skipping event handler\.\n"
+        r"\s+Deserialization error: invalid type: (integer `5`|sequence|map), expected a string at [^\n]* event_type=\"m\.room\.message\"[^\n]*",
+        3,
+    ),
+    Expected(
+        r"matrix_sdk_base\.response_processors\.timeline \[WARNING\] Error deserializing event: "
+        r"invalid type: (integer `5`|sequence|map), expected a string at line 1 column \d+",
+        3,
+    ),
+    # room upgrades: the bot isn't invited to the new room, or not by a botmaster, and may not post to the old one
+    Expected(r"core\.roomupgrade \[WARNING\] Could not join \S+, the replacement of [^\n]* \[403 / M_FORBIDDEN\] You are not invited to this room\."),
+    Expected(r"core\.roomupgrade \[WARNING\] Not joining \S+, the replacement of \S+, without an invite by a botmaster: @carol:\S+ isn't one"),
+    Expected(rf"core\.rust_backend \[WARNING\] Not allowed to send m\.room\.message to \S+: {FORBIDDEN}[^\n]*", 2),
+    Expected(
+        rf"core\.roomupgrade \[WARNING\] Could not post to \S+: {FORBIDDEN}[^\n]* The message was:\n"
+        r"(This room has been replaced by|I couldn't join the new room) [^\n]*",
+        2,
+    ),
+    # the SDK waited 5s for the bot's own devices while joining a room, and went on without them
+    Expected(r"matrix_sdk_crypto\.store \[WARNING\] The user has a pending `/keys/query` request which did not finish yet, [^\n]* user_id=\"@bot:[^\n]*", 2),
+]
+# the bots of the login checks, all starts together
+SESSION_ENDED: str = r"(M_UNKNOWN_TOKEN|UnknownToken|invalid_grant)[^\n]*"
+EXPECTED_IN_LOGINS: list[Expected] = [
+    CONFIG_READABLE._replace(most=None),
+    RATE_LIMIT,
+    # new devices of an account which had another one, waiting for an admin's approval with OAuth 2.0
+    Expected(r"matrix_sdk_crypto\.identities\.manager \[WARNING\] Our own device might have been deleted [^\n]*", 2),
+    Expected(r"core\.rust_backend \[WARNING\] Replacing the [^\n]+, which the bot can't read, as replace_cross_signing_keys is set\.", None),
+    Expected(r"core\.rust_backend \[WARNING\] Replacing the cross-signing keys of \S+ needs an admin's approval: [^\n]*", None),
+    Expected(r"core\.rust_backend \[WARNING\] Created the recovery key of [^\n]*", 2),
+    # the sessions the checks end: the bot logs in again
+    Expected(rf"core\.rust_backend \[WARNING\] The homeserver doesn't accept the bot's access token anymore, logging in again as [^\n]*{SESSION_ENDED}", 2),
+    Expected(r"core\.rust_backend \[WARNING\] The homeserver had deleted the keys of the bot's device \S+ with its session, uploaded them again", 2),
+    Expected(rf"matrix_sdk\.encryption \[WARNING\] Error when sending out an outgoing E2EE request [^\n]*{SESSION_ENDED}", None),
+    # matrix.login has changed
+    Expected(r"core\.rust_backend \[WARNING\] The bot's session can't go on with matrix\.login: \w+, logging in again as \S+", 2),
+]
+EXPECTED_IN_PASSWORD_LOGIN: list[Expected] = [
+    *EXPECTED_IN_LOGINS,
+    Expected(r"core\.rust_backend \[ERROR\] \S+ doesn't offer logging in with a device code [^\n]*"),
+    # the session has ended while the bot was stopped
+    Expected(rf"matrix_sdk\.encryption \[ERROR\] Couldn't setup and resume recovery [^\n]*{SESSION_ENDED}"),
+    Expected(rf"matrix_sdk\.encryption\.recovery \[ERROR\] Couldn't update the recovery state: [^\n]*{SESSION_ENDED}"),
+    Expected(rf"core\.rust_backend \[ERROR\] Error while connected to the homeserver, trying again in 15s: [^\n]*{SESSION_ENDED}"),
+]
+EXPECTED_IN_OAUTH_LOGIN: list[Expected] = [
+    *EXPECTED_IN_LOGINS,
+    # the addresses and codes to log in with: denied, by another account, approved, session ended, matrix.login changed, client unknown
+    Expected(r"core\.rust_backend \[WARNING\] Log in the bot as \S+: open [^\n]*", 7),
+    Expected(r"core\.rust_backend \[ERROR\] The login of the bot as \S+ has been denied"),
+    Expected(rf"core\.rust_backend \[ERROR\] The login was approved as @{testenv.WRONG_ACCOUNT}:\S+, not as [^\n]*"),
+    # MAS has no HTTPS in the test environment
+    Expected(rf"smith_matrix\.client \[WARNING\] Could not end the session of @{testenv.WRONG_ACCOUNT}:[^\n]* Scheme for revocation endpoint URL must be HTTPS"),
+    Expected(rf"matrix_sdk\.authentication\.oauth \[WARNING\] error refreshing an OAuth 2\.0 token: [^\n]*{SESSION_ENDED}", None),
+    Expected(rf"matrix_sdk\.client\.futures \[ERROR\] Token refresh: the refresh token was rejected: [^\n]*{SESSION_ENDED}", None),
+    # the client the OAuth 2.0 server doesn't know
+    Expected(r"core\.rust_backend \[WARNING\] The OAuth 2\.0 server refused the bot's client \(\d+\), registering the bot again"),
+    Expected(r"core\.rust_backend \[WARNING\] Could not start logging in: [^\n]* invalid_client: [^\n]*, registering the bot again"),
+]
+# the output of all starts of a bot of the login checks, in its folder: each start overwrites bot.out
+ALL_STARTS = "bot-all-starts.out"
+# logged by a new device for the messages of earlier runs of the tests, whose room keys it doesn't have
+OLD_MESSAGE: str = r"matrix_sdk_crypto\.machine \[WARNING\] Failed to decrypt a room event: Can't find the room key to decrypt the event, withheld code: None"
 
 
 class Check:
@@ -157,6 +260,8 @@ class User:
         self.__store_path = store_path
         # (room_id, event) of everything the bot sent
         self.received: list[tuple[str, object]] = []
+        # every event of the bots, also those of types the checks don't ask for, and those matrix-nio can't read
+        self.everything: list = []
         # id of the last event the user sent, e.g. to edit it
         self.last_sent: str = ""
         # decrypted payloads of the bot's encrypted to-device messages, e.g. room keys
@@ -182,7 +287,12 @@ class User:
                 RedactionEvent,
             ),
         )
+        client.add_event_callback(self.__record, (Event, BadEvent, UnknownBadEvent))
         return client
+
+    async def __record(self, _: MatrixRoom, event):
+        if event.sender in self.bots:
+            self.everything.append(event)
 
     async def __on_event(self, room: MatrixRoom, event):
         if event.sender in self.bots:
@@ -500,15 +610,6 @@ def shown(e, key: str = "body") -> str | None:
     if (content.get("m.relates_to") or {}).get("rel_type") == "m.replace" and isinstance(content.get("m.new_content"), dict):
         return content["m.new_content"].get(key)
     return content.get(key)
-
-
-def valid_mentions(mentions: object) -> bool:
-    """Whether the m.mentions of a message are as specified: a list of user ids and a flag for the room, both optional"""
-
-    if not isinstance(mentions, dict):
-        return False
-    user_ids: object = mentions.get("user_ids", [])
-    return isinstance(user_ids, list) and all(isinstance(user_id, str) for user_id in user_ids) and isinstance(mentions.get("room", False), bool)
 
 
 def text(events: list) -> str:
@@ -1047,6 +1148,38 @@ class BotReader:
         return decrypt_session(backup_key, backed_up["session_data"]) if backed_up else None
 
 
+def read(path: str) -> str:
+    with open(path) as f:
+        return f.read()
+
+
+def check_log(check: "Check", name: str, found: list[str]) -> None:
+    """
+    :param found: the unexpected entries of a bot's log, all of them are printed
+    """
+
+    check(name, not found, f"{len(found)}: {found[0]}" if found else "")
+    for entry in found:
+        print(f"  unexpected: {entry}", flush=True)
+
+
+def check_login_log(check: "Check", login: str, environment: testenv.Environment, folder: str, expected: list[Expected]) -> None:
+    """Checks what a further bot instance logged in all of its starts, once it's stopped. They're kept in its folder"""
+
+    logged: list[str] = []
+    outputs: list[str] = environment.extra_bot_outputs.get(folder, [])
+    with open(environment.extra_bot_file(folder, ALL_STARTS), "w") as f:
+        f.write("\n".join(outputs))
+    for output in outputs:
+        found: list[str] = entries(output)
+        # until it's invited to a room of this run, the bot is only in those of earlier ones
+        invited: int = next((i for i, entry in enumerate(found) if entry.startswith("core.callbacks [INFO] Got invite to ")), len(found))
+        if any("Logged in as a new device" in entry for entry in found[:invited]):
+            found[:invited] = [entry for entry in found[:invited] if not re.fullmatch(OLD_MESSAGE, entry)]
+        logged += found
+    check_log(check, f"{login}: no unexpected errors or warnings in the bot's log", unexpected(logged, expected))
+
+
 class BotOutput:
     """The output of a further bot instance, read as it grows"""
 
@@ -1295,6 +1428,7 @@ async def oauth_login(check: "Check", environment: testenv.Environment, alice: "
     finally:
         await asyncio.to_thread(environment.stop_extra_bot, folder)
         alice.bots.discard(bot)
+    check_login_log(check, login, environment, folder, EXPECTED_IN_OAUTH_LOGIN)
 
 
 async def create_password_bot(args) -> None:
@@ -1415,6 +1549,7 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
     finally:
         await asyncio.to_thread(environment.stop_extra_bot, folder)
         alice.bots.discard(bot)
+    check_login_log(check, "password login", environment, folder, EXPECTED_IN_PASSWORD_LOGIN)
 
 
 async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
@@ -1456,6 +1591,8 @@ async def removed_matrix_nio(check: "Check", environment: testenv.Environment):
     output: str = result.stdout + result.stderr
     expected: str = f"Found the matrix-nio store of device {NIO_CHECK_DEVICE} in ./store, which the bot hasn't moved to matrix-rust-sdk from"
     check(name, result.returncode != 0 and expected in output and "Logged in as" not in output, output.strip()[-400:])
+    refusal = Expected(rf"__main__ \[CRITICAL\] {re.escape(expected)}[^\n]*")
+    check_log(check, f"{name}: no other errors or warnings", unexpected(entries(output), [*EXPECTED_AT_START[:2], refusal]))
 
 
 async def logins(check: "Check", environment: testenv.Environment, alice: "User", args, stamp: str):
@@ -1579,6 +1716,7 @@ async def run(args) -> bool:
     federation_tester = FederationTesterServer(args.federation_tester_port)
     await federation_tester.start()
     run_start_ms = int(time.time() * 1000)
+    log_start: int = len(read(environment.bot_output))
     for user in users:
         await user.start(user.name.split("-")[0])
 
@@ -3293,16 +3431,20 @@ async def run(args) -> bool:
         ]
         check("all of the bot's messages could be decrypted", not undecryptable, str(len(undecryptable)))
 
-        # some clients, e.g. Sable, can't show a message with malformed mentions
-        malformed = [
-            content["m.mentions"]
-            for u in users
-            for r, e in u.received
-            if e.sender == bot and e.server_timestamp >= run_start_ms
-            for content in (e.source.get("content", {}), e.source.get("content", {}).get("m.new_content") or {})
-            if "m.mentions" in content and not valid_mentions(content["m.mentions"])
+        # some clients can't show an event with a field of the wrong type, e.g. Sable one with malformed mentions
+        sent: dict[str, object] = {e.event_id: e for u in users for e in u.everything if e.server_timestamp >= run_start_ms and not isinstance(e, MegolmEvent)}
+        malformed: list[str] = [
+            f"{e.source.get('type')} {event_id}: {', '.join(found)}"
+            for event_id, e in sent.items()
+            if (found := event_format.problems(e.source.get("type", ""), e.source.get("content")))
         ]
-        check("mentions of all of the bot's messages are valid", not malformed, str(malformed[:3]))
+        check("all events of the bot are well-formed", bool(sent) and not malformed, f"{len(sent)} events" if not malformed else "; ".join(malformed[:5]))
+
+        # last, so that it covers all checks. What was logged since the bot's start may include earlier runs of the tests
+        output: str = read(environment.bot_output)
+        any_number: list[Expected] = [expected._replace(most=None) for expected in EXPECTED_IN_TESTS]
+        found = unexpected(entries(output[:log_start]), EXPECTED_AT_START + any_number) + unexpected(entries(output[log_start:]), EXPECTED_IN_TESTS)
+        check_log(check, "no unexpected errors or warnings in the bot's log", found)
 
     finally:
         await exit_stack.aclose()

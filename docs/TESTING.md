@@ -416,6 +416,10 @@ bug.
 
 `.venv/bin/python tests/unit_tests.py` checks parts of the core which don't need homeservers, mostly how they deal with
 malicious input: text in messages, addresses of images, data of the old plugin interface, invites, limits, trust.
+Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
+
+All of them fail on [unexpected errors and warnings](#errors-and-warnings), also on Python's, e.g. about deprecated
+functions or connections which aren't closed.
 
 ### Two environments at once
 
@@ -468,15 +472,30 @@ by `room keys not in key backup when it's off`, so a run has one check less.
 
 ### Verifying a run
 
-1. All checks print `PASS`, and the summary says `454/454 passed in <m:ss>`, with the key backup off one less
-   (`453/453`). Without the OAuth 2.0 part, the 44 checks of the [device code login](#device-code-login) and the
-   [browser login](#browser-login) are skipped: `410/410`, `409/409`.
-2. The bot's log contains the lines listed with the checks, in that order, and nothing listed under
+1. All checks print `PASS`, and the summary says `459/459 passed in <m:ss>`, with the key backup off one less
+   (`458/458`). Without the OAuth 2.0 part, the 46 checks of the [device code login](#device-code-login) and the
+   [browser login](#browser-login) are skipped: `413/413`, `412/412`.
+2. The bot's log contains the lines listed with the checks, in that order. The script checks that there are no errors
+   and warnings besides those it provokes, and prints the others (`unexpected: ...`), see
+   [Errors and warnings](#errors-and-warnings), so nothing is left which is listed under
    [Log lines that mean a failure](#log-lines-that-mean-a-failure). Only the bot's own loggers matter, `core.*`, `plugins.*` and `__main__`:
    ```shell
    grep -E '^\S+ \S+ \| (core|plugins|__main__)[a-z_.]* \[' ~/nio-smith-test/bot.out
    ```
 3. The messages listed with the checks are what alice, bob and carol see in their clients.
+
+### Errors and warnings
+
+A check of what a user sees passes even if the bot logs a problem along with it. So all errors, warnings and output
+which isn't from the logger (tracebacks, warnings of Python) fail the tests, unless they're expected:
+
+- `tests/release_tests.py` lists the lines its checks and the test environment provoke, and how often each may be logged:
+  `EXPECTED_AT_START` and `EXPECTED_IN_TESTS` for the bot, `EXPECTED_IN_PASSWORD_LOGIN` and `EXPECTED_IN_OAUTH_LOGIN` for
+  the bots of the [logins](#logins). Lines of libraries, e.g. matrix-rust-sdk, count too.
+- The [unit tests](#unit-tests) and the plugins' tests list theirs in `EXPECTED`.
+
+`tests/expected_log.py` compares them. A check provoking a new error or warning adds it to its list, as narrow as possible:
+with the user, the reason and the number of times, so that the same line for another reason still fails.
 
 ### Notation
 
@@ -3547,8 +3566,8 @@ carol in main: `!bot_rooms_list`
 The checks of this section wait for timers of different plugins, so the script runs five groups of them at the same time:
 the dates reminders, the rejection of carol's invite, rss, uptimerobot and the projects pull. Within a group, the checks run in the order
 listed, the lines of different groups are printed interleaved, as they finish, and so are their lines in the bot's log.
-The last checks, `all of the bot's messages could be decrypted` and `mentions of all of the bot's messages are valid`, run
-after all of them and the [checks of the logins](#logins).
+The last checks, `all of the bot's messages could be decrypted`, `all events of the bot are well-formed` and `no unexpected
+errors or warnings in the bot's log`, run after all of them and the [checks of the logins](#logins).
 
 #### `date reminder posted for a date today`
 
@@ -4224,8 +4243,16 @@ waiting for: use the address it logged last.` To see it sooner, lower `BROWSER_L
   those the bots of the [logins](#logins) sent to alice. `alice-unsigned` isn't checked, as it doesn't get the room
   keys.
 
-#### `mentions of all of the bot's messages are valid`
+#### `all events of the bot are well-formed`
 
-- Check: `m.mentions` of everything the bot sent during the run, also of its edits and the captions of images, has a list
-  of user ids (`user_ids`) and a flag (`room`), both optional. Some clients, e.g. Sable, can't show a message with
-  malformed mentions, while others, e.g. Element, do. The bot itself logs `Error deserializing event` for it.
+- Check: every event the bots sent to the test users during the run has the fields its type needs, of the right types
+  (`tests/event_format.py`): messages, edits and their new content, images with their captions, reactions, relations and
+  `m.mentions`. Homeservers accept anything, but some clients, e.g. Sable, can't show a message with a malformed field,
+  while others, e.g. Element, do.
+
+#### `no unexpected errors or warnings in the bot's log`
+
+- Check: see [Errors and warnings](#errors-and-warnings). It covers everything since the bot's start. The bots of the
+  logins have a check each, once they're stopped: `password login: no unexpected errors or warnings in the bot's log`, the
+  same for `device code login` and `browser login`, and the bot which doesn't start has
+  `unmigrated matrix-nio store refused: no other errors or warnings`.

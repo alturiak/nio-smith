@@ -5,6 +5,7 @@ repository with the bot's virtualenv: .venv/bin/python tests/unit_tests.py
 
 import asyncio
 import datetime
+import gc
 import http.server
 import json
 import os
@@ -15,6 +16,10 @@ import threading
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from expected_log import Expected, LogWatch  # noqa: E402
+
+log = LogWatch()
 
 import jsonpickle  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -170,6 +175,7 @@ async def test_webfetch() -> None:
     finally:
         webfetch.is_public, webfetch.PublicResolver = original, resolver
         server.shutdown()
+        server.server_close()
 
 
 # --- data of the old plugin interface (core/legacydata.py)
@@ -419,6 +425,23 @@ async def main() -> None:
     await test_backend()
 
 
+# what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then
+DIRECT_CHAT_LIMIT: str = r"they have 2 direct chats with the bot \(limits\.direct_chats_per_user\)"
+EXPECTED: list[Expected] = [
+    Expected(r"core\.messages \[WARNING\] Not converting a text of (42000|69000) characters from Markdown, the limit is 10000", 2),
+    Expected(r"py\.warnings \[WARNING\] \S+: DeprecationWarning: keys will default to True in jsonpickle 5\.0\.0\n[^\n]*jsonpickle\.(en|de)code\([^\n]*", 3),
+    Expected(r"core\.callbacks \[WARNING\] Leaving !dm due to unauthorised invite, it is not a direct chat \(3 joined or invited members\)\."),
+    Expected(rf"core\.callbacks \[WARNING\] Rejecting invite to !dm[23] from @hal:example\.org: {DIRECT_CHAT_LIMIT}", 2),
+    Expected(r"core\.callbacks \[WARNING\] Rejecting invite to !dm[23] from @hal:example\.org due to unauthorised invite\.", 2),
+    Expected(r"core\.callbacks \[WARNING\] Rejecting invite to !dm[45] from @hal:example\.org: more than 5 per hour \(limits\.invites_per_hour\)", 2),
+    Expected(r"core\.rust_backend \[WARNING\] Rejecting the invite to !b, as it names several senders: @dave:example\.org, @hal:example\.org"),
+    Expected(r"core\.rust_backend \[WARNING\] The identity of @hal:example\.org, whom the bot had verified, has changed: [^\n]*", 2),
+]
+
 asyncio.run(main())
+# unclosed files and connections are reported when they're deleted
+gc.collect()
+unexpected: list[str] = log.unexpected(EXPECTED)
+check("no unexpected errors or warnings", not unexpected, "\n".join(unexpected))
 print(f"\n{len(failed)} failed: {', '.join(failed)}" if failed else "\nall passed")
 sys.exit(bool(failed))

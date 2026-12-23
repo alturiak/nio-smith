@@ -239,6 +239,8 @@ class Environment:
         # the bot logging in with a device code, if started by this process: waited for, so it doesn't linger as a zombie
         # further instances of the bot started by the tests, by their folder
         self.__extra_bots: dict[str, subprocess.Popen] = {}
+        # what the further bot instances printed, by folder, for each time they were started and stopped
+        self.extra_bot_outputs: dict[str, list[str]] = {}
         self.mas_cli = os.path.join(self.dir, f"mas-{settings.get('mas_version', MAS_VERSION)}", "mas-cli")
 
     # --- settings
@@ -1389,6 +1391,9 @@ class Environment:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        # the next start overwrites it
+        with open(self.extra_bot_output(folder)) as f:
+            self.extra_bot_outputs.setdefault(folder, []).append(f.read())
         with contextlib.suppress(FileNotFoundError):
             os.remove(self.extra_bot_file(folder, "bot.pid"))
 

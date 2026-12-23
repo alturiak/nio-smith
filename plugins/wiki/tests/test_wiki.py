@@ -9,6 +9,7 @@ Exits with 1 if any check failed.
 """
 
 import asyncio
+import gc
 import os
 import sys
 
@@ -16,6 +17,8 @@ from aiohttp import web
 
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
+sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+from expected_log import Expected, LogWatch  # noqa: E402
 from smith_api.testing import FakeBot  # noqa: E402
 from wiki import wiki  # noqa: E402
 
@@ -34,6 +37,16 @@ DISAMBIGUATION = """{{wiktionary|Zaphod}}
 Not in the list: [[Vogon]]
 """
 
+# logged for what wikipedia answers when it refuses requests
+EXPECTED: list[Expected] = [
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('HTTP status 429'\)"),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: JSONDecodeError\([^\n]*\)"),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('too-busy: Try again later'\)"),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: AttributeError\([^\n]*\)"),
+    Expected(r"\S+ \[WARNING\] Could not connect to wikipedia: ClientConnectorError: Cannot connect to host 127\.0\.0\.1:[^\n]*"),
+]
+
+log = LogWatch()
 failures: list[str] = []
 
 
@@ -145,4 +158,8 @@ async def main() -> None:
 
 
 asyncio.run(main())
+# unclosed files and connections are reported when they're deleted
+gc.collect()
+unexpected: list[str] = log.unexpected(EXPECTED)
+check("no unexpected errors or warnings", not unexpected, "\n".join(unexpected))
 sys.exit(1 if failures else 0)
