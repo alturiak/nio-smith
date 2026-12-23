@@ -77,7 +77,7 @@
 
   🔒 Security
   ===
-  - One entry per fixed security issue, with its number. All of them are listed here, none under "Bug Fixes", "Plugins" or "Internal": what was possible, and what's different now (found by [<name>](https://code.pack.rocks/<name>), #86, https://code.pack.rocks/alturiak/nio-smith/commit/<full hash>)
+  - [CVSS 7.5](https://www.first.org/cvss/calculator/3.1#CVSS:3.1/<vector>): one entry per fixed security issue, with its number and CVSS 3.1 base score, highest first. All of them are listed here, none under "Bug Fixes", "Plugins" or "Internal": what was possible, and what's different now (found by [<name>](https://code.pack.rocks/<name>), #86, https://code.pack.rocks/alturiak/nio-smith/commit/<full hash>)
   - [<plugin>](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/<plugin>): those of plugins start with the plugin's name
 
   🐛 Bug Fixes
