@@ -215,15 +215,14 @@ def build_wheels(architectures: list[str], allow_dirty: bool) -> None:
     for arch in architectures:
         build_wheel(arch, version)
     set_checksums(version)
-    print("Set the checksums in requirements.txt: commit them before tagging the release")
+    print("Set the checksums in requirements.txt and requirements.lock: commit them before tagging the release")
 
 
 def set_checksums(version: str) -> None:
     wheels = {arch: DIST / wheel_name(version, arch) for arch in ARCHITECTURES}
-    set_wheel_lines(
-        REPOSITORY / "requirements.txt",
-        [wheel_requirement(version, arch, checksum(wheel) if wheel.exists() else None) for arch, wheel in wheels.items()],
-    )
+    lines = [wheel_requirement(version, arch, checksum(wheel) if wheel.exists() else None) for arch, wheel in wheels.items()]
+    for path in (REPOSITORY / "requirements.txt", LOCK):
+        set_wheel_lines(path, lines)
 
 
 def export(folder: Path, version: str) -> None:
@@ -495,12 +494,13 @@ def upload(tag: str) -> None:
     version = tag.removeprefix("v")
     if version != bot_version():
         sys.exit(f"The tag {tag} doesn't match the bot's version {bot_version()}")
-    requirements_lines = git("show", f"{tag}:requirements.txt").splitlines()
+    requirements_files = {name: git("show", f"{tag}:{name}").splitlines() for name in ("requirements.txt", LOCK.name)}
     files: list[Path] = []
     for arch in ARCHITECTURES:
         wheel = existing_wheel(version, arch)
-        if wheel_requirement(version, arch, checksum(wheel)) not in requirements_lines:
-            sys.exit(f"requirements.txt of {tag} doesn't have the checksum of {wheel.relative_to(REPOSITORY)}, set by `tools/release.py wheel`")
+        for name, lines in requirements_files.items():
+            if wheel_requirement(version, arch, checksum(wheel)) not in lines:
+                sys.exit(f"{name} of {tag} doesn't have the checksum of {wheel.relative_to(REPOSITORY)}, set by `tools/release.py wheel`")
         deb = DIST / deb_name(version, arch)
         if not deb.exists():
             sys.exit(f"{deb.relative_to(REPOSITORY)} doesn't exist, build it with `tools/release.py deb`")
