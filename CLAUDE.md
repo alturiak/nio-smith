@@ -67,6 +67,15 @@
   **Developers:** one or two sentences on what plugin developers need to know: new or changed plugin api, hooks,
   helpers, deprecations.
 
+  📦 Install
+  ===
+  - **Docker or Podman** (amd64, arm64): `docker pull code.pack.rocks/alturiak/nio-smith:<version>`, see [Docker image](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/SETUP.md#docker-image) and the [published packages](https://code.pack.rocks/alturiak/nio-smith/packages)
+  - **NixOS** (x86_64, aarch64): there's nothing to download, use the flake `git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v<version>`, see [NixOS](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/SETUP.md#nixos)
+  - **Debian 13 and later, Ubuntu 26.04 and 26.10** (amd64, arm64): from the APT repository, see [Debian package](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/SETUP.md#debian-package), or with the `.deb` files below
+  - **From source**: see [SETUP.md](https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/SETUP.md), the `.whl` files below are installed through `requirements.txt`
+
+  Upgrading an existing bot? Read the upgrade notes below first.
+
   ⚠️ Upgrade notes
   ===
   - What admins have to do or will notice: new requirements, changed defaults, removed features, migrations. Point to
@@ -104,6 +113,8 @@
   Link files with their full URL, as relative links don't work from the release page: `docs/BREAKING.md` as
   https://code.pack.rocks/alturiak/nio-smith/src/branch/master/docs/BREAKING.md, plugins as
   https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/<name>.
+  The summaries for users, admins and developers stay on top, "Install" follows them, as the container image and the
+  flake aren't among the files of the release. It names what hasn't been tested, e.g. an architecture.
   Sections without entries, and parts of the summary with nothing to say, are left out, plugins are listed
   alphabetically. Commits only changing instructions for contributors (CLAUDE.md) or formatting aren't listed, and
   nothing about plugins developed in their own repositories.
