@@ -8,6 +8,7 @@ import dataclasses
 import datetime
 import gc
 import http.server
+import io
 import json
 import os
 import stat
@@ -27,6 +28,7 @@ from PIL import Image  # noqa: E402
 
 from core import callbacks, files, legacydata, limits, messages, paths, roommap, rust_backend, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
+from core.smith_host import BackendHost  # noqa: E402
 from core.smith_runtime import SmithPlugin  # noqa: E402
 from smith_api import Context, Plugin, code, escape, user_link  # noqa: E402
 
@@ -178,6 +180,32 @@ async def test_webfetch() -> None:
         webfetch.is_public, webfetch.PublicResolver = original, resolver
         server.shutdown()
         server.server_close()
+
+
+async def test_image_formats() -> None:
+    """Only common formats of downloaded images are read (core/smith_host.py)"""
+
+    original = webfetch.fetch
+    files_by_format: dict[str, bytes] = {}
+
+    async def fetch(url: str, **_) -> bytes:
+        return files_by_format[url]
+
+    webfetch.fetch = fetch
+    try:
+        for name in ("JPEG", "PNG", "GIF", "WEBP", "BMP", "TIFF", "ICO", "PPM", "TGA"):
+            buffer = io.BytesIO()
+            Image.new("RGB", (16, 16), "red").save(buffer, name)
+            files_by_format[name] = buffer.getvalue()
+        files_by_format["text"] = b"The Nostromo's log"
+        for name in files_by_format:
+            image = await BackendHost.fetch_image(None, name)
+            if name in ("JPEG", "PNG", "GIF", "WEBP"):
+                check(f"{name} images are fetched", image is not None and image.format == name and image.convert("RGB").size == (16, 16), image)
+            else:
+                check(f"{name} isn't fetched as an image", image is None, image)
+    finally:
+        webfetch.fetch = original
 
 
 # --- data of the old plugin interface (core/legacydata.py)
@@ -459,6 +487,7 @@ async def main() -> None:
     test_messages()
     await test_captions()
     await test_webfetch()
+    await test_image_formats()
     test_legacydata()
     test_limits()
     test_files()

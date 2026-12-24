@@ -490,7 +490,7 @@ class Context:
         return SentMessage(self._host, room_id, await self._host.send_image(room_id, image, caption, options))
 
     async def fetch_image(self, url: str) -> Any:
-        """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or isn't an image"""
+        """An image (`PIL.Image.Image`) from a URL, None if it couldn't be fetched or isn't a JPEG, PNG, GIF or WebP image"""
         return await self._host.fetch_image(url)
 
     def notices(self, render: Callable, *, room_id: str | None = None, posted: dict[str, str] | None = None, link_previews: bool = True) -> NoticeSet:

@@ -416,7 +416,7 @@ bug.
 ### Unit tests
 
 `.venv/bin/python tests/unit_tests.py` checks parts of the core which don't need homeservers, mostly how they deal with
-malicious input: text in messages, addresses of images, data of the old plugin interface, invites, limits, trust; and that
+malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust; and that
 plugins get their configuration with the replacements of upgraded rooms.
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 

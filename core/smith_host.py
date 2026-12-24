@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 # a small file can hold a huge image, which would use up the memory when it's decoded
 MAX_IMAGE_PIXELS: int = 50_000_000
+# the only formats of downloaded images which are read: Pillow knows many more, and files from the web could reach the code of each
+IMAGE_FORMATS: tuple[str, ...] = ("JPEG", "PNG", "GIF", "WEBP")
 
 
 class BackendHost(Host):
@@ -162,7 +164,7 @@ class BackendHost(Host):
 
     async def fetch_image(self, url: str) -> Any:
         try:
-            image: Any = Image.open(io.BytesIO(await webfetch.fetch(url)))
+            image: Any = Image.open(io.BytesIO(await webfetch.fetch(url)), formats=IMAGE_FORMATS)
             if image.width * image.height > MAX_IMAGE_PIXELS:
                 raise ValueError(f"{image.width}x{image.height} is too large")
             return image
