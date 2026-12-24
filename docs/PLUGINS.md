@@ -208,8 +208,8 @@ plugin = Plugin("rss", category="News", description="Posts new items of RSS feed
 
 The items are read from `plugins/rss/rss.yaml` in the configuration folder. Missing required items and items of the
 wrong type keep the plugin from being loaded, with a message naming them; unknown items are logged as a warning. Room
-ids in the configuration are translated to their replacements after room upgrades. Ship a `rss.sample.yaml` with the
-plugin as a template.
+ids in the configuration are translated to their replacements after room upgrades: `ctx.config` is a new instance then, so
+take it from the context in each handler instead of keeping it. Ship a `rss.sample.yaml` with the plugin as a template.
 
 An item that has been renamed, e.g. from a name that isn't a Python identifier, is declared with `item()`, which takes
 what `dataclasses.field()` takes. Its earlier names are still read if it isn't given by its name, with a warning to

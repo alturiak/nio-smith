@@ -4,6 +4,7 @@ repository with the bot's virtualenv: .venv/bin/python tests/unit_tests.py
 """
 
 import asyncio
+import dataclasses
 import datetime
 import gc
 import http.server
@@ -24,9 +25,10 @@ log = LogWatch()
 import jsonpickle  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from core import callbacks, files, legacydata, limits, messages, rust_backend, webfetch  # noqa: E402
+from core import callbacks, files, legacydata, limits, messages, paths, roommap, rust_backend, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
-from smith_api import code, escape, user_link  # noqa: E402
+from core.smith_runtime import SmithPlugin  # noqa: E402
+from smith_api import Context, Plugin, code, escape, user_link  # noqa: E402
 
 failed: list[str] = []
 
@@ -336,6 +338,45 @@ async def test_invites() -> None:
     callbacks.DIRECT_CHAT_RECHECK_SECONDS = recheck
 
 
+# --- rooms in plugins' configurations after room upgrades (core/smith_runtime.py)
+
+
+@dataclasses.dataclass
+class PortalConfig:
+    room: str
+    allowed: list[str] = dataclasses.field(default_factory=list)
+
+
+def test_upgraded_rooms_in_config() -> None:
+    folders = paths.config_dir, paths.data_dir
+    with tempfile.TemporaryDirectory() as folder:
+        paths.configure(folder, folder)
+        os.makedirs(os.path.dirname(paths.plugin_config("portal")))
+        with open(paths.plugin_config("portal"), "w") as file:
+            json.dump({"room": "!lab", "allowed": ["!lab", "!cake"]}, file)
+        plugin = Plugin("portal", category="test", description="", config=PortalConfig)
+
+        @plugin.command(rooms=lambda config: config.allowed)
+        async def cake(ctx):
+            pass
+
+        loaded = SmithPlugin(plugin, FakeBackend(), "!")
+        before = loaded.host.config
+        # another room is upgraded
+        roommap.add("!moon", "!moon2")
+        loaded.migrate_room("!moon", "!moon2")
+        check("the configuration is kept if another room is upgraded", Context(loaded.host).config is before)
+        for old, new in (("!lab", "!lab2"), ("!lab2", "!lab3")):
+            roommap.add(old, new)
+            loaded.migrate_room(old, new)
+            config = Context(loaded.host).config
+            check(f"the configuration has the replacement {new}", config == PortalConfig(new, [new, "!cake"]), config)
+            check(f"so do the command's rooms: {new}", loaded.commands()["cake"].rooms == [new, "!cake"], loaded.commands())
+        check("a new plugin gets the same configuration", SmithPlugin(plugin, FakeBackend(), "!").config == loaded.host.config)
+    roommap.clear()
+    paths.config_dir, paths.data_dir = folders
+
+
 def backend_of(folder: str, client) -> tuple[rust_backend.RustBackend, list]:
     config = types.SimpleNamespace(
         store_filepath=folder, exclude_insecure_devices=True, accept_unencrypted_reactions=False, enable_encryption=True, user_id=BOT
@@ -422,6 +463,7 @@ async def main() -> None:
     test_limits()
     test_files()
     await test_invites()
+    test_upgraded_rooms_in_config()
     await test_backend()
 
 

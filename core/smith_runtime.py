@@ -219,6 +219,7 @@ class SmithPlugin(LoadedPlugin):
             # configuration files may still refer to rooms which have been upgraded
             values: Any = roommap.translate(self.__configuration) if isinstance(self.__configuration, dict) else self.__configuration
             self.config = smith_config.load(plugin.config_class, values, self.__config_filename)
+            self.__config_values: Any = values
             if unknown := smith_config.unknown_items(plugin.config_class, values):
                 logger.warning(f"{self.__config_filename}: unknown items {', '.join(unknown)}, they're ignored")
             for old_name, name in smith_config.renamed_items(plugin.config_class, values):
@@ -621,6 +622,24 @@ class SmithPlugin(LoadedPlugin):
                 self.__commands[name] = (declaration, CommandInfo(info.name, info.help, info.power_level, replaced(info.rooms, old_room_id, new_room_id)))
         self.__events = [(declaration, replaced(rooms, old_room_id, new_room_id) if old_room_id in rooms else rooms) for declaration, rooms in self.__events]
         self.registry.migrate_room(old_room_id, new_room_id)
+        self.__translate_config()
+
+    def __translate_config(self) -> None:
+        """Replace upgraded rooms in the configuration handlers get as ctx.config from now on, if it refers to any"""
+
+        if self.config is None or not isinstance(self.__configuration, dict):
+            return
+        values: Any = roommap.translate(self.__configuration)
+        if values == self.__config_values:
+            return
+        try:
+            self.config = smith_config.load(self.plugin.config_class, values, self.__config_filename)
+        except Exception:
+            # the plugin keeps working in its other rooms
+            logger.exception(f"Plugin {self.name}: could not replace upgraded rooms in its configuration:")
+            return
+        self.__config_values = values
+        self.host.config = self.config
 
     def start_calls(self) -> list[Call]:
         calls: list[Call] = [Call("handlers of the old state", self.__take_over_old_state)] if self.__old_state is not None else []
