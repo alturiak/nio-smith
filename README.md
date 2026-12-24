@@ -6,7 +6,7 @@ Nio Smith
 [![#nio-smith](https://img.shields.io/matrix/nio-smith:matrix.org?color=blue&label=Join%20%23nio-smith)](https://matrix.to/#/!rdBDrHapAsYdvmgGMP:pack.rocks?via=pack.rocks)
 
 A plugin-based bot for [@matrix-org](https://github.com/matrix-org), supporting room version 12 and ready for the upcoming invisible crypto.  
-Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) (and [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453)) now with 
+Written in python, originally based on [matrix-nio](https://matrix-nio.readthedocs.io/en/latest/nio.html) (and [nio-template](https://github.com/anoadragon453/nio-template) by [@anoadragon453](https://github.com/anoadragon453)), now with 
 lots of improvements on top.  
 
 Since 1.0.0, the bot runs on a Matrix client built on the official
