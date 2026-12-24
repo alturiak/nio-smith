@@ -1498,10 +1498,12 @@ async def post_reminders(ctx: Context):
     Post the reminders of today's entries: from the configured reminder_time on, and at the time of dates with a time of day
     """
 
-    for entry in room_entries(await read_rooms(ctx)):
-        if not entry.is_today() or not ctx.bot.is_in_room(entry.room):
+    entries: list[Entry] = room_entries(await read_rooms(ctx))
+    reminded: dict = await ctx.data.get("reminded") or {}
+    for entry in entries:
+        if not entry.is_today() or not ctx.bot.is_in_room(entry.room) or due_reminder(entry, reminded) is None:
             continue
-        # the entries might have been changed or reminded of while posting the previous reminder
+        # only read again for the few that are due: they might have been changed or reminded of while posting the previous reminder
         if entry not in room_entries(await read_rooms(ctx), entry.room):
             continue
         stage: str | None = due_reminder(entry, await ctx.data.get("reminded") or {})
