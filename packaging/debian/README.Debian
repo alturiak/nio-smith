@@ -23,6 +23,7 @@ https://code.pack.rocks/alturiak/nio-smith/src/branch/master/plugins/README.md
 The bot's store with its encryption keys, its log and the plugins' data are in /var/lib/nio-smith: back it up. Removing
 the package, even with `apt purge`, keeps it and /etc/nio-smith.
 
-The bot uses Debian's Python packages, which Debian's security updates keep secure. Only howlongtobeatpy, urlextract and
-smith_matrix (the bot's Matrix client in Rust), which Debian doesn't have, and a newer dateparser are part of this
+The bot uses Debian's Python packages, which are updated with the system. Debian fixes security issues in them, but some
+known ones stay open for a long time, see https://security-tracker.debian.org/tracker/. Only howlongtobeatpy, urlextract
+and smith_matrix (the bot's Matrix client in Rust), which Debian doesn't have, and a newer dateparser are part of this
 package and updated with it.

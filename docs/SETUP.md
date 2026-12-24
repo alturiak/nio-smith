@@ -63,9 +63,13 @@ version: change the tag for that. [BREAKING.md](BREAKING.md) lists what to do fo
 
 ## Debian package
 Since 1.0.0, there are packages for Debian 13 (trixie) and later on amd64 and arm64, in an APT repository. They run the
-bot as the systemd service `nio-smith`, with a user of its own, and use Debian's Python packages, so that Debian's security updates
-cover them. Only what Debian doesn't have is part of the package: `howlongtobeatpy`, `urlextract`, the Rust module
-`smith_matrix`, and a newer version of `dateparser`. As root:
+bot as the systemd service `nio-smith`, with a user of its own, and use Debian's Python packages, which are updated with
+the system. Debian fixes security issues in them, but some known ones stay open for a long time, see its
+[security tracker](https://security-tracker.debian.org/tracker/), e.g. for
+[Pillow](https://security-tracker.debian.org/tracker/source-package/pillow) and
+[aiohttp](https://security-tracker.debian.org/tracker/source-package/python-aiohttp). Only what Debian doesn't have is
+part of the package: `howlongtobeatpy`, `urlextract`, the Rust module `smith_matrix`, and a newer version of
+`dateparser`. As root:
 ```
 curl -fsSL https://code.pack.rocks/api/packages/alturiak/debian/repository.key -o /etc/apt/keyrings/code.pack.rocks-alturiak.asc
 cat > /etc/apt/sources.list.d/nio-smith.sources <<EOF
