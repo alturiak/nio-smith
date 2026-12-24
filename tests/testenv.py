@@ -91,7 +91,11 @@ WRONG_ACCOUNT = "zaphod"
 PASSWORD_BOT = "loginbot"
 PASSWORD_BOT_DIR = "password-bot"
 # the command running the bot, e.g. NIO_SMITH_TEST_BOT=/usr/bin/nio-smith to test the Debian package's
-BOT_COMMAND = shlex.split(os.environ.get("NIO_SMITH_TEST_BOT", "")) or [sys.executable, os.path.join(REPO, "main.py")]
+PACKAGED_BOT: list[str] = shlex.split(os.environ.get("NIO_SMITH_TEST_BOT", ""))
+BOT_COMMAND = PACKAGED_BOT or [sys.executable, os.path.join(REPO, "main.py")]
+if PACKAGED_BOT:
+    # it may run emulated, see tests/package_tests.py
+    START_TIMEOUT = 400
 # lifetime of MAS's access tokens, short so the release tests see the bot refresh its token
 MAS_ACCESS_TOKEN_TTL = 60  # seconds
 
@@ -871,6 +875,9 @@ class Environment:
         :param changed_only: only if the installed one has another version or is older than the sources
         """
 
+        # another command runs the bot, with a module of its own
+        if PACKAGED_BOT:
+            return
         if changed_only:
             version, built = self.__installed_module()
             sources = [path for pattern in RUST_SOURCES for path in glob.glob(os.path.join(REPO, pattern), recursive=True)]
@@ -947,9 +954,9 @@ class Environment:
             problems.append(f"Requirements of the plugins {', '.join(missing)} are missing: run `setup` again, which installs them.")
 
         # building the Rust module
-        if not shutil.which("cargo"):
+        if not PACKAGED_BOT and not shutil.which("cargo"):
             problems.append("cargo is missing, the Rust module smith_matrix is built with it: install a Rust toolchain from https://rustup.rs.")
-        if importlib.util.find_spec("maturin") is None:
+        if not PACKAGED_BOT and importlib.util.find_spec("maturin") is None:
             problems.append(f"maturin is missing, which builds the Rust module smith_matrix: {sys.executable} -m pip install maturin")
 
         if setup and not shutil.which("openssl"):

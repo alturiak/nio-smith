@@ -49,6 +49,8 @@
   `docs/TESTING.md`.
 - When preparing a new release, set up the test environment with `tests/testenv.py setup`, start it and run
   `tests/release_tests.py`. Report which checks passed and which failed before the release is tagged.
+- Once a release's arm64 image and Debian package are built, run `tests/package_tests.py image` and `deb` as well
+  ("Packages and arm64" in `docs/TESTING.md`), before the release is published. Report their results too.
 
 ## Releases
 - Release notes are published with the release on code.pack.rocks (https://code.pack.rocks/alturiak/nio-smith/releases),

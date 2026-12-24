@@ -371,7 +371,8 @@ folder holding two plugins written for what 1.0.0 removed, which the bot skips (
 writes its output to `~/nio-smith-test/bot.out`.
 
 With `NIO_SMITH_TEST_BOT` set for `testenv.py` and `release_tests.py`, another command runs the bot, e.g.
-`/usr/bin/nio-smith` with the Debian package installed, which uses Debian's older Python packages.
+`/usr/bin/nio-smith` with the Debian package installed, which uses Debian's older Python packages. The Rust module
+isn't built then. [`tests/package_tests.py`](#packages-and-arm64) does this for the packages of a release.
 
 The Nix flake has a test of its own, `packaging/nix/test.nix`: a NixOS virtual machine with Synapse and the bot, run by the
 module, which joins a room and answers. `nix flake check` runs it, faster with KVM. Nix only sees files known to git:
@@ -436,6 +437,30 @@ A second environment with other ports runs the tests at the same time, e.g. with
 With `--store-passphrase`, the bot's store, session and recovery key are encrypted: a release is tested with and without.
 
 `testenv.py command --dir` prints the command to run its tests.
+
+### Packages and arm64
+
+Before every release, all tests are run against the arm64 container image and the arm64 Debian package too, once
+`tools/release.py image` and `deb` have built them, from the checkout they're built from:
+
+```shell
+.venv/bin/python tests/package_tests.py image
+.venv/bin/python tests/package_tests.py deb
+```
+
+`tests/package_tests.py` unpacks the image, or Debian 13 with the package installed, into an environment of its own
+(`~/nio-smith-test-image-arm64/`, `~/nio-smith-test-deb-arm64/`), sets it up with `testenv.py`, runs the tests and stops
+it. Only the bot is emulated, by QEMU; the homeservers and the test users run natively, so a run takes about 13 minutes.
+Both can run at the same time, as they use different ports. The result is [verified](#verifying-a-run) like any
+other, the bot's log is `bot.out` in the environment.
+
+It needs Linux with Podman, unprivileged user namespaces and QEMU registered with binfmt_misc (Debian and Ubuntu:
+`qemu-user-binfmt`). `--arch amd64` tests the packages for amd64, `--use` other ones than those built, e.g. published
+ones.
+
+The image is looked up by its commit and architecture, not by its name: for a manifest list, Podman takes the image of
+the machine's architecture despite `--platform`. For the same reason, give `--use` an image's ID, as printed by
+`podman pull --platform linux/arm64`. An image of another architecture is refused.
 
 ### Key backup
 
