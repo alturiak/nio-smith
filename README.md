@@ -159,22 +159,27 @@ Element Matrix Services (EMS), depend on their configuration: they work if they 
 nio-smith follows [semantic versioning](https://semver.org). Its public interface, which breaking changes are about:
 - `smith_api`, the plugin interface ([PLUGINS.md](docs/PLUGINS.md)). `smith_api.API_VERSION` rises with each release
   adding to it, so that plugins can require the version they're written for (`Plugin(api=)`).
+- The communication between the bot and the homeserver: what the bot needs from the homeserver and from other clients,
+  i.e. the Matrix version, ways to log in, room versions, encryption and which devices it trusts (see
+  [Compatibility](#compatibility)).
 - `config.yaml`, the command line of `main.py` and its environment variables ([SETUP.md](docs/SETUP.md)).
 - The data and state the bot keeps. Upgrading converts them, but earlier versions may not be able to read them afterwards.
-- The requirements of the bot: raising the minimum version of Python is a breaking change.
+- The requirements of the bot, e.g. the minimum version of Python.
 
-The bundled plugins aren't part of it: breaking changes in them, e.g. to their commands, configuration, data or
-requirements, or removing one, don't raise the major version, but the minor version. They're still listed in
-[BREAKING.md](docs/BREAKING.md) and in the release notes.
+The bundled plugins with their commands, configuration and data aren't part of it, nor is anything else in `core/`. The
+version of a release depends on its most significant change:
+- **Major** (1.0.0 → 2.0.0): breaking changes to the public interface.
+- **Minor** (1.0.0 → 1.1.0):
+  - new plugins
+  - additions to the public interface, e.g. to `smith_api`, new options, or support for another feature of Matrix
+  - other changes to how the bot itself behaves, and deprecations
+  - breaking changes in bundled plugins: removing a plugin, command or option, or anything else that requires action
+    when upgrading, e.g. a new requirement. They're listed in [BREAKING.md](docs/BREAKING.md) and in the release notes.
+- **Patch** (1.0.0 → 1.0.1):
+  - all other changes to bundled plugins, including new commands and options
+  - fixes that don't change how the bot is meant to behave
 
-Everything else in `core/` isn't part of it. The old plugin interface (`core.plugin`) was removed in 1.0.0, together with
-matrix-nio (see [BREAKING.md](docs/BREAKING.md)). What users see of the bundled plugins' commands is described in the
-release notes.
-
-Until 1.0.0, releases with breaking changes raise the minor version (0.1.0 → 0.2.0), others the patch version (0.1.0 →
-0.1.1). 1.0.0 is the release completing the rewrite of the core in Rust, removing matrix-nio and the old plugin
-interface. From then on, breaking changes to the public interface raise the major version, breaking changes in bundled
-plugins, deprecations and new features the minor version, and fixes alone the patch version.
+Before 1.0.0, breaking changes raised the minor version (0.1.0 → 0.2.0), and all others the patch version.
 
 ### Supported versions
 The latest release gets all fixes. After 1.0.0, the last release series with matrix-nio and the old plugin interface,

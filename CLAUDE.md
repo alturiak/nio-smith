@@ -123,12 +123,12 @@
 - Publishing a release on code.pack.rocks copies it to the GitHub mirror (https://github.com/alturiak/nio-smith)
   through the workflow `.forgejo/workflows/github-release.yml`, don't create releases there by hand. Editing a
   published release's notes updates the copy too. If no run of the workflow appears, run it by hand with the tag.
-- Versions follow semantic versioning, see "Versions" in `README.md` for the public interface it covers. Before 1.0.0, a
-  release with entries under "Unreleased" in `docs/BREAKING.md` raises the minor version (v0.1.0 → v0.2.0), others the
-  patch version (v0.1.0 → v0.1.1). 1.0.0 is the release completing the Rust rewrite, removing matrix-nio and the old
-  plugin interface; from then on, breaking changes to the public interface raise the major version, deprecations and new
-  features the minor version, fixes alone the patch version. Breaking changes in bundled plugins aren't API changes: they
-  never raise the major version, only the minor version, and get their entry in `docs/BREAKING.md` as usual. A release
+- Versions follow semantic versioning, see "Versions" in `README.md` for the public interface and what raises which part
+  of the version. In short: breaking changes to the public interface raise the major version; new plugins, additions to
+  the public interface, changed behaviour of the core and deprecations the minor version; changes to bundled plugins,
+  including new commands and options, and fixes the patch version. Breaking changes in bundled plugins (a removed plugin,
+  command or option, or anything requiring action when upgrading) never raise the major version, but the minor version,
+  and get their entry in `docs/BREAKING.md` as usual, so a release with entries there is never a patch release. A release
   adding to `smith_api` raises `smith_api.API_VERSION` by one, however many additions it has, and `docs/PLUGINS.md`
   (`api`) lists what it added.
 - The release commit (`Release v<version>`) sets the version with `tools/release.py version <version>`
