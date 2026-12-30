@@ -89,7 +89,8 @@ UNKNOWN_CLIENT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 # time to wait for the bot to join or leave: several invites at once hit the homeserver's rate limit for joins (Synapse:
 # 10 in a row, then one every 10 seconds), and the bot queues them
 MEMBERSHIP_WAIT = 120
-# how deep the content of an event is nested in "bot survives a deeply nested event"
+# how deep the content of an event is nested in "bot survives a deeply nested event" and password_login(): one level more, and
+# it can't be decrypted
 ODD_EVENT_DEPTH = 124
 # time to wait for a reply that mustn't come: the bot answers commands within a second without the rate limit (see ADMIN),
 # longer over the other server. Replies the bot would only send after fetching something, e.g. friendly_frontends'
@@ -1521,6 +1522,22 @@ async def password_login(check: "Check", environment: testenv.Environment, alice
         ok = await output.wait(logged_in, wait=60)
         check("password login: session restored after a restart", bool(ok) and "new device" not in output.text(), output.tail())
         await answers(" after a restart", "Time is an illusion")
+
+        # the bot's sync only sees the encrypted event, and mustn't store what's in it as the room's latest one. In a room of
+        # its own, so that it stays the latest one
+        nested: list = []
+        for _ in range(ODD_EVENT_DEPTH):
+            nested = [nested]
+        odd: str = await alice.create_room(f"password login nested {stamp}", [bot])
+        await wait_for(lambda: alice.is_member(odd, bot, "join"), wait=MEMBERSHIP_WAIT)
+        # the bot has the keys of the room
+        ready = await alice.ask(odd, f"{args.prefix}echo ready", wait=15, until=lambda events: "ready" in text(events))
+        sent: str = await alice.send(odd, "", content={"msgtype": "m.text", "body": "nested", "x": nested})
+        await answers(" after a deeply nested encrypted message", "So long, and thanks for all the fish")
+        await asyncio.sleep(5)
+        await asyncio.to_thread(environment.start_extra_bot, folder)
+        ok = await output.wait(logged_in, wait=60)
+        check("password login: bot starts again after a deeply nested encrypted message", bool(ok and sent) and "ready" in text(ready), output.tail())
 
         after: int = len(output.text())
         await delete_device(args, bot, device)

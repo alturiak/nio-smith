@@ -35,7 +35,8 @@ members of a room:
 
 - nesting deeper than 100 levels is cut off, as evaluating push rules panics from 128 on (`FlattenedJson::from_raw()` in
   ruma-common), and the SDK can't read a room back from its store at the next start if its latest event is nested that
-  deep. Decrypted events are only known later: they get no push rules if they're nested deeper
+  deep. What's in an encrypted event is only known later: if it's nested deeper, it gets no push rules, and isn't stored
+  as the room's latest event (`LatestEvent::store()` in `src/latest_events/latest_event/mod.rs`)
 - state events and redactions only keep numbers canonical JSON has, as the SQLite store can't redact them otherwise
 - `m.room.member` events lose optional fields of the wrong type, and are reduced to the membership if that isn't enough,
   as the SDK can't read them back from its store otherwise. They're never dropped as long as the membership can be read:

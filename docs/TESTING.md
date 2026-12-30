@@ -4026,16 +4026,26 @@ Started with a new store and `matrix.login: password`.
 
 - Check: alice's client sees the bot's device signed by its self-signing key.
 
-#### `password login: bot answers`, `... after a restart`, `... after logging in again`, `... after switching to it`
+#### `password login: bot answers`, `... after a restart`, `... after a deeply nested encrypted message`, `... after logging in again`, `... after switching to it`
 
 alice in the encrypted room `password login {time}`: `!echo I'd far rather be happy than right any day`, `Time is an
-illusion`, `Lunchtime doubly so` and `The answer is forty-two`, each after the check before it.
+illusion`, `So long, and thanks for all the fish`, `Lunchtime doubly so` and `The answer is forty-two`, each after the check
+before it.
 
 - Reply: `m.notice` with the words, nothing else
 
 #### `password login: session restored after a restart`
 
 - Check: `Logged in as @loginbot:localhost:8481`, without a new device.
+
+#### `password login: bot starts again after a deeply nested encrypted message`
+
+alice sends a message with content nested 124 levels deep as the last one to the encrypted room `password login nested
+{time}`. The bot must not store it as the room's latest event, as matrix-sdk couldn't open the store anymore, see
+`rust/vendor/README.md`. She sends `!echo So long, and thanks for all the fish` to the other room, and the bot is restarted.
+
+- Check: the bot answers in the other room (`password login: bot answers after a deeply nested encrypted message`), and
+  logs in after the restart.
 
 #### `password login: bot logs in again as the same device after its session ended`
 
