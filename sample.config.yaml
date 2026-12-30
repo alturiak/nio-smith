@@ -18,7 +18,8 @@ matrix:
   #login: password
   # Matrix account password, only with `login: password`
   user_password: ""
-  # The URL of the homeserver to connect to
+  # The URL of the homeserver to connect to. The bot's store belongs to this homeserver: see "Moving to another homeserver"
+  # in docs/SETUP.md before changing it
   homeserver_url: https://example.com
   # Only for the first start of a bot that ran on matrix-nio before, which moves it to a new device: matrix-nio's device
   # ID, needed if matrix-nio has stores of several devices

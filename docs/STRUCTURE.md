@@ -84,6 +84,11 @@ would run code.
 Small values the bot keeps next to its store: the direct chats joined without a botmaster (`direct_chats.json`), and the
 users whose identity has changed (`changed_identities.json`).
 
+#### `core/homeserver.py`
+
+Checks before the client is opened that the session in the store is from the homeserver at `matrix.homeserver_url`, so that
+no other one gets it. The addresses used with the session are in `homeserver.json`, next to it.
+
 #### `core/events.py`
 
 Converts events as JSON to the types of `smith_api` (`Message`, `Reaction`, `Edit`), and tells edits apart, for every

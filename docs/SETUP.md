@@ -180,6 +180,20 @@ the store without a new code. The access token is short-lived, the bot refreshes
   with `device_code`, as the move needs a password login: it logs in as a new device, its keys come from the key backup
   if a recovery key is set.
 
+### Moving to another homeserver
+The bot's store (`storage.store_filepath`) belongs to its account on the homeserver it was created with: it has the session
+and the recovery key. Whoever runs another homeserver could take over the old account with the session, so the bot refuses to
+start if `matrix.user_id` or the homeserver at `matrix.homeserver_url` doesn't fit the store. To move the bot to another
+homeserver:
+
+1. Stop the bot, and log out its session on the old homeserver, e.g. with Element.
+2. Move the whole store folder away and keep it in a safe place: it has the recovery key of the old account.
+3. Change `matrix.user_id`, `matrix.homeserver_url` and the password, check the address for typos, and start the bot.
+
+If only the address of the homeserver changes, the store stays. The bot asks the address for the name of the homeserver. If
+it doesn't get one and the host is another one than before, it doesn't start, and logs which file to delete if it is the same
+homeserver.
+
 ## Running
 
 Change to the bots directory if you haven't already:

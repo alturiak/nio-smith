@@ -20,7 +20,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
-from core import events, ratelimit, rust_migration, startuplog, storedjson
+from core import events, homeserver, ratelimit, rust_migration, startuplog, storedjson
 from core.backend import Backend, EventSink, RoomInfo
 from core.errors import ConfigError
 from core.messages import text_content
@@ -150,6 +150,11 @@ class RustBackend(Backend):
         smith_matrix.set_log_level(logging.getLogger().getEffectiveLevel())
         self.__run_in_background(self.__forward_logs())
         config = self.__config
+        # before opening the client, which sends the session's access token to matrix.homeserver_url
+        if not os.path.exists(os.path.join(self.store_path, "session.json")):
+            homeserver.forget(self.store_path)
+        elif session_user := self.__session_user():
+            await homeserver.check(self.store_path, session_user, config.user_id, config.homeserver_url, config.store_filepath)
         try:
             self.client = await call(
                 smith_matrix.Client.open(
@@ -174,6 +179,21 @@ class RustBackend(Backend):
             rust_migration.nio_device(config)
         if self.client.logged_in:
             self.__rooms = await call(self.client.room_snapshots())
+
+    def __session_user(self) -> str | None:
+        """The user the session in the store belongs to, None if there's none or it can't be read, which is reported when opening the client"""
+
+        path: str = os.path.join(self.store_path, "session.json")
+        try:
+            with open(path) as file:
+                session: dict = json.load(file)
+            if "encrypted" in session:
+                # not for others: reading would encrypt them, before it's clear that the passphrase opens the store
+                session = json.loads(smith_matrix.read_secret(path, self.__config.store_passphrase))
+            meta: dict = session.get("session", session)
+            return str(meta.get("user", meta)["user_id"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, smith_matrix.RequestError):
+            return None
 
     async def __forward_logs(self) -> None:
         """Log the records of the module and the SDK, those of ROUTINE_LOGGERS at DEBUG"""
@@ -913,6 +933,7 @@ class RustBackend(Backend):
             try:
                 if not await self.__login():
                     return False
+                homeserver.note(self.store_path, config.homeserver_url)
                 if config.enable_encryption and not self.__encryption_ready:
                     self.__encryption_ready = True
                     await self.__setup_encryption()
