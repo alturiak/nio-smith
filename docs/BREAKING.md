@@ -232,7 +232,7 @@ alone.
 #### Plugin quote: quotes are kept per room, in a new format
 Each room only shows, searches and changes its own quotes, and `quote_links` and `quote_links_fuzzy` are set per room.
 The plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it, after
-saving a backup as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format: to go
+saving a backup as `plugins/quote/quote.json.bak.v1.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format: to go
 back to one, restore the backup. Quotes keep their ids and are assigned to the room they were added in. Quotes without
 a room, e.g. those added on irc, are only shown once `legacy_room` in `plugins/quote/quote.yaml` is set to the room
 they belong to. Nick linking settings are applied to every room with converted quotes.
@@ -244,7 +244,7 @@ removed, quotes are converted automatically.
 #### Plugin dates
 ##### Data is stored in a new format
 The dates plugin converts its data to a new format (plain JSON instead of jsonpickle objects) when it first reads it,
-after saving a backup as `plugins/dates/dates.json.bak.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:
+after saving a backup as `plugins/dates/dates.json.bak.v1.{YYYYmmdd-HHMMSS}`. Earlier versions can't read the new format:
 to go back to one, restore the backup. Dates which had been entered with the time 00:00 are taken as dates without a
 time of day, as they were shown. A birthday person is celebrated with a chat effect when a message contains their
 current display name as a word of its own, no longer when it's part of a word (`al` in `verbal`), and when they're

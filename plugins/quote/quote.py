@@ -859,12 +859,6 @@ async def quote_replace_nick_command(ctx: CommandContext, *args: str):
     orig_nick, new_nick = args[-2:]
     if not active_quotes(await read_store(ctx), ctx.room.id):
         raise UserError("Error: no quotes stored")
-    # create a backup file, don't replace anything unless it is successful
-    try:
-        await ctx.data.backup()
-    except OSError as err:
-        ctx.log.warning(f"quote: could not back up the data before replacing nicks: {err}")
-        raise UserError("Error creating backup file, nicks not replaced.") from err
     new_member = await ctx.users.find(ctx.room.id, new_nick)
 
     store: dict = await read_store(ctx)
@@ -890,7 +884,14 @@ async def quote_replace_nick_command(ctx: CommandContext, *args: str):
             num_nicks += count
             quote_ids.append(quote_id)
 
+    # only if there's something to replace: nothing is stored until here
     if quote_ids:
+        # create a backup file, don't replace anything unless it is successful
+        try:
+            await ctx.data.backup()
+        except OSError as err:
+            ctx.log.warning(f"quote: could not back up the data before replacing nicks: {err}")
+            raise UserError("Error creating backup file, nicks not replaced.") from err
         await store_store(ctx, store)
     await ctx.reply(
         f"**{num_nicks}** occurrences of **{repr(orig_nick)}** replaced by **{new_nick}** in **{len(quote_ids)}** quotes.",

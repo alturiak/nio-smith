@@ -227,8 +227,9 @@ with `Quote 1 hasn't been changed`.
 ### quote_replace_nick (Power Level: 50)
 Replace a nickname in *ALL QUOTES* of the room with another nickname. USE WITH CAUTION!  
 Only usable on configured rooms, if `manage_quote_rooms` is set.  
-This creates a backup of the plugin's data before replacing the nicknames, and the change of each quote can be undone
-with `quote_undo`.  
+This creates a backup of the plugin's data as `plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS-ffffff}` before replacing
+the nicknames, if there are any to replace, and the change of each quote can be undone with `quote_undo`. The newest five
+backups are kept, and the first one of each of the last five days with any.  
 By default, the bot will add an `<new_nick> as <old_nick>`-annotation to the quote to make sure the old nick is not 
 lost (in case it is relevant to the content of the quote). This can be skipped with the `-s`-Switch.  
 The added annotation can also be removed from the affected quotes by editing them afterwards.

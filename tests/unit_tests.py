@@ -653,6 +653,68 @@ async def test_nested_data() -> None:
         check("a transaction that fails restores all values", (await data.get("hudson"), await data.keys()) == ({"ammo": [94]}, ["drake", "hudson"]))
 
 
+def test_backups() -> None:
+    """Copies of a plugin's data must not fill the disk, and making many must not push out all of those from before"""
+
+    from core import smith_data
+
+    class Clock(datetime.datetime):
+        """A clock going on by a third of a second each time it's read"""
+
+        time: datetime.datetime
+
+        @classmethod
+        def now(cls, tz: datetime.tzinfo | None = None) -> datetime.datetime:
+            cls.time += datetime.timedelta(seconds=0.3)
+            return cls.time
+
+    with tempfile.TemporaryDirectory() as folder:
+        filename: str = os.path.join(folder, "apone.json")
+        store = smith_data.JsonFileStore(Plugin("apone", category="test", description=""), filename)
+        others: set[str] = {f"{filename}{name}" for name in (".bak.20260101-120000", ".bak.v1.20260101-120000", ".damaged.20260101-120000", ".bak.old")}
+        for name in others:
+            open(name, "w").close()
+
+        def open_text(name: str) -> str:
+            with open(name) as file:
+                return file.read()
+
+        def copies() -> list[int]:
+            names: list[str] = sorted(os.path.join(folder, name) for name in os.listdir(folder))
+            return [json.loads(open_text(name))["data"]["n"] for name in names if name not in others]
+
+        smith_data.datetime = types.SimpleNamespace(datetime=Clock)
+        try:
+            for day in range(1, 9):
+                Clock.time = datetime.datetime(2026, 5, day, 9)
+                for number in range(7):
+                    store.backup({"n": day * 10 + number})
+            check("the newest copies and the first one of the last days are kept", copies() == [40, 50, 60, 70, 80, 82, 83, 84, 85, 86], copies())
+            check("copies made otherwise or by earlier versions stay", all(map(os.path.exists, others)), os.listdir(folder))
+            Clock.time = datetime.datetime(2026, 4, 1, 9)
+            check("the copy just made stays if the clock has been set back", os.path.exists(store.backup({"n": 1})) and 1 in copies(), copies())
+        finally:
+            smith_data.datetime = datetime
+
+        before: list[int] = copies()
+        write = smith_data.write_file_atomically
+
+        def full_disk(name: str, content: str) -> None:
+            with open(f"{name}.tmp", "w") as file:
+                file.write(content[:5])
+            raise OSError(28, "No space left on device")
+
+        smith_data.write_file_atomically = full_disk
+        try:
+            store.backup({"n": 2})
+            raised = False
+        except OSError:
+            raised = True
+        finally:
+            smith_data.write_file_atomically = write
+        check("a copy that fails removes no others and leaves nothing behind", raised and copies() == before, os.listdir(folder))
+
+
 async def test_backend() -> None:
     calls: list = []
 
@@ -1147,6 +1209,7 @@ async def main() -> None:
     await test_exiting_plugins()
     await test_intervals()
     await test_nested_data()
+    test_backups()
     await test_backend()
     await test_ended_session()
     # before those whose warnings of the module aren't expected, as only this one logs what the module does
