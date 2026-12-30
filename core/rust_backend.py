@@ -19,6 +19,7 @@ import glob
 import json
 import logging
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
@@ -130,6 +131,9 @@ class RustBackend(Backend):
         # the joined rooms, as returned by the module (see snapshot() in rust/src/client.rs), by room id
         self.__rooms: dict[str, dict] = {}
         self.__sink: EventSink | None = None
+        self.__reports_task: asyncio.Task | None = None
+        # when the bot logged in again after its session ended (time.monotonic())
+        self.__logged_in_again: float | None = None
         # the inviters of rooms the bot has been invited to, whose keys are queried before joining
         self.__inviters: dict[str, str] = {}
         # when the bot moved from matrix-nio (ms): events decrypted with imported keys are only trusted if they're older
@@ -217,10 +221,11 @@ class RustBackend(Backend):
                 if logger_.isEnabledFor(level):
                     logger_.log(level, message)
 
-    def __run_in_background(self, coroutine: Awaitable) -> None:
+    def __run_in_background(self, coroutine: Awaitable) -> asyncio.Task:
         task: asyncio.Task = asyncio.ensure_future(coroutine)
         self.__tasks.add(task)
         task.add_done_callback(self.__tasks.discard)
+        return task
 
     @property
     def user_id(self) -> str:
@@ -1003,6 +1008,43 @@ class RustBackend(Backend):
                     await self.__open_client()
         return True
 
+    async def __log_in_again(self, device_id: str) -> bool:
+        """
+        Log in as the same device after its session ended, trying again as long as the homeserver can't be reached, has an error or
+        limits logins, and a few times after other errors
+        :return: False if the bot can't log in
+        """
+
+        if self.__logged_in_again is not None and (pause := self.__logged_in_again + LOGIN_RETRY_SECONDS - time.monotonic()) > 0:
+            # not over and over if the homeserver accepts the login, but not the new session
+            logger.warning(f"The session of the last login ended right away, logging in again in {pause:.0f}s")
+            await asyncio.sleep(pause)
+        retries: int = 0
+        while True:
+            try:
+                if not await self.__log_in(device_id):
+                    return False
+                self.__logged_in_again = time.monotonic()
+                await self.__restore_device_keys()
+                return True
+            except MatrixRequestError as err:
+                if err.errcode == "client_refused":
+                    # run() goes on with __login(), as the client opened again has no session, only its device
+                    logger.warning(f"{err}, registering the bot again")
+                    await self.__open_client()
+                    # the new client doesn't answer verification requests yet
+                    self.__encryption_set_up = False
+                    return True
+                if not (isinstance(err, MatrixConnectionError) or err.errcode == "M_LIMIT_EXCEEDED" or (err.status or 0) >= 500):
+                    if retries >= LOGIN_RETRIES or err.errcode == "M_USER_DEACTIVATED":
+                        outdated: bool = self.__config.login_method == "password" and err.errcode == "M_FORBIDDEN"
+                        logger.error(f"Could not log in again: {err}, giving up{'. Is matrix.user_password still the right one?' if outdated else ''}")
+                        return False
+                    retries += 1
+                pause = max(LOGIN_RETRY_SECONDS, (getattr(err, "retry_after_ms", None) or 0) / 1000)
+                logger.error(f"Could not log in again: {err}, retrying in {pause:.0f}s...")
+                await asyncio.sleep(pause)
+
     async def run(self, sink: EventSink) -> bool:
         config = self.__config
         self.__sink = sink
@@ -1016,7 +1058,9 @@ class RustBackend(Backend):
                     await self.__setup_encryption()
                     # lets users verify the bot in direct chats
                     self.client.start_verification()
-                    self.__run_in_background(self.__verification_reports())
+                    if self.__reports_task:
+                        self.__reports_task.cancel()
+                    self.__reports_task = self.__run_in_background(self.__verification_reports())
                     self.__encryption_set_up = True
                 startuplog.summarize()
                 logger.info(f"Logged in as {self.user_id}")
@@ -1033,13 +1077,8 @@ class RustBackend(Backend):
                 if err.errcode == "M_UNKNOWN_TOKEN":
                     # e.g. the session has been logged out by an admin: log in again as the same device, keeping its keys
                     logger.warning(f"The homeserver doesn't accept the bot's access token anymore, logging in again as {self.device_id}: {err}")
-                    try:
-                        if not await self.__log_in(self.device_id):
-                            return False
-                    except MatrixRequestError as login_error:
-                        logger.error(f"Could not log in again: {login_error}")
+                    if not await self.__log_in_again(self.device_id):
                         return False
-                    await self.__restore_device_keys()
                     # tried again if it failed as the session had ended while the bot was stopped
                     self.__encryption_ready = self.__encryption_set_up
                     continue

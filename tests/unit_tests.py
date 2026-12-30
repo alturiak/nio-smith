@@ -39,6 +39,7 @@ from core.errors import ConfigError  # noqa: E402
 from core.smith_host import BackendHost  # noqa: E402
 from core.smith_runtime import SmithPlugin  # noqa: E402
 from smith_api import Context, Plugin, code, escape, user_link  # noqa: E402
+from smith_api.errors import MatrixConnectionError, MatrixRequestError  # noqa: E402
 
 failed: list[str] = []
 
@@ -491,6 +492,116 @@ async def test_backend() -> None:
         check("a change noticed while sending", not await message("unverified_identity"))
 
 
+async def test_ended_session() -> None:
+    """After its session ended, the bot logs in again, also if the homeserver fails or refuses that at first"""
+
+    def failed(status: int | None, errcode: str | None, kind: type = MatrixRequestError) -> MatrixRequestError:
+        return kind("I'm sorry Dave, I'm afraid I can't do that", status, errcode)
+
+    ended = failed(401, "M_UNKNOWN_TOKEN")
+    lost, broken = failed(None, None, MatrixConnectionError), failed(502, None)
+    limited, forbidden = failed(429, "M_LIMIT_EXCEEDED"), failed(403, "M_FORBIDDEN")
+    limited.retry_after_ms = 70
+    many = rust_backend.LOGIN_RETRIES + 5
+
+    class Client:
+        """Runs into the given errors of its logins, then goes on for the given number of sessions, each ending with the first sync"""
+
+        logged_in = True
+        user_id = BOT
+        device_id = "HAL9000"
+        previous_device_id = "HAL9000"
+
+        def __init__(self, errors: list, sessions: int = 1) -> None:
+            self.errors, self.sessions, self.logins, self.synced = errors, sessions, [], False
+            self.verification = 0
+
+        async def sync(self, *args) -> None:
+            if self.sessions > 0:
+                self.sessions -= 1
+                raise ended
+            self.synced = True
+            await asyncio.sleep(3600)
+
+        async def login(self, user_id: str, password: str, name: str, device_id: str | None = None) -> None:
+            self.logins.append((time.monotonic(), device_id))
+            if self.errors:
+                raise self.errors.pop(0)
+            self.logged_in = True
+
+        async def restore_device_keys(self) -> bool:
+            return False
+
+        def start_verification(self) -> None:
+            self.verification += 1
+
+        async def next_report(self) -> None:
+            await asyncio.sleep(3600)
+
+    async def run(client: Client, new_client: Client | None = None, wait: float = 5) -> bool | None:
+        """:return: what run() returned, None if it goes on"""
+        with tempfile.TemporaryDirectory() as folder:
+            backend, _ = backend_of(folder, client)
+            os.makedirs(backend.store_path)
+            config = backend._RustBackend__config
+            config.login_method, config.user_password, config.device_name = "password", "open the pod bay doors", "test"
+            config.homeserver_url, config.device_id = "https://example.org", None
+
+            async def set_up() -> None:
+                pass
+
+            async def open_client() -> None:
+                backend.client = new_client
+
+            backend._RustBackend__setup_encryption = set_up
+            backend._RustBackend__open_client = open_client
+            task = asyncio.create_task(backend.run(None))
+            for _ in range(int(wait / 0.01)):
+                await asyncio.sleep(0.01)
+                if task.done() or (new_client or client).synced:
+                    break
+            result = task.result() if task.done() else None
+            for running in {task, *backend._RustBackend__tasks}:
+                running.cancel()
+            await asyncio.sleep(0)
+            return result
+
+    seconds, rust_backend.LOGIN_RETRY_SECONDS = rust_backend.LOGIN_RETRY_SECONDS, 0.02
+    logging.getLogger("core.rust_backend").setLevel(logging.CRITICAL)
+    try:
+        for name, errors in {
+            "without errors": [],
+            "after lost connections": [lost] * many,
+            "after errors of the homeserver": [broken] * many,
+            "after its limit": [limited] * 3,
+            "after a few refusals": [forbidden] * rust_backend.LOGIN_RETRIES,
+        }.items():
+            client = Client(list(errors))
+            result = await run(client)
+            as_same_device = {device for _, device in client.logins} == {"HAL9000"}
+            check(f"session ended: logged in again {name}", result is None and client.synced and as_same_device, (result, len(client.logins)))
+        client = Client([limited] * 2)
+        await run(client)
+        pauses = [after[0] - before[0] for before, after in itertools.pairwise(client.logins)]
+        check("session ended: waits as long as the homeserver says", len(pauses) == 2 and min(pauses) >= 0.07, pauses)
+        client = Client([forbidden] * many)
+        check("session ended: gives up after some refusals", await run(client) is False and len(client.logins) == rust_backend.LOGIN_RETRIES + 1, client.logins)
+        client = Client([failed(403, "M_USER_DEACTIVATED")])
+        check("session ended: gives up if the account is deactivated", await run(client) is False and len(client.logins) == 1, client.logins)
+        client = Client([], sessions=4)
+        await run(client)
+        pauses = [after[0] - before[0] for before, after in itertools.pairwise(client.logins)]
+        check("sessions ending right away: pauses between the logins", client.synced and len(pauses) == 3 and min(pauses) >= 0.015, pauses)
+        client, new_client = Client([failed(None, "client_refused")]), Client([], sessions=0)
+        new_client.logged_in = False
+        await run(client, new_client)
+        check("session ended, bot unknown: registered and logged in again", new_client.synced and len(new_client.logins) == 1, new_client.logins)
+        check("session ended, bot unknown: verification started on the new client", new_client.verification == 1, new_client.verification)
+    finally:
+        logging.getLogger("core.rust_backend").setLevel(logging.NOTSET)
+        rust_backend.LOGIN_RETRY_SECONDS = seconds
+
+
 class FakeHomeserver:
     """Answers each sync with the next of the given ones. A sync that failed gets the same answer again, like from a real one.
     members: the member events of every room"""
@@ -819,6 +930,7 @@ async def main() -> None:
     await test_invites()
     test_upgraded_rooms_in_config()
     await test_backend()
+    await test_ended_session()
     # before those whose warnings of the module aren't expected, as only this one logs what the module does
     await test_other_homeserver()
     await test_odd_events()

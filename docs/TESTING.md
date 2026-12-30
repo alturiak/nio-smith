@@ -416,7 +416,8 @@ bug.
 ### Unit tests
 
 `.venv/bin/python tests/unit_tests.py` checks parts of the core which don't need homeservers, mostly how they deal with
-malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust, and
+malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust, logging in
+again after the session ended (as long as the homeserver fails, a few times if it refuses the login), and
 events matrix-rust-sdk can't handle, with the Rust module against a made-up homeserver (fields of the wrong type, numbers canonical JSON
 doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event; verification requests it doesn't know must not hold up the syncs); that the bot doesn't send its session to another homeserver
 than the one it's from, and warns if the homeserver's address redirects to another one; and that plugins get their configuration with the replacements of upgraded rooms.
