@@ -146,6 +146,15 @@ async def test_webfetch() -> None:
                 self.send_header("Location", f"http://127.0.0.1:{server.server_port}/secret")
                 self.end_headers()
                 return
+            if self.path.startswith("/slow"):
+                # five redirects, each within the limit
+                time.sleep(0.4)
+                number: int = int(self.path[5:])
+                if number < 5:
+                    self.send_response(302)
+                    self.send_header("Location", f"/slow{number + 1}")
+                    self.end_headers()
+                    return
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"x" * 5000)
@@ -174,7 +183,7 @@ async def test_webfetch() -> None:
     check("nothing reached the local server", not requests, requests)
 
     # with the local server's name as a public one, to check redirects and the size
-    original, resolver = webfetch.is_public, webfetch.PublicResolver
+    original, resolver, limit = webfetch.is_public, webfetch.PublicResolver, webfetch.TIMEOUT_SECONDS
 
     class LocalResolver(webfetch.aiohttp.ThreadedResolver):
         pass
@@ -186,8 +195,14 @@ async def test_webfetch() -> None:
         requests.clear()
         result: str = await outcome(f"http://localhost:{port}/redirect")
         check("redirects to addresses which aren't public are refused", result == "ValueError" and requests == ["/redirect"], (result, requests))
+        webfetch.is_public = lambda address: True
+        check("redirects are followed", await outcome(f"http://localhost:{port}/slow3") == "5000 bytes")
+        webfetch.TIMEOUT_SECONDS = 1
+        start: float = time.monotonic()
+        result = await outcome(f"http://localhost:{port}/slow0")
+        check("the time limit is for all redirects together", result == "TimeoutError" and time.monotonic() - start < 1.4, result)
     finally:
-        webfetch.is_public, webfetch.PublicResolver = original, resolver
+        webfetch.is_public, webfetch.PublicResolver, webfetch.TIMEOUT_SECONDS = original, resolver, limit
         server.shutdown()
         server.server_close()
 

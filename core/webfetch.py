@@ -3,6 +3,7 @@ Fetching addresses users or websites decide about: only from public addresses, s
 bot's network through it, and only up to a maximum size
 """
 
+import asyncio
 import ipaddress
 import socket
 from typing import Any
@@ -63,9 +64,8 @@ async def fetch(url: str, max_bytes: int = MAX_BYTES) -> bytes:
     """
 
     current: URL = URL(url)
-    async with aiohttp.ClientSession(
-        connector=aiohttp.TCPConnector(resolver=PublicResolver()), timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
-    ) as session:
+    # one limit for all requests together, redirects included: aiohttp's own counts for each request anew
+    async with asyncio.timeout(TIMEOUT_SECONDS), aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=PublicResolver())) as session:
         for _ in range(MAX_REDIRECTS + 1):
             # redirects are followed here, so that their targets are checked as well
             check(current)
