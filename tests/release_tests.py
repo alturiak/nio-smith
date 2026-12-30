@@ -127,6 +127,9 @@ EXPECTED_AT_START: list[Expected] = [
 # during the tests
 FORBIDDEN: str = r"Could not send m\.room\.message to \S+: the server returned an error: \[403 / M_FORBIDDEN\] You don't have permission to post that to the room\."
 EXPECTED_IN_TESTS: list[Expected] = [
+    # the plugin which tries to exit the bot
+    Expected(r"core\.smith_runtime \[ERROR\] Plugin nostromo failed to handle command selfdestruct:\nTraceback .*\nSystemExit"),
+    Expected(r"__main__ \[ERROR\] A plugin tried to exit the bot in a task of its own, going on:\nTraceback .*\nSystemExit: The ship [^\n]*"),
     RATE_LIMIT,
     # direct chats with several members, the group room, the odd invites and the room upgraded by carol
     Expected(r"core\.callbacks \[WARNING\] Leaving \S+ due to unauthorised invite, it is not a direct chat \(3 joined or invited members\)\.", 2),
@@ -1931,6 +1934,13 @@ async def run(args) -> bool:
                 'See "Moving from the old interface" in docs/PLUGINS.md to update it to smith_api.'
             )
             check(f"plugin of {'matrix-nio' if imported == 'nio' else 'the old interface'} skipped", line in bot_output, f"{name}: {line}")
+
+        # nor does a plugin calling sys.exit() stop the bot
+        failed: str = rf"^Sorry, `{re.escape(p)}selfdestruct` failed, the bot's log has the details\.$"
+        await expect("plugin exiting in a command: user told that it failed", alice, main, "selfdestruct", failed)
+        await expect("bot survives a plugin exiting in a command", alice, main, "echo Ripley", r"^Ripley$")
+        await alice.send(main, f"{p}scuttle")
+        await expect("bot survives a plugin exiting in a task of its own", alice, main, "echo Jones", r"^Jones$")
 
         # anyone can send events with fields of the wrong type, the bot has to survive them
         for body in (5, ["x"], {"x": 1}):

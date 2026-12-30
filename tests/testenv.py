@@ -137,7 +137,7 @@ LEGACY_DATES_ROOM = "!legacy:localhost"
 LEGACY_QUOTES_ROOM = "!quotes:localhost"
 LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
 # a further plugin folder of the bot (--plugin-dir), with plugins written for what 1.0.0 removed, which the bot skips:
-# the old plugin interface and matrix-nio
+# the old plugin interface and matrix-nio, and one which tries to exit the bot
 OLD_PLUGINS_DIR = "old-plugins"
 OLD_PLUGINS = {
     "delorean": '''"""A plugin of the old plugin interface, removed in 1.0.0: the bot skips it (docs/TESTING.md, "Bot start")"""
@@ -152,6 +152,32 @@ from nio import AsyncClient
 from smith_api import Plugin
 
 plugin = Plugin("wopr", category="General", description="Shall we play a game?")
+''',
+    "nostromo": '''"""A plugin which tries to exit the bot, in a command and in a task of its own (docs/TESTING.md, "Plugins exiting")"""
+
+import asyncio
+import sys
+
+from smith_api import Plugin
+
+plugin = Plugin("nostromo", category="General", description="The option to override automatic detonation expires in T minus 5 minutes")
+tasks = set()
+
+
+@plugin.command()
+async def selfdestruct(ctx):
+    """Sets off the emergency destruct system"""
+    sys.exit()
+
+
+async def detonate():
+    sys.exit("The ship will automatically destruct")
+
+
+@plugin.command()
+async def scuttle(ctx):
+    """Sets it off in the background"""
+    tasks.add(asyncio.create_task(detonate()))
 ''',
 }
 # the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it

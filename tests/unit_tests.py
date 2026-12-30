@@ -33,7 +33,7 @@ import jsonpickle  # noqa: E402
 import smith_matrix  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from core import callbacks, files, legacydata, limits, messages, paths, roommap, rust_backend, webfetch  # noqa: E402
+from core import callbacks, files, legacydata, limits, messages, paths, pluginloader, roommap, rust_backend, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
 from core.errors import ConfigError  # noqa: E402
 from core.smith_host import BackendHost  # noqa: E402
@@ -411,6 +411,64 @@ def test_upgraded_rooms_in_config() -> None:
             check(f"so do the command's rooms: {new}", loaded.commands()["cake"].rooms == [new, "!cake"], loaded.commands())
         check("a new plugin gets the same configuration", SmithPlugin(plugin, FakeBackend(), "!").config == loaded.host.config)
     roommap.clear()
+    paths.config_dir, paths.data_dir = folders
+
+
+async def test_exiting_plugins() -> None:
+    """A plugin calling sys.exit() while it's loaded or started must neither end the bot nor keep other plugins from running"""
+
+    exiting: dict[str, str] = {
+        "kane": "sys.exit('import')",
+        "ash": """
+@dataclasses.dataclass
+class Config:
+    order: int = 937
+
+    def __post_init__(self):
+        sys.exit("configuration")
+
+plugin = Plugin("ash", category="test", description="", config=Config)
+""",
+        "dallas": """
+plugin = Plugin("dallas", category="test", description="")
+
+@plugin.on_start
+async def start(ctx):
+    sys.exit("start handler")
+""",
+        "ripley": """
+plugin = Plugin("ripley", category="test", description="")
+
+@plugin.command()
+async def escape(ctx):
+    pass
+""",
+    }
+    folders, searched = (paths.config_dir, paths.data_dir), sys.modules.get("plugins")
+    log_level = logging.getLogger("core.pluginloader").level
+    logging.getLogger("core.pluginloader").setLevel(logging.CRITICAL)
+    with tempfile.TemporaryDirectory() as folder:
+        paths.configure(folder, folder)
+        for name, source in exiting.items():
+            os.makedirs(os.path.join(folder, "nostromo", name))
+            with open(os.path.join(folder, "nostromo", name, f"{name}.py"), "w") as file:
+                file.write(f"import dataclasses\nimport sys\n\nfrom smith_api import Plugin\n\n{source}")
+        config = types.SimpleNamespace(command_prefix="!", timezone=None, plugins_allowlist=list(exiting), plugins_denylist=[])
+        try:
+            loader = pluginloader.PluginLoader(config, FakeBackend(), [os.path.join(folder, "nostromo")])
+
+            def loaded() -> list[str]:
+                return sorted(plugin.name for plugin in loader.plugin_summaries())
+
+            loader.load()
+            check("plugins exiting while they're loaded are skipped", loaded() == ["dallas", "ripley"], loaded())
+            await loader.start()
+            check("plugins exiting while they start are unloaded", loaded() == ["ripley"], loaded())
+        except SystemExit as err:
+            check("plugins exiting don't end the bot", False, err)
+    logging.getLogger("core.pluginloader").setLevel(log_level)
+    if searched:
+        sys.modules["plugins"] = searched
     paths.config_dir, paths.data_dir = folders
 
 
@@ -929,6 +987,7 @@ async def main() -> None:
     test_files()
     await test_invites()
     test_upgraded_rooms_in_config()
+    await test_exiting_plugins()
     await test_backend()
     await test_ended_session()
     # before those whose warnings of the module aren't expected, as only this one logs what the module does

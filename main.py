@@ -183,5 +183,22 @@ async def run() -> None:
         logger.info("Stopped")
 
 
-# event loop policies, which were used to choose uvloop before, are deprecated since Python 3.14
-asyncio.run(run(), loop_factory=uvloop.new_event_loop if uvloop else None)
+def run_loop() -> None:
+    """
+    Run the bot. sys.exit() in a task or callback of a plugin leaves the event loop, as asyncio doesn't keep SystemExit in the
+    task: go on then, unless the bot itself has exited
+    """
+
+    # event loop policies, which were used to choose uvloop before, are deprecated since Python 3.14
+    with asyncio.Runner(loop_factory=uvloop.new_event_loop if uvloop else None) as runner:
+        main_task: asyncio.Task = runner.get_loop().create_task(run())
+        while True:
+            try:
+                return runner.get_loop().run_until_complete(main_task)
+            except SystemExit:
+                if main_task.done():
+                    raise
+                logger.exception("A plugin tried to exit the bot in a task of its own, going on:")
+
+
+run_loop()

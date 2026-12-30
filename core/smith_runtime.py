@@ -329,7 +329,7 @@ class SmithPlugin(LoadedPlugin):
                 await self.__notify(ctx, str(err))
             else:
                 logger.warning(f"Plugin {self.name}, {what}: {err}")
-        except Exception:
+        except (Exception, SystemExit):
             logger.exception(f"Plugin {self.name} failed to handle {what}:")
             if failure_notice and isinstance(ctx, RoomContext):
                 await self.__notify(ctx, failure_notice)
@@ -634,7 +634,7 @@ class SmithPlugin(LoadedPlugin):
             return
         try:
             self.config = smith_config.load(self.plugin.config_class, values, self.__config_filename)
-        except Exception:
+        except (Exception, SystemExit):
             # the plugin keeps working in its other rooms
             logger.exception(f"Plugin {self.name}: could not replace upgraded rooms in its configuration:")
             return

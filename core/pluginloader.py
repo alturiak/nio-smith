@@ -233,7 +233,7 @@ class PluginLoader:
                 )
         except smith_api.DeclarationError as err:
             logger.error(f"Skipping plugin {name} in {folder}: {err}")
-        except Exception:
+        except (Exception, SystemExit):
             logger.error(f"Error importing {name} from {folder} due to the following error: {traceback.format_exc(limit=1)}.\nSkipping.")
         return None
 
@@ -251,6 +251,9 @@ class PluginLoader:
                 return SmithPlugin(plugin, self.__backend, self.config.command_prefix, self.config.timezone)
             except (smith_api.ConfigError, smith_api.DeclarationError) as err:
                 logger.error(f"Skipping plugin {plugin.name} in {folder}: {err}")
+                return None
+            except SystemExit:
+                logger.exception(f"Skipping plugin {name} in {folder}, it tried to exit the bot while it was loaded, possibly by its configuration:")
                 return None
         logger.warning(f"Skipping plugin {name}: {os.path.join(folder, name, name + '.py')} doesn't define `plugin`.")
         return None
@@ -294,7 +297,7 @@ class PluginLoader:
             # Make sure, exceptions raised by plugins do not kill the bot
             try:
                 await call.run()
-            except Exception:
+            except (Exception, SystemExit):
                 logger.critical(f"Plugin failed to catch exception caused by {call.what}:", exc_info=True)
         # the handler may have added or removed timers
         self.scheduler.wake()
@@ -306,7 +309,7 @@ class PluginLoader:
         for plugin in self.__plugins.values():
             try:
                 jobs += [(job, functools.partial(self.__run_job, plugin)) for job in plugin.jobs(self.config.timezone)]
-            except Exception:
+            except (Exception, SystemExit):
                 logger.critical(f"Could not collect the timers of plugin {plugin.name}:", exc_info=True)
         return jobs
 
@@ -316,7 +319,7 @@ class PluginLoader:
         async with self.__get_lock(plugin):
             try:
                 await job.run()
-            except Exception:
+            except (Exception, SystemExit):
                 logger.critical(f"Plugin failed to catch exception caused by timer {job.name}:", exc_info=True)
 
     def __housekeeping(self) -> None:
@@ -370,7 +373,7 @@ class PluginLoader:
                 async with self.__get_lock(plugin):
                     try:
                         notes += await call.run() or []
-                    except Exception:
+                    except (Exception, SystemExit):
                         logger.critical(f"Plugin {plugin.name} failed to move its data from {old_room_id} to {new_room_id}:", exc_info=True)
                         notes.append(f"Plugin `{plugin.name}` failed to move its data, see the bot's log.")
         return notes
@@ -426,13 +429,17 @@ class PluginLoader:
                 logger.error(f"Unloading plugin {plugin.name}: {err}")
                 self.__unload(plugin)
                 continue
+            except SystemExit:
+                logger.exception(f"Unloading plugin {plugin.name}, it tried to exit the bot while its data was read:")
+                self.__unload(plugin)
+                continue
             plugin.load_state()
         self.apply_room_map()
         for plugin in list(self.__plugins.values()):
             for call in plugin.start_calls():
                 try:
                     await call.run()
-                except Exception:
+                except (Exception, SystemExit):
                     logger.exception(f"Unloading plugin {plugin.name}, its {call.what} failed:")
                     self.__unload(plugin)
                     break
@@ -466,7 +473,7 @@ class PluginLoader:
             for call in plugin.stop_calls():
                 try:
                     await asyncio.wait_for(call.run(), grace_period)
-                except Exception:
+                except (Exception, SystemExit):
                     logger.exception(f"Plugin {plugin.name}: {call.what} failed:")
             plugin.save_state()
 

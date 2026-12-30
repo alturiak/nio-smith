@@ -188,6 +188,9 @@ replied to, however old.
   command or event. In a timer, it's logged as a warning.
 - Any other exception is logged with its traceback. A failed command is answered with
   ``Sorry, `!rss_add` failed, the bot's log has the details.``
+- `sys.exit()` in a plugin counts as such an exception, too, it doesn't end the bot. Parsers for command lines, e.g. argparse
+  and click, call it for wrong options and for `--help`, and print the reason to the bot's console: catch `SystemExit`, and
+  raise a `UserError` with the usage.
 - `MatrixRequestError` (with `status` and `errcode`, e.g. `M_FORBIDDEN`) is raised when the homeserver refuses or fails a
   request, `MatrixConnectionError` when it can't be reached.
 - `PrivilegeError` is raised when a plugin that isn't privileged uses a privileged service.

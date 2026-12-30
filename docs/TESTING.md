@@ -365,7 +365,8 @@ SSL_CERT_FILE=$(~/claude/nio-smith/.venv/bin/python -m certifi) \
 ```
 
 The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `old-plugins/` is a further plugin
-folder holding two plugins written for what 1.0.0 removed, which the bot skips (see [Bot start](#bot-start)), written by
+folder holding `nostromo/nostromo.py`, a plugin calling `sys.exit()`, and
+two plugins written for what 1.0.0 removed, which the bot skips (see [Bot start](#bot-start)), written by
 `testenv.py start` each time: `delorean/delorean.py` imports `Plugin` from `core.plugin` (the old plugin interface),
 `wopr/wopr.py` declares a `smith_api` plugin but imports `AsyncClient` from matrix-nio. `testenv.py start`
 writes its output to `~/nio-smith-test/bot.out`.
@@ -419,7 +420,7 @@ bug.
 malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust, logging in
 again after the session ended (as long as the homeserver fails, a few times if it refuses the login), and
 events matrix-rust-sdk can't handle, with the Rust module against a made-up homeserver (fields of the wrong type, numbers canonical JSON
-doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event; verification requests it doesn't know must not hold up the syncs); that the bot doesn't send its session to another homeserver
+doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event; verification requests it doesn't know must not hold up the syncs); that plugins calling `sys.exit()` while they're imported, configured or started don't end the bot; that the bot doesn't send its session to another homeserver
 than the one it's from, and warns if the homeserver's address redirects to another one; and that plugins get their configuration with the replacements of upgraded rooms.
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 
@@ -1035,7 +1036,7 @@ clients send it. As the device can't read the bot's encrypted answers, the bot w
 #### `bot answers at once despite verification requests`
 
 alice sends 4 verification requests to all of the bot's devices and 4 in plain, from a device the bot doesn't know, `ZUUL`. Right
-after them, in main: `!echo Who you gonna call`
+after them, carol in main: `!echo Who you gonna call`
 
 - Log: 4 times `core.rust_backend [INFO] Refusing verification by @alice:localhost:8481 outside a direct chat`. Those in plain are
   only in the module's debug log.
@@ -1250,6 +1251,18 @@ if the plugin logs more.
 
 No message: the script reads `bot.out` (`testenv.Environment.bot_output`) and checks that it holds the lines of
 `delorean` and `wopr` being skipped, as listed in [Bot start](#bot-start), with the environment's folder.
+
+#### Plugins exiting
+
+alice in main, with the plugin `nostromo` planted by `testenv.py`, which calls `sys.exit()`:
+
+- `!selfdestruct`, in the command. Reply: ``Sorry, `!selfdestruct` failed, the bot's log has the details.``
+  (`plugin exiting in a command: user told that it failed`). Log:
+  `core.smith_runtime [ERROR] Plugin nostromo failed to handle command selfdestruct:` with the traceback of `SystemExit`.
+- `!echo Ripley` is answered after that (`bot survives a plugin exiting in a command`).
+- `!scuttle`, in a task the plugin starts. No reply. Log: `__main__ [ERROR] A plugin tried to exit the bot in a task of its
+  own, going on:` with the traceback of `SystemExit`. `!echo Jones` is answered after that
+  (`bot survives a plugin exiting in a task of its own`).
 
 #### `bot survives malformed events`
 

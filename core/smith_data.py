@@ -123,7 +123,7 @@ class JsonFileStore(DataStore):
                     result: Any = migration.handler(copy.deepcopy(values))
                     if inspect.isawaitable(result):
                         result = await result
-                except Exception as err:
+                except (Exception, SystemExit) as err:
                     logger.exception(f"Migration {migration.handler.__qualname__} of plugin {self.__plugin.name} failed:")
                     raise DataLoadError(
                         f"Could not convert the data of plugin {self.__plugin.name} from version {from_version}: {err!r}. {source} is unchanged."
