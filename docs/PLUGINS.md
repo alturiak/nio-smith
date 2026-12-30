@@ -243,7 +243,8 @@ await ctx.data.set("feeds", feeds)
   read back as lists. Anything else raises a `TypeError`, as do lists and dictionaries nested more than 100 levels deep.
 - Changes are written right away. `async with ctx.data.transaction():` writes several changes at once at its end, and
   restores all values if the block raises an exception.
-- `await ctx.data.backup()` keeps a copy of the data, e.g. before changing much of it.
+- `await ctx.data.backup()` keeps a copy of the data, e.g. before changing much of it. The newest five copies are kept,
+  and the first one of each of the last five days with any.
 
 When the format of the data changes, raise `data_version` and declare a migration from the previous version. It gets
 all of the data and returns it converted, and runs once, when the plugin is started, with a copy of the file kept next

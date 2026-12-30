@@ -4,12 +4,14 @@ with the plugin's migrations, writing it and keeping backups. Data stored by the
 a version) is read as version 1.
 """
 
+import contextlib
 import copy
 import datetime
 import inspect
 import json
 import logging
 import os
+import re
 import shutil
 from typing import Any
 
@@ -23,6 +25,11 @@ logger = logging.getLogger(__name__)
 
 # marks the data files written for plugins of the new interface
 DATA_FORMAT: str = "smith_api"
+
+# copies made by backup() which are kept: the newest ones, and the first one of each of the last days with any, so
+# that nobody can push out all useful ones by having many made in a row
+KEPT_BACKUPS: int = 5
+KEPT_DAYS: int = 5
 
 
 class DataLoadError(Exception):
@@ -55,9 +62,39 @@ class JsonFileStore(DataStore):
             raise
 
     def backup(self, values: dict[str, Any]) -> str:
-        backup: str = f"{self.filename}.bak.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        write_file_atomically(backup, self.__content(values))
+        backup: str = f"{self.filename}.bak.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
+        try:
+            write_file_atomically(backup, self.__content(values))
+        except OSError:
+            # each copy has a name of its own, so an incomplete one would never be overwritten
+            with contextlib.suppress(OSError):
+                os.remove(f"{backup}.tmp")
+            raise
+        self.__remove_old_backups(backup)
         return backup
+
+    def __remove_old_backups(self, newest: str) -> None:
+        """
+        Remove all but some copies made by backup(). Not those of versions up to 1.0.0, whose names lack the microseconds:
+        they may be the only way back to an earlier version, nor those made by load()
+
+        :param newest: the copy just made, kept even if the clock has been set back
+        """
+
+        folder: str = os.path.dirname(self.filename) or "."
+        prefix: str = f"{os.path.basename(self.filename)}.bak."
+        names: list[str] = sorted(name for name in os.listdir(folder) if re.fullmatch(re.escape(prefix) + r"\d{8}-\d{6}-\d{6}", name))
+        first_of_day: dict[str, str] = {}
+        for name in names:
+            first_of_day.setdefault(name[len(prefix) : len(prefix) + 8], name)
+        keep: set[str] = {os.path.basename(newest), *names[-KEPT_BACKUPS:], *list(first_of_day.values())[-KEPT_DAYS:]}
+        for name in names:
+            if name in keep:
+                continue
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError as err:
+                logger.warning(f"Could not remove the old copy {name} of plugin {self.__plugin.name}'s data: {err}")
 
     async def load(self) -> dict[str, Any]:
         """
