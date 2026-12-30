@@ -16,6 +16,7 @@ import logging
 import os
 import sqlite3
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -33,7 +34,7 @@ import jsonpickle  # noqa: E402
 import smith_matrix  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from core import callbacks, files, legacydata, limits, messages, paths, pluginloader, roommap, rust_backend, webfetch  # noqa: E402
+from core import callbacks, files, images, legacydata, limits, messages, paths, pluginloader, roommap, rust_backend, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
 from core.errors import ConfigError  # noqa: E402
 from core.smith_host import BackendHost  # noqa: E402
@@ -192,7 +193,7 @@ async def test_webfetch() -> None:
 
 
 async def test_image_formats() -> None:
-    """Only common formats of downloaded images are read (core/smith_host.py)"""
+    """Only common formats of downloaded images are read (core/images.py)"""
 
     original = webfetch.fetch
     files_by_format: dict[str, bytes] = {}
@@ -215,6 +216,66 @@ async def test_image_formats() -> None:
                 check(f"{name} isn't fetched as an image", image is None, image)
     finally:
         webfetch.fetch = original
+
+
+async def test_images_taking_long() -> None:
+    """Images made to keep the bot busy are refused, others are read, and the bot goes on meanwhile (core/images.py)"""
+
+    def picture(kind: str, size: int = 8, **options) -> bytes:
+        buffer = io.BytesIO()
+        Image.new("L", (size, size)).save(buffer, kind, **options)
+        return buffer.getvalue()
+
+    async def outcome(data: bytes) -> str:
+        try:
+            return (await images.in_thread(images.read, data)).format
+        except Exception as err:
+            return str(err)
+
+    def exif(count: int, content: bytes) -> bytes:
+        segment: bytes = b"Exif\0\0" + content
+        return jpeg[:2] + (b"\xff\xe1" + struct.pack(">H", len(segment) + 2) + segment) * count + jpeg[2:]
+
+    jpeg: bytes = picture("JPEG")
+    check("many EXIF segments are refused", "EXIF" in await outcome(exif(1000, b"T-800")))
+    fetch = webfetch.fetch
+
+    async def prepared(url: str) -> bytes:
+        return exif(1000, b"T-800")
+
+    webfetch.fetch = prepared
+    try:
+        check("also if a plugin fetches them", await BackendHost.fetch_image(None, "https://cyberdyne.example/arm.jpg") is None)
+    finally:
+        webfetch.fetch = fetch
+    check("EXIF data in several segments is read", await outcome(exif(3, bytes(65000))) == "JPEG")
+    check("a video behind a photo doesn't matter", await outcome(jpeg + b"\xff\xda" * 5000) == "JPEG")
+    check("damaged images are refused", "truncated" in await outcome(picture("JPEG", 800)[:-1500]))
+
+    # 500 entries, each pointing behind the end of the data
+    entries: bytes = b"".join(struct.pack("<HHLL", 0x8000 + number, 2, 100, 0xFFFFFF00) for number in range(500))
+    logged: int = len(log.logged)
+    broken: bytes = exif(1, b"II*\0" + struct.pack("<LH", 8, 500) + entries + bytes(4))
+    image = await images.in_thread(images.read, broken)
+    await images.in_thread(image.getexif)
+    check("broken EXIF entries don't fill the log", len(log.logged) == logged, len(log.logged) - logged)
+
+    large: bytes = picture("JPEG", 3000, progressive=True)
+    scan: bytes = large[large.rindex(b"\xff\xda") : -2]
+    limits_before: tuple[float, int] = images.MAX_SECONDS, images.MAX_READS
+    images.MAX_SECONDS = 0.5
+    try:
+        reading: asyncio.Task = asyncio.create_task(outcome(large[:-2] + scan * 3000 + large[-2:]))
+        rounds: int = 0
+        while not reading.done():
+            await asyncio.sleep(0.01)
+            rounds += 1
+        check("images taking long are refused", "too long" in reading.result(), reading.result())
+        check("the bot goes on meanwhile", rounds > 10, rounds)
+        images.MAX_READS = 100
+        check("images of many pieces are refused", "too long" in await outcome(jpeg[:2] + b"\xff\xfe\x00\x02" * 1000 + jpeg[2:]))
+    finally:
+        images.MAX_SECONDS, images.MAX_READS = limits_before
 
 
 # --- data of the old plugin interface (core/legacydata.py)
@@ -1201,6 +1262,7 @@ async def main() -> None:
     await test_captions()
     await test_webfetch()
     await test_image_formats()
+    await test_images_taking_long()
     test_legacydata()
     test_limits()
     test_files()

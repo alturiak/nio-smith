@@ -57,6 +57,11 @@ How often a single user may have the bot do something, e.g. run commands (`Limit
 Fetches images from addresses users or websites decide about: only public ones, checked for each redirect and by the name
 resolution of the connection itself, and up to a maximum size.
 
+#### `core/images.py`
+
+Reads images from the web and writes those the bot sends, one after another in a thread of its own, so that the bot goes on
+meanwhile. Images which are too large or take too long to read are refused.
+
 #### `core/legacydata.py`
 
 Reads data and state of the old plugin interface (jsonpickle): only the plugins' own classes, dates and times, nothing that

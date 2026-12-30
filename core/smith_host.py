@@ -4,28 +4,21 @@ whichever Matrix client it uses. core/smith_runtime.py runs the plugins.
 """
 
 import datetime
-import io
 import logging
 from asyncio import sleep
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from core import events, fuzzy, messages, paths, roommap, webfetch
+from core import events, fuzzy, images, messages, paths, roommap, webfetch
 from core.backend import Backend, RoomInfo
 from core.version import BUILD, VERSION
-from PIL import Image
 from smith_api.data import Data
 from smith_api.errors import MatrixRequestError
 from smith_api.host import Host, SendOptions
 from smith_api.types import Message, Profile
 
 logger = logging.getLogger(__name__)
-
-# a small file can hold a huge image, which would use up the memory when it's decoded
-MAX_IMAGE_PIXELS: int = 50_000_000
-# the only formats of downloaded images which are read: Pillow knows many more, and files from the web could reach the code of each
-IMAGE_FORMATS: tuple[str, ...] = ("JPEG", "PNG", "GIF", "WEBP")
 
 
 class BackendHost(Host):
@@ -164,10 +157,7 @@ class BackendHost(Host):
 
     async def fetch_image(self, url: str) -> Any:
         try:
-            image: Any = Image.open(io.BytesIO(await webfetch.fetch(url)), formats=IMAGE_FORMATS)
-            if image.width * image.height > MAX_IMAGE_PIXELS:
-                raise ValueError(f"{image.width}x{image.height} is too large")
-            return image
+            return await images.in_thread(images.read, await webfetch.fetch(url))
         except Exception as err:
             logger.debug(f"Could not fetch an image from {url}: {err!r}")
             return None

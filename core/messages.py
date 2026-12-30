@@ -14,7 +14,7 @@ from typing import Any, TypeVar
 
 from markdown_it import MarkdownIt
 
-from core import blurhash, events
+from core import blurhash, events, images
 from core.backend import Backend
 from smith_api.errors import MatrixRequestError
 from smith_api.types import shorten_escapes, split_mentions
@@ -350,13 +350,13 @@ async def send_image(backend: Backend, room_id: str, image: Any, caption: str = 
     """
 
     try:
-        data, extension, mime_type = await asyncio.to_thread(encode_image, image)
+        data, extension, mime_type = await images.in_thread(encode_image, image)
     except (OSError, ValueError) as err:
         raise MatrixRequestError(f"Could not encode an image for {room_id}: {err}") from err
     filename: str = f"{uuid.uuid4().hex}.{extension}"
     room = backend.room(room_id)
     encrypt: bool = room is None or room.encrypted
-    image_hash: str = await asyncio.to_thread(blurhash.encode, image, x_components=4, y_components=3)
+    image_hash: str = await images.in_thread(blurhash.encode, image, 4, 3)
     uri, keys = await backend.upload(data, mime_type, filename, encrypt)
 
     width, height = image.size
