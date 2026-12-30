@@ -280,6 +280,15 @@ impl LatestEvent {
             warn!(room_id = ?self.weak_room.room_id(), "Cannot store the latest event value because the room cannot be accessed");
             return;
         };
+        // nio-smith: the SDK can't read a room back from its store if this is nested too deeply, and doesn't start
+        // anymore. The sync only makes the encrypted event safe, not what's in it (rust/vendor/README.md)
+        let new_value = match new_value {
+            LatestEventValue::Remote(event) if crate::sanitize::is_too_deep(event.raw().json().get()) => {
+                warn!(room_id = ?room.room_id(), "Not storing the latest event, as it's nested too deeply");
+                LatestEventValue::None
+            }
+            new_value => new_value,
+        };
         let result = room
             .update_and_save_room_info(|mut info| {
                 info.set_latest_event(new_value);
