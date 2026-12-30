@@ -416,8 +416,9 @@ bug.
 ### Unit tests
 
 `.venv/bin/python tests/unit_tests.py` checks parts of the core which don't need homeservers, mostly how they deal with
-malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust; and that
-plugins get their configuration with the replacements of upgraded rooms.
+malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust, and
+events matrix-rust-sdk can't handle, with the Rust module against a made-up homeserver (fields of the wrong type, numbers canonical JSON
+doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room); and that plugins get their configuration with the replacements of upgraded rooms.
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 
 All of them fail on [unexpected errors and warnings](#errors-and-warnings), also on Python's, e.g. about deprecated
@@ -921,6 +922,21 @@ carol creates a direct chat inviting only the bot. 12 seconds after the bot has 
 twice, she invites bob.
 
 - Check: the bot's membership becomes `leave` within 120s.
+
+#### Events matrix-rust-sdk can't handle
+
+`bot survives a deeply nested event`, `bot survives redacting a number with a fraction`, `bot survives invites with a
+field of the wrong type`: any of these events would make each sync of the bot fail, if the vendored matrix-rust-sdk
+didn't make them safe (`rust/vendor/README.md`). carol creates a direct chat of room version 5 with the bot, as newer
+versions don't allow numbers with a fraction. She changes her own member event in it: with content nested 124 levels
+deep, then with the number 1.5 instead, so that the server sends the nested content along as the previous one, and
+redacts that event. Then she invites the bot to another room, twice within 3 seconds, with `is_direct` as a string.
+
+- Log (the invites to the second room, 30 seconds later):
+  ```
+  core.roomupgrade [WARNING] Rejecting invite to {odd_invites} due to unauthorised invite.
+  ```
+- Check: after each step, the bot answers carol's `!echo` in the direct chat.
 
 The rejection of the invite to carol's group room is checked [at the end](#invite-to-group-room-by-non-botmaster-rejected).
 

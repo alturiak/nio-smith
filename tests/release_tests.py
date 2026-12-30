@@ -49,6 +49,7 @@ from nio import (
     RoomMessageNotice,
     RoomMessageText,
     RoomMessageUnknown,
+    RoomPutStateResponse,
     RoomSendResponse,
     UnknownBadEvent,
     WhoamiResponse,
@@ -87,6 +88,8 @@ UNKNOWN_CLIENT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 # time to wait for the bot to join or leave: several invites at once hit the homeserver's rate limit for joins (Synapse:
 # 10 in a row, then one every 10 seconds), and the bot queues them
 MEMBERSHIP_WAIT = 120
+# how deep the content of an event is nested in "bot survives a deeply nested event"
+ODD_EVENT_DEPTH = 124
 # time to wait for a reply that mustn't come: the bot answers commands within a second without the rate limit (see ADMIN),
 # longer over the other server. Replies the bot would only send after fetching something, e.g. friendly_frontends'
 # links, are waited for longer by their checks
@@ -122,9 +125,9 @@ EXPECTED_AT_START: list[Expected] = [
 FORBIDDEN: str = r"Could not send m\.room\.message to \S+: the server returned an error: \[403 / M_FORBIDDEN\] You don't have permission to post that to the room\."
 EXPECTED_IN_TESTS: list[Expected] = [
     RATE_LIMIT,
-    # direct chats with several members, the group room and the room upgraded by carol
+    # direct chats with several members, the group room, the odd invites and the room upgraded by carol
     Expected(r"core\.callbacks \[WARNING\] Leaving \S+ due to unauthorised invite, it is not a direct chat \(3 joined or invited members\)\.", 2),
-    Expected(r"core\.roomupgrade \[WARNING\] Rejecting invite to \S+ due to unauthorised invite\.", 2),
+    Expected(r"core\.roomupgrade \[WARNING\] Rejecting invite to \S+ due to unauthorised invite\.", 3),
     # emoji verification
     Expected(r"core\.rust_backend \[WARNING\] The device \S+ @alice:\S+ requested verification with in \S+ isn't cross-signed by them, [^\n]*"),
     Expected(r"core\.rust_backend \[WARNING\] The identity of @carol:\S+, whom the bot had verified, has changed: [^\n]*"),
@@ -557,6 +560,13 @@ class User:
                 return
             await asyncio.sleep(0.5)
         raise RuntimeError(f"{self.user_id} could not join {room_id}")
+
+    async def set_member(self, room_id: str, user_id: str, membership: str, **content) -> str:
+        """Set a member event with further fields, returning its event id"""
+        response = await self.client.room_put_state(room_id, "m.room.member", {"membership": membership, **content}, user_id)
+        if not isinstance(response, RoomPutStateResponse):
+            raise RuntimeError(f"{self.user_id} could not set the membership of {user_id} in {room_id}: {response}")
+        return response.event_id
 
     async def upgrade_room(self, room_id: str, version: str) -> str:
         """Upgrade a room using the server's upgrade API, like clients do, and return the id of the replacement room"""
@@ -1773,6 +1783,25 @@ async def run(args) -> bool:
         await carol.client.room_invite(dm_grown, bob.user_id)
         ok = await wait_for(lambda: carol.is_member(dm_grown, bot, "leave"), wait=MEMBERSHIP_WAIT)
         check("direct chat others are invited to later: bot leaves", ok, await carol.membership(dm_grown, bot) or "")
+
+        # events matrix-rust-sdk can't handle, from somebody who isn't a botmaster. Numbers like 1.5 need an old room version
+        dm_odd = await carol.create_room("", [bot], encrypted=False, is_direct=True, room_version="5")
+        await wait_for(lambda: carol.is_member(dm_odd, bot, "join"), wait=MEMBERSHIP_WAIT)
+        nested: list = []
+        for _ in range(ODD_EVENT_DEPTH):
+            nested = [nested]
+        await carol.set_member(dm_odd, carol.user_id, "join", x=nested)
+        # brings the nested content again, in the event's unsigned.prev_content
+        fraction = await carol.set_member(dm_odd, carol.user_id, "join", x=1.5)
+        await expect("bot survives a deeply nested event", carol, dm_odd, "echo still deep", r"^still deep$")
+        await carol.client.room_redact(dm_odd, fraction)
+        await expect("bot survives redacting a number with a fraction", carol, dm_odd, "echo still whole", r"^still whole$")
+        odd_invites = await carol.create_room(f"odd invites {stamp}", [], encrypted=False)
+        # the second one while the bot still has the first in its store, as it rejects an invite after 30s
+        for reason in ("first", "second"):
+            await carol.set_member(odd_invites, bot, "invite", is_direct="x", reason=reason)
+            await asyncio.sleep(3)
+        await expect("bot survives invites with a field of the wrong type", carol, dm_odd, "echo still invited", r"^still invited$")
         await wait_for(lambda: alice.is_member(reminders, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(feeds, bot, "join"), wait=MEMBERSHIP_WAIT)
         await wait_for(lambda: alice.is_member(status, bot, "join"), wait=MEMBERSHIP_WAIT)

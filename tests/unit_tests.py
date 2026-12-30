@@ -9,6 +9,7 @@ import datetime
 import gc
 import http.server
 import io
+import itertools
 import json
 import os
 import stat
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import types
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -24,6 +26,7 @@ from expected_log import Expected, LogWatch  # noqa: E402
 log = LogWatch()
 
 import jsonpickle  # noqa: E402
+import smith_matrix  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from core import callbacks, files, legacydata, limits, messages, paths, roommap, rust_backend, webfetch  # noqa: E402
@@ -483,6 +486,129 @@ async def test_backend() -> None:
         check("a change noticed while sending", not await message("unverified_identity"))
 
 
+class FakeHomeserver:
+    """Answers each sync with the next of the given ones. A sync that failed gets the same answer again, like from a real one"""
+
+    def __init__(self, syncs: list[dict]) -> None:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def answer(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                url = urllib.parse.urlsplit(self.path)
+                status, body = 200, {}
+                if url.path.endswith("/versions"):
+                    body = {"versions": ["v1.1", "v1.11", "v1.12"]}
+                elif url.path.endswith("/login"):
+                    body = {"user_id": BOT, "device_id": "HAL9000", "access_token": "pod bay doors"}
+                elif url.path.endswith("/sync"):
+                    done = int(urllib.parse.parse_qs(url.query).get("since", ["0"])[0])
+                    body = {"next_batch": str(min(done + 1, len(syncs))), "device_one_time_keys_count": {"signed_curve25519": 50}}
+                    body |= syncs[done] if done < len(syncs) else {}
+                elif url.path.endswith("/keys/upload"):
+                    body = {"one_time_key_counts": {"signed_curve25519": 50}}
+                elif url.path.endswith("/keys/query"):
+                    body = {"device_keys": {}}
+                else:
+                    status, body = 404, {"errcode": "M_NOT_FOUND", "error": "Not found"}
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PUT = answer
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+async def test_odd_events() -> None:
+    """Events the SDK can't handle must neither stop the syncs nor get lost if they change who is in a room"""
+
+    ids = itertools.count(1)
+    room, other_room, invited = "!discovery:example.org", "!leonov:example.org", "!europa:example.org"
+
+    def event(kind: str, content: dict, sender: str = HAL, **fields) -> dict:
+        number = next(ids)
+        return {"type": kind, "content": content, "sender": sender, "event_id": f"$e{number}", "origin_server_ts": 1700000000000 + number, **fields}
+
+    def joined(user: str, membership: str = "join", **content) -> dict:
+        return event("m.room.member", {"membership": membership, **content}, user, state_key=user)
+
+    def rooms(events: list, room_id: str = room, state: list | None = None) -> dict:
+        return {"rooms": {"join": {room_id: {"timeline": {"events": events, "limited": False, "prev_batch": "p"}, "state": {"events": state or []}}}}}
+
+    def start(version: str) -> dict:
+        state = [
+            event("m.room.create", {"creator": HAL, "room_version": version}, state_key=""),
+            event("m.room.power_levels", {"users": {HAL: 100}}, state_key=""),
+        ]
+        first = rooms([], state=[*state, joined(HAL), joined(DAVE), joined(BOT)])
+        first["rooms"]["join"] |= rooms([], other_room, [*state, joined(HAL), joined(BOT)])["rooms"]["join"]
+        return first
+
+    def nested(levels: int) -> list:
+        value: list = []
+        for _ in range(levels):
+            value = [value]
+        return value
+
+    def redaction(of: dict, **content) -> dict:
+        return event("m.room.redaction", content, redacts=of["event_id"])
+
+    def invite(**content) -> dict:
+        state = event("m.room.member", {"membership": "invite", **content}, state_key=BOT)
+        return {"rooms": {"invite": {invited: {"invite_state": {"events": [state]}}}}}
+
+    fraction, large, fine = joined(DAVE, x=1.5), joined(DAVE, x=2**60), joined(DAVE)
+    deep = joined(DAVE)
+    deep["unsigned"] = {"prev_content": {"membership": "join", "x": nested(124)}}
+    greeting = event("m.room.message", {"msgtype": "m.text", "body": "Good morning, Dave", "x": [1.5, 2**60, nested(50)]})
+    cases: dict[str, tuple[str, list[dict]]] = {
+        "two invites with a field of the wrong type": ("11", [invite(is_direct="x"), invite(is_direct="x")]),
+        "two invites with a reason of the wrong type": ("11", [invite(reason=5), invite(reason=5)]),
+        "a redacted state event with a fraction": ("5", [rooms([fraction]), rooms([redaction(fraction)])]),
+        "a redacted state event with a large number": ("5", [rooms([large]), rooms([redaction(large)])]),
+        "a redaction with a fraction": ("5", [rooms([fine]), rooms([redaction(fine, x=1.5)])]),
+        "a deeply nested event": ("11", [rooms([deep])]),
+        "a deeply nested message": ("11", [rooms([event("m.room.message", {"msgtype": "m.text", "body": "x", "x": nested(124)})])]),
+        "leaving with a reason of the wrong type": ("11", [rooms([joined(DAVE, "leave", reason=5)])]),
+        "leaving with a negative time": ("11", [rooms([joined(DAVE, "leave") | {"origin_server_ts": -1}])]),
+    }
+    for name, (version, syncs) in cases.items():
+        syncs = [start(version), *syncs, rooms([greeting], other_room)]
+        homeserver = FakeHomeserver(syncs)
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                client = await smith_matrix.Client.open(homeserver.url, folder)
+                await client.login(BOT, "open the pod bay doors", "test")
+                for _ in syncs:
+                    result = await client.sync(0)
+                members = (await client.room_snapshots())[room]["members"]
+                check(f"{name}: the bot still gets messages", [e["event"] for e in result["events"]] == [greeting], result["events"])
+                check(f"{name}: the members are right", (DAVE in members) != name.startswith("leaving") and HAL in members, members)
+                del client
+                gc.collect()
+                client = await smith_matrix.Client.open(homeserver.url, folder)
+                check(f"{name}: the bot starts again", room in await client.room_snapshots())
+            # a panic in the module isn't an Exception
+            except BaseException as err:
+                check(f"{name}: the bot still gets messages", False, repr(err)[:200])
+            finally:
+                client = None
+                homeserver.close()
+
+
 async def main() -> None:
     test_messages()
     await test_captions()
@@ -494,6 +620,7 @@ async def main() -> None:
     await test_invites()
     test_upgraded_rooms_in_config()
     await test_backend()
+    await test_odd_events()
 
 
 # what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then
