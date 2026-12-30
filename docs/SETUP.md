@@ -473,7 +473,8 @@ homeserver:
 
 If only the address of the homeserver changes, the store stays. The bot asks the address for the name of the homeserver. If
 it doesn't get one and the host is another one than before, it doesn't start, and logs which file to delete if it is the same
-homeserver.
+homeserver. The name is what the server says about itself, so this protects against typos and other mistakes, not against a
+server that lies about its name.
 
 ### Configuration and data folders
 
