@@ -4,6 +4,7 @@ repository with the bot's virtualenv: .venv/bin/python tests/unit_tests.py
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime
 import gc
@@ -12,6 +13,7 @@ import io
 import itertools
 import json
 import os
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -487,9 +489,10 @@ async def test_backend() -> None:
 
 
 class FakeHomeserver:
-    """Answers each sync with the next of the given ones. A sync that failed gets the same answer again, like from a real one"""
+    """Answers each sync with the next of the given ones. A sync that failed gets the same answer again, like from a real one.
+    members: the member events of every room"""
 
-    def __init__(self, syncs: list[dict]) -> None:
+    def __init__(self, syncs: list[dict], members: list[dict] | None = None) -> None:
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
@@ -509,6 +512,8 @@ class FakeHomeserver:
                     body = {"one_time_key_counts": {"signed_curve25519": 50}}
                 elif url.path.endswith("/keys/query"):
                     body = {"device_keys": {}}
+                elif url.path.endswith("/members") and members is not None:
+                    body = {"chunk": members}
                 else:
                     status, body = 404, {"errcode": "M_NOT_FOUND", "error": "Not found"}
                 data = json.dumps(body).encode()
@@ -609,6 +614,47 @@ async def test_odd_events() -> None:
                 homeserver.close()
 
 
+async def test_unreadable_member() -> None:
+    """Up to 1.0.0, whoever left with an event the SDK can't read stayed a member in the store: that must be put right"""
+    room = "!discovery:example.org"
+
+    def event(number: int, kind: str, content: dict, sender: str, state_key: str) -> dict:
+        sent = 1700000000000 + number
+        return {"type": kind, "content": content, "sender": sender, "state_key": state_key, "event_id": f"$e{number}", "origin_server_ts": sent}
+
+    state = [event(0, "m.room.create", {"creator": HAL, "room_version": "11"}, HAL, "")]
+    state += [event(number, "m.room.member", {"membership": "join"}, user, user) for number, user in enumerate((HAL, DAVE, BOT), 1)]
+    timeline = {"events": [], "limited": False, "prev_batch": "p"}
+    syncs = [{"rooms": {"join": {room: {"timeline": timeline, "state": {"events": state}}}}}]
+    wrong_type = event(4, "m.room.member", {"membership": "leave", "reason": 5}, DAVE, DAVE)
+    wrong_time = event(4, "m.room.member", {"membership": "leave"}, DAVE, DAVE) | {"origin_server_ts": -1}
+    for name, left, answers, expected in (
+        ("a field of the wrong type", wrong_type, True, {HAL, BOT}),
+        ("a negative time", wrong_time, True, {HAL, BOT}),
+        ("the homeserver doesn't answer", wrong_type, False, set()),
+    ):
+        # the homeserver names the room in these, unlike in a sync
+        homeserver = FakeHomeserver(syncs, [member | {"room_id": room} for member in (state[1], left, state[3])] if answers else None)
+        with tempfile.TemporaryDirectory() as folder:
+            client = await smith_matrix.Client.open(homeserver.url, folder)
+            await client.login(BOT, "open the pod bay doors", "test")
+            await client.sync(0)
+            before = set((await client.room_snapshots())[room]["members"])
+            check(f"an unreadable member, {name}: everybody is there before", before == {HAL, DAVE, BOT}, before)
+            del client
+            gc.collect()
+            # what 1.0.0 left behind: only the event is new, the list of members isn't
+            with contextlib.closing(sqlite3.connect(os.path.join(folder, "matrix-sdk-state.sqlite3"))) as store, store:
+                stored = [(row, json.loads(data)) for row, data in store.execute("SELECT rowid, data FROM state_event")]
+                rows = [row for row, data in stored if data.get("state_key") == DAVE]
+                store.execute("UPDATE state_event SET data = ? WHERE rowid = ?", (json.dumps(left).encode(), *rows))
+            client = await smith_matrix.Client.open(homeserver.url, folder)
+            after = set((await client.room_snapshots())[room]["members"])
+            check(f"an unreadable member, {name}: the members are right after that", after == expected, after)
+            client = None
+        homeserver.close()
+
+
 async def main() -> None:
     test_messages()
     await test_captions()
@@ -621,6 +667,7 @@ async def main() -> None:
     test_upgraded_rooms_in_config()
     await test_backend()
     await test_odd_events()
+    await test_unreadable_member()
 
 
 # what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then
