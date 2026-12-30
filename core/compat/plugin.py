@@ -1397,7 +1397,8 @@ class Plugin:
         """
 
         try:
-            return await images.in_thread(images.read, await webfetch.fetch(url))
+            async with images.FETCHES:
+                return await images.read(await webfetch.fetch(url))
         except Exception:
             return None
 

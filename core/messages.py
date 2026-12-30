@@ -349,20 +349,23 @@ async def send_image(backend: Backend, room_id: str, image: Any, caption: str = 
     :raises MatrixRequestError: if it couldn't be encoded, uploaded or sent
     """
 
-    try:
-        data, extension, mime_type = await images.in_thread(encode_image, image)
-    except (OSError, ValueError) as err:
-        raise MatrixRequestError(f"Could not encode an image for {room_id}: {err}") from err
-    filename: str = f"{uuid.uuid4().hex}.{extension}"
-    room = backend.room(room_id)
-    encrypt: bool = room is None or room.encrypted
-    image_hash: str = await images.in_thread(blurhash.encode, image, 4, 3)
-    uri, keys = await backend.upload(data, mime_type, filename, encrypt)
+    async with images.UPLOADS:
+        try:
+            data, extension, mime_type = await images.in_thread(encode_image, image)
+        except (OSError, ValueError) as err:
+            raise MatrixRequestError(f"Could not encode an image for {room_id}: {err}") from err
+        filename: str = f"{uuid.uuid4().hex}.{extension}"
+        room = backend.room(room_id)
+        encrypt: bool = room is None or room.encrypted
+        image_hash: str = await images.in_thread(blurhash.encode, image, 4, 3)
+        uri, keys = await backend.upload(data, mime_type, filename, encrypt)
+        size: int = len(data)
+        del data
 
     width, height = image.size
     content: dict = {
         "body": filename,
-        "info": {"size": len(data), "mimetype": mime_type, "w": width, "h": height, "xyz.amorgan.blurhash": image_hash},
+        "info": {"size": size, "mimetype": mime_type, "w": width, "h": height, "xyz.amorgan.blurhash": image_hash},
         "msgtype": "m.image",
         "m.mentions": {},
     }

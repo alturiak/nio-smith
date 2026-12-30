@@ -107,6 +107,10 @@ async def call(request: Awaitable[T]) -> T:
         return await request
     except smith_matrix.RequestError as err:
         raise converted(err) from err
+    finally:
+        # the request refers to its error, and that to this call: without this, both and all they refer to, e.g. an image, stay
+        # in memory until Python looks for such circles
+        del request
 
 
 class RustBackend(Backend):

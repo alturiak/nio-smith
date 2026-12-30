@@ -157,7 +157,8 @@ class BackendHost(Host):
 
     async def fetch_image(self, url: str) -> Any:
         try:
-            return await images.in_thread(images.read, await webfetch.fetch(url))
+            async with images.FETCHES:
+                return await images.read(await webfetch.fetch(url))
         except Exception as err:
             logger.debug(f"Could not fetch an image from {url}: {err!r}")
             return None

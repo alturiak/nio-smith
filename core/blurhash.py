@@ -11,6 +11,8 @@ from PIL import Image
 BASE83: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~"
 # the hash only describes a few colour gradients, a small image gives practically the same result much faster
 MAX_SIZE: int = 64
+# large images are made smaller in two steps, the first without a copy of all pixels in RGB, which could take 200 MB
+FIRST_SIZE: int = 1024
 
 # linear intensity of each sRGB channel value
 _SRGB_TO_LINEAR: list[float] = [v / 255 / 12.92 if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in range(256)]
@@ -42,6 +44,8 @@ def encode(image: Image.Image, x_components: int = 4, y_components: int = 3) -> 
     if not 1 <= x_components <= 9 or not 1 <= y_components <= 9:
         raise ValueError("BlurHash needs between 1 and 9 components in each direction")
 
+    if max(image.size) > FIRST_SIZE:
+        image = image.resize((min(image.width, FIRST_SIZE), min(image.height, FIRST_SIZE)), Image.Resampling.NEAREST)
     image = image.convert("RGB")
     image.thumbnail((MAX_SIZE, MAX_SIZE))
     width, height = image.size
