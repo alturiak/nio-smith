@@ -51,6 +51,8 @@ const OAUTH_CLIENT_FILE: &str = "oauth_client.json";
 const CLIENT_URI: &str = "https://code.pack.rocks/alturiak/nio-smith";
 /// timeout of requests made without the SDK
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The largest profile the Matrix specification allows
+const MAX_PROFILE_BYTES: usize = 64 * 1024;
 /// the endpoints of room summaries: the specification's (v1.15) and the one servers have offered before
 const SUMMARY_ENDPOINTS: [&str; 2] = ["/_matrix/client/v1/room_summary/", "/_matrix/client/unstable/im.nheko.summary/summary/"];
 
@@ -166,6 +168,11 @@ impl Inner {
 
     /// A request the SDK has no method for, with the bot's access token, without retries
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> PyResult<Value> {
+        self.request_limited(method, path, body, usize::MAX).await
+    }
+
+    /// A request whose answer may come from another server: it fails if the answer has more than `max_bytes`, unpacked
+    async fn request_limited(&self, method: Method, path: &str, body: Option<Value>, max_bytes: usize) -> PyResult<Value> {
         let token = self.sdk.access_token().ok_or_else(|| error("not logged in"))?;
         let url = format!("{}{}", self.sdk.homeserver().as_str().trim_end_matches('/'), path);
         let mut request = self.http.request(method.clone(), &url).bearer_auth(token).timeout(REQUEST_TIMEOUT);
@@ -173,7 +180,7 @@ impl Inner {
             request = request.header("Content-Type", "application/json").body(body.to_string());
         }
         let context = format!("{method} {path}");
-        let response = request
+        let mut response = request
             .send()
             .await
             .map_err(|e| ConnectionError::new_err((format!("{context}: {e}"), None::<u16>, None::<String>, None::<u64>)))?;
@@ -184,15 +191,23 @@ impl Inner {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<f64>().ok())
             .map(|seconds| (seconds * 1000.0) as u64);
-        let text = response
-            .text()
+        let mut data: Vec<u8> = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|e| ConnectionError::new_err((format!("{context}: {e}"), Some(status), None::<String>, None::<u64>)))?;
+            .map_err(|e| ConnectionError::new_err((format!("{context}: {e}"), Some(status), None::<String>, None::<u64>)))?
+        {
+            if chunk.len() > max_bytes - data.len() {
+                return Err(error(format!("{context}: the answer has more than {max_bytes} bytes")));
+            }
+            data.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&data);
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if status >= 400 {
             let errcode = value.get("errcode").and_then(Value::as_str).map(str::to_owned);
             let retry = retry_header.or_else(|| value.get("retry_after_ms").and_then(Value::as_u64));
-            let detail = value.get("error").and_then(Value::as_str).unwrap_or(text.as_str());
+            let detail = value.get("error").and_then(Value::as_str).unwrap_or(&text);
             return Err(RequestError::new_err((
                 format!("{context}: {status} {} {detail}", errcode.clone().unwrap_or_default()),
                 Some(status),
@@ -801,11 +816,22 @@ impl Client {
         })
     }
 
-    /// A user's global profile: {"displayname", "avatar_url"}
+    /// A user's global profile: {"displayname", "avatar_url"}, those that are text. Nothing else of it, as the homeserver passes
+    /// on whatever another one answers
     fn profile<'py>(&self, py: Python<'py>, user_id: String) -> PyResult<Bound<'py, PyAny>> {
         run!(self, py, |inner| {
             let path = format!("/_matrix/client/v3/profile/{}", encode(&user_id));
-            Ok(Json(inner.request(Method::GET, &path, None).await?))
+            let response = inner.request_limited(Method::GET, &path, None, MAX_PROFILE_BYTES).await?;
+            let known: serde_json::Map<String, Value> = ["displayname", "avatar_url"]
+                .into_iter()
+                .filter_map(|field| {
+                    response
+                        .get(field)
+                        .filter(|value| value.is_string())
+                        .map(|value| (field.to_owned(), value.clone()))
+                })
+                .collect();
+            Ok(Json(Value::Object(known)))
         })
     }
 
