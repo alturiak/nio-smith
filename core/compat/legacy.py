@@ -156,7 +156,7 @@ class LegacyPlugin(LoadedPlugin):
             return
         try:
             await timer.method(self.__client)
-        except Exception:
+        except (Exception, SystemExit):
             self.__retries[timer.name] = time.time() + MAX_SLEEP.total_seconds()
             raise
         self.__retries.pop(timer.name, None)
