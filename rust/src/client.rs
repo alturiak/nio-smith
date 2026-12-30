@@ -13,7 +13,7 @@ use matrix_sdk::{
     },
     config::{RequestConfig, SyncSettings},
     encryption::{BackupDownloadStrategy, EncryptionSettings},
-    room::{IncludeRelations, RelationsOptions, Room},
+    room::{IncludeRelations, RelationsOptions, Room, RoomMember},
     ruma::{
         OwnedDeviceId, OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, RoomId, UserId,
         api::{Direction, client::uiaa},
@@ -86,7 +86,7 @@ fn user(user_id: &str) -> PyResult<matrix_sdk::ruma::OwnedUserId> {
 }
 
 /// The display name of a member as clients show it, with their user id if another member has the same name
-fn shown_name(member: &matrix_sdk::room::RoomMember) -> String {
+fn shown_name(member: &RoomMember) -> String {
     match member.display_name() {
         Some(name) if member.name_ambiguous() => format!("{name} ({})", member.user_id()),
         Some(name) => name.to_owned(),
@@ -94,9 +94,28 @@ fn shown_name(member: &matrix_sdk::room::RoomMember) -> String {
     }
 }
 
+/// The joined and invited members of a room from the store. Versions up to 1.0.0 stored member events the SDK can't read
+/// back. Whoever left with one still counts as a member in such a store, also for the keys of encrypted rooms: get the
+/// members from the homeserver again
+async fn members(room: &Room) -> Vec<RoomMember> {
+    let active = RoomMemberships::JOIN | RoomMemberships::INVITE;
+    let err = match room.members_no_sync(active).await {
+        Ok(members) => return members,
+        Err(err) => err,
+    };
+    let room_id = room.room_id();
+    log::warn!(target: "smith_matrix::client", "Requesting the members of {room_id} again, the stored ones can't be read: {err}");
+    // if the request fails now, the SDK repeats it before it encrypts something for the room
+    room.mark_members_missing();
+    room.members(active).await.unwrap_or_else(|err| {
+        log::warn!(target: "smith_matrix::client", "Could not get the members of {room_id}: {err}");
+        Vec::new()
+    })
+}
+
 /// A joined room as the bot knows it from its store, see core.backend.RoomInfo
 async fn snapshot(room: &Room) -> Value {
-    let members = room.members_no_sync(RoomMemberships::JOIN | RoomMemberships::INVITE).await.unwrap_or_default();
+    let members = members(room).await;
     let mut users = serde_json::Map::new();
     for member in &members {
         users.insert(member.user_id().to_string(), json!([member.membership().to_string(), shown_name(member)]));
