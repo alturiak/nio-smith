@@ -60,7 +60,8 @@ resolution of the connection itself, and up to a maximum size.
 #### `core/images.py`
 
 Reads images from the web and writes those the bot sends, one after another in a thread of its own, so that the bot goes on
-meanwhile. Images which are too large or take too long to read are refused.
+meanwhile. Images which are too large or take too long to read are refused. What all of them take together is limited, others
+wait.
 
 #### `core/legacydata.py`
 

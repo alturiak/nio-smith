@@ -243,7 +243,7 @@ async def test_images_taking_long() -> None:
 
     async def outcome(data: bytes) -> str:
         try:
-            return (await images.in_thread(images.read, data)).format
+            return (await images.read(data)).format
         except Exception as err:
             return str(err)
 
@@ -271,7 +271,7 @@ async def test_images_taking_long() -> None:
     entries: bytes = b"".join(struct.pack("<HHLL", 0x8000 + number, 2, 100, 0xFFFFFF00) for number in range(500))
     logged: int = len(log.logged)
     broken: bytes = exif(1, b"II*\0" + struct.pack("<LH", 8, 500) + entries + bytes(4))
-    image = await images.in_thread(images.read, broken)
+    image = await images.read(broken)
     await images.in_thread(image.getexif)
     check("broken EXIF entries don't fill the log", len(log.logged) == logged, len(log.logged) - logged)
 
@@ -291,6 +291,52 @@ async def test_images_taking_long() -> None:
         check("images of many pieces are refused", "too long" in await outcome(jpeg[:2] + b"\xff\xfe\x00\x02" * 1000 + jpeg[2:]))
     finally:
         images.MAX_SECONDS, images.MAX_READS = limits_before
+
+
+async def test_images_memory() -> None:
+    """Images wait for others to be let go of, so that they don't fill the memory (core/images.py)"""
+
+    def picture(kind: str, size: int, **options) -> bytes:
+        buffer = io.BytesIO()
+        Image.new("RGB", (size, size)).save(buffer, kind, **options)
+        return buffer.getvalue()
+
+    async def outcome(data: bytes) -> str:
+        try:
+            return (await images.read(data)).format
+        except Exception as err:
+            return str(err)
+
+    # an error of the test before may still refer to an image for a moment
+    await asyncio.sleep(0.1)
+    gc.collect()
+    check("no memory is taken at first", images.MEMORY.used == 0, images.MEMORY.used)
+    check("a WebP of 50 million pixels is refused", "memory" in await outcome(picture("WEBP", 7000, method=0)))
+    animated: bytes = picture("WEBP", 100, save_all=True, append_images=[Image.new("RGB", (100, 100), "red")])
+    check("the pictures of an animated image can be read", (await images.read(animated)).n_frames == 2)
+
+    data: bytes = picture("PNG", 1000)
+    before: tuple[int, float] = images.MAX_MEMORY, images.MAX_WAIT
+    images.MAX_MEMORY, images.MAX_WAIT = 10_000_000, 0.3
+    try:
+        held: list = [await images.read(data), await images.read(data)]
+        check("the memory of images is counted", images.MEMORY.used == 2 * (4_000_000 + len(data)), images.MEMORY.used)
+        check("images are refused if others aren't let go of", "others" in await outcome(data))
+        images.MAX_WAIT = 10
+        waiting: asyncio.Task = asyncio.create_task(outcome(data))
+        await asyncio.sleep(0.2)
+        check("images wait for others", not waiting.done())
+        await asyncio.to_thread(held.pop)
+        check("and are read then", await waiting == "PNG", waiting.result())
+        waiting = asyncio.create_task(outcome(picture("PNG", 1200)))
+        await asyncio.sleep(0.2)
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        check("damaged images are refused", "PNG" != await outcome(data[: len(data) // 2]))
+        held.clear()
+        check("all memory is given back", images.MEMORY.used == 0, images.MEMORY.used)
+    finally:
+        images.MAX_MEMORY, images.MAX_WAIT = before
 
 
 # --- data of the old plugin interface (core/legacydata.py)
@@ -1278,6 +1324,7 @@ async def main() -> None:
     await test_webfetch()
     await test_image_formats()
     await test_images_taking_long()
+    await test_images_memory()
     test_legacydata()
     test_limits()
     test_files()

@@ -160,8 +160,11 @@ the bot post links, images and formatting of their choice.
 - `user_link(user_id, text)` links a user with another text than their display name, `User.link()` and `Member.link()` with
   their display name. Only these links mention users: a link to matrix.to written any other way is only a link.
 
-`await ctx.fetch_image(url)` only fetches from public addresses, and up to 20 MiB. If a plugin fetches addresses users decide
-about itself, it has to make sure of that, see `PublicResolver` in the plugin rss.
+`await ctx.fetch_image(url)` only fetches from public addresses, up to 20 MiB and 50 million pixels (WebP: 31 million, GIF,
+animated PNG and CMYK JPEG: 41 million), and within 30 seconds. The images fetched by all plugins together may take 520 MB of
+memory: more of them wait until others are sent or no longer used, for up to a minute, then it's `None`. So don't keep images
+longer than needed. If a plugin fetches addresses users decide about itself, it has to make sure of that, see `PublicResolver`
+in the plugin rss.
 
 ### Messages showing items
 
