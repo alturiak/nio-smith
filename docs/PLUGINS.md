@@ -240,7 +240,7 @@ await ctx.data.set("feeds", feeds)
 - `await get(key, default)` returns a copy: changing it changes nothing stored. `await set(key, value)`,
   `await delete(key)`, `await keys()`.
 - Values are what JSON can hold: dictionaries with strings as keys, lists, strings, numbers, booleans, None. Tuples are
-  read back as lists. Anything else raises a `TypeError`.
+  read back as lists. Anything else raises a `TypeError`, as do lists and dictionaries nested more than 100 levels deep.
 - Changes are written right away. `async with ctx.data.transaction():` writes several changes at once at its end, and
   restores all values if the block raises an exception.
 - `await ctx.data.backup()` keeps a copy of the data, e.g. before changing much of it.

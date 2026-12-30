@@ -1,7 +1,6 @@
 """The data plugins store, kept as JSON by the bot"""
 
 import contextlib
-import copy
 import json
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -29,17 +28,32 @@ class DataStore(ABC):
         """
 
 
+# lists and dictionaries within each other a value may have, far below what Python can write, read, compare and copy
+MAX_DEPTH: int = 100
+
+
+def depth_within(value: Any, limit: int) -> bool:
+    """:return: whether lists and dictionaries are nested at most limit levels deep"""
+
+    if not isinstance(value, (dict, list)):
+        return True
+    return limit > 0 and all(depth_within(item, limit - 1) for item in (value.values() if isinstance(value, dict) else value))
+
+
 def normalised(key: str, value: Any) -> Any:
     """
     A value as it's read back from JSON: tuples become lists, keys of dictionaries strings
 
-    :raises TypeError: if it can't be stored as JSON
+    :raises TypeError: if it can't be stored as JSON, or is nested too deep
     """
 
     try:
-        return json.loads(json.dumps(value))
-    except (TypeError, ValueError) as err:
+        value = json.loads(json.dumps(value))
+    except (TypeError, ValueError, RecursionError) as err:
         raise TypeError(f"Data {key!r} can't be stored as JSON: {err}") from err
+    if not depth_within(value, MAX_DEPTH):
+        raise TypeError(f"Data {key!r} can't be stored, it's nested more than {MAX_DEPTH} levels deep")
+    return value
 
 
 class Data:
@@ -68,7 +82,8 @@ class Data:
         :return: a copy of the value stored under the key, default if there's none. Changing it changes nothing stored
         """
 
-        return copy.deepcopy(self.__values[key]) if key in self.__values else default
+        # not copy.deepcopy(), which fails for values nested deeper than about 450 levels, as versions up to 1.0.0 have stored them
+        return json.loads(json.dumps(self.__values[key])) if key in self.__values else default
 
     async def set(self, key: str, value: Any) -> None:
         """
@@ -121,7 +136,7 @@ class Data:
         :raises OSError: if it couldn't be written
         """
 
-        return self.__store.backup(copy.deepcopy(self.__values))
+        return self.__store.backup(dict(self.__values))
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
@@ -138,7 +153,8 @@ class Data:
             # nested: part of the outer transaction
             yield
             return
-        self.__before = copy.deepcopy(self.__values)
+        # values are only replaced, never changed
+        self.__before = dict(self.__values)
         try:
             yield
         except BaseException:

@@ -82,6 +82,16 @@ TESTER_TIMEOUT: float = 30.0
 HOMESERVER_TIMEOUT: float = 90.0
 # servers checked at the same time
 CONCURRENT_CHECKS: int = 10
+# characters kept of a server's software and version
+MAX_TEXT: int = 100
+
+
+def short_text(value: Any) -> str | None:
+    """:return: a text from a server's answer, cut off at MAX_TEXT characters, None if it isn't text"""
+
+    if not isinstance(value, str):
+        return None
+    return value if len(value) <= MAX_TEXT else value[: MAX_TEXT - 1] + "…"
 
 
 class Server:
@@ -134,6 +144,9 @@ class Server:
         for name, value in values.items():
             if name in cls.TIMES:
                 value = datetime.datetime.fromisoformat(value) if value else None
+            elif name in ("software", "version"):
+                # versions up to 1.0.0 have stored whatever the server answered
+                value = short_text(value)
             setattr(server, name, value)
         if server.last_posted_warning is None:
             server.last_posted_warning = datetime.datetime(1970, 1, 1)
@@ -318,8 +331,8 @@ class Server:
             except FederationError as err:
                 errors.append(f"{format_address(address, port)}: {err}")
                 continue
-            self.software = version.get("name")
-            self.version = version.get("version")
+            self.software = short_text(version.get("name"))
+            self.version = short_text(version.get("version"))
             self.last_alive = datetime.datetime.now()
             self.currently_alive = True
             self.error = None
