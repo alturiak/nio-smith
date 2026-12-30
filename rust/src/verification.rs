@@ -14,7 +14,7 @@ use matrix_sdk::{
     encryption::verification::{SasState, Verification, VerificationRequest, VerificationRequestState},
     room::Room,
     ruma::{
-        OwnedDeviceId, OwnedEventId, OwnedUserId,
+        OwnedDeviceId, OwnedUserId,
         events::{
             key::verification::{VerificationMethod, request::ToDeviceKeyVerificationRequestEvent},
             room::message::{MessageType, OriginalSyncRoomMessageEvent},
@@ -22,12 +22,14 @@ use matrix_sdk::{
     },
 };
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use crate::client::Inner;
 
-/// how often, and how far apart, the SDK is asked for a request it may not have processed yet
-const LOOKUP_ATTEMPTS: u32 = 10;
-const LOOKUP_INTERVAL: Duration = Duration::from_millis(500);
+/// How many requests outside direct chats are refused at once, those to the bot's device apart from those in rooms, and how
+/// long each counts at least. Any others get no answer, so that strangers can't keep the bot busy with refusing.
+const REFUSALS: usize = 4;
+const REFUSAL_TIME: Duration = Duration::from_secs(10);
 
 fn report(inner: &Inner, kind: &str, room_id: &str, user_id: &str, details: Value) {
     let mut value = json!({"kind": kind, "room_id": room_id, "user_id": user_id});
@@ -37,22 +39,17 @@ fn report(inner: &Inner, kind: &str, room_id: &str, user_id: &str, details: Valu
     let _ = inner.reports.send(value);
 }
 
-async fn find_request(client: &SdkClient, user_id: &OwnedUserId, flow_id: &str) -> Option<VerificationRequest> {
-    for _ in 0..LOOKUP_ATTEMPTS {
-        if let Some(request) = client.encryption().get_verification_request(user_id, flow_id).await {
-            return Some(request);
-        }
-        tokio::time::sleep(LOOKUP_INTERVAL).await;
-    }
-    None
-}
-
+/// The handlers run within the sync, which waits for them: they only look for the request, everything else is a task. The
+/// SDK knows it by then, or ignores it, e.g. as it's too old or by a device it doesn't know.
 pub fn register(inner: Arc<Inner>) {
+    let room_requests = Arc::new(Semaphore::new(REFUSALS));
+    let device_requests = Arc::new(Semaphore::new(REFUSALS));
     let room_inner = inner.clone();
     inner
         .sdk
         .add_event_handler(move |event: OriginalSyncRoomMessageEvent, room: Room, client: SdkClient| {
             let inner = room_inner.clone();
+            let slots = room_requests.clone();
             async move {
                 let MessageType::VerificationRequest(content) = &event.content.msgtype else {
                     return;
@@ -61,7 +58,26 @@ pub fn register(inner: Arc<Inner>) {
                 if own_user.as_ref() != Some(&content.to) || Some(&event.sender) == own_user.as_ref() {
                     return;
                 }
-                room_request(inner, client, room, event.sender.clone(), event.event_id.clone(), content.from_device.clone()).await;
+                let (sender, flow_id, device_id) = (event.sender.clone(), event.event_id.clone(), content.from_device.clone());
+                let Some(request) = client.encryption().get_verification_request(&sender, &flow_id).await else {
+                    log::debug!(target: "smith_matrix::verification", "Ignoring the verification request {flow_id} of {sender}, which the SDK doesn't know");
+                    return;
+                };
+                tokio::spawn(async move {
+                    // from the store: at most too few, then room_request() finds out that it isn't a direct chat. Direct chats
+                    // have no limit others could use up: the SDK only allows one verification per user
+                    let known = room
+                        .members_no_sync(RoomMemberships::JOIN | RoomMemberships::INVITE)
+                        .await
+                        .map_or(0, |members| members.len());
+                    if known <= 2 {
+                        room_request(inner, client, room, request, sender, device_id).await;
+                    } else if let Ok(slot) = slots.try_acquire_owned() {
+                        room_request(inner, client, room, request, sender, device_id).await;
+                        tokio::time::sleep(REFUSAL_TIME).await;
+                        drop(slot);
+                    }
+                });
             }
         });
     let device_inner = inner.clone();
@@ -69,23 +85,26 @@ pub fn register(inner: Arc<Inner>) {
         .sdk
         .add_event_handler(move |event: ToDeviceKeyVerificationRequestEvent, client: SdkClient| {
             let inner = device_inner.clone();
+            let slots = device_requests.clone();
             async move {
                 let sender = event.sender.clone();
                 report(&inner, "refused_to_device", "", sender.as_str(), json!({}));
-                if let Some(request) = find_request(&client, &sender, event.content.transaction_id.as_str()).await {
-                    let _ = request.cancel().await;
+                let Some(request) = client.encryption().get_verification_request(&sender, &event.content.transaction_id).await else {
+                    return;
+                };
+                if let Ok(slot) = slots.try_acquire_owned() {
+                    tokio::spawn(async move {
+                        let _ = request.cancel().await;
+                        tokio::time::sleep(REFUSAL_TIME).await;
+                        drop(slot);
+                    });
                 }
             }
         });
 }
 
-async fn room_request(inner: Arc<Inner>, client: SdkClient, room: Room, sender: OwnedUserId, flow_id: OwnedEventId, device_id: OwnedDeviceId) {
+async fn room_request(inner: Arc<Inner>, client: SdkClient, room: Room, request: VerificationRequest, sender: OwnedUserId, device_id: OwnedDeviceId) {
     let room_id = room.room_id().to_string();
-    let Some(request) = find_request(&client, &sender, flow_id.as_str()).await else {
-        // e.g. an old request in the first sync after a restart, which the SDK ignores
-        log::debug!(target: "smith_matrix::verification", "Ignoring the verification request {flow_id} of {sender}, which the SDK doesn't know");
-        return;
-    };
     if request.is_done() || request.is_cancelled() || request.is_passive() {
         return;
     }

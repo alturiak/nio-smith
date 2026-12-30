@@ -418,7 +418,7 @@ bug.
 `.venv/bin/python tests/unit_tests.py` checks parts of the core which don't need homeservers, mostly how they deal with
 malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust, and
 events matrix-rust-sdk can't handle, with the Rust module against a made-up homeserver (fields of the wrong type, numbers canonical JSON
-doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event); and that plugins get their configuration with the replacements of upgraded rooms.
+doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event; verification requests it doesn't know must not hold up the syncs); and that plugins get their configuration with the replacements of upgraded rooms.
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 
 All of them fail on [unexpected errors and warnings](#errors-and-warnings), also on Python's, e.g. about deprecated
@@ -1029,6 +1029,16 @@ clients send it. As the device can't read the bot's encrypted answers, the bot w
   `I can't answer your verification request: this session isn't verified with your other sessions, ...`, and the
   encrypted `m.key.verification.ready`, which `alice-unsigned` can't decrypt. The verification expires after 10 minutes.
 - Check: the unencrypted notice
+
+#### `bot answers at once despite verification requests`
+
+alice sends 4 verification requests to all of the bot's devices and 4 in plain, from a device the bot doesn't know, `ZUUL`. Right
+after them, in main: `!echo Who you gonna call`
+
+- Log: 4 times `core.rust_backend [INFO] Refusing verification by @alice:localhost:8481 outside a direct chat`. Those in plain are
+  only in the module's debug log.
+- Reply: `m.notice` `Who you gonna call`
+- Check: this reply within 5s
 
 #### Emoji verification and changed identities
 

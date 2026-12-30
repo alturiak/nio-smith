@@ -18,6 +18,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import types
 import urllib.parse
 
@@ -655,6 +656,54 @@ async def test_unreadable_member() -> None:
         homeserver.close()
 
 
+async def test_verification_requests() -> None:
+    """Verification requests the SDK doesn't know, e.g. by strangers, must not hold up the syncs"""
+
+    room, plain = "!hal9000:example.org", "!pod:example.org"
+    now = int(time.time() * 1000)
+    request = {"from_device": "MONOLITH", "methods": ["m.sas.v1"]}
+
+    def state(kind: str, content: dict, key: str = "", sender: str = HAL) -> dict:
+        return {"type": kind, "content": content, "sender": sender, "state_key": key, "event_id": f"${kind}{key}", "origin_server_ts": now}
+
+    def message(number: int, content: dict) -> dict:
+        return {"type": "m.room.message", "content": content, "sender": HAL, "event_id": f"$m{number}", "origin_server_ts": now}
+
+    def timeline(events: list, room_id: str, start: list | None = None) -> dict:
+        return {room_id: {"timeline": {"events": events, "limited": False, "prev_batch": "p"}, "state": {"events": start or []}}}
+
+    start = [
+        state("m.room.create", {"creator": HAL, "room_version": "11"}),
+        *(state("m.room.member", {"membership": "join"}, user, user) for user in (HAL, DAVE, BOT)),
+    ]
+    in_room = {"msgtype": "m.key.verification.request", "body": "Open the pod bay doors", "to": BOT, **request}
+    to_device = [
+        {"type": "m.key.verification.request", "sender": HAL, "content": {**request, "transaction_id": f"t{n}", "timestamp": now}} for n in range(3)
+    ]
+    greeting = message(9, {"msgtype": "m.text", "body": "Good morning, Dave"})
+    cases: dict[str, dict] = {
+        "requests to the bot's device": {"to_device": {"events": to_device}},
+        "requests in a room": {"rooms": {"join": timeline([message(n, in_room) for n in range(3)], room)}},
+    }
+    for name, requests in cases.items():
+        first = {"rooms": {"join": timeline([], room, start) | timeline([], plain, start)}}
+        homeserver = FakeHomeserver([first, requests, {"rooms": {"join": timeline([greeting], plain)}}])
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                client = await smith_matrix.Client.open(homeserver.url, folder)
+                await client.login(BOT, "open the pod bay doors", "test")
+                client.start_verification()
+                await client.sync(0)
+                before = time.monotonic()
+                await client.sync(0)
+                result = await client.sync(0)
+                took = time.monotonic() - before
+                check(f"{name}: the bot gets the next message at once", [e["event"] for e in result["events"]] == [greeting] and took < 3, f"{took:.1f}s")
+            finally:
+                client = None
+                homeserver.close()
+
+
 async def main() -> None:
     test_messages()
     await test_captions()
@@ -668,6 +717,7 @@ async def main() -> None:
     await test_backend()
     await test_odd_events()
     await test_unreadable_member()
+    await test_verification_requests()
 
 
 # what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then

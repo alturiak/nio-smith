@@ -51,6 +51,7 @@ from nio import (
     RoomMessageUnknown,
     RoomPutStateResponse,
     RoomSendResponse,
+    ToDeviceMessage,
     UnknownBadEvent,
     WhoamiResponse,
 )
@@ -102,6 +103,8 @@ TEST_TRANSLATE: bool = False
 ADMIN = "admin"
 # the number of commands sent at once to check the rate limit, the most the bot runs for one message
 RATE_LIMIT_BURST = 10
+# verification requests to the bot's device, and as many in a room
+VERIFICATION_REQUESTS = 4
 
 # The errors and warnings the bots log because of the checks and the test environment, everything else fails the checks of
 # their logs: a new check provoking one adds it here
@@ -156,6 +159,8 @@ EXPECTED_IN_TESTS: list[Expected] = [
     ),
     # the SDK waited 5s for the bot's own devices while joining a room, and went on without them
     Expected(r"matrix_sdk_crypto\.store \[WARNING\] The user has a pending `/keys/query` request which did not finish yet, [^\n]* user_id=\"@bot:[^\n]*", 2),
+    # the verification requests from a device the bot doesn't know
+    Expected(r"matrix_sdk_crypto\.verification\.machine \[WARNING\] Could not retrieve the device data for [^\n]*", 2 * VERIFICATION_REQUESTS),
 ]
 # the bots of the login checks, all starts together
 SESSION_ENDED: str = r"(M_UNKNOWN_TOKEN|UnknownToken|invalid_grant)[^\n]*"
@@ -1856,6 +1861,13 @@ async def run(args) -> bool:
         notices = [e for e in events if isinstance(e, RoomMessageNotice) and not getattr(e, "decrypted", False)]
         ok = any(e.body.startswith("I can't answer your verification request") for e in notices)
         check("verification from a device that isn't cross-signed: user told unencrypted", ok, text(events))
+        # requests by a device the bot doesn't know, to its device and in a room, must not keep it from answering others
+        unknown: dict = {"from_device": "ZUUL", "methods": ["m.sas.v1"]}
+        for number in range(VERIFICATION_REQUESTS):
+            details = {**unknown, "transaction_id": f"gozer{number}", "timestamp": int(time.time() * 1000)}
+            await alice.client.to_device(ToDeviceMessage("m.key.verification.request", bot, "*", details))
+            await alice.send(plain, "", content={**request, **unknown})
+        await expect("bot answers at once despite verification requests", alice, main, "echo Who you gonna call", r"Who you gonna call", wait=5)
         await expect("echo in direct chat", carol, dm_carol, "echo dm", r"dm")
         await expect("echo in direct chat from other server", bob, dm_bob, "echo dm bob", r"dm bob", wait=FEDERATION_WAIT)
         await changed_identity(check, alice, carol, main, dm_carol, environment.bot_output, p)
