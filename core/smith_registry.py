@@ -100,6 +100,13 @@ class ScheduledRecord:
     interval: float | None = None
     context: Any = None
 
+    def every(self) -> datetime.timedelta | None:
+        """:return: the time between runs, None if it's run once"""
+        if not self.interval:
+            return None
+        # at least a second, so that it doesn't run without a break; the longest possible one is rounded up to an impossible one as a number
+        return datetime.timedelta(seconds=min(max(self.interval, 1), 86400 * 999999999))
+
     def due(self) -> datetime.datetime:
         return datetime.datetime.fromisoformat(self.next_run)
 

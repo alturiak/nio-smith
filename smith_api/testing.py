@@ -24,7 +24,7 @@ from smith_api.context import ButtonContext, CommandContext, Context, EventConte
 from smith_api.data import Data, DataStore
 from smith_api.errors import MatrixRequestError, UserError
 from smith_api.oldstate import OldState
-from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch
+from smith_api.host import DynamicCommand, Host, ScheduledCall, SendOptions, Watch, later
 from smith_api.plugin import Plugin, resolve
 from smith_api.types import CommandSummary, Edit, Event, Message, PluginSummary, Profile, Reaction, SentMessage
 
@@ -521,7 +521,9 @@ class FakeBot:
             self.scheduled.remove(call)
             if call.interval:
                 self.scheduled.append(
-                    ScheduledCall(handler=call.handler, key=call.key, next_run=call.next_run + call.interval, interval=call.interval, context=call.context)
+                    ScheduledCall(
+                        handler=call.handler, key=call.key, next_run=later(call.next_run, call.interval), interval=call.interval, context=call.context
+                    )
                 )
             await self.__run(TimerContext(self.host, call.context), call.handler)
         return len(due)

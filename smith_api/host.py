@@ -6,7 +6,7 @@ types handed to them: it's the boundary that keeps plugins independent of the Ma
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -86,6 +86,19 @@ class DynamicCommand:
     power_level: int = 0
     room_ids: list[str] = field(default_factory=list)
     context: Any = None
+
+
+# the last time a call can be due, a day before the end of the calendar, so that it exists in all time zones
+LATEST: datetime = datetime(9999, 12, 30, tzinfo=UTC)
+
+
+def later(when: datetime, interval: timedelta) -> datetime:
+    """The time an interval after another, LATEST if the calendar ends before"""
+
+    try:
+        return min(when + interval, LATEST)
+    except OverflowError:
+        return LATEST
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -296,7 +296,8 @@ ctx.schedule.scheduled(reminder)
 ```
 
 Times without a time zone are in the bot's time zone. Scheduling a handler with the same key again replaces the call. The
-handler gets a `TimerContext` with the call's context as `ctx.context`.
+handler gets a `TimerContext` with the call's context as `ctx.context`. Calls run at most once a second, and one whose next
+run would be after the year 9999 only runs once. If users may choose the interval, refuse those which make no sense.
 
 ## Dynamic registrations
 
