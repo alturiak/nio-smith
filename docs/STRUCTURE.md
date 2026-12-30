@@ -70,7 +70,8 @@ users whose identity has changed (`changed_identities.json`).
 #### `core/homeserver.py`
 
 Checks before the client is opened that the session in the store is from the homeserver at `matrix.homeserver_url`, so that
-no other one gets it. The addresses used with the session are in `homeserver.json`, next to it.
+no other one gets it. The addresses used with the session are in `homeserver.json`, next to it. Warns if the address redirects to
+another one, which matrix-rust-sdk follows, also with the password.
 
 #### `core/events.py`
 

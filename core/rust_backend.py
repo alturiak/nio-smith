@@ -157,6 +157,7 @@ class RustBackend(Backend):
         self.__run_in_background(self.__forward_logs())
         config = self.__config
         # before opening the client, which sends the session's access token to matrix.homeserver_url
+        await homeserver.warn_about_redirects(config.homeserver_url)
         if not os.path.exists(os.path.join(self.store_path, "session.json")):
             homeserver.forget(self.store_path)
         elif session_user := self.__session_user():

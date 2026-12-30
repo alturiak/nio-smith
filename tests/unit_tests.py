@@ -12,6 +12,7 @@ import http.server
 import io
 import itertools
 import json
+import logging
 import os
 import sqlite3
 import stat
@@ -500,6 +501,9 @@ class FakeHomeserver:
         # path, Authorization and content of all requests
         self.requests: list[tuple[str, str | None, str]] = []
         requests = self.requests
+        # where to redirect all requests to: an address, "" for another path of the same one, None: nowhere
+        self.redirect: str | None = None
+        homeserver = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -508,6 +512,12 @@ class FakeHomeserver:
                 content = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(errors="replace")
                 requests.append((self.path, self.headers.get("Authorization"), content))
                 url = urllib.parse.urlsplit(self.path)
+                if homeserver.redirect is not None and not url.path.startswith("/moved"):
+                    self.send_response(307)
+                    self.send_header("Location", f"{homeserver.redirect}/moved{self.path}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 status, body = 200, {}
                 if url.path.endswith("/versions"):
                     body = {"versions": ["v1.1", "v1.11", "v1.12"]}
@@ -687,9 +697,7 @@ async def test_verification_requests() -> None:
         *(state("m.room.member", {"membership": "join"}, user, user) for user in (HAL, DAVE, BOT)),
     ]
     in_room = {"msgtype": "m.key.verification.request", "body": "Open the pod bay doors", "to": BOT, **request}
-    to_device = [
-        {"type": "m.key.verification.request", "sender": HAL, "content": {**request, "transaction_id": f"t{n}", "timestamp": now}} for n in range(3)
-    ]
+    to_device = [{"type": "m.key.verification.request", "sender": HAL, "content": {**request, "transaction_id": f"t{n}", "timestamp": now}} for n in range(3)]
     greeting = message(9, {"msgtype": "m.text", "body": "Good morning, Dave"})
     cases: dict[str, dict] = {
         "requests to the bot's device": {"to_device": {"events": to_device}},
@@ -718,6 +726,10 @@ async def test_other_homeserver() -> None:
     """The session in the store is only for the homeserver it's from"""
 
     old = FakeHomeserver([{}], name="example.org")
+    warnings: list[str] = []
+    collect = logging.Handler()
+    collect.emit = lambda record: warnings.append(record.getMessage())
+    logging.getLogger("core.homeserver").addHandler(collect)
     session = "Bearer pod bay doors"
     host = "http://localhost:{}"
 
@@ -781,6 +793,18 @@ async def test_other_homeserver() -> None:
             await opened(folder, old.url)
             check(f"{name}: addresses forgotten without a session", not os.path.exists(os.path.join(path, "homeserver.json")))
         new.close()
+
+    new = FakeHomeserver([{}])
+    check("no warning without a redirect", not warnings, warnings)
+    for target, name in {new.url: "to another address", "": "to another path of the same address"}.items():
+        old.redirect = target
+        warnings.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            await opened(folder, old.url)
+        warned = len(warnings) == 1 and f"matrix.homeserver_url redirects to {target}, " in warnings[0]
+        check(f"redirect {name}: {'warning naming it' if target else 'no warning'}", warned if target else not warnings, warnings)
+    logging.getLogger("core.homeserver").removeHandler(collect)
+    new.close()
     old.close()
 
 
@@ -805,6 +829,7 @@ async def main() -> None:
 # what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then
 DIRECT_CHAT_LIMIT: str = r"they have 2 direct chats with the bot \(limits\.direct_chats_per_user\)"
 EXPECTED: list[Expected] = [
+    Expected(r"core\.homeserver \[WARNING\] matrix\.homeserver_url redirects to http://127\.0\.0\.1:\d+, [^\n]*"),
     Expected(r"core\.messages \[WARNING\] Not converting a text of (42000|69000) characters from Markdown, the limit is 10000", 2),
     Expected(r"py\.warnings \[WARNING\] \S+: DeprecationWarning: keys will default to True in jsonpickle 5\.0\.0\n[^\n]*jsonpickle\.(en|de)code\([^\n]*", 3),
     Expected(r"core\.callbacks \[WARNING\] Leaving !dm due to unauthorised invite, it is not a direct chat \(3 joined or invited members\)\."),

@@ -19,6 +19,7 @@ For all of them:
   - [Who can use the bot](#who-can-use-the-bot)
   - [Verifying the bot](#verifying-the-bot)
   - [Homeservers using OAuth 2.0](#homeservers-using-oauth-20)
+  - [The homeserver's address](#the-homeservers-address)
   - [Moving to another homeserver](#moving-to-another-homeserver)
   - [Configuration and data folders](#configuration-and-data-folders)
 - [Upgrade paths](#upgrade-paths): which releases to run in between when coming from an older one
@@ -448,6 +449,17 @@ container's own, and there's no `curl` in it. Open the copied address with Pytho
 docker exec nio-smith python -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1])" '<address>'
 ```
 Everything else is as with a device code.
+
+### The homeserver's address
+`matrix.homeserver_url` has to be the homeserver's own address with `https://`: the `base_url` in
+`https://<server name>/.well-known/matrix/client`, if there is such a file. It mustn't redirect to another address: the bot
+follows redirects, so whoever runs the server they lead to, or reads an unencrypted connection to it, may get the bot's
+password and messages. The bot checks this when it starts, and logs a warning naming the address it's redirected to. It
+doesn't notice an address that starts to redirect later. To check it by hand, look for a `Location` in the output of
+`curl -I https://<address>/_matrix/client/versions`.
+
+If the bot has used an address redirecting to a server you don't trust, or to `http://`, change its password and log out all
+its sessions.
 
 ### Moving to another homeserver
 The bot's store (`storage.store_filepath`) belongs to its account on the homeserver it was created with: it has the session
