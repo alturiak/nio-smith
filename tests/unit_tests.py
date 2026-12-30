@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import datetime
 import gc
+import gzip
 import http.server
 import io
 import itertools
@@ -1013,6 +1014,8 @@ class FakeHomeserver:
         requests = self.requests
         # where to redirect all requests to: an address, "" for another path of the same one, None: nowhere
         self.redirect: str | None = None
+        # users' profiles: status and content, always packed, as it's then the unpacked size that counts
+        self.profiles: dict[str, tuple[int, dict]] = {}
         homeserver = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -1045,10 +1048,15 @@ class FakeHomeserver:
                     body = {"device_keys": {}}
                 elif url.path.endswith("/members") and members is not None:
                     body = {"chunk": members}
+                elif (user := urllib.parse.unquote(url.path.rsplit("/", 1)[1])) in homeserver.profiles:
+                    status, body = homeserver.profiles[user]
                 else:
                     status, body = 404, {"errcode": "M_NOT_FOUND", "error": "Not found"}
                 data = json.dumps(body).encode()
                 self.send_response(status)
+                if "/profile/" in url.path and "gzip" in self.headers.get("Accept-Encoding", ""):
+                    data = gzip.compress(data)
+                    self.send_header("Content-Encoding", "gzip")
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -1143,6 +1151,42 @@ async def test_odd_events() -> None:
             finally:
                 client = None
                 homeserver.close()
+
+
+async def test_profiles() -> None:
+    """Profiles come from any homeserver: large ones are refused, and only the name and the picture are used"""
+
+    homeserver = FakeHomeserver([])
+    fine: dict = {"displayname": "Dave", "avatar_url": "mxc://example.org/dave"}
+    homeserver.profiles = {
+        DAVE: (200, fine | {"org.example.log": ["Open the pod bay doors"] * 100}),
+        HAL: (200, {"displayname": ["HAL"], "avatar_url": 9000}),
+        "@large:example.org": (200, fine | {"org.example.log": ["Open the pod bay doors"] * 10_000}),
+        "@failed:example.org": (502, {"errcode": "M_UNKNOWN", "error": "Daisy, Daisy " * 10_000}),
+        "@name:example.org": (200, {"displayname": "x" * 100_000}),
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            client = await smith_matrix.Client.open(homeserver.url, folder)
+            await client.login(BOT, "open the pod bay doors", "test")
+            profile = await client.profile(DAVE)
+            check("profiles only have the name and the picture", profile == fine, profile)
+            profile = await client.profile(HAL)
+            check("a name and a picture that aren't text are left out", profile == {}, profile)
+            for user in ("@large:example.org", "@failed:example.org", "@name:example.org"):
+                try:
+                    result = f"{len(str(await client.profile(user)))} characters"
+                except smith_matrix.RequestError as err:
+                    result = str(err.args[0])
+                check(f"large profiles are refused: {user}", result.endswith("more than 65536 bytes"), result[:200])
+            try:
+                result = str(await client.profile("@frank:example.org"))
+            except smith_matrix.RequestError as err:
+                result = str(err.args[1:3])
+            check("a missing profile is still an error with its status", result == "(404, 'M_NOT_FOUND')", result)
+        finally:
+            client = None
+            homeserver.close()
 
 
 async def test_unreadable_member() -> None:
@@ -1339,6 +1383,7 @@ async def main() -> None:
     # before those whose warnings of the module aren't expected, as only this one logs what the module does
     await test_other_homeserver()
     await test_odd_events()
+    await test_profiles()
     await test_unreadable_member()
     await test_verification_requests()
 
