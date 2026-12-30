@@ -1,6 +1,7 @@
 """
-Checks of the federation_status plugin's signature check of server keys (/_matrix/key/v2/server), without a homeserver:
-keys signed with a generated Ed25519 key, then changed in the ways a broken or forged answer would be.
+Checks of the federation_status plugin without a homeserver: its signature check of server keys (/_matrix/key/v2/server),
+with keys signed with a generated Ed25519 key, then changed in the ways a broken or forged answer would be, and what it
+keeps of a server's name and version.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/federation_status/tests/test_federation_status.py
@@ -8,6 +9,7 @@ Run from nio-smith's repository, with the bot's virtualenv:
 Exits with 1 if any check failed.
 """
 
+import asyncio
 import base64
 import copy
 import os
@@ -22,7 +24,8 @@ sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
 from expected_log import LogWatch  # noqa: E402
-from federation_status.federation_status import canonical_json, keys_signed  # noqa: E402
+from federation_status import federation_status  # noqa: E402
+from federation_status.federation_status import MAX_TEXT, Resolved, Server, canonical_json, keys_signed  # noqa: E402
 
 SERVER = "aperture-science.example"
 KEY_ID = "ed25519:glados"
@@ -55,6 +58,48 @@ def signed_keys(private_key: Ed25519PrivateKey, key_id: str = KEY_ID, server: st
     }
     keys["signatures"] = {server: {key_id: unpadded_base64(private_key.sign(canonical_json(keys)))}}
     return keys
+
+
+def checked(name: Any, version: Any) -> Server:
+    """:return: a server checked while it answers with this name and version, the requests replaced"""
+
+    async def resolve_server_name(*_) -> Resolved:
+        return Resolved([(SERVER, 8448)], SERVER, SERVER)
+
+    async def resolve_addresses(*_) -> list[tuple[str, int]]:
+        return [("203.0.113.1", 8448)]
+
+    async def certificate_expiry(*_) -> None:
+        return None
+
+    async def query_server(*_) -> dict[str, Any]:
+        return {"name": name, "version": version}
+
+    replaced = (resolve_server_name, resolve_addresses, certificate_expiry, query_server)
+    before = {function.__name__: getattr(federation_status, function.__name__) for function in replaced}
+    vars(federation_status).update({function.__name__: function for function in replaced})
+    try:
+        server = Server(SERVER)
+        asyncio.run(server.local_test(None))
+    finally:
+        vars(federation_status).update(before)
+    return server
+
+
+def check_versions() -> None:
+    server = checked("Synapse", "1.140.0")
+    check("name and version are kept", (server.software, server.version, server.currently_alive) == ("Synapse", "1.140.0", True))
+    nested: list = []
+    for _ in range(600):
+        nested = [nested]
+    for value in (nested, {"a": nested}, 42, None):
+        server = checked(value, value)
+        check(f"{type(value).__name__} as name and version isn't kept", (server.software, server.version, server.currently_alive) == (None, None, True))
+    server = checked("a" * 3_000_000, "1" * (MAX_TEXT + 1))
+    check("a long name and version are cut off", (len(server.software), len(server.version)) == (MAX_TEXT, MAX_TEXT))
+    # as stored by 1.0.0
+    server = Server.from_dict(Server(SERVER).to_dict() | {"software": nested, "version": "1" * 3_000_000})
+    check("the same goes for a name and version stored before", server.software is None and len(server.version) == MAX_TEXT)
 
 
 def main() -> None:
@@ -103,6 +148,8 @@ def main() -> None:
     two_keys = signed_keys(second_key, key_id="ed25519:wheatley")
     two_keys["signatures"][SERVER][KEY_ID] = "AAAA"
     check("one valid signature among broken ones is enough", keys_signed(two_keys, SERVER))
+
+    check_versions()
 
     unexpected = log.unexpected()
     check("no unexpected errors or warnings", not unexpected)

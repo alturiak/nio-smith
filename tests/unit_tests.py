@@ -594,6 +594,65 @@ def member(sender: str, membership: str = "invite", **content) -> dict:
     return {"type": "m.room.member", "state_key": BOT, "sender": sender, "content": {"membership": membership, **content}}
 
 
+async def test_nested_data() -> None:
+    """Values nested too deep must not be stored, and those stored by versions up to 1.0.0 must not keep a plugin from its data"""
+
+    from core.smith_data import JsonFileStore
+    from smith_api.data import MAX_DEPTH, Data
+
+    def nested(depth: int, kind: type = list) -> list | dict:
+        value: list | dict = kind()
+        for _ in range(depth - 1):
+            value = [value] if kind is list else {"a": value}
+        return value
+
+    with tempfile.TemporaryDirectory() as folder:
+        filename: str = os.path.join(folder, "vasquez.json")
+        store = JsonFileStore(Plugin("vasquez", category="test", description=""), filename)
+        for kind in (list, dict):
+            for depth in (MAX_DEPTH + 1, 600, 20_000):
+                data = Data(store, await store.load())
+                result: str = "stored"
+                try:
+                    await data.set("drake", nested(depth, kind))
+                except (TypeError, RecursionError) as err:
+                    result = type(err).__name__
+                check(f"a {kind.__name__} nested {depth} levels deep isn't stored", (result, os.path.exists(filename)) == ("TypeError", False), result)
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(filename)
+        data = Data(store, await store.load())
+        await data.set("drake", nested(MAX_DEPTH))
+        check(f"a list nested {MAX_DEPTH} levels deep is", await data.get("drake") == nested(MAX_DEPTH))
+
+        # as stored by 1.0.0
+        with open(filename, "w") as file:
+            json.dump({"format": "smith_api", "version": 1, "data": {"drake": nested(600), "hudson": {"ammo": [95]}}}, file)
+        data = Data(store, await store.load())
+        try:
+            check("a deeply nested value stored before can be read", str(await data.get("drake")) == str(nested(600)))
+        except RecursionError as err:
+            check("a deeply nested value stored before can be read", False, err)
+        try:
+            async with data.transaction():
+                await data.set("hudson", {"ammo": [94]})
+            check("other values can be changed beside it", (await store.load())["hudson"] == {"ammo": [94]})
+        except RecursionError as err:
+            check("other values can be changed beside it", False, err)
+        await data.set("hudson", {"ammo": [94]})
+        await data.set("drake", None)
+        check("it can be replaced", (await store.load())["drake"] is None)
+
+        hudson: dict = await data.get("hudson")
+        hudson["ammo"].append(1)
+        check("changing a value read changes nothing stored", await data.get("hudson") == {"ammo": [94]})
+        with contextlib.suppress(ValueError):
+            async with data.transaction():
+                await data.set("hudson", None)
+                await data.set("gorman", 1)
+                raise ValueError
+        check("a transaction that fails restores all values", (await data.get("hudson"), await data.keys()) == ({"ammo": [94]}, ["drake", "hudson"]))
+
+
 async def test_backend() -> None:
     calls: list = []
 
@@ -1087,6 +1146,7 @@ async def main() -> None:
     test_upgraded_rooms_in_config()
     await test_exiting_plugins()
     await test_intervals()
+    await test_nested_data()
     await test_backend()
     await test_ended_session()
     # before those whose warnings of the module aren't expected, as only this one logs what the module does
