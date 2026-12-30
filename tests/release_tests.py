@@ -126,7 +126,9 @@ EXPECTED_AT_START: list[Expected] = [
     Expected(r"plugins\.federation_status \[WARNING\] Connection to federation tester failed: Cannot connect to host 127\.0\.0\.1:[^\n]*", None),
 ]
 # during the tests
-FORBIDDEN: str = r"Could not send m\.room\.message to \S+: the server returned an error: \[403 / M_FORBIDDEN\] You don't have permission to post that to the room\."
+FORBIDDEN: str = (
+    r"Could not send m\.room\.message to \S+: the server returned an error: \[403 / M_FORBIDDEN\] You don't have permission to post that to the room\."
+)
 EXPECTED_IN_TESTS: list[Expected] = [
     # the plugin which tries to exit the bot
     Expected(r"core\.smith_runtime \[ERROR\] Plugin nostromo failed to handle command selfdestruct:\nTraceback .*\nSystemExit"),
@@ -198,7 +200,9 @@ EXPECTED_IN_OAUTH_LOGIN: list[Expected] = [
     Expected(r"core\.rust_backend \[ERROR\] The login of the bot as \S+ has been denied"),
     Expected(rf"core\.rust_backend \[ERROR\] The login was approved as @{testenv.WRONG_ACCOUNT}:\S+, not as [^\n]*"),
     # MAS has no HTTPS in the test environment
-    Expected(rf"smith_matrix\.client \[WARNING\] Could not end the session of @{testenv.WRONG_ACCOUNT}:[^\n]* Scheme for revocation endpoint URL must be HTTPS"),
+    Expected(
+        rf"smith_matrix\.client \[WARNING\] Could not end the session of @{testenv.WRONG_ACCOUNT}:[^\n]* Scheme for revocation endpoint URL must be HTTPS"
+    ),
     Expected(rf"matrix_sdk\.authentication\.oauth \[WARNING\] error refreshing an OAuth 2\.0 token: [^\n]*{SESSION_ENDED}", None),
     Expected(rf"matrix_sdk\.client\.futures \[ERROR\] Token refresh: the refresh token was rejected: [^\n]*{SESSION_ENDED}", None),
     # the client the OAuth 2.0 server doesn't know
@@ -1958,6 +1962,10 @@ async def run(args) -> bool:
         await expect("bot survives a plugin exiting in a command", alice, main, "echo Ripley", r"^Ripley$")
         await alice.send(main, f"{p}scuttle")
         await expect("bot survives a plugin exiting in a task of its own", alice, main, "echo Jones", r"^Jones$")
+        # a call at an interval ending after the year 9999 only runs once
+        await alice.send(main, f"{p}hypersleep 3000000")
+        await asyncio.sleep(3)
+        await expect("interval ending after the year 9999: call runs once", alice, main, "breakfast", r"^Woken up: 1$")
 
         # anyone can send events with fields of the wrong type, the bot has to survive them
         for body in (5, ["x"], {"x": 1}):

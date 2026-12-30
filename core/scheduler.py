@@ -13,10 +13,15 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from smith_api.host import later
+
 logger = logging.getLogger(__name__)
 
 # how long the scheduler sleeps at most, also how often it runs its housekeeping (expiring watches and hooks)
 MAX_SLEEP: datetime.timedelta = datetime.timedelta(seconds=30)
+
+# how often a job may be started in a row though its next run isn't later than its last
+MAX_AGAIN: int = 10
 
 WEEKDAYS: list[str] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
@@ -102,7 +107,7 @@ class Interval(Schedule):
     interval: datetime.timedelta
 
     def next_run(self, last_run: datetime.datetime | None, tz: datetime.tzinfo) -> datetime.datetime:
-        return last_run + self.interval if last_run else now()
+        return later(last_run, self.interval) if last_run else now()
 
     def __str__(self) -> str:
         return f"every {self.interval}"
@@ -195,6 +200,8 @@ class Scheduler:
         # names of jobs that have been started and aren't done yet
         self.__running: set[str] = set()
         self.__tasks: set[asyncio.Task] = set()
+        # when a job was started last, and how often since its next run wasn't later than that
+        self.__started: dict[str, tuple[datetime.datetime, int]] = {}
 
     @property
     def tasks(self) -> set[asyncio.Task]:
@@ -243,10 +250,24 @@ class Scheduler:
                 jobs = []
             # after collecting them: jobs due right away are due at the time they're collected
             current = now()
+            names: set[str] = {job.name for job, run in jobs} | self.__running
+            self.__started = {name: value for name, value in self.__started.items() if name in names}
             for job, run in jobs:
                 if job.name in self.__running:
                     continue
+                started, again = self.__started.get(job.name, (None, 0))
+                again = again + 1 if started and job.due <= started <= current else 0
+                if again > MAX_AGAIN and current < started + MAX_SLEEP:
+                    # it would run again and again
+                    if again == MAX_AGAIN + 1:
+                        logger.error(
+                            f"{job.name} is due at {job.due} again and again, though it has run at {started}: running it every {MAX_SLEEP.seconds} s only"
+                        )
+                        self.__started[job.name] = started, again
+                    next_run = min(next_run, started + MAX_SLEEP)
+                    continue
                 if job.due <= current:
+                    self.__started[job.name] = current, again
                     self.__running.add(job.name)
                     task: asyncio.Task = asyncio.create_task(self.__run(job, run))
                     self.__tasks.add(task)

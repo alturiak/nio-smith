@@ -31,7 +31,7 @@ from smith_api.arguments import ArgumentError, parameters, parse, resolve_argume
 from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext, UpgradeContext
 from smith_api.data import Data
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
-from smith_api.host import DynamicCommand, ScheduledCall, Watch
+from smith_api.host import DynamicCommand, ScheduledCall, Watch, later
 from smith_api.oldstate import OldState
 from smith_api.plugin import COMMAND_NAME, CommandDeclaration, EventDeclaration, Plugin, TimerDeclaration, resolve
 from smith_api.types import CommandSummary, Edit, Event, Message, PluginSummary, Reaction, SentMessage
@@ -180,7 +180,7 @@ class PluginHost(BackendHost):
                 handler=self.__runtime.plugin.handlers[record.handler],
                 key=record.key,
                 next_run=record.due(),
-                interval=datetime.timedelta(seconds=record.interval) if record.interval else None,
+                interval=record.every(),
                 context=record.context,
             )
             for record in self.__registry.find_scheduled(self.__handler_name(handler), key)
@@ -477,7 +477,7 @@ class SmithPlugin(LoadedPlugin):
         if call not in self.registry.scheduled:
             return
         if call.interval:
-            call.next_run = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=call.interval)).isoformat()
+            call.next_run = later(datetime.datetime.now(datetime.UTC), call.every()).isoformat()
             self.registry.changed()
         else:
             self.registry.scheduled.remove(call)

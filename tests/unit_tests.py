@@ -472,6 +472,104 @@ async def escape(ctx):
     paths.config_dir, paths.data_dir = folders
 
 
+async def test_intervals() -> None:
+    """Calls whose next run is after the year 9999, or due again at once, must not run over and over, nor may the scheduler"""
+
+    from core import scheduler
+    from smith_api import TimerContext
+    from smith_api.testing import FakeBot
+
+    day, longest = datetime.timedelta(days=1), datetime.timedelta.max
+    source: str = """
+plugin = Plugin("hicks", category="test", description="")
+runs = {}
+
+@plugin.handler
+async def check(ctx):
+    runs[ctx.context] = runs.get(ctx.context, 0) + 1
+
+@plugin.on_start
+async def start(ctx):
+    if not ctx.schedule.scheduled(check):
+        for name, interval in (("far", timedelta(days=3_000_000)), ("longest", timedelta.max), ("short", timedelta(microseconds=1))):
+            ctx.schedule.every(interval, check, key=name, context=name)
+    plugin.found = lambda: {call.key: call for call in ctx.schedule.scheduled(check)}
+"""
+    folders, searched = (paths.config_dir, paths.data_dir), sys.modules.get("plugins")
+    with tempfile.TemporaryDirectory() as folder:
+        paths.configure(folder, folder)
+        os.makedirs(os.path.join(folder, "sulaco", "hicks"))
+        with open(os.path.join(folder, "sulaco", "hicks", "hicks.py"), "w") as file:
+            file.write(f"from datetime import timedelta\n\nfrom smith_api import Plugin\n\n{source}")
+        config = types.SimpleNamespace(command_prefix="!", timezone=None, plugins_allowlist=["hicks"], plugins_denylist=[])
+        loader = pluginloader.PluginLoader(config, FakeBackend(), [os.path.join(folder, "sulaco")])
+        # the errors of a loop would be endless
+        log_level = logging.getLogger("core").level
+        logging.getLogger("core").setLevel(logging.CRITICAL)
+        loader.load()
+        await loader.start()
+        loader.start_scheduler()
+        await asyncio.sleep(2.5)
+        module = next(module for name, module in sys.modules.items() if name.endswith("hicks") and hasattr(module, "runs"))
+        runs: dict = dict(module.runs)
+        try:
+            found: dict = module.plugin.found()
+        except OverflowError as err:
+            found = {"error": err}
+        await loader.stop()
+        logging.getLogger("core").setLevel(log_level)
+    check("a call at an interval ending after the year 9999 runs once", (runs.get("far"), runs.get("longest")) == (1, 1), str(runs)[:200])
+    check("a call at a tiny interval runs once a second", 2 <= runs.get("short", 0) <= 4, str(runs)[:200])
+    years = {key: call.next_run.year for key, call in found.items() if key in ("far", "longest")}
+    check("such calls can be listed, due at the end of the calendar", years == {"far": 9999, "longest": 9999}, found)
+    if searched:
+        sys.modules["plugins"] = searched
+    paths.config_dir, paths.data_dir = folders
+
+    for interval in (3_000_000 * day, longest):
+        next_run = scheduler.Interval(interval).next_run(scheduler.now(), datetime.UTC)
+        check("a timer's next run after the year 9999 is at the end of the calendar", next_run.year == 9999, next_run)
+
+    # a job which stays due, whatever the reason
+    count: dict[str, int] = {"bishop": 0, "newt": 0}
+
+    def job(name: str, due: datetime.datetime):
+        async def run() -> None:
+            count[name] += 1
+
+        return scheduler.Job(name=name, due=due, run=run)
+
+    async def run_job(job) -> None:
+        await job.run()
+
+    start = scheduler.now()
+    waiting = scheduler.Scheduler(
+        lambda: [(job("bishop", start), run_job)] + ([(job("newt", start + datetime.timedelta(seconds=0.5)), run_job)] if not count["newt"] else []),
+        lambda: None,
+    )
+    waiting.start()
+    await asyncio.sleep(1)
+    await waiting.stop()
+    check("a job due again and again is slowed down, others go on", 1 <= count["bishop"] <= 12 and count["newt"] == 1, count)
+
+    plugin = Plugin("apone", category="test", description="")
+    ran: list = []
+
+    @plugin.handler
+    async def patrol(ctx: TimerContext) -> None:
+        ran.append(ctx.context)
+
+    @plugin.command()
+    async def order(ctx) -> None:
+        ctx.schedule.every(3_000_000 * day, patrol, context="patrol")
+
+    bot = FakeBot(plugin)
+    await bot.start()
+    await bot.command("!order", room_id="!lv426", sender="@hudson:sulaco")
+    await bot.run_scheduled()
+    check("FakeBot: a call at an interval ending after the year 9999 runs once and stays", ran == ["patrol"] and len(bot.scheduled) == 1, bot.scheduled)
+
+
 def backend_of(folder: str, client) -> tuple[rust_backend.RustBackend, list]:
     config = types.SimpleNamespace(
         store_filepath=folder, exclude_insecure_devices=True, accept_unencrypted_reactions=False, enable_encryption=True, user_id=BOT
@@ -988,6 +1086,7 @@ async def main() -> None:
     await test_invites()
     test_upgraded_rooms_in_config()
     await test_exiting_plugins()
+    await test_intervals()
     await test_backend()
     await test_ended_session()
     # before those whose warnings of the module aren't expected, as only this one logs what the module does
@@ -1000,6 +1099,7 @@ async def main() -> None:
 # what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then
 DIRECT_CHAT_LIMIT: str = r"they have 2 direct chats with the bot \(limits\.direct_chats_per_user\)"
 EXPECTED: list[Expected] = [
+    Expected(r"core\.scheduler \[ERROR\] bishop is due at [^\n]* again and again, though it has run at [^\n]*: running it every 30 s only"),
     Expected(r"core\.homeserver \[WARNING\] matrix\.homeserver_url redirects to http://127\.0\.0\.1:\d+, [^\n]*"),
     Expected(r"core\.messages \[WARNING\] Not converting a text of (42000|69000) characters from Markdown, the limit is 10000", 2),
     Expected(r"py\.warnings \[WARNING\] \S+: DeprecationWarning: keys will default to True in jsonpickle 5\.0\.0\n[^\n]*jsonpickle\.(en|de)code\([^\n]*", 3),

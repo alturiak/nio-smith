@@ -365,7 +365,7 @@ SSL_CERT_FILE=$(~/claude/nio-smith/.venv/bin/python -m certifi) \
 ```
 
 The bot's working directory must be `~/nio-smith-test`, as `store/` is relative to it. `old-plugins/` is a further plugin
-folder holding `nostromo/nostromo.py`, a plugin calling `sys.exit()`, and
+folder holding `nostromo/nostromo.py`, a plugin calling `sys.exit()` and scheduling a call after the year 9999, and
 two plugins written for what 1.0.0 removed, which the bot skips (see [Bot start](#bot-start)), written by
 `testenv.py start` each time: `delorean/delorean.py` imports `Plugin` from `core.plugin` (the old plugin interface),
 `wopr/wopr.py` declares a `smith_api` plugin but imports `AsyncClient` from matrix-nio. `testenv.py start`
@@ -420,7 +420,7 @@ bug.
 malicious input: text in messages, addresses and formats of images, data of the old plugin interface, invites, limits, trust, logging in
 again after the session ended (as long as the homeserver fails, a few times if it refuses the login), and
 events matrix-rust-sdk can't handle, with the Rust module against a made-up homeserver (fields of the wrong type, numbers canonical JSON
-doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event; verification requests it doesn't know must not hold up the syncs); that plugins calling `sys.exit()` while they're imported, configured or started don't end the bot; that the bot doesn't send its session to another homeserver
+doesn't have, deep nesting: the bot has to go on with its syncs and know who is in the room, also if version 1.0.0 stored such an event; verification requests it doesn't know must not hold up the syncs); that plugins calling `sys.exit()` while they're imported, configured or started don't end the bot; that calls with a next run after the year 9999, or due again and again, don't run in a loop; that the bot doesn't send its session to another homeserver
 than the one it's from, and warns if the homeserver's address redirects to another one; and that plugins get their configuration with the replacements of upgraded rooms.
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 
@@ -1263,6 +1263,13 @@ alice in main, with the plugin `nostromo` planted by `testenv.py`, which calls `
 - `!scuttle`, in a task the plugin starts. No reply. Log: `__main__ [ERROR] A plugin tried to exit the bot in a task of its
   own, going on:` with the traceback of `SystemExit`. `!echo Jones` is answered after that
   (`bot survives a plugin exiting in a task of its own`).
+
+#### `interval ending after the year 9999: call runs once`
+
+alice in main, with the same plugin: `!hypersleep 3000000` schedules a call every 3,000,000 days, `!breakfast` 3 seconds
+later says how often it has run, and cancels it.
+
+- Reply to `!breakfast`: `Woken up: 1`. The bot logs nothing else.
 
 #### `bot survives malformed events`
 

@@ -137,7 +137,7 @@ LEGACY_DATES_ROOM = "!legacy:localhost"
 LEGACY_QUOTES_ROOM = "!quotes:localhost"
 LEGACY_QUOTES_TARGET = "!legacy-quotes:localhost"
 # a further plugin folder of the bot (--plugin-dir), with plugins written for what 1.0.0 removed, which the bot skips:
-# the old plugin interface and matrix-nio, and one which tries to exit the bot
+# the old plugin interface and matrix-nio, and one which tries to exit the bot and schedules an impossible call
 OLD_PLUGINS_DIR = "old-plugins"
 OLD_PLUGINS = {
     "delorean": '''"""A plugin of the old plugin interface, removed in 1.0.0: the bot skips it (docs/TESTING.md, "Bot start")"""
@@ -153,15 +153,20 @@ from smith_api import Plugin
 
 plugin = Plugin("wopr", category="General", description="Shall we play a game?")
 ''',
-    "nostromo": '''"""A plugin which tries to exit the bot, in a command and in a task of its own (docs/TESTING.md, "Plugins exiting")"""
+    "nostromo": '''"""
+A plugin which tries to exit the bot, in a command and in a task of its own, and schedules a call at an interval ending after
+the year 9999 (docs/TESTING.md, "Plugins exiting" and "Intervals ending after the year 9999")
+"""
 
 import asyncio
 import sys
+from datetime import timedelta
 
 from smith_api import Plugin
 
 plugin = Plugin("nostromo", category="General", description="The option to override automatic detonation expires in T minus 5 minutes")
 tasks = set()
+awake = 0
 
 
 @plugin.command()
@@ -178,6 +183,25 @@ async def detonate():
 async def scuttle(ctx):
     """Sets it off in the background"""
     tasks.add(asyncio.create_task(detonate()))
+
+
+@plugin.handler
+async def wake_up(ctx):
+    global awake
+    awake += 1
+
+
+@plugin.command()
+async def hypersleep(ctx, days: float):
+    """Wakes up the crew at an interval"""
+    ctx.schedule.every(timedelta(days=days), wake_up)
+
+
+@plugin.command()
+async def breakfast(ctx):
+    """Says how often the crew was woken up, and lets it sleep"""
+    ctx.schedule.cancel(wake_up)
+    await ctx.reply(f"Woken up: {awake}")
 ''',
 }
 # the room songlinks are turned on in by the state of the old plugin interface planted for the songlinks plugin, which it
