@@ -257,6 +257,10 @@ impl PushContext {
 
     /// Compute the push rules for a given event.
     pub async fn for_event<T>(&self, event: &Raw<T>) -> Vec<Action> {
+        // nio-smith: ruma panics otherwise (rust/vendor/README.md)
+        if crate::sanitize::is_too_deep(event.json().get()) {
+            return Vec::new();
+        }
         self.push_rules.get_actions(event, &self.push_condition_room_ctx).await.to_owned()
     }
 
@@ -1105,7 +1109,7 @@ impl Room {
             .members_request_deduplicated_handler
             .run(self.room_id().to_owned(), async move {
                 let request = get_member_events::v3::Request::new(self.inner.room_id().to_owned());
-                let response = self
+                let mut response = self
                     .client
                     .send(request.clone())
                     .with_request_config(
@@ -1114,6 +1118,9 @@ impl Room {
                         RequestConfig::new().timeout(Duration::from_secs(60)).retry_limit(3),
                     )
                     .await?;
+
+                // nio-smith: like the events of a sync (rust/vendor/README.md)
+                crate::sanitize::members(&mut response.chunk);
 
                 // That's a large `Future`. Let's `Box::pin` to reduce its size
                 // on the stack.

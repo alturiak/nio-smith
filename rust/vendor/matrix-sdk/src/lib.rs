@@ -57,6 +57,7 @@ pub mod pusher;
 pub mod room;
 pub mod room_directory_search;
 pub mod room_preview;
+mod sanitize;
 pub mod send_queue;
 pub mod utils;
 pub mod futures {

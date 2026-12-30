@@ -3865,7 +3865,28 @@ impl Client {
 
         let response = self.send(request).with_request_config(request_config).await?;
         let next_batch = response.next_batch.clone();
-        let response = self.process_sync(response).await?;
+        // nio-smith: a single event the SDK can't handle fails every sync otherwise
+        // (rust/vendor/README.md)
+        let mut response = response;
+        crate::sanitize::sync_response(&mut response);
+        let response = match self.process_sync(response.clone()).await {
+            Ok(response) => response,
+            // the token wasn't saved, so the next sync would bring the same: the store may
+            // have an event from before events were made safe
+            Err(error) if self.sync_token().await.as_ref() != Some(&next_batch) => {
+                let members = self.repair_stored_members(&response).await?;
+                let redactions = crate::sanitize::remove_redactions(&mut response);
+                if members + redactions == 0 {
+                    return Err(error);
+                }
+                tracing::warn!(
+                    "Could not process a sync, trying again without its {redactions} redactions and with {members} \
+                     repaired memberships: {error}"
+                );
+                self.process_sync(response).await?
+            }
+            Err(error) => return Err(error),
+        };
 
         #[cfg(feature = "e2e-encryption")]
         if let Err(e) = self.send_outgoing_requests().await {
@@ -3875,6 +3896,53 @@ impl Client {
         self.inner.sync_beat.notify(usize::MAX);
 
         Ok(SyncResponse::new(next_batch, response))
+    }
+
+    /// nio-smith: repair the client's own membership in the store, in the rooms
+    /// of a sync, if it can't be read
+    async fn repair_stored_members(&self, response: &sync_events::v3::Response) -> Result<usize> {
+        use matrix_sdk_base::{StateChanges, deserialized_responses::RawAnySyncOrStrippedState};
+        use ruma::events::StateEventType;
+
+        let Some(user_id) = self.user_id() else { return Ok(0) };
+        let mut changes = StateChanges::default();
+        let mut repaired = 0;
+        let rooms = &response.rooms;
+        let room_ids = rooms
+            .join
+            .keys()
+            .chain(rooms.leave.keys())
+            .chain(rooms.invite.keys())
+            .chain(rooms.knock.keys());
+        let kind = StateEventType::RoomMember;
+        for room_id in room_ids {
+            let stored = self
+                .state_store()
+                .get_state_event(room_id, kind.clone(), user_id.as_str())
+                .await?;
+            match stored {
+                Some(RawAnySyncOrStrippedState::Sync(event)) => {
+                    let Some(event) = crate::sanitize::repaired_member(&event, false) else {
+                        continue;
+                    };
+                    let state = changes.state.entry(room_id.clone()).or_default();
+                    state.entry(kind.clone()).or_default().insert(user_id.to_string(), event);
+                }
+                Some(RawAnySyncOrStrippedState::Stripped(event)) => {
+                    let Some(event) = crate::sanitize::repaired_member(&event, true) else {
+                        continue;
+                    };
+                    let state = changes.stripped_state.entry(room_id.clone()).or_default();
+                    state.entry(kind.clone()).or_default().insert(user_id.to_string(), event);
+                }
+                None => continue,
+            }
+            repaired += 1;
+        }
+        if repaired > 0 {
+            self.state_store().save_changes(&changes).await?;
+        }
+        Ok(repaired)
     }
 
     /// Repeatedly synchronize the client state with the server.
