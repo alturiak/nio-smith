@@ -837,6 +837,14 @@ def test_backups() -> None:
             smith_data.write_file_atomically = write
         check("a copy that fails removes no others and leaves nothing behind", raised and copies() == before, os.listdir(folder))
 
+        files: list[str] = sorted(os.listdir(folder))
+        try:
+            store.backup({"n": "Hudson \ud83d"})
+            raised = False
+        except ValueError:
+            raised = True
+        check("a copy of text that can't be written leaves nothing behind either", raised and sorted(os.listdir(folder)) == files, os.listdir(folder))
+
 
 async def test_backend() -> None:
     calls: list = []

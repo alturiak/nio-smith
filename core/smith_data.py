@@ -65,7 +65,7 @@ class JsonFileStore(DataStore):
         backup: str = f"{self.filename}.bak.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
         try:
             write_file_atomically(backup, self.__content(values))
-        except OSError:
+        except (OSError, ValueError):  # ValueError: text that can't be written as UTF-8
             # each copy has a name of its own, so an incomplete one would never be overwritten
             with contextlib.suppress(OSError):
                 os.remove(f"{backup}.tmp")
