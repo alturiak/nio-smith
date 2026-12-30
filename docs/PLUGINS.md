@@ -122,7 +122,7 @@ or `Context` for start and stop handlers. They share:
 | `ctx.log` | the plugin's logger |
 | `await ctx.send(room_id, text, notice=True, markdown=True, expanded=, link_previews=, mention_room=, mentions=, delay=, msgtype=, ref=)` | sends a message or notice (the default) to a room, returning a `SentMessage` |
 | `await ctx.send_image(room_id, image, caption=, markdown=, link_previews=)` | sends an image (a `PIL.Image.Image`), uploaded encrypted in encrypted rooms, returning a `SentMessage`; a fetched JPEG keeps its format, others are sent as PNG |
-| `await ctx.fetch_image(url)` | an image from a public address, `None` if it couldn't be fetched or isn't one |
+| `await ctx.fetch_image(url)` | a JPEG, PNG, GIF or WebP image from a public address, `None` if it couldn't be fetched or isn't one |
 | `ctx.notices(render, room_id=, posted=, link_previews=)` | a `NoticeSet`, notices kept in step with a set of keys, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.watch(...)`, `ctx.unwatch(...)`, `ctx.watching(...)` | waiting for events, see [Dynamic registrations](#dynamic-registrations) |
 | `ctx.schedule` | scheduled calls, see [Timers](#timers) |

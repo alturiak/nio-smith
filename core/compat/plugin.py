@@ -4,7 +4,6 @@ core/compat/legacy.py, and is going to be deprecated in favour of `smith_api` (d
 """
 
 import asyncio
-import io
 import os.path
 from os import remove, path
 from typing import Any
@@ -14,7 +13,7 @@ import math
 import time
 
 import yaml
-from core import legacydata, messages, paths, roommap, webfetch
+from core import images, legacydata, messages, paths, roommap, webfetch
 from core.messages import expandable_body
 from asyncio import sleep
 import logging
@@ -35,9 +34,6 @@ RoomMember = Any
 
 # the module plugins import it from, also the name of its log messages and of its classes in the plugins' state
 LEGACY_MODULE: str = "core.plugin"
-
-# larger images fetched for plugins are refused, as in core/smith_host.py
-MAX_IMAGE_PIXELS: int = 50_000_000
 
 logger = logging.getLogger(LEGACY_MODULE)
 
@@ -1401,8 +1397,7 @@ class Plugin:
         """
 
         try:
-            image = Image.open(io.BytesIO(await webfetch.fetch(url)))
-            return image if image.width * image.height <= MAX_IMAGE_PIXELS else None
+            return await images.in_thread(images.read, await webfetch.fetch(url))
         except Exception:
             return None
 
