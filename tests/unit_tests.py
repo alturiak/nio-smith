@@ -34,6 +34,7 @@ from PIL import Image  # noqa: E402
 
 from core import callbacks, files, legacydata, limits, messages, paths, roommap, rust_backend, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
+from core.errors import ConfigError  # noqa: E402
 from core.smith_host import BackendHost  # noqa: E402
 from core.smith_runtime import SmithPlugin  # noqa: E402
 from smith_api import Context, Plugin, code, escape, user_link  # noqa: E402
@@ -493,16 +494,25 @@ class FakeHomeserver:
     """Answers each sync with the next of the given ones. A sync that failed gets the same answer again, like from a real one.
     members: the member events of every room"""
 
-    def __init__(self, syncs: list[dict], members: list[dict] | None = None) -> None:
+    def __init__(self, syncs: list[dict], members: list[dict] | None = None, name: str | None = None) -> None:
+        """:param name: the server name it answers if asked for it"""
+
+        # path, Authorization and content of all requests
+        self.requests: list[tuple[str, str | None, str]] = []
+        requests = self.requests
+
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
             def answer(self) -> None:
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                content = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(errors="replace")
+                requests.append((self.path, self.headers.get("Authorization"), content))
                 url = urllib.parse.urlsplit(self.path)
                 status, body = 200, {}
                 if url.path.endswith("/versions"):
                     body = {"versions": ["v1.1", "v1.11", "v1.12"]}
+                elif url.path == "/_matrix/key/v2/server" and name:
+                    body = {"server_name": name}
                 elif url.path.endswith("/login"):
                     body = {"user_id": BOT, "device_id": "HAL9000", "access_token": "pod bay doors"}
                 elif url.path.endswith("/sync"):
@@ -704,6 +714,76 @@ async def test_verification_requests() -> None:
                 homeserver.close()
 
 
+async def test_other_homeserver() -> None:
+    """The session in the store is only for the homeserver it's from"""
+
+    old = FakeHomeserver([{}], name="example.org")
+    session = "Bearer pod bay doors"
+    host = "http://localhost:{}"
+
+    async def opened(folder: str, url: str, user_id: str = BOT) -> str:
+        """:return: why the backend refused to open its client, empty if it didn't"""
+        config = types.SimpleNamespace(
+            store_filepath=folder,
+            homeserver_url=url,
+            user_id=user_id,
+            store_passphrase=None,
+            exclude_insecure_devices=True,
+            login_method="password",
+            key_backup=False,
+            device_id=None,
+        )
+        backend = rust_backend.RustBackend(config)
+        try:
+            await backend.open()
+            return ""
+        except ConfigError as err:
+            return str(err)
+        finally:
+            for task in backend._RustBackend__tasks:
+                task.cancel()
+            backend.client = None
+            gc.collect()
+
+    async def store(folder: str) -> str:
+        path = os.path.join(folder, rust_backend.STORE_FOLDER)
+        os.makedirs(path)
+        client = await smith_matrix.Client.open(old.url, path)
+        await client.login(BOT, "open the pod bay doors", "test")
+        del client
+        gc.collect()
+        return path
+
+    # name of the other homeserver, matrix.user_id, whether the bot has used the old address before, what the error names
+    cases: dict[str, tuple[str | None, str, bool, str | None]] = {
+        "address and user id of another homeserver": (None, "@hal9000:monolith.example", True, "matrix.user_id"),
+        "address and user id of another homeserver, first start with the check": (None, "@hal9000:monolith.example", False, "matrix.user_id"),
+        "only the address of another homeserver": ("monolith.example", BOT, True, "monolith.example"),
+        "only the address of another homeserver, first start with the check": ("monolith.example", BOT, False, "monolith.example"),
+        "an address that doesn't name its homeserver": (None, BOT, True, "can't tell"),
+        "another address of the same homeserver": ("example.org", BOT, True, None),
+    }
+    for name, (server_name, user_id, used, error) in cases.items():
+        new = FakeHomeserver([{}], name=server_name)
+        with tempfile.TemporaryDirectory() as folder:
+            path = await store(folder)
+            if used:
+                check(f"{name}: the bot starts with the old address", not (problem := await opened(folder, old.url)), problem)
+            problem = await opened(folder, host.format(new.server.server_port), user_id)
+            sent = any(authorization == session for _, authorization, _ in new.requests)
+            if error:
+                check(f"{name}: refused, the session isn't sent", error in problem and not sent, (problem, new.requests))
+                check(f"{name}: the bot starts with the old address again", not (problem := await opened(folder, old.url)), problem)
+            else:
+                check(f"{name}: the bot starts", not problem, problem)
+            # a new session isn't for the addresses of the one before it
+            os.remove(os.path.join(path, "session.json"))
+            await opened(folder, old.url)
+            check(f"{name}: addresses forgotten without a session", not os.path.exists(os.path.join(path, "homeserver.json")))
+        new.close()
+    old.close()
+
+
 async def main() -> None:
     test_messages()
     await test_captions()
@@ -715,6 +795,8 @@ async def main() -> None:
     await test_invites()
     test_upgraded_rooms_in_config()
     await test_backend()
+    # before those whose warnings of the module aren't expected, as only this one logs what the module does
+    await test_other_homeserver()
     await test_odd_events()
     await test_unreadable_member()
     await test_verification_requests()

@@ -19,6 +19,7 @@ For all of them:
   - [Who can use the bot](#who-can-use-the-bot)
   - [Verifying the bot](#verifying-the-bot)
   - [Homeservers using OAuth 2.0](#homeservers-using-oauth-20)
+  - [Moving to another homeserver](#moving-to-another-homeserver)
   - [Configuration and data folders](#configuration-and-data-folders)
 - [Upgrade paths](#upgrade-paths): which releases to run in between when coming from an older one
   - [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk)
@@ -447,6 +448,20 @@ container's own, and there's no `curl` in it. Open the copied address with Pytho
 docker exec nio-smith python -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1])" '<address>'
 ```
 Everything else is as with a device code.
+
+### Moving to another homeserver
+The bot's store (`storage.store_filepath`) belongs to its account on the homeserver it was created with: it has the session
+and the recovery key. Whoever runs another homeserver could take over the old account with the session, so the bot refuses to
+start if `matrix.user_id` or the homeserver at `matrix.homeserver_url` doesn't fit the store. To move the bot to another
+homeserver:
+
+1. Stop the bot, and log out its session on the old homeserver, e.g. with Element.
+2. Move the whole store folder away and keep it in a safe place: it has the recovery key of the old account.
+3. Change `matrix.user_id`, `matrix.homeserver_url` and the password, check the address for typos, and start the bot.
+
+If only the address of the homeserver changes, the store stays. The bot asks the address for the name of the homeserver. If
+it doesn't get one and the host is another one than before, it doesn't start, and logs which file to delete if it is the same
+homeserver.
 
 ### Configuration and data folders
 
