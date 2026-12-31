@@ -99,6 +99,7 @@ REPEATS: list[str] = ["yearly", "monthly", "weekly"]
 OPTION: re.Pattern = re.compile(r"^(?:--|—|–)(yearly|monthly|weekly|once)$")
 # a word of a command, or text in double quotes, also as phones and German keyboards write them
 WORD: re.Pattern = re.compile(r"\S+")
+WORD_START: re.Pattern = re.compile(r"\S")
 # the quotes text with spaces may be enclosed in, and those that end it
 QUOTES: dict[str, str] = {'"': '"', "“": "”", "„": "“”"}
 # the most words read as a date: "nächsten Freitag um 19:30 Uhr"
@@ -1042,16 +1043,18 @@ def words_of(args: tuple[str, ...] | list[str]) -> list[Word]:
     last_end: dict[str, int] = {quote: max(text.rfind(end) for end in ends) for quote, ends in QUOTES.items()}
     words: list[Word] = []
     position: int = 0
-    while match := WORD.search(text, position):
-        start: int = match.start()
+    while word_start := WORD_START.search(text, position):
+        start: int = word_start.start()
         quote: str = text[start]
         if last_end.get(quote, -1) > start:
             end: int = next(index for index in range(start + 1, len(text)) if text[index] in QUOTES[quote])
             words.append(Word(text[start + 1 : end], True))
             position = end + 1
         else:
-            words.append(Word(match.group().strip('"“”„')))
-            position = match.end()
+            # only now: text without spaces is one word up to its end, and would be read again after each quote in it
+            word: str = WORD.match(text, start).group()
+            words.append(Word(word.strip('"“”„')))
+            position = start + len(word)
     return [word for word in words if word.text or word.quoted]
 
 
