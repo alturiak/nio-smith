@@ -17,8 +17,8 @@ from typing import Any
 
 
 from core import legacydata, paths
-from core.files import preserve_damaged_file, write_file_atomically
-from smith_api.data import DataStore
+from core.files import preserve_damaged_file, read_text, write_file_atomically
+from smith_api.data import DataStore, stored_form
 from smith_api.plugin import Plugin
 
 logger = logging.getLogger(__name__)
@@ -124,8 +124,7 @@ class JsonFileStore(DataStore):
         # data not found in the data folder may still be where the plugin kept it before
         source: str = paths.existing(self.filename, self.__plugin.name)
         try:
-            with open(source) as file:
-                content: str = file.read()
+            content: str = read_text(source)
         except FileNotFoundError:
             return {}
         except OSError as err:
@@ -163,6 +162,10 @@ class JsonFileStore(DataStore):
                 f"this one reads up to {self.__plugin.data_version}). Update the plugin, or restore a backup of the file."
             )
         if version == self.__plugin.data_version and isinstance(stored, dict) and stored.get("format") == DATA_FORMAT and source == self.filename:
+            if "\\ud" in content.lower():
+                # half of a character, as the bot doesn't write it, but other programs do, e.g. `jq -a`. Too deep for it: as it is
+                with contextlib.suppress(TypeError):
+                    return stored_form(self.__plugin.name, values)
             return values
 
         if version < self.__plugin.data_version:
@@ -193,8 +196,8 @@ class JsonFileStore(DataStore):
             )
 
         try:
-            json.dumps(values)
-        except (TypeError, ValueError) as err:
+            values = stored_form(self.__plugin.name, values)
+        except TypeError as err:
             raise DataLoadError(
                 f"The data of plugin {self.__plugin.name} can't be stored as JSON, its migrations have to convert objects stored by the old "
                 f"plugin interface: {err}"

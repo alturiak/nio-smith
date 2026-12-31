@@ -40,17 +40,35 @@ def depth_within(value: Any, limit: int) -> bool:
     return limit > 0 and all(depth_within(item, limit - 1) for item in (value.values() if isinstance(value, dict) else value))
 
 
+def stored_form(key: str, value: Any) -> Any:
+    """
+    A value as it's read back from JSON: tuples become lists, keys of dictionaries strings, and half of a character outside
+    the basic plane (a surrogate without its other half), which can't be written as UTF-8, becomes U+FFFD
+
+    :raises TypeError: if it can't be stored as JSON
+    """
+
+    try:
+        # by way of UTF-16, so that two halves next to each other are the character they stand for
+        return json.loads(json.dumps(value, ensure_ascii=False).encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+    except (TypeError, ValueError, RecursionError) as err:
+        raise TypeError(f"Data {key!r} can't be stored as JSON: {err}") from err
+
+
+def stored_key(key: Any) -> Any:
+    """A key of `ctx.data` as it's stored, see stored_form(). Anything but a string stays, it's never among them"""
+
+    return stored_form(key, key) if isinstance(key, str) and not key.isascii() else key
+
+
 def normalised(key: str, value: Any) -> Any:
     """
-    A value as it's read back from JSON: tuples become lists, keys of dictionaries strings
+    A value as it's stored, see stored_form()
 
     :raises TypeError: if it can't be stored as JSON, or is nested too deep
     """
 
-    try:
-        value = json.loads(json.dumps(value))
-    except (TypeError, ValueError, RecursionError) as err:
-        raise TypeError(f"Data {key!r} can't be stored as JSON: {err}") from err
+    value = stored_form(key, value)
     if not depth_within(value, MAX_DEPTH):
         raise TypeError(f"Data {key!r} can't be stored, it's nested more than {MAX_DEPTH} levels deep")
     return value
@@ -82,6 +100,7 @@ class Data:
         :return: a copy of the value stored under the key, default if there's none. Changing it changes nothing stored
         """
 
+        key = stored_key(key)
         # not copy.deepcopy(), which fails for values nested deeper than about 450 levels, as versions up to 1.0.0 have stored them
         return json.loads(json.dumps(self.__values[key])) if key in self.__values else default
 
@@ -95,14 +114,14 @@ class Data:
 
         if not isinstance(key, str):
             raise TypeError(f"Keys of data are strings, not {type(key).__name__}")
-        value = normalised(key, value)
+        key, value = stored_key(key), normalised(key, value)
         if self.__values.get(key, ...) == value:
             return
         before: Any = self.__values.get(key, ...)
         self.__values[key] = value
         try:
             self.__write()
-        except OSError:
+        except BaseException:
             self.__restore(key, before)
             raise
 
@@ -114,12 +133,13 @@ class Data:
         :raises OSError: if the data couldn't be written, the value is kept then
         """
 
+        key = stored_key(key)
         if key not in self.__values:
             return False
         before: Any = self.__values.pop(key)
         try:
             self.__write()
-        except OSError:
+        except BaseException:
             self.__restore(key, before)
             raise
         return True
@@ -166,7 +186,7 @@ class Data:
         if before != self.__values:
             try:
                 self.__write()
-            except OSError:
+            except BaseException:
                 self.__values = before
                 raise
 

@@ -396,7 +396,11 @@ async def fetch_feed(url: str, config: Config, etag: str | None = None, modified
                         if len(body) > MAX_FEED_BYTES:
                             raise FeedError(f"the feed is larger than {MAX_FEED_BYTES // 1024 // 1024} MiB")
                     content_type: str = response.headers.get("Content-Type", "")
-                    new_etag, new_modified = response.headers.get("ETag"), response.headers.get("Last-Modified")
+                    # those that aren't UTF-8 couldn't be sent back
+                    new_etag, new_modified = (
+                        value if value and value == value.encode(errors="replace").decode() else None
+                        for value in (response.headers.get("ETag"), response.headers.get("Last-Modified"))
+                    )
                     break
             else:
                 raise FeedError("too many redirects")
