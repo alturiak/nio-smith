@@ -1,5 +1,7 @@
 import calendar
+import hashlib
 import html
+import json
 import random
 import re
 from dataclasses import dataclass, field
@@ -103,6 +105,17 @@ QUOTES: dict[str, str] = {'"': '"', "“": "”", "„": "“”"}
 MAX_DATE_WORDS: int = 6
 # the most characters read as a date. The bot does nothing else while dateparser reads one, for seconds with long texts
 MAX_DATE_LENGTH: int = 100
+# most characters of the name and the description of a date, as anyone in a room can add dates to its list. Longer ones stored
+# before are shown shortened
+MAX_NAME_LENGTH: int = 100
+MAX_DESCRIPTION_LENGTH: int = 1000
+# most characters of a description in the list of dates
+LISTED_DESCRIPTION_LENGTH: int = 200
+# most bytes of the list of dates: homeservers refuse events of more than 64 KiB, and encrypted ones take a third more
+MAX_LIST_BYTES: int = 62000
+MAX_ENCRYPTED_LIST_BYTES: int = 46000
+# longer names, from before there was a limit, are carried by messages as a hash. User ids have at most 255 characters
+MAX_CARRIED_LENGTH: int = 255
 # names of months in English and German, and their abbreviations: the words a day of the month may follow ("September 22")
 MONTH_WORDS: set[str] = {
     name
@@ -725,22 +738,35 @@ def entry_name(entry: Entry, names: dict[str, str]) -> str:
     return (names.get(entry.key) or localpart(entry.key)) if entry.birthday else entry.key
 
 
-def date_line(entry: Entry, names: dict[str, str]) -> str:
+def shorten(text: str, length: int = 100) -> str:
+    """:return: a text from users on one line, with at most length characters. To be called before escaping it"""
+
+    text = " ".join(text.split())
+    return text if len(text) <= length else text[: length - 1].rstrip() + "…"
+
+
+def shown_name(entry: Entry, names: dict[str, str]) -> str:
+    """:return: entry_name() as messages show it, not too long"""
+    return shorten(entry_name(entry, names), MAX_NAME_LENGTH)
+
+
+def date_line(entry: Entry, names: dict[str, str], description_length: int = MAX_DESCRIPTION_LENGTH) -> str:
     """
     One line of HTML showing an entry: 📅 **name** · when · how long until it · recurrence · age or anniversary ·
     description. Entries of today or within the next 24 hours are in bold, past ones in grey. Birthdays show the display
     name, not a link, which would notify the birthday person.
     :param names: display names by user id, for birthdays
+    :param description_length: the most characters of the description to show
     """
 
     upcoming: datetime.date | datetime.datetime = entry.upcoming()
     parts: list[str] = [
-        f"<b>{html.escape(entry_name(entry, names))}</b>",
+        f"<b>{html.escape(shown_name(entry, names))}</b>",
         when(entry, upcoming),
         relative(upcoming),
         "" if entry.birthday else entry.repeat or "",
         years_text(entry, upcoming),
-        html.escape(entry.description),
+        html.escape(shorten(entry.description, description_length)),
     ]
     emoji: str = BIRTHDAY_EMOJI if entry.birthday else REPEAT_EMOJI if entry.repeat else DATE_EMOJI
     line: str = f"{emoji} " + " · ".join(part for part in parts if part)
@@ -846,7 +872,7 @@ async def may_change(ctx: CommandContext, entry: Entry) -> bool:
         return True
     names: dict[str, str] = await display_names(ctx.room)
     added_by: str = f", added by {escape(names.get(entry.added_by) or localpart(entry.added_by))}," if entry.added_by else ""
-    await ctx.reply(f"Changing {escape(entry_name(entry, names))}{added_by} requires power level {power_level}.")
+    await ctx.reply(f"Changing {escape(shown_name(entry, names))}{added_by} requires power level {power_level}.")
     await react(ctx, "❌")
     return False
 
@@ -1037,12 +1063,25 @@ def code(text: str) -> str:
     return f"`{text.replace('`', '')}`"
 
 
+def carried_key(key: str) -> str:
+    """:return: the key of an entry as messages showing it carry it: very long names as a hash, for the message not to get too large"""
+    return key if len(key) <= MAX_CARRIED_LENGTH else f"sha256:{hashlib.sha256(key.encode(errors='replace')).hexdigest()}"
+
+
+def stored_key(entries: dict[str, dict], key: str | None) -> str | None:
+    """:return: the key of the stored entry a message carries as key (see carried_key()), None if there's none"""
+
+    if key is None or key in entries:
+        return key
+    return next((stored for stored in entries if len(stored) > MAX_CARRIED_LENGTH and carried_key(stored) == key), None)
+
+
 def entries_ref(entries: list[Entry], numbered: bool = False) -> dict:
     """
     :param numbered: whether the message is a list whose numbers commands can refer to
     :return: what a message showing entries carries (ref=), for commands replying to it
     """
-    return {"entries": [[entry.kind, entry.key] for entry in entries], "numbered": numbered}
+    return {"entries": [[entry.kind, carried_key(entry.key)] for entry in entries], "numbered": numbered}
 
 
 async def replied_message(ctx: CommandContext) -> tuple[dict | None, list[Entry]]:
@@ -1058,7 +1097,8 @@ async def replied_message(ctx: CommandContext) -> tuple[dict | None, list[Entry]
     room: dict[str, dict[str, dict]] = rooms.get(ctx.room.id, {})
     ref: Any = await ctx.room.ref_of(ctx.event.reply_to)
     if isinstance(ref, dict) and isinstance(ref.get("entries"), list):
-        shown: list[Entry] = [Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) for kind, key in ref["entries"] if key in room.get(kind, {})]
+        carried: list[tuple[str, str | None]] = [(kind, stored_key(room.get(kind, {}), key)) for kind, key in ref["entries"]]
+        shown: list[Entry] = [Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) for kind, key in carried if key in room.get(kind, {})]
         return ref, shown
 
     message: Message | None = await ctx.room.read_message(ctx.event.reply_to)
@@ -1094,6 +1134,7 @@ async def find_entry(ctx: CommandContext, reference: str | None) -> Entry:
     room: dict[str, dict[str, dict]] = rooms.get(ctx.room.id, {})
 
     def stored(kind: str, key: str | None) -> Entry | None:
+        key = stored_key(room.get(kind, {}), key)
         return Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) if key in room.get(kind, {}) else None
 
     member = await ctx.users.find(ctx.room.id, reference)
@@ -1127,9 +1168,11 @@ async def find_entry(ctx: CommandContext, reference: str | None) -> Entry:
     if len(matching) == 1:
         return matching[0]
     if matching:
-        listed_names: str = ", ".join(code(entry_name(entry, names)) for entry in sorted(matching, key=Entry.sort_key)[:5])
-        raise UserError(f"Several dates begin with {code(reference)}: {listed_names}{' …' if len(matching) > 5 else ''}.")
-    raise UserError(f"No date {code(reference)} in this room, `{prefix}dates` lists them.")
+        listed_names: str = ", ".join(code(shown_name(entry, names)) for entry in sorted(matching, key=Entry.sort_key)[:5])
+        # shortened names may look the same
+        numbers: str = f" `{prefix}dates` numbers them." if any(len(entry_name(entry, names)) > MAX_NAME_LENGTH for entry in matching) else ""
+        raise UserError(f"Several dates begin with {code(shorten(reference))}: {listed_names}{' …' if len(matching) > 5 else ''}.{numbers}")
+    raise UserError(f"No date {code(shorten(reference))} in this room, `{prefix}dates` lists them.")
 
 
 async def target(ctx: CommandContext, reference: str | None) -> Entry | None:
@@ -1146,8 +1189,19 @@ async def target(ctx: CommandContext, reference: str | None) -> Entry | None:
 async def reply_invalid_date(ctx: CommandContext, text: str):
     """Answer a command with a date that can't be read, with examples of dates in the configured order"""
 
-    await ctx.reply(f"Couldn't read {code(text)} as a date. Dates look like {DATE_EXAMPLES[date_order()]}.")
+    await ctx.reply(f"Couldn't read {code(shorten(text))} as a date. Dates look like {DATE_EXAMPLES[date_order()]}.")
     await react(ctx, "❌")
+
+
+async def too_long(ctx: CommandContext, name: str, description: str) -> bool:
+    """:return: whether the name or description of a date is too long to be stored, after answering so"""
+
+    for what, text, length in (("name", name, MAX_NAME_LENGTH), ("description", description, MAX_DESCRIPTION_LENGTH)):
+        if len(text) > length:
+            await ctx.reply(f"The {what} of a date can have at most {length} characters, this one has {len(text)}.")
+            await react(ctx, "❌")
+            return True
+    return False
 
 
 def past_note(entry: Entry) -> str:
@@ -1205,6 +1259,8 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
         entry: Entry = Entry(room_id, member.id, day, kind="birthdays", repeat="yearly", year_known=year_known)
     else:
         entry = Entry(room_id, name, day, repeat=repeat, year_known=year_known, description=" ".join(word.text for word in args[count:]))
+        if await too_long(ctx, name, entry.description):
+            return
     entry.added_by, entry.added = ctx.event.sender, now()
 
     existing: Entry | None = next(
@@ -1221,9 +1277,9 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
     if entry.birthday:
         names: dict[str, str] = {member.id: member.display_name}
         if existing:
-            message: str = f"Birthday of {escape(entry_name(entry, names))} changed from {stored_date(existing)} to {summary(entry, names)}."
+            message: str = f"Birthday of {escape(shown_name(entry, names))} changed from {stored_date(existing)} to {summary(entry, names)}."
         else:
-            message = f"Birthday of {escape(entry_name(entry, names))} added for {summary(entry, names)}."
+            message = f"Birthday of {escape(shown_name(entry, names))} added for {summary(entry, names)}."
     else:
         kind: str = f"{entry.repeat.capitalize()} date" if entry.repeat else "Date"
         message = f"{kind} {escape(entry.key)} added for {summary(entry, {})}.{past_note(entry)}"
@@ -1278,6 +1334,30 @@ async def date(ctx: CommandContext, *args: str):
         await add_entry(ctx, words)
 
 
+def content_bytes(content: str | list) -> int:
+    """:return: how many bytes a part of a message takes as homeservers count, characters of other alphabets and emoji up to 4"""
+    return len(json.dumps(content, ensure_ascii=False).encode(errors="replace"))
+
+
+def fitting_lines(entries: list[Entry], names: dict[str, str], max_bytes: int) -> dict[tuple[str, str], str]:
+    """
+    :param entries: the entries of a room, those to be listed first at the start
+    :return: the lines of as many of them as fit into a message, by the entry's kind and key
+    """
+
+    lines: dict[tuple[str, str], str] = {}
+    size: int = 500  # the first and the last line, and what else the message consists of
+    for entry in entries:
+        line: str = date_line(entry, names, LISTED_DESCRIPTION_LENGTH)
+        # a message has its text twice, as HTML and without, and carries the entries. 20: the numbers and line breaks
+        plain: str = html.unescape(re.sub(r"<[^>]*>", "", line))
+        size += content_bytes(line) + content_bytes(plain) + content_bytes([entry.kind, carried_key(entry.key)]) + 20
+        if size > max_bytes:
+            break
+        lines[entry.kind, entry.key] = line
+    return lines
+
+
 @plugin.command()
 async def dates(ctx: CommandContext, *args: str):
     """List the dates and birthdays of this room, numbered for the other commands"""
@@ -1301,9 +1381,20 @@ async def dates(ctx: CommandContext, *args: str):
     )
     totals: list[str] = [plural(len(kind), unit) for kind, unit in counts if kind]
     names: dict[str, str] = await display_names(ctx.room) if counts[2][0] else {}
-    listed: list[Entry] = single + recurring
+    # if there are too many for a message, the next ones and then the latest past ones are listed
+    past: list[Entry] = []
+    upcoming: list[Entry] = recurring[:]
+    for entry in single:
+        (past if entry.is_past() else upcoming).append(entry)
+    upcoming.sort(key=Entry.sort_key)
+    fitting: dict[tuple[str, str], str] = fitting_lines(upcoming + past[::-1], names, MAX_ENCRYPTED_LIST_BYTES if ctx.room.encrypted else MAX_LIST_BYTES)
+    listed: list[Entry] = [entry for entry in single + recurring if (entry.kind, entry.key) in fitting]
+    if len(listed) < len(entries):
+        later: int = max(len(upcoming) - len(listed), 0)
+        older: int = len(entries) - len(listed) - later
+        totals.append("not shown: " + ", ".join(f"{number} {which}" for number, which in ((later, "later"), (older, "past")) if number))
     lines: list[str] = ["<b>Dates of this room</b>"]
-    lines += [f"{number}. {date_line(entry, names)}" for number, entry in enumerate(listed, 1)]
+    lines += [f"{number}. {fitting[entry.kind, entry.key]}" for number, entry in enumerate(listed, 1)]
     lines.append(f"<i>{' · '.join(totals)}</i>")
     sent = await ctx.reply("<br>\n".join(lines), notice=False, markdown=False, ref=entries_ref(listed, numbered=True))
     # the room's latest list, whose numbers commands refer to without replying
@@ -1379,13 +1470,15 @@ async def date_edit(ctx: CommandContext, *args: str):
         return
     if description:
         entry.description = " ".join(word.text for word in description)
+        if await too_long(ctx, "", entry.description):
+            return
 
     await store_entry(ctx, entry)
     names = await display_names(ctx.room) if entry.birthday else {}
     kind: str = (
-        f"Birthday of {escape(entry_name(entry, names))}"
+        f"Birthday of {escape(shown_name(entry, names))}"
         if entry.birthday
-        else f"{entry.repeat.capitalize()} date {escape(entry.key)}" if entry.repeat else f"Date {escape(entry.key)}"
+        else f"{entry.repeat.capitalize()} date {escape(shown_name(entry, names))}" if entry.repeat else f"Date {escape(shown_name(entry, names))}"
     )
     await skip_past_reminders(ctx, entry)
     await ctx.reply(f"{kind} changed to {summary(entry, names)}.{past_note(entry)}", ref=entries_ref([entry]))
@@ -1544,13 +1637,13 @@ async def post_reminders(ctx: Context):
                     await sent.react(emoji)
             else:
                 if stage == "day":
-                    parts: list[str] = [f"{REMINDER_EMOJI} <b>{html.escape(entry.key)}</b> is today"]
+                    parts: list[str] = [f"{REMINDER_EMOJI} <b>{html.escape(shown_name(entry, {}))}</b> is today"]
                     if entry.has_time:
                         parts.append(f"{entry.occurrence():%H:%M}")
                 else:
-                    parts = [f"{NOW_EMOJI} <b>{html.escape(entry.key)}</b> is now"]
+                    parts = [f"{NOW_EMOJI} <b>{html.escape(shown_name(entry, {}))}</b> is now"]
                 parts.append(years_text(entry, entry.occurrence()))
-                parts.append(html.escape(entry.description))
+                parts.append(html.escape(shorten(entry.description, MAX_DESCRIPTION_LENGTH)))
                 await ctx.send(entry.room, " · ".join(part for part in parts if part), notice=False, markdown=False)
         except MatrixRequestError as err:
             # e.g. rate-limited for too long: it's tried again the next time

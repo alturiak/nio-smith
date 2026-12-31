@@ -42,6 +42,8 @@ within the next 24 hours are bold, past dates grey.
   number of one or two digits right after the date belongs to the description (`!date party Freitag 2 Kisten Bier`),
   unless it follows the name of a month (`September 22`). Quotes are needed for names with spaces, and for dates followed
   by words the date would take: `!date "launch day" "in 3 days" 42 rockets`.
+- Names of dates have at most 100 characters, descriptions 1000. Longer ones are answered with ❌ and not stored, those
+  stored by earlier versions are shown shortened, and are found by their number in `!dates`.
 - Commands about a date (`!date <name>`, `!date_edit`, `!date_del`) find it:
   - by replying to a message showing it, e.g. the confirmation of `!date` or the answer to `!date <name>`, without the
     name: replying `!date_edit 11.01.2027 19:30` corrects a date that has been read differently than meant. Messages
@@ -133,7 +135,12 @@ See [dateparser](https://pypi.org/project/dateparser/) for more information on a
 ### dates
 Usage: `!dates`  
 Display a list of all dates and birthdays of the current room, numbered for the other commands: dates by their time,
-followed by recurring dates and birthdays by their next occurrence
+followed by recurring dates and birthdays by their next occurrence. Descriptions are shortened to 200 characters,
+`!date <name>` shows them in full.
+
+A message has room for about 200 dates. If there are more, the list shows the next dates and birthdays, then the latest
+past dates, and ends with how many are missing: `not shown: 12 later, 340 past`. Those are kept, and still found by their
+name.
 
 Example: `!dates`
 > **Dates of this room**  

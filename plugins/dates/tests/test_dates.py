@@ -1,6 +1,6 @@
 """
-Checks of the dates plugin's reminders without a homeserver: what's read to find those which are due, and dates changed or
-removed while others are posted.
+Checks of the dates plugin without a homeserver: what's read to find reminders which are due, dates changed or removed
+while others are posted, long lists, and long names and descriptions.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/dates/tests/test_dates.py
@@ -11,6 +11,7 @@ Exits with 1 if any check failed.
 import asyncio
 import datetime
 import gc
+import json
 import os
 import sys
 import time
@@ -124,13 +125,13 @@ async def test_long_texts() -> None:
         for text in (long, f"{long} a b c d e", f'"{long}"', f"“{long}”"):
             await bot.command(f"!date x {text}", room_id=ROOM, sender=MARTY)
             check("long texts aren't dates", "as a date" in bot.sent[-1].text and not dates.room_entries(await dates.read_rooms(bot)), bot.sent[-1].text[:200])
-        await bot.command(f"!date flux_capacitor tomorrow 19:30 {long}", room_id=ROOM, sender=MARTY)
+        await bot.command(f"!date flux_capacitor tomorrow 19:30 {long[:980]}", room_id=ROOM, sender=MARTY)
         await bot.command(f"!date_edit flux_capacitor {long}", room_id=ROOM, sender=MARTY)
     finally:
         dates.DateDataParser.get_date_data = get_date_data
     check("dateparser gets no long texts", read and max(read) <= 100, read)
     entries: list = dates.room_entries(await dates.read_rooms(bot))
-    check("a long description", len(entries) == 1 and entries[0].has_time and entries[0].description == long, str(entries)[:200])
+    check("a long description", len(entries) == 1 and entries[0].has_time and entries[0].description == long[:980].strip(), str(entries)[:200])
     longest: str = "Wednesday, 25 September 2030 at 07:30:15 pm UTC+02:00"
     check("a long date", dates.read_date(dates.words_of([f'"{longest}"']), False, None) is not None)
 
@@ -151,11 +152,108 @@ def test_words() -> None:
     check("many quotes that aren't closed are read at once", time.perf_counter() - started < 0.5, time.perf_counter() - started)
 
 
+def day(days: int) -> str:
+    return str(datetime.date.today() + datetime.timedelta(days=days))
+
+
+async def bot_storing(entries: dict[str, dict], birthdays: dict[str, dict] | None = None, name: str = "Marty") -> FakeBot:
+    """A bot with stored dates, as earlier versions may have stored them"""
+
+    rooms: dict = {ROOM: {"dates": entries, "birthdays": birthdays or {}}}
+    data: dict = {"dates": {"version": dates.STORAGE_VERSION, "rooms": rooms}}
+    bot = FakeBot(dates.plugin, config=dates.Config(reminder_time="00:00"), data=data, members={ROOM: {MARTY: name}}, power_levels={MARTY: 50})
+    await bot.start()
+    return bot
+
+
+async def answer(bot: FakeBot, command: str) -> str:
+    before: int = len(bot.sent)
+    await bot.command(command, room_id=ROOM, sender=MARTY)
+    return "\n".join(sent.text for sent in bot.sent[before:])
+
+
+async def names_left(bot: FakeBot) -> list[str]:
+    stored: dict = (await bot.data.get("dates"))["rooms"].get(ROOM, {})
+    return [*stored.get("dates", {}), *stored.get("birthdays", {})]
+
+
+async def test_long_lists() -> None:
+    """Lists too long for a message: the next dates, then the latest past ones, whose numbers work"""
+
+    few: dict[str, dict] = {f"date {number}": {"date": day(number - 50)} for number in range(100)}
+    text: str = await answer(await bot_storing(few), "!dates")
+    check("a list that fits shows all dates", all(f"<b>{name}</b>" in text for name in few) and "not shown" not in text, text[-200:])
+
+    # 900 past dates, 100 to come, and a birthday, which is the last to come
+    birthday: dict[str, dict] = {MARTY: {"date": f"--{day(-1)[5:]}"}}
+    for kind, description in (("short", "Great Scott"), ("long", "🎉" * 1000), ("quotes", '"&<\\' * 250)):
+        many: dict[str, dict] = {f"d{number:03}": {"date": day(number - 900), "description": description} for number in range(1000)}
+        bot = await bot_storing(many, birthday)
+        text = await answer(bot, "!dates")
+        shown: list[str] = [line.split("<b>")[-1].split("</b>")[0] for line in text.split("\n")[1:-1]]
+        size: int = len(json.dumps([text, text], ensure_ascii=False).encode())
+        check(f"{kind} descriptions: the list fits into a message", 20000 < len(json.dumps(text, ensure_ascii=False).encode()) < 60000, size)
+        check(f"{kind} descriptions: tomorrow's date is listed", "d901" in shown, shown[:3])
+        if kind == "short":
+            check("dates to come are listed before past ones", shown[-1] == "Marty" and "d999" in shown and "d899" in shown, shown[-3:])
+            missing: int = 1001 - len(shown)
+            check("the oldest past dates are missing", shown[0] == f"d{missing:03}" and f"not shown: {missing} past</i>" in text, text[-100:])
+            await answer(bot, "!date_del 1")
+            await answer(bot, f"!date_del {len(shown) - 1}")
+            left: list[str] = await names_left(bot)
+            check("numbers of the list work", len(left) == 999 and shown[0] not in left and "d999" not in left, len(left))
+        else:
+            check(f"{kind} descriptions: what's missing is named", " later, 900 past</i>" in text, text[-100:])
+
+
+async def test_limits() -> None:
+    """Names and descriptions too long for the list aren't stored"""
+
+    bot = await bot_storing({})
+    for command in (f"!date {'n' * 101} 1.1.2099", f"!date n 1.1.2099 {'d' * 1001}", f"!date_add n 1.1.2099 {'d' * 1001}"):
+        text: str = await answer(bot, command)
+        check(f"refused: {command[:12]}, {len(command)} characters", "can have at most" in text and not await names_left(bot), text[:200])
+    await answer(bot, f"!date {'n' * 100} 1.1.2099 {'d' * 1000}")
+    check("the longest name and description are stored", await names_left(bot) == ["n" * 100])
+    text = await answer(bot, f"!date_edit n - {'e' * 1001}")
+    stored: dict = (await bot.data.get("dates"))["rooms"][ROOM]["dates"]["n" * 100]
+    check("date_edit refuses a long description", "can have at most" in text and stored["description"] == "d" * 1000, text[:200])
+    # a member's name isn't stored
+    long_name: str = "Marty " + "McFly" * 30
+    bot = await bot_storing({}, name=long_name)
+    await answer(bot, f'!date "{long_name}" 12.06.1968')
+    check("birthdays of members with long names", await names_left(bot) == [MARTY])
+    check("their names are shortened", len(await answer(bot, "!dates")) < 300)
+
+
+async def test_stored_long_ones() -> None:
+    """Long names and descriptions stored by earlier versions are shown shortened, and can be changed and deleted"""
+
+    twins: dict[str, dict] = {"n" * 30000 + end: {"date": day(1), "repeat": "weekly"} for end in "12"}
+    bot = await bot_storing(twins | {"x": {"date": day(2), "description": "d" * 60000}, "y": {"date": day(0), "description": "d" * 60000}})
+    await bot.run_timer(dates.check_reminders)
+    check("the reminder of a long description is short", len(bot.sent) == 1 and len(bot.sent[0].text) < 1100, [len(sent.text) for sent in bot.sent])
+    for command in ("!date", "!date n", "!date x", "!date_del n"):
+        text: str = await answer(bot, command)
+        check(f"{command} is answered shortened", 0 < len(text) < 1300, len(text))
+    check("a hint names the way to delete them", "`!dates` numbers them" in text, text)
+    text = await answer(bot, "!dates")
+    check("all are listed", text.count("\n") == 5 and len(text) < 1500, len(text))
+    check("the list carries no long names", len(json.dumps(bot.sent[-1].ref)) < 500)
+    text = await answer(bot, "!date_edit 3 - Great Scott")
+    check("they can be changed by number", "changed to" in text and len(text) < 300, text[:300])
+    await answer(bot, "!date_del 3")
+    check("they can be deleted by number", await names_left(bot) == ["n" * 30000 + "2", "x", "y"])
+
+
 async def main() -> None:
     await test_long_texts()
     test_words()
     await test_reads()
     await test_changes()
+    await test_long_lists()
+    await test_limits()
+    await test_stored_long_ones()
 
 
 asyncio.run(main())
