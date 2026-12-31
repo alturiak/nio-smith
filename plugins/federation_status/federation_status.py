@@ -84,6 +84,8 @@ HOMESERVER_TIMEOUT: float = 90.0
 CONCURRENT_CHECKS: int = 10
 # characters kept of a server's software and version
 MAX_TEXT: int = 100
+# characters of an error shown or logged
+MAX_ERROR: int = 500
 
 
 def short_text(value: Any) -> str | None:
@@ -259,9 +261,22 @@ class Server:
 
         logger.debug(f"Updating {self.server_name}")
         self.is_own_server = self.server_name == ctx.bot.server_name
-        await asyncio.gather(self.local_test(session), self.homeserver_test(ctx))
+        # both run to their end, whatever happens to the other one. Cancelling still works, e.g. when the bot is stopped.
+        local_error, homeserver_error = await asyncio.gather(self.local_test(session), self.homeserver_test(ctx), return_exceptions=True)
+        if local_error is not None:
+            text: str = self.unexpected("from the bot", local_error, self.error)
+            # running out of memory says nothing about the server, it keeps its status
+            if not isinstance(local_error, MemoryError):
+                self.mark_offline(text)
+        if homeserver_error is not None:
+            self.homeserver_error = self.unexpected("from the bot's homeserver", homeserver_error, self.homeserver_error)
+            self.homeserver_reachable = None
         if settings.federation_tester_url and (self.is_own_server or self.has_problem()):
-            await self.tester_test(session)
+            try:
+                await self.tester_test(session)
+            except Exception as err:
+                self.tester_reachable = None
+                logger.warning(f"Asking the federation tester about {self.server_name} failed: {repr(err)[:MAX_ERROR]}")
         else:
             self.tester_reachable = None
             self.tester_error = None
@@ -303,6 +318,17 @@ class Server:
         self.homeserver_reachable = True
         self.homeserver_error = None
 
+    def unexpected(self, where: str, error: BaseException, previous: str | None) -> str:
+        """
+        Log an exception nobody expected during a check, once as long as it stays the same: servers are checked every few minutes
+        :param previous: the error of the last check
+        :return: a text for it, without what the server answered
+        """
+
+        text: str = f"unexpected answer ({type(error).__name__})"
+        logger.log(logging.DEBUG if previous == text else logging.WARNING, f"Checking {self.server_name} {where} failed: {repr(error)[:MAX_ERROR]}")
+        return text
+
     async def local_test(self, session: aiohttp.ClientSession):
         """
         Check the server from the bot: resolve the addresses of its federation API, read their certificates, and query
@@ -310,11 +336,12 @@ class Server:
         :param session: the session to make requests with
         """
 
+        # before anything can fail, so that the server isn't checked again each time and has no outdated certificate
+        self.last_update = datetime.datetime.now()
+        self.cert_expiry = None
         resolved: Resolved = await resolve_server_name(session, self.server_name)
         addresses: list[tuple[str, int]] = await resolve_addresses(resolved.targets)
-        self.last_update = datetime.datetime.now()
         if not addresses:
-            self.cert_expiry = None
             self.mark_offline(f"no address found for {', '.join(f'{host}:{port}' for host, port in resolved.targets) or self.server_name}")
             return
 
@@ -347,7 +374,8 @@ class Server:
 
         logger.debug(f"{self.server_name} is offline: {error}")
         self.currently_alive = False
-        self.error = error
+        # texts of servers may contain anything, e.g. surrogates, which can't be stored
+        self.error = " ".join(error.encode(errors="replace").decode().split())[:MAX_ERROR]
 
     async def tester_test(self, session: aiohttp.ClientSession):
         """
@@ -366,7 +394,7 @@ class Server:
                 if response.status != 200:
                     logger.warning(f"Federation tester answered {response.status} for {self.server_name}")
                     return
-                federation_data: Any = await response.json(content_type=None)
+                federation_data: Any = await read_json(response)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeDecodeError) as err:
             logger.warning(f"Connection to federation tester failed: {err}")
             return
@@ -441,6 +469,18 @@ def has_port(address: str) -> bool:
     return address.rpartition("]")[2].startswith(":") if address.startswith("[") else ":" in address
 
 
+async def read_json(response: aiohttp.ClientResponse) -> Any:
+    """
+    :return: a server's answer, always read as UTF-8, whatever encoding it names
+    :raise ValueError: if it isn't JSON or nested too deeply
+    """
+
+    try:
+        return json.loads((await response.read()).decode())
+    except RecursionError:
+        raise ValueError("answer nested too deeply")
+
+
 async def fetch_well_known(session: aiohttp.ClientSession, hostname: str) -> str | None:
     """
     Fetch the delegated server name from https://<hostname>/.well-known/matrix/server
@@ -462,7 +502,7 @@ async def fetch_well_known(session: aiohttp.ClientSession, hostname: str) -> str
                     continue
                 if response.status != 200:
                     return None
-                data = await response.json(content_type=None)
+                data = await read_json(response)
                 break
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeDecodeError) as err:
         logger.debug(f"No .well-known for {hostname}: {err}")
@@ -471,7 +511,8 @@ async def fetch_well_known(session: aiohttp.ClientSession, hostname: str) -> str
     if not isinstance(delegated, str) or not delegated:
         return None
     try:
-        split_host_port(delegated)
+        if not 0 < split_host_port(delegated)[1] < 65536:
+            return None
     except ValueError:
         return None
     return delegated
@@ -555,8 +596,9 @@ async def resolve_addresses(targets: list[tuple[str, int]]) -> list[tuple[str, i
     for host, port in targets:
         try:
             infos = await asyncio.wait_for(loop.getaddrinfo(host, port, type=socket.SOCK_STREAM), REQUEST_TIMEOUT)
-        except (OSError, asyncio.TimeoutError) as err:
-            logger.debug(f"Resolving {host} failed: {err}")
+        except (OSError, ValueError, asyncio.TimeoutError) as err:
+            # ValueError: not a hostname, e.g. a part of it is too long
+            logger.debug(f"Resolving {host!r} failed: {err}")
             continue
         for family, _, _, _, sockaddr in infos:
             address: tuple[str, int] = (sockaddr[0], port)
@@ -605,11 +647,11 @@ async def query_server(session: aiohttp.ClientSession, address: str, port: int, 
         async with session.get(f"{base_url}/_matrix/key/v2/server", **request_args) as response:
             if response.status != 200:
                 raise FederationError(f"keys: HTTP {response.status}")
-            keys: Any = await response.json(content_type=None)
+            keys: Any = await read_json(response)
         async with session.get(f"{base_url}/_matrix/federation/v1/version", **request_args) as response:
             if response.status != 200:
                 raise FederationError(f"version: HTTP {response.status}")
-            version: Any = await response.json(content_type=None)
+            version: Any = await read_json(response)
     except aiohttp.ClientConnectorCertificateError as err:
         certificate_error: Exception = err.certificate_error
         raise FederationError(f"invalid certificate: {getattr(certificate_error, 'verify_message', None) or certificate_error}")
@@ -628,7 +670,8 @@ async def query_server(session: aiohttp.ClientSession, address: str, port: int, 
         raise FederationError("keys expired")
     if not keys_signed(keys, server_name):
         raise FederationError("keys not signed by the server")
-    return (version.get("server") if isinstance(version, dict) else None) or {}
+    server: Any = version.get("server") if isinstance(version, dict) else None
+    return server if isinstance(server, dict) else {}
 
 
 def unpadded_base64_decode(value: str) -> bytes:
@@ -652,11 +695,16 @@ def keys_signed(keys: dict[str, Any], server_name: str) -> bool:
     :return: whether at least one of its Ed25519 keys signed them
     """
 
-    signatures: Any = (keys.get("signatures") or {}).get(server_name)
+    signatures: Any = keys.get("signatures")
+    signatures = signatures.get(server_name) if isinstance(signatures, dict) else None
     verify_keys: Any = keys.get("verify_keys")
     if not isinstance(signatures, dict) or not isinstance(verify_keys, dict):
         return False
-    signed: bytes = canonical_json({key: value for key, value in keys.items() if key not in ("signatures", "unsigned")})
+    try:
+        signed: bytes = canonical_json({key: value for key, value in keys.items() if key not in ("signatures", "unsigned")})
+    except (ValueError, RecursionError):
+        # e.g. surrogates, which have no UTF-8
+        return False
     for key_id, signature in signatures.items():
         key: Any = (verify_keys.get(key_id) or {}).get("key") if isinstance(verify_keys.get(key_id), dict) else None
         if not key_id.startswith("ed25519:") or not isinstance(key, str) or not isinstance(signature, str):
@@ -720,14 +768,18 @@ async def certificate_expiry(host: str, port: int = 8448, tls_name: str | None =
         if not certificate:
             return None
         expiry_date: datetime.datetime = x509.load_der_x509_certificate(certificate).not_valid_after_utc
-    except (OSError, ValueError, asyncio.TimeoutError) as err:
+    except (OSError, ValueError, OverflowError, asyncio.TimeoutError, x509.InvalidVersion) as err:
         logger.debug(f"Retrieving the certificate of {format_address(host, port)} failed: {err}")
         return None
     finally:
         if writer:
             writer.close()
     # naive local time, like all other timestamps of the plugin
-    return expiry_date.astimezone().replace(tzinfo=None)
+    try:
+        return expiry_date.astimezone().replace(tzinfo=None)
+    except OverflowError:
+        # 9999-12-31 23:59:59 UTC, "never expires": there's no later time in time zones east of UTC
+        return expiry_date.replace(tzinfo=None)
 
 
 def tester_opinion(server: Server, own_server: str) -> str:
@@ -803,7 +855,11 @@ async def check_servers(ctx: Context, servers: list[Server]):
 
         async def check(server: Server):
             async with semaphore:
-                await server.federation_test(session, ctx)
+                try:
+                    await server.federation_test(session, ctx)
+                except Exception as err:
+                    # only concerns this server, the others' results have to be stored and posted
+                    ctx.log.warning(f"Checking {server.server_name} failed: {repr(err)[:MAX_ERROR]}")
 
         await asyncio.gather(*(check(server) for server in servers))
 

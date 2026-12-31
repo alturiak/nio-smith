@@ -1,7 +1,7 @@
 """
 Checks of the federation_status plugin without a homeserver: its signature check of server keys (/_matrix/key/v2/server),
-with keys signed with a generated Ed25519 key, then changed in the ways a broken or forged answer would be, and what it
-keeps of a server's name and version.
+with keys signed with a generated Ed25519 key, then changed in the ways a broken or forged answer would be, what it keeps
+of a server's name and version, and that a server whose check fails unexpectedly doesn't stop those of the others.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/federation_status/tests/test_federation_status.py
@@ -12,9 +12,11 @@ Exits with 1 if any check failed.
 import asyncio
 import base64
 import copy
+import datetime
 import os
 import sys
 import time
+from types import SimpleNamespace
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -23,9 +25,17 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-from expected_log import LogWatch  # noqa: E402
+from expected_log import Expected, LogWatch  # noqa: E402
 from federation_status import federation_status  # noqa: E402
-from federation_status.federation_status import MAX_TEXT, Resolved, Server, canonical_json, keys_signed  # noqa: E402
+from federation_status.federation_status import (  # noqa: E402
+    MAX_TEXT,
+    Resolved,
+    Server,
+    canonical_json,
+    check_servers,
+    keys_signed,
+    resolve_addresses,
+)
 
 SERVER = "aperture-science.example"
 KEY_ID = "ed25519:glados"
@@ -102,6 +112,59 @@ def check_versions() -> None:
     check("the same goes for a name and version stored before", server.software is None and len(server.version) == MAX_TEXT)
 
 
+class OddServer(Server):
+    """A server whose checks do what the test wants"""
+
+    def __init__(self, server_name: str, local: Any = None, homeserver: Any = None):
+        super().__init__(server_name)
+        self.local, self.homeserver = local, homeserver
+
+    async def local_test(self, session: Any):
+        self.last_update = datetime.datetime.now()
+        await self.answer(self.local)
+        self.last_alive, self.currently_alive, self.error = datetime.datetime.now(), True, None
+
+    async def homeserver_test(self, ctx: Any):
+        await self.answer(self.homeserver)
+        self.homeserver_reachable = True
+
+    @staticmethod
+    async def answer(what: Any):
+        await asyncio.sleep(0.01)
+        if isinstance(what, BaseException):
+            raise what
+        if what:
+            await asyncio.sleep(what)
+
+
+async def check_isolation() -> None:
+    """One server's failing checks concern neither the others nor its own other check"""
+
+    federation_status.settings.federation_tester_url = ""
+    ctx: Any = SimpleNamespace(bot=SimpleNamespace(server_name="own.example"), log=federation_status.logger)
+    slow = OddServer("slow.example", homeserver=0.2)
+    odd = OddServer("odd.example", local=RuntimeError("not\nexpected"))
+    profile = OddServer("profile.example", homeserver=AttributeError("not expected"))
+    memory = OddServer("memory.example", local=MemoryError())
+    memory.currently_alive = True
+    servers: list[Server] = [odd, profile, memory, slow]
+    for _ in range(3):
+        await check_servers(ctx, servers)
+    check("the others are checked", slow.currently_alive and slow.homeserver_reachable is True)
+    check("a server whose check fails is offline, with a reason", not odd.currently_alive and odd.error == "unexpected answer (RuntimeError)")
+    check("its other check still counts", odd.homeserver_reachable is True)
+    check("a failing check from the homeserver leaves its opinion unknown", profile.currently_alive and profile.homeserver_reachable is None)
+    check("running out of memory doesn't make a server offline", memory.currently_alive)
+
+    task = asyncio.create_task(check_servers(ctx, [OddServer("hanging.example", local=60, homeserver=60)]))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+    check("the checks can be cancelled", isinstance(results[0], asyncio.CancelledError))
+
+    check("odd names have no addresses", await resolve_addresses([("a..b", 8448), ("a" * 64 + ".example", 8448), ("a\ud800.example", 8448)]) == [])
+
+
 def main() -> None:
     private_key = Ed25519PrivateKey.generate()
     keys = signed_keys(private_key)
@@ -144,6 +207,10 @@ def main() -> None:
     wrong_types["signatures"][SERVER][KEY_ID] = 42
     check("a signature that isn't a string is refused", not keys_signed(wrong_types, SERVER))
 
+    for odd in ([1], "x", None):
+        check(f"signatures of the wrong type are refused: {odd!r}", not keys_signed({**keys, "signatures": odd}, SERVER))
+    check("keys that can't be encoded are refused", not keys_signed({**keys, "note": "\ud800"}, SERVER))
+
     second_key = Ed25519PrivateKey.generate()
     two_keys = signed_keys(second_key, key_id="ed25519:wheatley")
     two_keys["signatures"][SERVER][KEY_ID] = "AAAA"
@@ -151,7 +218,17 @@ def main() -> None:
 
     check_versions()
 
-    unexpected = log.unexpected()
+    asyncio.run(check_isolation())
+
+    unexpected = log.unexpected(
+        [
+            # once, though they fail three times
+            Expected(r"plugins\.federation_status \[WARNING\] Checking odd\.example from the bot failed: RuntimeError\([^\n]*", 1),
+            Expected(r"plugins\.federation_status \[WARNING\] Checking profile\.example from the bot's homeserver failed: AttributeError\([^\n]*", 1),
+            # each time, as the server keeps its status
+            Expected(r"plugins\.federation_status \[WARNING\] Checking memory\.example from the bot failed: MemoryError\(\)", 3),
+        ]
+    )
     check("no unexpected errors or warnings", not unexpected)
     print("\n".join(unexpected))
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
