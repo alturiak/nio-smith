@@ -2967,6 +2967,9 @@ bob (hs2, power level 50) in main: `!xkcd_auto`, then alice
 
 #### `friendly_frontends enabled`, `friendly_frontends disabled`
 
+Pages made to keep the bot busy, and pages arriving in small pieces are checked by
+`plugins/friendly_frontends/tests/test_friendly_frontends.py`, without a homeserver.
+
 alice in previews: `!friendly_frontends`, before and after the following checks
 
 - Reply: `m.notice` `Friendly frontends enabled.`, then `Friendly frontends disabled.`

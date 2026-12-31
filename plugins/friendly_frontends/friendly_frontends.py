@@ -94,25 +94,27 @@ SLOW_SECONDS: int = 1
 CHECK_TIMEOUT_SECONDS: int = 10
 # Frontends that have been shut down may answer with a notice instead of an error. Only the title and the description of
 # their start page are searched for this, as its text may contain posts about something else being down.
+# In all patterns for tags, [^<>]* and the lookahead keep the time in proportion to the length of the page, whatever a
+# frontend sends: the event loop, and so the whole bot, waits for it.
 OFFLINE_NOTICE: re.Pattern = re.compile(
     r"\b(?:is|are) (?:(?:now|currently|temporarily|permanently) )?(?:offline|down|unavailable|discontinued|suspended)\b"
     r"|\b(?:has|have) (?:been )?(?:shut down|discontinued|suspended)\b"
     r"|\bunder maintenance\b",
     re.IGNORECASE,
 )
-PAGE_DESCRIPTION: re.Pattern = re.compile(r"""<title\b[^>]*>[^<]*|<meta\b[^>]*\bname=["']?description\b[^>]*>""", re.IGNORECASE)
+PAGE_DESCRIPTION: re.Pattern = re.compile(r"""<title\b[^<>]*>[^<]*|<meta\b(?=[^<>]*\bname=["']?description\b)[^<>]*>""", re.IGNORECASE)
 # how much of a start page is read at most to find its title and description
 MAX_HEAD_BYTES: int = 16384
 # Frontends that can't show the shared content may answer with an error page, e.g. redlib's "Reddit blocked this request
 # (403 Forbidden)". Its markup is searched for, as the title of a page showing the content is the content's own.
-ERROR_PAGE: re.Pattern = re.compile(r"""<div\b[^>]*\bid=["']?error\b""", re.IGNORECASE)
+ERROR_PAGE: re.Pattern = re.compile(r"""<div\b[^<>]*\bid=["']?error\b""", re.IGNORECASE)
 # Bot checks answer instead of the frontend, which people can still use in their browser, so they don't count as down even
 # without the frontend's marker. Searched in the page's title.
 BOT_CHECK: re.Pattern = re.compile(
     r"\bnot a (?:ro)?bot\b|\bprove you(?:'|’)?re (?:a )?human\b|\b(?:verifying|checking) (?:your )?browser\b|\bjust a moment\b",
     re.IGNORECASE,
 )
-PAGE_TITLE: re.Pattern = re.compile(r"<title\b[^>]*>([^<]*)", re.IGNORECASE)
+PAGE_TITLE: re.Pattern = re.compile(r"<title\b[^<>]*>([^<]*)", re.IGNORECASE)
 # how much of a content page is read at most to find an error or the frontend's marker
 MAX_PAGE_BYTES: int = 65536
 # answers to the request of the content meaning that the frontend doesn't have it
@@ -344,18 +346,25 @@ async def read_page(response: aiohttp.ClientResponse, max_bytes: int, done: re.P
     """
     :param response: a frontend's response
     :param max_bytes: how much of the page is read at most
-    :param done: the page is read until this is found
+    :param done: the page is read until this is found in a complete tag, must not match across the end of one
     :return: the beginning of the page, None if it isn't html
     """
 
     if response.content_type != "text/html":
         return None
 
-    page: bytes = b""
+    page: bytearray = bytearray()
+    searched: int = 0
     async for chunk in response.content.iter_any():
         page += chunk
-        if len(page) >= max_bytes or done.search(page.decode("utf-8", errors="replace")):
+        if len(page) >= max_bytes:
             break
+        # every tag once, when it's complete, however small the pieces are the page arrives in
+        if b">" in chunk:
+            end: int = page.rindex(b">") + 1
+            if done.search(page[searched:end].decode("utf-8", errors="replace")):
+                break
+            searched = end
     return page[:max_bytes].decode("utf-8", errors="replace")
 
 
