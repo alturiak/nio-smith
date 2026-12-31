@@ -20,7 +20,7 @@ from collections.abc import Callable
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-from expected_log import LogWatch  # noqa: E402
+from expected_log import Expected, LogWatch  # noqa: E402
 from dates import dates  # noqa: E402
 from smith_api.testing import FakeBot  # noqa: E402
 
@@ -246,6 +246,39 @@ async def test_stored_long_ones() -> None:
     check("they can be deleted by number", await names_left(bot) == ["n" * 30000 + "2", "x", "y"])
 
 
+async def test_amount() -> None:
+    """Limits per user and for all dates, which keep what's stored"""
+
+    mine: dict[str, dict] = {f"d{number}": {"date": "2099-01-01", "added_by": MARTY} for number in range(dates.MAX_DATES_PER_USER - 1)}
+    bot = await bot_storing(mine | {"older": {"date": "2099-01-01"}})
+    await answer(bot, "!date last 1.1.2099")
+    check("the last date of a user is stored", "last" in await names_left(bot))
+    text: str = await answer(bot, "!date more 1.1.2099")
+    check("one more is refused", "You have added 1000 dates" in text and "more" not in await names_left(bot), text)
+    await bot.command("!date others 1.1.2099", room_id=ROOM, sender="@doc:example.org")
+    check("others still can add dates", "others" in await names_left(bot))
+    await answer(bot, "!date_edit d1 - Great Scott")
+    check("dates can be changed at the limit", (await bot.data.get("dates"))["rooms"][ROOM]["dates"]["d1"].get("description") == "Great Scott")
+    await answer(bot, "!date_del d1")
+    await answer(bot, "!date more 1.1.2099")
+    check("after deleting one, there's room again", "more" in await names_left(bot))
+
+    # stored by an earlier version, above the limit
+    large: dict[str, dict] = {f"d{number}": {"date": "2099-01-01", "description": "x" * 60000} for number in range(170)}
+    bot = await bot_storing(large)
+    for command in ("!date more 1.1.2099", "!date again 1.1.2099"):
+        text = await answer(bot, command)
+        check(f"{command}: refused if all dates have too many characters", "no room for more" in text and len(await names_left(bot)) == 170, text)
+    full: list[str] = [entry for entry in log.logged if "no more dates are stored" in entry]
+    check("which is logged once, with the room", len(full) == 1 and ROOM in full[0], full)
+    await answer(bot, "!date_edit d1 - Great Scott")
+    check("dates can be shortened", (await bot.data.get("dates"))["rooms"][ROOM]["dates"]["d1"]["description"] == "Great Scott")
+    for number in range(2, 9):
+        await answer(bot, f"!date_del d{number}")
+    await answer(bot, "!date more 1.1.2099")
+    check("and deleted, which makes room", "more" in await names_left(bot), len(await names_left(bot)))
+
+
 async def main() -> None:
     await test_long_texts()
     test_words()
@@ -254,11 +287,12 @@ async def main() -> None:
     await test_long_lists()
     await test_limits()
     await test_stored_long_ones()
+    await test_amount()
 
 
 asyncio.run(main())
 # unclosed files and connections are reported when they're deleted
 gc.collect()
-unexpected: list[str] = log.unexpected()
+unexpected: list[str] = log.unexpected([Expected(r"\S+ \[WARNING\] dates: no more dates are stored, [^\n]*")])
 check("no unexpected errors or warnings", not unexpected, "\n".join(unexpected))
 sys.exit(1 if failures else 0)

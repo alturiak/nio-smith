@@ -15,6 +15,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import sqlite3
 import stat
 import struct
@@ -35,7 +36,7 @@ import jsonpickle  # noqa: E402
 import smith_matrix  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from core import callbacks, files, images, legacydata, limits, messages, paths, pluginloader, roommap, rust_backend, webfetch  # noqa: E402
+from core import callbacks, files, images, legacydata, limits, messages, paths, pluginloader, roommap, rust_backend, smith_data, webfetch  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
 from core.errors import ConfigError  # noqa: E402
 from core.smith_host import BackendHost  # noqa: E402
@@ -1370,6 +1371,17 @@ async def test_other_homeserver() -> None:
     old.close()
 
 
+def test_large_data() -> None:
+    """A plugin's data that has grown large is logged, again each time it has doubled"""
+
+    with tempfile.TemporaryDirectory() as folder:
+        store = smith_data.JsonFileStore(Plugin("delorean", category="Test", description="Great Scott"), os.path.join(folder, "delorean.json"))
+        for size in (9, 11, 12, 19, 21, 9):
+            store.write({"flux": "x" * size * 1_000_000})
+    sizes: list[str] = re.findall(r"Plugin delorean has (\d+) MB", "\n".join(log.logged))
+    check("large data is logged when it gets large and when it has doubled", sizes == ["11", "21"], sizes)
+
+
 async def main() -> None:
     test_messages()
     await test_captions()
@@ -1380,6 +1392,7 @@ async def main() -> None:
     test_legacydata()
     test_limits()
     test_files()
+    test_large_data()
     await test_invites()
     test_upgraded_rooms_in_config()
     await test_exiting_plugins()
@@ -1399,6 +1412,7 @@ async def main() -> None:
 # what the checks provoke, everything else fails them. Data of the old plugin interface is written like it was then
 DIRECT_CHAT_LIMIT: str = r"they have 2 direct chats with the bot \(limits\.direct_chats_per_user\)"
 EXPECTED: list[Expected] = [
+    Expected(r"core\.smith_data \[WARNING\] Plugin delorean has (11|21) MB of data \([^\n]*delorean\.json\)\. [^\n]*", 2),
     Expected(r"core\.scheduler \[ERROR\] bishop is due at [^\n]* again and again, though it has run at [^\n]*: running it every 30 s only"),
     Expected(r"core\.homeserver \[WARNING\] matrix\.homeserver_url redirects to http://127\.0\.0\.1:\d+, [^\n]*"),
     Expected(r"core\.messages \[WARNING\] Not converting a text of (42000|69000) characters from Markdown, the limit is 10000", 2),
