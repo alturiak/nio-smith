@@ -1285,8 +1285,9 @@ a list as `key`, then `!echo still here`.
 
 - Reply: `m.notice`, one of the following with `{pick}` being `python` or `java`:
   `The computer simulation recommends **{pick}**.`, `Result: **{pick}**`, `The answer is **{pick}**.`,
-  `Optimal choice: **{pick}**`
-- Check: `\*\*(python|java)\*\*`
+  `Optimal choice: **{pick}**`. One time in five it's one of the plugin's other texts, e.g. `Choose **{pick}**! Respect my
+  authoritah!!`, one of them has the pick in upper case
+- Check: `\*\*(python|java|PYTHON|JAVA)\*\*`
 
 #### `pick with message`
 
@@ -1328,6 +1329,8 @@ a list as `key`, then `!echo still here`.
 
 alice in main: `!roll 1d6+` with 4300 digits is refused with `Number of sides or modifier too large!`; `!pick 1..5;0` and
 `!pick 1..` with 400 digits aren't ranges, the text itself is picked.
+
+`plugins/pick/tests/test_pick.py` checks lists, ranges, chances and placeholders without a homeserver.
 
 #### `roll without dice`
 

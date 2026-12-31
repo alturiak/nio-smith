@@ -1983,7 +1983,7 @@ async def run(args) -> bool:
             )
         await alice.send_reaction(main, {"m.relates_to": {"rel_type": "m.annotation", "event_id": {"x": 1}, "key": ["x"]}})
         await expect("bot survives malformed events", alice, main, "echo still here", r"^still here$")
-        await expect("pick", alice, main, "pick python, java", r"\*\*(python|java)\*\*")
+        await expect("pick", alice, main, "pick python, java", r"\*\*(python|java|PYTHON|JAVA)\*\*")
         await expect("pick with message", alice, main, "pick python, java: is the better language", r"^\*\*(python|java)\*\* is the better language$")
         # the empty item is picked at random: try until it has been, at most 15 times (missing it every time: 1 in 32768)
         replies: list[str] = []
