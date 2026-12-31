@@ -98,10 +98,12 @@ MAX_ERROR: int = 500
 
 
 def short_text(value: Any) -> str | None:
-    """:return: a text from a server's answer, cut off at MAX_TEXT characters, None if it isn't text"""
+    """:return: a text from a server's answer, cut off at MAX_TEXT characters, None if it isn't text. Characters without UTF-8 become a question mark."""
 
     if not isinstance(value, str):
         return None
+    # lone surrogates, half of a character, can't be stored
+    value = value[: MAX_TEXT + 1].encode(errors="replace").decode()
     return value if len(value) <= MAX_TEXT else value[: MAX_TEXT - 1] + "…"
 
 

@@ -115,6 +115,8 @@ def check_versions() -> None:
         check(f"{type(value).__name__} as name and version isn't kept", (server.software, server.version, server.currently_alive) == (None, None, True))
     server = checked("a" * 3_000_000, "1" * (MAX_TEXT + 1))
     check("a long name and version are cut off", (len(server.software), len(server.version)) == (MAX_TEXT, MAX_TEXT))
+    server = checked("Syn\ud83dapse \U0001f680", "1.140.0\ude80")
+    check("half a character in the name and version is replaced", (server.software, server.version) == ("Syn?apse \U0001f680", "1.140.0?"))
     # as stored by 1.0.0
     server = Server.from_dict(Server(SERVER).to_dict() | {"software": nested, "version": "1" * 3_000_000})
     check("the same goes for a name and version stored before", server.software is None and len(server.version) == MAX_TEXT)
