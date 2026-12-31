@@ -1,12 +1,14 @@
 import asyncio
 import bisect
+import contextlib
 import datetime
 import html
 import json
 import logging
 import random
 import re
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from shlex import split
 from typing import Any
@@ -54,11 +56,54 @@ CHARACTERS_PER_QUOTE: int = 200
 CHARACTERS_PER_LINE: int = 50
 """what a line counts in addition to its texts, towards MAX_TOTAL_CHARACTERS: empty ones take memory, too"""
 
+MAX_REACTION_LENGTH: int = 100
+"""most characters of a reaction that's stored: custom pictures are the longest ones, with their address (mxc://)"""
+
+MAX_DIFFERENT_REACTIONS: int = 50
+"""most different emoji stored per quote, and as many texts and pictures: counted apart, so that these don't keep out emoji"""
+
+MAX_REACTIONS_PER_USER: int = 10
+"""most different reactions stored per quote and user, so that no one takes all of MAX_DIFFERENT_REACTIONS"""
+
+MAX_REACTIONS_BY_USER: int = 2000
+"""most reactions stored per user, to all quotes together, so that no one takes all of MAX_REACTION_CHARACTERS"""
+
+MAX_REACTION_CHARACTERS: int = 3_000_000
+"""most characters of all reactions together, see reaction_characters(): apart from those of the quotes, as anyone can react"""
+
+MAX_REACTION_SECONDS: float = 10.0
+"""most seconds per minute spent on reactions, further ones are left out: the plugin's commands wait meanwhile. Each one means
+a request to the homeserver and copying all quotes, during which the whole bot waits"""
+
+CHARACTERS_PER_REACTION: int = 50
+"""what each user's reaction and each different reaction counts in addition to its text, towards MAX_REACTION_CHARACTERS"""
+
+SYMBOL: str = (
+    "(?:[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u231a-\u23ff\u24c2\u25aa-\u25fe\u2600-\u27bf\u2934\u2935\u2b05-\u2b55\u3030\u303d"
+    "\u3297\u3299\U0001f000-\U0001f0ff\U0001f170\U0001f171\U0001f17e\U0001f17f\U0001f18e\U0001f191-\U0001f19a\U0001f201-\U0001f251"
+    "\U0001f300-\U0001faff][\ufe0e\ufe0f]?[\U0001f3fb-\U0001f3ff]?)"
+)
+"""an emoji or a similar symbol, with a skin tone or without"""
+
+EMOJI: re.Pattern[str] = re.compile(
+    # up to four joined ones, e.g. a family; flags of countries and regions; numbers in a box
+    f"{SYMBOL}(?:\u200d{SYMBOL}){{0,3}}"
+    "|[\U0001f1e6-\U0001f1ff]{2}|\U0001f3f4[\U000e0030-\U000e0039\U000e0061-\U000e007a]{3,6}\U000e007f|[0-9#*][\ufe0e\ufe0f]?\u20e3"
+)
+"""a reaction which is a single emoji"""
+
 # the logger of the plugin, as ctx.log, for the migration, which gets no context
 logger = logging.getLogger("plugins.quote")
 
 # the day it was last logged that there's no room for more quotes
 full_logged: datetime.date | None = None
+
+# the day it was last logged that there's no room for more reactions
+reactions_full_logged: datetime.date | None = None
+
+# the current minute, and the seconds reactions have taken in it
+reactions_minute: int = 0
+reactions_seconds: float = 0.0
 
 # one search at a time: each one has a copy of all quotes in memory
 search_lock: asyncio.Lock = asyncio.Lock()
@@ -562,6 +607,15 @@ async def move_quotes(ctx: Context):
 
     store: dict = await read_store(ctx)
     changed: bool = False
+    if removed := remove_surplus_reactions(store):
+        try:
+            backup: str = await ctx.data.backup()
+            changed = True
+            ctx.log.warning(f"quote: removed {removed} reactions which are too long or too many for a quote. A copy with them is kept: {backup}")
+        except OSError as err:
+            # tried again at the next start
+            ctx.log.warning(f"quote: {removed} reactions are too long or too many for a quote, but are kept, as the data can't be copied: {err}")
+            store = await read_store(ctx)
     for room_id in list(store["rooms"]):
         if room_id != NO_ROOM and (new_room_id := ctx.bot.resolve_room(room_id)) != room_id:
             move_room(store, room_id, new_room_id)
@@ -719,6 +773,95 @@ def reaction_counts(quote: dict) -> dict[str, int]:
     for reaction, users in quote.get("reactions", {}).items():
         counts[reaction] = counts.get(reaction, 0) + len(users)
     return counts
+
+
+def all_quotes(store: dict) -> list[dict]:
+    """:return: the quotes of all rooms, deleted ones included"""
+    return [quote for room in store["rooms"].values() for quote in (room.get("quotes") or {}).values()]
+
+
+def reaction_characters(quote: dict) -> int:
+    """:return: how much the reactions to a quote count towards MAX_REACTION_CHARACTERS"""
+    return sum(
+        CHARACTERS_PER_REACTION + len(reaction) + sum(CHARACTERS_PER_REACTION + len(user) for user in users)
+        for reaction, users in quote.get("reactions", {}).items()
+    )
+
+
+def log_reactions_full(ctx: Context, store: dict) -> None:
+    """Log at most once a day that no more reactions are stored, naming the rooms with the most"""
+
+    global reactions_full_logged
+    if reactions_full_logged == datetime.date.today():
+        return
+    reactions_full_logged = datetime.date.today()
+    characters: dict[str, int] = {room_id: sum(map(reaction_characters, (room.get("quotes") or {}).values())) for room_id, room in store["rooms"].items()}
+    ctx.log.warning(
+        f"quote: no more reactions are stored, all together have more than {MAX_REACTION_CHARACTERS} characters. The rooms with the most: "
+        + ", ".join(f"{room_id} ({characters[room_id]})" for room_id in sorted(characters, key=lambda room_id: characters[room_id], reverse=True)[:5])
+        + '. See "Limits" in the plugin\'s README'
+    )
+
+
+def may_react(ctx: Context, store: dict, quote: dict, reaction: str, user_id: str) -> bool:
+    """
+    :return: whether a user's reaction to a quote can be stored: if not, it's left out without an answer, reactions aren't
+             commands. What's stored already is kept
+    """
+
+    stored: dict[str, list[str]] = quote.get("reactions", {})
+    if reaction not in stored:
+        emoji: bool = bool(EMOJI.fullmatch(reaction))
+        if sum(1 for other in stored if bool(EMOJI.fullmatch(other)) == emoji) >= MAX_DIFFERENT_REACTIONS:
+            return False
+    if sum(user_id in users for users in stored.values()) >= MAX_REACTIONS_PER_USER:
+        return False
+    quotes: list[dict] = all_quotes(store)
+    if sum(user_id in users for other in quotes for users in other.get("reactions", {}).values()) >= MAX_REACTIONS_BY_USER:
+        return False
+    if sum(map(reaction_characters, quotes)) < MAX_REACTION_CHARACTERS:
+        return True
+    log_reactions_full(ctx, store)
+    return False
+
+
+@contextlib.contextmanager
+def reaction_time() -> Iterator[bool]:
+    """
+    Count the time taken towards MAX_REACTION_SECONDS
+
+    :return: whether there's time left in this minute
+    """
+
+    global reactions_minute, reactions_seconds
+    started: float = time.monotonic()
+    if reactions_minute != int(started // 60):
+        reactions_minute = int(started // 60)
+        reactions_seconds = 0.0
+    try:
+        yield reactions_seconds < MAX_REACTION_SECONDS
+    finally:
+        reactions_seconds += time.monotonic() - started
+
+
+def remove_surplus_reactions(store: dict) -> int:
+    """
+    Remove the reactions stored by earlier versions which aren't stored anymore: too long ones, and the least used ones of
+    quotes with too many different ones
+    :return: how many different ones were removed
+    """
+
+    removed: int = 0
+    for quote in all_quotes(store):
+        stored: dict[str, list[str]] = quote.get("reactions", {})
+        kept: set[str] = set()
+        for emoji in (True, False):
+            short: list[str] = [reaction for reaction in stored if len(reaction) <= MAX_REACTION_LENGTH and bool(EMOJI.fullmatch(reaction)) == emoji]
+            kept.update(sorted(short, key=lambda reaction: len(stored[reaction]), reverse=True)[:MAX_DIFFERENT_REACTIONS])
+        if len(kept) < len(stored):
+            removed += len(stored) - len(kept)
+            quote["reactions"] = {reaction: users for reaction, users in stored.items() if reaction in kept}
+    return removed
 
 
 def active_quotes(store: dict, room_id: str) -> dict[str, dict]:
@@ -1334,11 +1477,29 @@ async def quote_add_reaction(ctx: EventContext[Reaction]):
     """
 
     reaction: Reaction = ctx.event
-    if not reaction.relates_to or not reaction.key:
+    if not reaction.relates_to or not isinstance(reaction.key, str) or len(reaction.key) > MAX_REACTION_LENGTH:
         return
+    # strip " <int>" from reactions to avoid tracking clicks on self-posted reactions
+    key: str = re.sub(r"\s\d+", "", reaction.key)
+    if not key:
+        return
+    with reaction_time() as time_left:
+        if time_left:
+            await count_reaction(ctx, key)
+
+
+async def count_reaction(ctx: EventContext[Reaction], key: str):
+    """
+    Store a reaction with the quote, if it's one to a quote and there's room for it
+
+    :param key: the reaction as it's stored
+    """
+
+    reaction: Reaction = ctx.event
     store: dict = await read_store(ctx)
+    shown: dict[str, dict] = visible_quotes(store, reaction.room_id)
     # only rooms with quotes are worth reading the message reacted to, a request to the homeserver
-    if not visible_quotes(store, reaction.room_id):
+    if not shown:
         return
     room: dict = store["rooms"].get(reaction.room_id) or new_room()
     ref: Any = await ctx.room.ref_of(reaction.relates_to)
@@ -1347,14 +1508,11 @@ async def quote_add_reaction(ctx: EventContext[Reaction]):
         # posted before messages carried their quote's id
         quote_id = next((posted["quote"] for posted in room.get("posted", []) if posted["event_id"] == reaction.relates_to), None)
     # the reactions to quotes shared by other rooms are stored with the quote in the other room
-    quote: dict | None = visible_quotes(store, reaction.room_id).get(quote_id) if quote_id else None
+    quote: dict | None = shown.get(quote_id) if quote_id else None
     if not quote:
         return
-    # strip " <int>" from reactions to avoid tracking clicks on self-posted reactions
-    key: str = re.sub(r"\s\d+", "", reaction.key)
-    users: list[str] = quote.setdefault("reactions", {}).setdefault(key, [])
-    if reaction.sender not in users:
-        users.append(reaction.sender)
+    if reaction.sender not in quote.get("reactions", {}).get(key, []) and may_react(ctx, store, quote, key, reaction.sender):
+        quote.setdefault("reactions", {}).setdefault(key, []).append(reaction.sender)
         await store_store(ctx, store)
 
 
