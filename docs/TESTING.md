@@ -424,6 +424,10 @@ doesn't have, deep nesting: the bot has to go on with its syncs and know who is 
 than the one it's from, and warns if the homeserver's address redirects to another one; and that plugins get their configuration with the replacements of upgraded rooms.
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 
+`.venv/bin/python tests/tool_tests.py` checks that the release tools neither show their tokens nor send them to other servers, with
+made-up tokens against local servers: `tools/release.py`. It publishes nothing. Run it after changing the tools and before every
+release, with the folder of another checkout as argument for a branch without these tests.
+
 All of them fail on [unexpected errors and warnings](#errors-and-warnings), also on Python's, e.g. about deprecated
 functions or connections which aren't closed.
 

@@ -46,6 +46,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -379,14 +380,14 @@ def push(server: str) -> None:
 
     for package in packages:
         url = f"{server}/api/packages/{OWNER}/debian/pool/{APT_DISTRIBUTION}/{APT_COMPONENT}/upload"
-        headers = {"Authorization": f"token {token()}", "Content-Type": "application/octet-stream"}
+        headers = {"Content-Type": "application/octet-stream"}
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, data=package.read_bytes(), method="PUT", headers=headers), timeout=600):
-                print(f"Added {package.name} to the APT repository")
+            send(urllib.request.Request(url, data=package.read_bytes(), method="PUT", headers=headers), timeout=600)
+            print(f"Added {package.name} to the APT repository")
         except urllib.error.HTTPError as e:
             # a version can't be replaced, so that pushing again after a failure continues with the rest
             if e.code != 409:
-                sys.exit(f"Uploading {package.name} failed: {e.code} {e.read().decode(errors='replace')[:500]}")
+                sys.exit(f"Uploading {package.name} failed: {reason(e)}")
             print(f"{package.name} is in the APT repository already")
 
     registry = urllib.parse.urlsplit(server).netloc
@@ -491,25 +492,52 @@ def build_deb(arch: str) -> None:
 
 
 def token() -> str:
-    if os.environ.get("CODE_PACK_ROCKS_TOKEN"):
-        return os.environ["CODE_PACK_ROCKS_TOKEN"]
-    try:
-        return TOKEN_FILE.read_text().strip()
-    except OSError:
-        sys.exit(f"No token: set CODE_PACK_ROCKS_TOKEN, or put it in {TOKEN_FILE}")
+    """The token, only if it's a single word: http.client's error for a header with a line break would show it"""
+
+    source, value = "CODE_PACK_ROCKS_TOKEN", os.environ.get("CODE_PACK_ROCKS_TOKEN")
+    if not value:
+        try:
+            source, value = str(TOKEN_FILE), TOKEN_FILE.read_text(errors="replace")
+        except OSError:
+            sys.exit(f"No token: set CODE_PACK_ROCKS_TOKEN, or put it in {TOKEN_FILE}")
+    value = value.strip()
+    if not re.fullmatch(r"[!-~]+", value):
+        sys.exit(f"The token in {source} isn't a single word, save it again as one line (not shown here)")
+    return value
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Makes a redirect an error, as urllib would send the token on, to other servers and without encryption as well"""
+
+    def redirect_request(self, *_: object) -> None:
+        return None
+
+
+def send(request: urllib.request.Request, timeout: int) -> bytes:
+    """Send a request with the token, only to the server it's for. :return: the answer"""
+
+    request.add_header("Authorization", f"token {token()}")
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+        return response.read()
+
+
+def reason(e: urllib.error.HTTPError) -> str:
+    """What the server says about an error, with the address if it's a redirect, which send() doesn't follow"""
+
+    moved = f" (redirected to {e.headers['Location']}, not followed)" if e.code in (301, 302, 303, 307, 308) else ""
+    return f"{e.code}{moved} {e.read().decode(errors='replace')[:500]}"
 
 
 def call(method: str, path: str, data: bytes | None = None, content_type: str | None = None) -> object:
-    headers = {"Authorization": f"token {token()}", "Accept": "application/json"}
+    headers = {"Accept": "application/json"}
     if content_type:
         headers["Content-Type"] = content_type
     request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
-            body = response.read()
-            return json.loads(body) if body else None
+        body = send(request, timeout=300)
     except urllib.error.HTTPError as e:
-        sys.exit(f"{method} {path} failed: {e.code} {e.read().decode(errors='replace')[:500]}")
+        sys.exit(f"{method} {path} failed: {reason(e)}")
+    return json.loads(body) if body else None
 
 
 def upload(tag: str) -> None:
@@ -571,6 +599,11 @@ def main() -> None:
     attach_command = commands.add_parser("upload", help="attach wheels and Debian packages to the release of a tag")
     attach_command.add_argument("tag", help="the tag of the release, e.g. v1.0.0")
     args = parser.parse_args()
+
+    # leave through `finally` and `with` as after Ctrl-C, so that no folder with the token or half a package stays
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) == signal.SIG_DFL:
+            signal.signal(number, lambda received, _: sys.exit(128 + received))
 
     if args.command == "version":
         set_version(args.version)
