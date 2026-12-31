@@ -2923,6 +2923,8 @@ If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, 
 
 #### `xkcd search`
 
+Long searches are checked by `plugins/xkcd/tests/test_xkcd.py`, without a homeserver.
+
 `!xkcd python environment` in plain
 
 - Reply: the only comic with both words in its title, `m.image` with the caption `xkcd 1987: Python Environment` and

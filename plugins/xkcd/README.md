@@ -36,7 +36,7 @@ posted, if several match, the bot lists the newest ten:
 > ...  
 > and 3 more
 
-If no title matches, the bot answers `No comic found for "zyzzyva".`
+If no title matches, the bot answers `No comic found for "zyzzyva".` So it does for texts of more than 200 characters.
 
 ### xkcd_auto
 Usage: `!xkcd_auto` (Power Level: 50)  
