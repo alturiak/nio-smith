@@ -259,7 +259,7 @@ class Server:
                     return True
             return False
 
-    async def federation_test(self, session: aiohttp.ClientSession, ctx: Context, tls: ssl.SSLContext):
+    async def federation_test(self, session: aiohttp.ClientSession, ctx: Context, tls: ssl.SSLContext, user_id: str | None):
         """
         Check the server from the bot and from the bot's homeserver, and update its data. The federation tester is
         asked about the bot's homeserver, for a view from outside, and about servers the bot or its homeserver doesn't
@@ -267,12 +267,13 @@ class Server:
         :param session: the session to make requests with
         :param ctx: the context, to check the server from the bot's homeserver
         :param tls: the TLS context to query the server with
+        :param user_id: one of the server's users, to ask the bot's homeserver for
         """
 
         logger.debug(f"Updating {self.server_name}")
         self.is_own_server = self.server_name == ctx.bot.server_name
         # both run to their end, whatever happens to the other one. Cancelling still works, e.g. when the bot is stopped.
-        local_error, homeserver_error = await asyncio.gather(self.local_test(session, tls), self.homeserver_test(ctx), return_exceptions=True)
+        local_error, homeserver_error = await asyncio.gather(self.local_test(session, tls), self.homeserver_test(ctx, user_id), return_exceptions=True)
         if local_error is not None:
             text: str = self.unexpected("from the bot", local_error, self.error)
             # running out of memory says nothing about the server, it keeps its status
@@ -291,12 +292,13 @@ class Server:
             self.tester_reachable = None
             self.tester_error = None
 
-    async def homeserver_test(self, ctx: Context):
+    async def homeserver_test(self, ctx: Context, user_id: str | None):
         """
         Check whether the bot's homeserver reaches the server, by requesting the profile of one of its users, which the
         homeserver fetches over federation. The server is reachable if it answers, even if it doesn't know the user or
         refuses the request. Stays unknown for the homeserver's own server, if check_homeserver is off, and if the
         homeserver's answer doesn't tell, e.g. if it's rate-limited.
+        :param user_id: one of the server's users, None if there are none
         """
 
         own_server: str = ctx.bot.server_name
@@ -304,15 +306,14 @@ class Server:
             self.homeserver_reachable = None
             self.homeserver_error = None
             return
-        user_ids: list[str] = sorted(ctx.federation.users_on([self.server_name], ctx.config.room_list).get(self.server_name, []))
-        if not user_ids:
+        if not user_id:
             return
 
         try:
-            await asyncio.wait_for(ctx.users.profile(user_ids[0]), HOMESERVER_TIMEOUT)
+            await asyncio.wait_for(ctx.users.profile(user_id), HOMESERVER_TIMEOUT)
         except (asyncio.TimeoutError, MatrixConnectionError, aiohttp.ClientError, OSError) as err:
             # the bot couldn't ask its homeserver, which says nothing about the server
-            logger.debug(f"Profile request for {user_ids[0]} failed: {err!r}")
+            logger.debug(f"Profile request for {user_id} failed: {err!r}")
             return
         except MatrixRequestError as err:
             if err.status is not None and err.status >= 500:
@@ -880,20 +881,29 @@ def offline_message(server: Server, own_server: str) -> str:
     return message + "  \n"
 
 
-def affected_users(ctx: Context, room_id: str, server: Server) -> list[str]:
+def users_by_server(ctx: Context, room_ids: list[str] | None = None) -> dict[str, list[str]]:
+    """
+    Large rooms have tens of thousands of members on thousands of servers. Going through them for each server would stop the
+    whole bot, so they're read once, for all servers
+    :param room_ids: the rooms, all rooms of the bot if None or empty
+    :return: the members of the rooms by server
+    """
+
+    return ctx.federation.users_on(ctx.federation.servers(room_ids), room_ids)
+
+
+def affected_users(ctx: Context, members: dict[str, list[str]], server: Server) -> list[str]:
     """
     The users of a room affected by a server's problems: those on the server, or, for the bot's homeserver, those on
     other servers, whom the users of the bot's homeserver are cut off from. Never the bot itself.
+    :param members: the room's members by server, see users_by_server()
     :return: their user ids, empty if there are none in the room
     """
 
     servers: list[str] = [server.server_name]
     if server.is_own_server:
-        servers = [name for name in ctx.federation.servers([room_id]) if name != server.server_name]
-    if not servers:
-        return []
-    users_by_server: dict[str, list[str]] = ctx.federation.users_on(servers, [room_id])
-    return sorted(user_id for name in servers for user_id in users_by_server.get(name, []) if user_id != ctx.bot.user_id)
+        servers = [name for name in members if name != server.server_name]
+    return sorted(user_id for name in servers for user_id in members.get(name, []) if user_id != ctx.bot.user_id)
 
 
 async def link_users(room: Room, user_ids: list[str]) -> str:
@@ -914,13 +924,14 @@ async def check_servers(ctx: Context, servers: list[Server]):
     semaphore = asyncio.Semaphore(CONCURRENT_CHECKS)
     # loaded anew each time, as the system's certificate authorities may have changed
     tls: ssl.SSLContext = tls_context()
+    members: dict[str, list[str]] = users_by_server(ctx, ctx.config.room_list)
 
     async def check(server: Server):
         async with semaphore:
             try:
                 # a session of its own: no connection stays open longer than the check, or is used for another server at the same address
                 async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=PublicResolver())) as session:
-                    await server.federation_test(session, ctx, tls)
+                    await server.federation_test(session, ctx, tls, min(members.get(server.server_name, []), default=None))
             except Exception as err:
                 # only concerns this server, the others' results have to be stored and posted
                 ctx.log.warning(f"Checking {server.server_name} failed: {repr(err)[:MAX_ERROR]}")
@@ -981,7 +992,7 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
     """
 
     # get a list of shared servers on rooms the plugin is active for
-    shared_servers: list[str] = ctx.federation.servers(ctx.config.room_list)
+    shared_servers: dict[str, None] = dict.fromkeys(ctx.federation.servers(ctx.config.room_list))
     server_list_saved: dict[str, Server] = await read_servers(ctx)
     data_changed: bool = False
 
@@ -992,7 +1003,7 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
         await store_servers(ctx, server_list_new)
 
     else:
-        server_names_saved: list[str] = list(server_list_saved.keys())
+        server_names_saved: set[str] = set(server_list_saved)
 
         # delete data for servers we're not federating with anymore
         for server_name in server_names_saved:
@@ -1007,19 +1018,19 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
         del server_names_saved
 
         # check for changes
-        previously_dead_servers: list[str] = []
-        previously_alive_servers: list[str] = []
+        previously_dead_servers: set[str] = set()
+        previously_alive_servers: set[str] = set()
         new_dead_servers: list[str] = []
         new_alive_servers: list[str] = []
         need_warning_servers: list[tuple[str, datetime.datetime]] = []
 
-        never_checked_servers: list[str] = [x.server_name for x in server_list_saved.values() if x.last_update is None]
+        never_checked_servers: set[str] = {x.server_name for x in server_list_saved.values() if x.last_update is None}
 
         for server in server_list_saved.values():
             if server.federates():
-                previously_alive_servers.append(server.server_name)
+                previously_alive_servers.add(server.server_name)
             else:
-                previously_dead_servers.append(server.server_name)
+                previously_dead_servers.add(server.server_name)
 
         # update servers' status if required
         server_list_new: dict[str, Server] = server_list_saved
@@ -1028,7 +1039,7 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
         for server in servers_to_update:
             data_changed = True
             # don't report a server as recovered if its previous state has been unknown
-            if server.federates() and server.server_name not in previously_alive_servers + never_checked_servers:
+            if server.federates() and server.server_name not in previously_alive_servers and server.server_name not in never_checked_servers:
                 new_alive_servers.append(server.server_name)
 
             if not server.federates() and server.server_name not in previously_dead_servers:
@@ -1045,10 +1056,15 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
 
         for room in rooms:
             room_id: str = room.id
+            members: dict[str, list[str]] = {}
+            if new_dead_servers or new_alive_servers or need_warning_servers:
+                # the rest of the bot gets its turn after each room
+                await asyncio.sleep(0)
+                members = users_by_server(ctx, [room_id])
             if ctx.config.report_connectivity_changes:
                 for server in new_dead_servers:
                     if server not in ignored:
-                        user_ids: list[str] = affected_users(ctx, room_id, server_list_new[server])
+                        user_ids: list[str] = affected_users(ctx, members, server_list_new[server])
                         if user_ids:
                             users: str = await link_users(room, user_ids)
                             message: str = offline_message(server_list_new[server], own_server)
@@ -1057,7 +1073,7 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
 
                 for server in new_alive_servers:
                     if server not in ignored:
-                        user_ids: list[str] = affected_users(ctx, room_id, server_list_new[server])
+                        user_ids: list[str] = affected_users(ctx, members, server_list_new[server])
                         if user_ids:
                             users: str = await link_users(room, user_ids)
                             message: str
@@ -1075,7 +1091,7 @@ async def update_federation_status(ctx: Context, forced_update: bool = False):
             expire_date: datetime.datetime
             for server, expire_date in need_warning_servers:
                 if server not in ignored:
-                    user_ids: list[str] = affected_users(ctx, room_id, server_list_new[server])
+                    user_ids: list[str] = affected_users(ctx, members, server_list_new[server])
                     if user_ids:
                         users: str = await link_users(room, user_ids)
                         # users of the bot's homeserver are cut off from the others, not the other way round
@@ -1116,7 +1132,11 @@ async def command_federation_status(ctx: CommandContext, *args: str):
     server_name: str
     own_server: str = ctx.bot.server_name
 
-    for server_name in ctx.federation.servers(room_list):
+    # the rest of the bot gets its turn in between, each step takes a while with thousands of servers
+    await asyncio.sleep(0)
+    users: dict[str, list[str]] = users_by_server(ctx, room_list)
+    await asyncio.sleep(0)
+    for server_name in sorted(users):
         # servers joined since the last update haven't been checked yet
         server = server_list_saved.get(server_name)
         if server is None:
@@ -1149,8 +1169,7 @@ async def command_federation_status(ctx: CommandContext, *args: str):
         elif server.cert_expiry:
             message += f"**Cert expiry**: {server.cert_expiry} ({server.cert_expiry - datetime.datetime.now()}). "
 
-        num_users: int = len(ctx.federation.users_on([server.server_name], room_list).get(server_name, []))
-        message += f"**Users**: {num_users}.  \n"
+        message += f"**Users**: {len(users[server_name])}.  \n"
 
     await ctx.reply(message)
 

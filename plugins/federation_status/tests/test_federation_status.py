@@ -14,6 +14,7 @@ import base64
 import copy
 import datetime
 import gzip
+import html
 import json
 import os
 import sys
@@ -30,6 +31,8 @@ sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
 from expected_log import Expected, LogWatch  # noqa: E402
+from smith_api.context import Federation  # noqa: E402
+from smith_api.testing import FakeBot  # noqa: E402
 from federation_status import federation_status  # noqa: E402
 from federation_status.federation_status import (  # noqa: E402
     MAX_TEXT,
@@ -129,7 +132,7 @@ class OddServer(Server):
         await self.answer(self.local)
         self.last_alive, self.currently_alive, self.error = datetime.datetime.now(), True, None
 
-    async def homeserver_test(self, ctx: Any):
+    async def homeserver_test(self, ctx: Any, user_id: Any):
         await self.answer(self.homeserver)
         self.homeserver_reachable = True
 
@@ -147,6 +150,8 @@ async def check_isolation() -> None:
 
     federation_status.settings.federation_tester_url = ""
     ctx: Any = SimpleNamespace(bot=SimpleNamespace(server_name="own.example"), log=federation_status.logger)
+    ctx.config = SimpleNamespace(room_list=[])
+    ctx.federation = SimpleNamespace(servers=lambda _: [], users_on=lambda *_: {})
     slow = OddServer("slow.example", homeserver=0.2)
     odd = OddServer("odd.example", local=RuntimeError("not\nexpected"))
     profile = OddServer("profile.example", homeserver=AttributeError("not expected"))
@@ -263,6 +268,68 @@ async def check_limits() -> None:
     check("what's known about it is kept", slow.cert_expiry is not None and slow.last_update is not None)
 
 
+async def check_large_rooms() -> None:
+    """The members of a room are read once, not for each of its servers: that would stop the whole bot in large rooms"""
+
+    room, other = "!large:x", "!other:x"
+    names: list[str] = [f"s{number}.example" for number in range(200)]
+    members = {
+        room: {f"@user{number}:{names[number % 200]}": "User" for number in range(500)},
+        other: {"@user0:s0.example": "User", "@bob:other.example": "Bob"},
+    }
+    saved: dict[str, Any] = {}
+    for name in [*names, "own.example"]:
+        server = Server(name)
+        server.last_update = server.last_alive = datetime.datetime.now() - datetime.timedelta(days=1)
+        server.currently_alive = True
+        saved[name] = server.to_dict()
+    config = federation_status.Config(report_connectivity_changes=True)
+    bot = FakeBot(federation_status.plugin, config=config, data={"server_list": saved}, members=members, user_id="@smith:own.example")
+    calls: list[int] = []
+    asked: list[str] = []
+    single: list[bool] = []
+    original, original_test = Federation.users_on, Server.federation_test
+
+    def users_on(self: Federation, servers: list[str], room_ids: list[str] | None = None) -> dict[str, list[str]]:
+        calls.append(len(servers))
+        return original(self, servers, room_ids)
+
+    def texts(room_id: str) -> list[str]:
+        # the plugin escapes the dots of names
+        return [html.unescape(text) for text in bot.texts(room_id)]
+
+    async def federation_test(self: Server, session: Any, ctx: Any, *others: Any) -> None:
+        self.last_update = datetime.datetime.now()
+        self.currently_alive = False
+        asked.append(others[-1])
+        single.append(original(ctx.federation, self.server_name) == original(ctx.federation, [self.server_name]))
+
+    Federation.users_on, Server.federation_test = users_on, federation_test
+    try:
+        await bot.command("!federation", room_id=room, sender="@bob:other.example")
+        text: str = texts(room)[-1]
+        check("!federation reads the members once", calls == [201])
+        check("!federation counts the users of each server", "s0.example online" in text and text.count("**Users**: 3.") + text.count("**Users**: 2.") > 50)
+        await bot.command("!federation", room_id=other, sender="@bob:other.example")
+        check("only the room's own users count", "s0.example online" in texts(other)[-1] and "**Users**: 1." in texts(other)[-1])
+        calls.clear()
+        await bot.run_timer(federation_status.check_federation)
+        check("the checks read each room's members a few times, however many servers change", len(calls) <= 1 + 2 * 2)
+        outages: list[str] = [text for text in texts(room) if "s7.example offline" in text]
+        check(
+            "an outage names the server's users",
+            len(outages) == 1 and all(user in outages[0] for user in ("@user7:", "@user207:", "@user407:")) and "@user8:" not in outages[0],
+        )
+        check(
+            "each change is posted to the rooms it concerns",
+            sum("offline." in text for text in texts(room)) == 200 and sum("offline." in text for text in texts(other)) == 1,
+        )
+        check("the homeserver is asked for the first user of each server", "@user107:s107.example" in asked and "@user307:s107.example" not in asked)
+        check("users_on() takes a single name as well", len(single) > 200 and all(single))
+    finally:
+        Federation.users_on, Server.federation_test = original, original_test
+
+
 def main() -> None:
     private_key = Ed25519PrivateKey.generate()
     keys = signed_keys(private_key)
@@ -319,6 +386,7 @@ def main() -> None:
     asyncio.run(check_isolation())
     asyncio.run(check_sizes())
     asyncio.run(check_limits())
+    asyncio.run(check_large_rooms())
 
     unexpected = log.unexpected(
         [
