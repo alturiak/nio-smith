@@ -7,10 +7,10 @@ from typing import Any
 
 import requests
 from humanize import intword, naturaldate, precisedelta
-from urlextract import URLExtract
 from yarl import URL
 
 from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext, escape
+from smith_api.links import find_links
 
 # length of youtube's video ids
 VIDEO_ID_LENGTH: int = 11
@@ -120,7 +120,7 @@ def find_video_ids(body: str) -> list[str]:
     actual_message: str = "\n".join([line for line in body.split("\n") if not line.startswith("> ")])
 
     video_ids: list[str] = []
-    for url in URLExtract().find_urls(actual_message):
+    for url in find_links(actual_message):
         try:
             parsed_url: URL = URL(url)
         except ValueError:

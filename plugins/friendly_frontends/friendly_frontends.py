@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 import aiohttp
-from urlextract import URLExtract
 from yarl import URL
 
 from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, Reaction, SentMessage, UpgradeContext
+from smith_api.links import find_links
 
 # the plugin's logger, as ctx.log, for the functions without a context
 logger = logging.getLogger("plugins.friendly_frontends")
@@ -138,8 +138,6 @@ IGNORED_SUBDOMAINS: list[str] = ["www.", "m.", "mobile.", "old.", "new.", "np."]
 TRACKING_PARAMETERS: list[str] = ["fbclid", "gclid", "igsh", "igshid", "si", "feature", "share_id", "ref_src", "ref_url"]
 # parameters that are only tracking parameters on a specific service ("t" is the start time on YouTube, for example)
 SERVICE_TRACKING_PARAMETERS: dict[str, list[str]] = {"twitter": ["s", "t"]}
-
-extractor: URLExtract | None = None
 
 
 class FrontendLink(NamedTuple):
@@ -529,15 +527,11 @@ def find_conversions(config: Config, body: str) -> list[tuple[str, list[Frontend
              text of a replied-to message
     """
 
-    global extractor
-    if extractor is None:
-        extractor = URLExtract()
-
     # strip body of replied-to text from the message
     message: str = "\n".join([line for line in body.split("\n") if not line.startswith("> ")])
 
     conversions: list[tuple[str, list[FrontendLink]]] = []
-    for url in extractor.find_urls(message):
+    for url in find_links(message):
         conversion: tuple[str, list[FrontendLink]] | None = convert_url(config, url)
         if conversion and conversion not in conversions:
             conversions.append(conversion)

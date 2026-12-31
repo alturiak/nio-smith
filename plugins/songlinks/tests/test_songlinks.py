@@ -77,6 +77,11 @@ async def main() -> None:
     check("songlink edited along with the message", "https://musiclink.one/sunshine" in posted.current, posted)
     check("edited songlink without link previews", len(edits) == 1 and not edits[0].link_previews, edits)
 
+    for text in [f"I love {walking}.", f"(see {walking})", f"**{walking}**", f"[{walking}]({walking})"]:
+        count: int = len(bot.sent)
+        await bot.message(text, room_id=ROOM, sender=FRY)
+        check(f"one songlink for {text}", len(bot.sent) == count + 1 and "https://musiclink.one/walking" in bot.sent[-1].text, bot.texts()[count:])
+
 
 asyncio.run(main())
 # unclosed files and connections are reported when they're deleted

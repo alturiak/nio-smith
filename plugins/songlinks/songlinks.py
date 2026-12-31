@@ -5,10 +5,10 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 import requests
-from urlextract import URLExtract
 from yarl import URL
 
 from smith_api import CommandContext, Context, Edit, EventContext, Message, OldState, Plugin, UpgradeContext, item, escape
+from smith_api.links import find_links
 
 # how long edits of a message are followed after its songlinks have been posted, as the old plugin interface did
 EDITS_FOLLOWED: timedelta = timedelta(minutes=60)
@@ -76,7 +76,7 @@ def find_song_urls(config: Config, body: str) -> list[str]:
     message: str = "\n".join([line for line in body.split("\n") if not line.startswith("> ")])
 
     urls: list[str] = []
-    for url in URLExtract().find_urls(message):
+    for url in find_links(message):
         try:
             parsed_url: URL = URL(url)
         except ValueError:

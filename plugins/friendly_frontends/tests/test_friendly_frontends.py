@@ -1,6 +1,7 @@
 """
-Checks of the friendly_frontends plugin with frontends served by this script, without a homeserver: whatever a frontend sends,
-the bot goes on, and pages are judged the same in whatever pieces they arrive.
+Checks of the friendly_frontends plugin with frontends served by this script, without a homeserver: which links are
+found in a message, that the bot goes on whatever a frontend sends, and that pages are judged the same in whatever pieces they
+arrive.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/friendly_frontends/tests/test_friendly_frontends.py
@@ -21,6 +22,7 @@ sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
 from expected_log import LogWatch  # noqa: E402
+from smith_api.links import find_links  # noqa: E402
 from friendly_frontends import friendly_frontends as frontends  # noqa: E402
 
 failures: list[str] = []
@@ -106,7 +108,39 @@ async def check_pages(session: aiohttp.ClientSession, server: str) -> None:
         check(f"both in pieces of {size} bytes without waiting for the rest", time.monotonic() - begin < 4, time.monotonic() - begin)
 
 
+POST = "https://x.com/jack/status/20"
+
+
+def check_links() -> None:
+    def found(message: str) -> list[str]:
+        domains: dict[str, str] = {"bücher.example": "twitter", "2001:db8::1": "twitter", "forum.lan": "twitter"}
+        config = frontends.Config(frontends={"twitter": {"frontend": "n"}}, allowed_domains=domains)
+        return [str(links[0].url).removeprefix("https://n") for _, links in frontends.find_conversions(config, message)]
+
+    for after in [".", ",", "!", "?", ";", ":", "...", "…", "?!", ")", "]", "”", "’", "»", "。", "、", "」", "\u200b", " x", "\n"]:
+        check(f"link followed by {after!r}", found(POST + after) == ["/jack/status/20"], found(POST + after))
+    around: list[str] = ["(see {})", "({}).", "“{}”", "„{}“", "„{}“-Post", "«{}»", "»{}«", "‹{}›", "‚{}‘", "「{}」です", "'{}'", '"{}"', "<{}>", "`{}`"]
+    around += ["*{}*", "**{}**,", "_{}_", "__{}__", "~~{}~~", "**see {}**", "[post]({})", "[{0}]({0})", '<a href="{}">post</a>', "||{}||"]
+    for text in around:
+        check(f"link in {text}", found(text.format(POST)) == ["/jack/status/20"], found(text.format(POST)))
+    for text in [f"{POST},{POST}1", f"[a]({POST})[b]({POST}1)", f"[a]({POST}), [b]({POST}1).", f"{POST}\n{POST}1"]:
+        check(f"both links in {text!r}", found(text) == ["/jack/status/20", "/jack/status/201"], found(text))
+    for path in ["/a_(b)", "/a,b", "/a;b", "/a…b", "/a_", "/a*", "/a?b=c,d", "/a#b", "/it's"]:
+        check(f"{path} is kept", found(f"https://x.com{path}") == [path.replace("…", "%E2%80%A6")], found(f"https://x.com{path}"))
+    for host in ["bücher.example", "[2001:db8::1]", "[2001:db8::1]:8443", "forum.lan", "X.com", "x.com:443", "www.x.com"]:
+        check(f"link to {host}", found(f"(https://{host}/a).") == ["/a"], found(f"(https://{host}/a)."))
+    check("no link without a scheme", not found("x.com/jack/status/20"))
+    check("a link too long is ignored, not cut off", not found("https://x.com/" + "a" * 1986 + "." + "a" * 100))
+    # in the event loop, whatever anybody writes
+    for name, text in {"dots": ".1" * 32000, "brackets": "https://a" + ")" * 64000, "links": "(https://a)" * 5800, "stars": "https://a* " * 5800}.items():
+        begin: float = time.monotonic()
+        find_links(text)
+        found(text)
+        check(f"64000 characters, {name}: searched at once", time.monotonic() - begin < 1, time.monotonic() - begin)
+
+
 async def main() -> None:
+    check_links()
     app = web.Application()
     app.router.add_get("/{size}/{kind}", page)
     runner = web.AppRunner(app, shutdown_timeout=0)
