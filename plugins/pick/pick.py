@@ -5,49 +5,47 @@ __author__ = "Dingo"
 import random
 import re
 
-from smith_api import CommandContext, Plugin, escape
+from smith_api import CommandContext, Plugin, UserError, escape
 
 plugin = Plugin("pick", category="General", description="Plugin to provide a simple, randomized !pick")
+
+
+# longest answer, below the length the core converts from Markdown
+MAX_LENGTH: int = 9000
+PLACEHOLDER: re.Pattern = re.compile(r"%[sSnNuc]")
+# those the picked item is inserted at
+ITEM_PLACEHOLDER: re.Pattern = re.compile(r"%[sSnN]")
+# numbers of up to 18 digits
+RANGE: re.Pattern = re.compile(r"(-?\d{1,18})\.\.(-?\d{1,18})(?:;(\d{1,18}))?")
+
+
+def numbers(item: str) -> str | tuple[range, int]:
+    """:return: the numbers of a range and how many digits they have at least, the item itself if it isn't a range"""
+
+    if not (match := RANGE.fullmatch(item)):
+        return item
+    start, stop, step = int(match[1]), int(match[2]), int(match[3] or 1)
+    first: str = match[1].lstrip("-")
+    return (range(start, stop + 1, step), len(first) if first.startswith("0") else 1) if step and start <= stop else item
 
 
 @plugin.command()
 async def pick(ctx: CommandContext, *items: str):
     """aids you in those really important life decisions"""
 
-    message = " ".join(items)
-    message = message.replace(" and say:", ":")
-    try:
-        pickstring, saystring = re.split(r": ", message, maxsplit=1)
-    except ValueError:
-        pickstring = message
-        saystring = None
-
-    prepicks = [x.strip() for x in pickstring.split(",")]
-    picks = []
-    re_range = re.compile(r"^(-?\d+)\.\.(-?\d+)(;\d+)?$")
-    for pick in prepicks:
-        rangecheck = re_range.search(pick)
-        if rangecheck:
-            try:
-                if rangecheck.group(1).startswith("0") or rangecheck.group(1).startswith("-0"):
-                    fill_string = "%%0%ii" % len(rangecheck.group(1))
-                else:
-                    fill_string = "%i"
-                start = int(rangecheck.group(1))
-                stop = int(rangecheck.group(2))
-                if rangecheck.group(3):
-                    step = int(rangecheck.group(3)[1:])
-                else:
-                    step = 1
-            except ValueError:
-                picks.append(pick)
-                continue
-            if step == 0 or start > stop or stop - start > 1024 * step:
-                picks.append(pick)
-            else:
-                picks.extend(fill_string % i for i in range(start, stop + 1, step))
-        else:
-            picks.append(pick)
+    message = " ".join(items).replace(" and say:", ":")
+    pickstring, _, saystring = message.partition(": ")
+    # an empty item is only wanted where a message has a place for it, as in `, not: the cake is %s a lie`
+    keep_empty: bool = bool(ITEM_PLACEHOLDER.search(saystring))
+    # ranges stay ranges, so that they take no memory, however long they are
+    picks: list[str | tuple[range, int]] = [numbers(x.strip()) for x in pickstring.split(",") if x.strip() or keep_empty]
+    if not any(picks):
+        raise UserError(f"Usage: `{ctx.bot.command_prefix}pick <item>, <item>, ... [: <message>]`")
+    # each number of a range is as likely as an item
+    chosen = random.choices(picks, weights=[len(x[0]) if isinstance(x, tuple) else 1 for x in picks])[0]
+    if isinstance(chosen, tuple):
+        number = random.choice(chosen[0])
+        chosen = ("-" if number < 0 else "") + str(abs(number)).zfill(chosen[1])
 
     absurdity = random.randint(1, 100)
     if absurdity > 80:
@@ -88,12 +86,12 @@ async def pick(ctx: CommandContext, *items: str):
             "Optimal choice: %s",
         )
     if saystring:
-        if any(mark in saystring for mark in ("%s", "%S", "%n", "%N")):
+        if keep_empty:
             text = escape(saystring)
         else:
             text = "%s " + escape(saystring)
     else:
-        if len(picks) == 1 and picks[0].lower() in (
+        if len(picks) == 1 and str(picks[0]).lower() in (
             "flower",
             "nose",
             "fight",
@@ -114,19 +112,19 @@ async def pick(ctx: CommandContext, *items: str):
                 text = "Lockpick required."
         else:
             text = random.choice(texts)
-    chosen = random.choice(picks)
-    if picks != [""]:
-        msg = text
-        msg = msg.replace("%u", escape(await ctx.sender.display_name()))
-        msg = msg.replace("%c", escape(ctx.room.name))
+    # all at once, so that nothing in an item, name or message is taken for another placeholder
+    values: dict[str, str] = {
+        "%u": escape(await ctx.sender.display_name()),
+        "%c": escape(ctx.room.name),
         # an empty item (e.g. in `, not: the cake is %s a lie`) inserts nothing, markdown would show "****" otherwise
-        msg = msg.replace("%S", f"**{escape(chosen.upper())}**" if chosen else "")
-        msg = msg.replace("%s", f"**{escape(chosen)}**" if chosen else "")
-        msg = msg.replace("%N", escape(chosen.upper()))
-        msg = msg.replace("%n", escape(chosen))
-        if not chosen:
-            msg = re.sub(r" {2,}", " ", msg).strip()
-    else:
-        return None
-
-    await ctx.reply(msg, delay=200)
+        "%S": f"**{escape(chosen.upper())}**" if chosen else "",
+        "%s": f"**{escape(chosen)}**" if chosen else "",
+        "%N": escape(chosen.upper()),
+        "%n": escape(chosen),
+    }
+    if len(text) + sum(text.count(mark) * len(value) for mark, value in values.items()) > MAX_LENGTH:
+        raise UserError("That's too long, try fewer or shorter words.")
+    msg = PLACEHOLDER.sub(lambda match: values[match.group()], text)
+    if not chosen:
+        msg = re.sub(r" {2,}", " ", msg).strip()
+    await ctx.reply(msg)
