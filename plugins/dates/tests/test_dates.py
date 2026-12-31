@@ -156,6 +156,25 @@ def test_words() -> None:
         check(f"so are many without a space: {quotes[:3]}", time.perf_counter() - started < 0.2, time.perf_counter() - started)
 
 
+async def test_long_names() -> None:
+    """Very long names, stored before there was a limit, are read once for a reply to the list, not for each date it shows"""
+
+    bot: FakeBot = await bot_with("towel")
+    entries: dict[str, dict] = {f"{number:03}" + "x" * 60000: {} for number in range(150)}
+    keys: list[str] = list(entries)
+    check("names carried as a hash are found", [dates.stored_key(entries, dates.carried_key(key)) for key in keys[-2:]] == keys[-2:])
+    check("others aren't", dates.stored_key(entries, "towel") is None and dates.stored_key(entries, "sha256:0") is None)
+    data: dict = await bot.data.get("dates")
+    date: dict = data["rooms"][ROOM]["dates"].pop("towel")
+    # the last ones are the next ones, and listed
+    data["rooms"][ROOM]["dates"] = {key: date | {"date": day(200 - number)} for number, key in enumerate(keys)}
+    await bot.data.set("dates", data)
+    await bot.command("!dates", room_id=ROOM, sender=MARTY)
+    started: float = time.process_time()
+    await bot.command("!date_del nonsense", room_id=ROOM, sender=MARTY, reply_to=bot.sent[-1].event_id)
+    check("replies to a list of very long names are read at once", time.process_time() - started < 0.4, time.process_time() - started)
+
+
 def day(days: int) -> str:
     return str(datetime.date.today() + datetime.timedelta(days=days))
 
@@ -286,6 +305,7 @@ async def test_amount() -> None:
 async def main() -> None:
     await test_long_texts()
     test_words()
+    await test_long_names()
     await test_reads()
     await test_changes()
     await test_long_lists()

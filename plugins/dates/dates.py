@@ -1124,7 +1124,12 @@ def stored_key(entries: dict[str, dict], key: str | None) -> str | None:
 
     if key is None or key in entries:
         return key
-    return next((stored for stored in entries if len(stored) > MAX_CARRIED_LENGTH and carried_key(stored) == key), None)
+    return long_keys(entries).get(key) if key.startswith("sha256:") else None
+
+
+def long_keys(entries: dict[str, dict]) -> dict[str, str]:
+    """:return: the very long keys of the stored entries, by what messages carry for them (see carried_key())"""
+    return {carried_key(stored): stored for stored in entries if len(stored) > MAX_CARRIED_LENGTH}
 
 
 def entries_ref(entries: list[Entry], numbered: bool = False) -> dict:
@@ -1148,7 +1153,11 @@ async def replied_message(ctx: CommandContext) -> tuple[dict | None, list[Entry]
     room: dict[str, dict[str, dict]] = rooms.get(ctx.room.id, {})
     ref: Any = await ctx.room.ref_of(ctx.event.reply_to)
     if isinstance(ref, dict) and isinstance(ref.get("entries"), list):
-        carried: list[tuple[str, str | None]] = [(kind, stored_key(room.get(kind, {}), key)) for kind, key in ref["entries"]]
+        # once for all entries the message shows, as it takes a while with many very long names
+        long: dict[str, dict[str, str]] = {kind: long_keys(entries) for kind, entries in room.items()}
+        carried: list[tuple[str, str | None]] = [
+            (kind, key if key in room.get(kind, {}) else long.get(kind, {}).get(key)) for kind, key in ref["entries"]
+        ]
         shown: list[Entry] = [Entry.from_dict(ctx.room.id, kind, key, room[kind][key]) for kind, key in carried if key in room.get(kind, {})]
         return ref, shown
 
