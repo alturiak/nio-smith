@@ -763,10 +763,18 @@ class ForgejoServer:
 
     async def towel_issues(self, request: web.Request) -> web.Response:
         label: str = request.query.get("labels", "")
+        # all of them, as if each was changed since the time asked for
+        states: tuple[str, ...] = ("open", "closed") if request.query.get("state") == "all" else ("open",)
         issues = [
-            {"number": issue["number"], "title": issue["title"], "labels": [{"name": name} for name in issue["labels"]], "pull_request": None}
+            {
+                "number": issue["number"],
+                "title": issue["title"],
+                "labels": [{"name": name} for name in issue["labels"]],
+                "state": issue.get("state", "open"),
+                "pull_request": None,
+            }
             for issue in self.issues
-            if issue.get("state", "open") == "open" and (not label or label in issue["labels"])
+            if issue.get("state", "open") in states and (not label or label in issue["labels"])
         ]
         # a pull request, which isn't an idea (Forgejo lists them with type=issues only if asked for all types)
         issues.append({"number": 99, "title": "Improbability drive", "labels": [{"name": label}] if label else [], "pull_request": {"merged": False}})
@@ -2907,10 +2915,22 @@ async def run(args) -> bool:
             r"1️⃣ Find the Heart of Gold · done · \[#42\]\([^)]+\)\s+2️⃣ Build a hyperdrive · dropped · \[#43\]",
         )
         forgejo_server.set_state(42, "open")
-        await expect("project pull of a reopened issue", alice, main, f"project pull {pid_towel}", rf"^Pulled 2 open issues of \*\*{re.escape(heart)}\*\*: ")
+        # the fourth pull by a command within five minutes sends no request, but uses the last one
         await expect(
-            "ideas of reopened issues are reopened", alice, main, f"ideas {pid_towel}", r"1️⃣ Find the Heart of Gold · 2 votes \(0 here, 2 on the repo\)"
+            "project pull soon after three others",
+            alice,
+            main,
+            f"project pull {pid_towel}",
+            rf"^Pulled [12] open issues? of \*\*{re.escape(heart)}\*\*: .*, as of \d\d:\d\d\.$",
         )
+        reopened_events: list = []
+
+        async def reopened() -> bool:
+            nonlocal reopened_events
+            reopened_events = await alice.ask(main, f"{p}ideas {pid_towel}", wait=5)
+            return bool(re.search(r"1️⃣ Find the Heart of Gold · 2 votes \(0 here, 2 on the repo\)", text(reopened_events)))
+
+        check("ideas of reopened issues are reopened by the timer", await wait_for(reopened, wait=150), text(reopened_events))
         events = await expect(
             "project add with a broken repository",
             alice,

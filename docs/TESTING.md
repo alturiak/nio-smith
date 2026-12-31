@@ -2340,8 +2340,8 @@ alice in plain: `!quote {n}`
 
 #### `projects without projects`
 
-Lists of very many ideas and the limits of ideas and projects are checked by `plugins/projects/tests/test_projects.py`,
-without a homeserver.
+Lists of very many ideas, the limits of ideas and projects and the number of requests to a repository's server are checked
+by `plugins/projects/tests/test_projects.py`, without a homeserver.
 
 The checks of the projects plugin run all by alice in main unless noted. Project A has no repository, so the pull timer
 leaves it alone and the checks don't race with it. {pa} is project A's id, {pd} project D's, {pb} project B's, {pc}
@@ -2750,14 +2750,17 @@ first, so the counts of the reply aren't checked.
   ```
 - Checks: `^Pulled 1 open issue of \*\*Heart {time}\*\*: ` and the two ideas, as a regular expression
 
-#### `project pull of a reopened issue`, `ideas of reopened issues are reopened`
+#### `project pull soon after three others`, `ideas of reopened issues are reopened by the timer`
 
-The script reopens issue 42, then alice: `!project pull {pb}` and `!ideas {pb}`. The idea is reopened, as it was
-resolved by closing its issue; the dropped idea of issue 43 stays dropped.
+The script reopens issue 42, then alice: `!project pull {pb}`. As commands pulled the repository three times within five
+minutes, the bot sends no request, but uses the last pull, by a command or the timer. The timer pulls the reopened issue
+within its interval; the script polls `!ideas {pb}` until its idea is back. It's reopened, as it was resolved by closing
+its issue; the dropped idea of issue 43 stays dropped.
 
-- Replies: `m.notice` `Pulled 2 open issues of **Heart {time}**: 0 new ideas, 0 updated, 1 reopened.` (or without
-  `1 reopened`) and the ideas with `1️⃣ Find the Heart of Gold · 2 votes (0 here, 2 on the repo)`
-- Checks: `^Pulled 2 open issues of \*\*Heart {time}\*\*: ` and the idea, as a regular expression
+- Replies: `m.notice` `Pulled 1 open issue of **Heart {time}**: 0 new ideas, 0 updated, as of {HH:MM}.` (or
+  `2 open issues`, with `1 reopened`, if the timer was first) and the ideas with
+  `1️⃣ Find the Heart of Gold · 2 votes (0 here, 2 on the repo)`
+- Checks: the first reply, as a regular expression, and the idea, as a regular expression, within 150s
 
 #### `project add with a broken repository`, `projects shows the failed pull`, `project pull of a broken repository`, `project remove`
 
