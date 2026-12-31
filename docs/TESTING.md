@@ -2011,6 +2011,9 @@ with the bot's next check of the status pages, Backup's isn't, as it's in the do
 
 #### `quote_add`
 
+The limits of quotes, searches and reactions, copies of the data and what earlier versions stored above the limits are
+checked by `plugins/quote/tests/test_quote.py`, without a homeserver.
+
 `!quote_add <alice> hello there {time} | <bob> hi`
 
 - Reply: `m.notice` `Quote {n} added`. Quotes are kept per room, but their ids are unique across rooms and counted up
@@ -2793,6 +2796,9 @@ After the upgrade, alice in the replacement room: `!projects` and `!ideas {n}`
 - Checks: `Upgrade {time}` and `Great Scott! {time}`
 
 #### `federation lists both servers with their certificates`
+
+Odd, large and slow answers of servers and rooms with very many members are checked by
+`plugins/federation_status/tests/test_federation_status.py`, against local servers and without a homeserver.
 
 The bot checks the servers itself: their server names have a port, so it connects to `localhost` on that port, over
 IPv4 and IPv6 (`127.0.0.1` and `::1`), reads the certificates and queries the servers' keys, checking their
