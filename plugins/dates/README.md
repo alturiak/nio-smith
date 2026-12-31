@@ -121,7 +121,8 @@ Example: a name that is stored already
 > Error: date towel_day already exists:  
 > 📅 **towel_day** · Sa., 25.05.2030 · in 3 years · Don't forget your towel
 
-A date that can't be read is answered with examples of dates in the configured order (`date_order`) and ❌:
+A date has at most 100 characters, its description may be longer. One that can't be read is answered with examples of dates
+in the configured order (`date_order`) and ❌:
 > Couldn't read `Silvester` as a date. Dates look like `10.01.2027 19:30`, `10.1.`, `morgen 19 Uhr`, `in 3 days` or
 > `next friday 8pm`.
 
