@@ -1,6 +1,6 @@
 """
 Checks of the rss plugin with feeds served by this script, without a homeserver: a feed that takes very long or very much memory
-to read doesn't stop the bot or the other feeds.
+to read doesn't stop the bot or the other feeds, and what's stored of a feed stays short.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/rss/tests/test_rss.py
@@ -10,6 +10,7 @@ Exits with 1 if any check failed.
 
 import asyncio
 import gc
+import json
 import os
 import sys
 import time
@@ -124,6 +125,53 @@ async def hostile_feeds(url: str) -> None:
     check("3000 items: all counted, the newest shown", "(3000 items)" in bot.sent[-1].text and "Many 2999" in bot.sent[-1].text, bot.sent[-1].text)
 
 
+async def long_values(url: str) -> None:
+    # ids that only differ at the end, as 1.0.0 has stored them, and all else that may be long
+    long_item = lambda number: f"<item><title>Long {number}</title><guid>https://planet-express.example/{'x' * 3000}/{number}</guid></item>"  # noqa: E731
+    link: str = f"https://planet-express.example/{'x' * 3000}"
+    old: dict = {"url": f"{url}/1", "label": "l" * 3000, "added_by": LEELA, "added": 1, "seen": [f"{link}/1", f"{link}/2"], "newest": None, "error": "e" * 3000}
+    old |= {"title": "t" * 3000, "link": link, "etag": "e" * 3000, "modified": "m" * 3000, "titles_only": False}
+    bot = FakeBot(
+        rss.plugin,
+        config=rss.Config(allow_private_addresses=True),
+        members={room: {LEELA: "Leela"} for room in ROOMS},
+        data={"feeds": {ODD: {old["url"]: old}}},
+        power_levels={LEELA: 50},
+    )
+    await bot.start()
+    size: int = len(json.dumps(await bot.data.get("feeds")))
+    check("long values of earlier versions are shortened at the start", size < 1500, size)
+    pages["/1"] = feed(long_item(2), long_item(1))
+    posted = await new_items(bot)
+    check("items with long ids seen before the update aren't posted again", posted == dict.fromkeys(ROOMS, 0), posted)
+    pages["/1"] = feed(long_item(3), long_item(2), long_item(1))
+    posted = await new_items(bot)
+    check("a new item whose long id only differs at the end is posted once", posted == dict.fromkeys(ROOMS, 0) | {ODD: 1}, posted)
+
+    pages["/1"] = feed(long_item(3)).replace("Good news", "Good news" * 1000)
+    await new_items(bot)
+    size = len(json.dumps(await bot.data.get("feeds")))
+    check("a feed's new title is stored shortened", size < 1500, size)
+
+    # relative links: 500 long ones of a short feed
+    pages["/2"] = (
+        f'<rss version="2.0" xml:base="https://planet-express.example/{"x" * 1000}/"><channel><title>{"T" * 5000}</title><link>https://planet-express.example/{"x" * 1500}</link>'
+    )
+    pages["/2"] += "".join(f"<item><link>{number}</link></item>" for number in range(500)) + "</channel></rss>"
+    await bot.command(f"!rss_add {url}/2 {'l' * 3000}", room_id=AFTER, sender=LEELA)
+    size = len(json.dumps((await bot.data.get("feeds"))[AFTER]))
+    check("what's stored of a feed with long links, title and label is short", size < 60000, size)
+    await bot.command("!rss_list", room_id=AFTER, sender=LEELA)
+    check("rss_list with a long title, label and link", len(bot.sent[-1].text) < 1000, len(bot.sent[-1].text))
+    await bot.command(f"!rss_add {url}/2?{'x' * 3000}", room_id=AFTER, sender=LEELA)
+    check("a very long address is refused", "more than 2000 characters" in bot.sent[-1].text, bot.sent[-1].text[:100])
+    check("very long links are shown as text", rss.link("Bender", link) == "Bender")
+    for key in ("a" * 98, "a" * 99, '"' * 49, '"' * 50, "\ud800" * 40, "\u00e9" * 50, "\x01" * 17):
+        short: str = rss.short_key(key)
+        if rss.short_key(short) != short or len(json.dumps(short, ensure_ascii=False).encode("utf-8", "surrogatepass")) > rss.MAX_KEY_BYTES:
+            check("short keys", False, repr(key[:10]))
+
+
 async def main() -> None:
     app = web.Application()
     app.router.add_get("/{number}", answer)
@@ -134,6 +182,7 @@ async def main() -> None:
     url: str = f"http://127.0.0.1:{runner.addresses[0][1]}"
     try:
         await hostile_feeds(url)
+        await long_values(url)
     finally:
         await runner.cleanup()
 

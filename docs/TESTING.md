@@ -1790,8 +1790,8 @@ send a mention, without her display name in the text.
 
 #### `rss_add with too low power level`
 
-Feeds made to take very long or very much memory to read are checked by `plugins/rss/tests/test_rss.py`, without a
-homeserver.
+Feeds made to take very long or very much memory to read, and long ids, links and titles are checked by
+`plugins/rss/tests/test_rss.py`, without a homeserver.
 
 The script serves an RSS feed, `Test feed` with the items `Large item`, `Second item` and `First item`, published one,
 two and three hours ago, at `http://127.0.0.1:{port}/feed.xml` (`{feed_url}`), on a free port, and an HTML page at

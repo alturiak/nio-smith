@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import hashlib
 import ipaddress
 import json
 import logging
@@ -60,8 +61,21 @@ MAX_CONCURRENT_READS = 2
 READ_TIMEOUT_SECONDS = 30
 # keys of seen items kept per feed (id, link, title with date), more than feeds usually contain
 MAX_SEEN_IDS = 1500
+# what's stored of a feed comes from its server, or from who adds it, and may be of any length
+# bytes of a key in rss.json at most, a hash is kept instead of longer ones
+MAX_KEY_BYTES = 100
+# characters of a feed's title and label, longer ones are cut off
+MAX_NAME_LENGTH = 100
+# characters of a feed's address, longer ones are refused, longer links are shown as text only
+MAX_URL_LENGTH = 2000
+# characters of the link to a feed's website, longer ones are left out
+MAX_LINK_LENGTH = 1000
+# characters of ETag and Last-Modified, longer ones aren't kept: the feed is then downloaded with each check
+MAX_VALIDATOR_LENGTH = 1000
 # maximum length of a message's markdown, events are limited to 64KiB including the HTML version and encryption
 MAX_MESSAGE_LENGTH = 16000
+# maximum length of the message about a feed that couldn't be checked
+MAX_ERROR_LENGTH = 200
 # characters kept in urls of links, all others are percent-encoded
 URL_SAFE = ":/?#[]@!$&'()*+,;=%~"
 USER_AGENT = "nio-smith rss plugin (+https://code.pack.rocks/alturiak/nio-smith)"
@@ -114,16 +128,52 @@ def escape(text: str, line_start: bool = False) -> str:
 
 def link(text: str, url: str | None) -> str:
     """
-    Markdown link, or just the escaped text if the url isn't a web link
+    Markdown link, or just the escaped text if the url isn't a web link or very long
     :param text: the link's text, unescaped
     :param url: the link's target
     :return: the link
     """
 
-    if not url or urlsplit(url).scheme not in ("http", "https"):
+    # urlsplit() keeps the last 128 addresses in memory
+    if not url or len(url) > MAX_URL_LENGTH or urlsplit(url).scheme not in ("http", "https"):
         return escape(text)
     # in angle brackets, the url may contain parentheses, but no spaces or angle brackets
     return f"[{escape(text)}](<{quote(url, safe=URL_SAFE)}>)"
+
+
+def short_key(key: str) -> str:
+    """
+    A key as it's stored: feeds may have ids, links and titles of several MB
+    :param key: an item's id, link or title with its date, or a stored key, also of earlier versions, which kept them whole
+    :return: the key, or its hash if it's long. Unchanged if it has been shortened already
+    """
+
+    # as it's written: quotes and control characters take more bytes than one
+    if len(json.dumps(key, ensure_ascii=False).encode("utf-8", "surrogatepass")) <= MAX_KEY_BYTES:
+        return key
+    return f"sha256:{hashlib.sha256(key.encode('utf-8', 'surrogatepass')).hexdigest()}"
+
+
+def shortened(feed: dict[str, Any]) -> dict[str, Any]:
+    """
+    A subscription as it's stored
+    :param feed: the subscription, stays unchanged
+    :return: the subscription, nothing in it is longer than needed
+    """
+
+    short: dict[str, Any] = dict(feed)
+    for name in ("title", "label"):
+        if len(value := feed.get(name) or "") > MAX_NAME_LENGTH:
+            # not again if it has been cut off already
+            short[name] = value[: MAX_NAME_LENGTH - 1].rstrip() + "…"
+    for name, length in (("link", MAX_LINK_LENGTH), ("etag", MAX_VALIDATOR_LENGTH), ("modified", MAX_VALIDATOR_LENGTH)):
+        # a part of it would be wrong
+        if len(quote(str(feed.get(name) or ""), safe=URL_SAFE, errors="replace")) > length:
+            short[name] = None
+    if feed.get("error"):
+        short["error"] = feed["error"][:MAX_ERROR_LENGTH]
+    short["seen"] = list(dict.fromkeys(map(short_key, feed.get("seen") or [])))
+    return short
 
 
 def entry_keys(entry: dict[str, Any]) -> list[str]:
@@ -138,7 +188,7 @@ def entry_keys(entry: dict[str, Any]) -> list[str]:
     title: str = " ".join(str(entry.get("title") or "").split())
     if published := entry.get("published") or entry.get("updated"):
         keys.append(f"{title}|{published}")
-    return list(dict.fromkeys(keys)) or [title]
+    return list(dict.fromkeys(map(short_key, keys))) or [short_key(title)]
 
 
 def newest_time(entries: list[dict[str, Any]], newest: float | None = None) -> float | None:
@@ -419,7 +469,7 @@ def new_entries(parsed: ParsedFeed, seen: list[str], newest: float | None = None
     :return: the new items, newest first
     """
 
-    known: set[str] = set(seen)
+    known: set[str] = set(map(short_key, seen))
     entries: list[dict[str, Any]] = [
         entry
         for entry in parsed.entries
@@ -439,7 +489,7 @@ def remember(parsed: ParsedFeed, seen: list[str]) -> list[str]:
     :return: the keys to store
     """
 
-    return list(dict.fromkeys([key for entry in parsed.entries for key in entry_keys(entry)] + seen))[:MAX_SEEN_IDS]
+    return list(dict.fromkeys([key for entry in parsed.entries for key in entry_keys(entry)] + [short_key(key) for key in seen]))[:MAX_SEEN_IDS]
 
 
 def update_details(feed: Feed, parsed: ParsedFeed, etag: str | None, modified: str | None):
@@ -466,6 +516,19 @@ async def read_feeds(ctx: Context) -> dict[str, dict[str, Feed]]:
     """
 
     return await ctx.data.get("feeds") or {}
+
+
+@plugin.on_start
+async def shorten_feeds(ctx: Context):
+    """Shorten what earlier versions have stored, also of feeds that don't change or can't be fetched anymore"""
+
+    feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
+    try:
+        # only written if it makes a difference
+        await ctx.data.set("feeds", {room_id: {url: shortened(feed) for url, feed in found.items()} for room_id, found in feeds.items()})
+    except OSError as err:
+        # the plugin works nevertheless, the core has logged it
+        ctx.log.warning(f"The stored feeds stay as they are: {err}")
 
 
 @plugin.on_room_upgrade
@@ -519,6 +582,8 @@ async def rss_add(ctx: CommandContext, *args: str):
         )
 
     url: str = args[0]
+    if len(url) > MAX_URL_LENGTH:
+        raise UserError(f"Could not subscribe: the address has more than {MAX_URL_LENGTH} characters.")
     label: str = " ".join(args[1:])
     room_id: str = ctx.room.id
     feeds: dict[str, dict[str, Feed]] = await read_feeds(ctx)
@@ -547,6 +612,7 @@ async def rss_add(ctx: CommandContext, *args: str):
         "titles_only": titles_only,
     }
     update_details(feed, parsed, etag, modified)
+    feed = shortened(feed)
     feeds.setdefault(room_id, {})[url] = feed
     await ctx.data.set("feeds", feeds)
 
@@ -693,9 +759,10 @@ async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[t
     for room_id, feed in subscriptions:
         result = by_url[feed["url"]]
         if isinstance(result, FeedError):
-            if feed.get("error") != str(result):
-                ctx.log.warning(f"Could not check feed {feed['url']} for {room_id}: {result}")
-            feed["error"] = str(result)
+            error: str = str(result)[:MAX_ERROR_LENGTH]
+            if feed.get("error") != error:
+                ctx.log.warning(f"Could not check feed {feed['url']} for {room_id}: {error}")
+            feed["error"] = error
             checked.append((room_id, feed, 0))
             continue
         feed["error"] = None
@@ -709,6 +776,7 @@ async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[t
         if entries:
             # the title of a feed that has been renamed
             feed["title"] = " ".join(str(parsed.feed.get("title") or "").split()) or feed.get("title")
+            feed.update(shortened(feed))
             try:
                 await ctx.send(room_id, compose_message(ctx.config, feed, entries), link_previews=False)
             except MatrixRequestError as err:
@@ -720,6 +788,7 @@ async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[t
         update_details(feed, parsed, etag, modified)
         feed["seen"] = remember(parsed, feed.get("seen", []))
         feed["newest"] = newest_time(parsed.entries, feed.get("newest"))
+        feed.update(shortened(feed))
         checked.append((room_id, feed, len(entries)))
 
     await ctx.data.set("feeds", feeds)
