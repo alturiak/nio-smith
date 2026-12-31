@@ -55,6 +55,25 @@ def stored_form(key: str, value: Any) -> Any:
         raise TypeError(f"Data {key!r} can't be stored as JSON: {err}") from err
 
 
+def copied(value: Any) -> Any:
+    """
+    A copy of a stored value. Texts are shared with it, not copied, as there may be many MB of them. Not copy.deepcopy(), which
+    fails for values nested deeper than about 450 levels, as versions up to 1.0.0 have stored them
+    """
+
+    if not isinstance(value, (dict, list)):
+        return value
+    result: dict | list = value.copy()
+    parts: list[dict | list] = [result]
+    while parts:
+        part: Any = parts.pop()
+        for key, item in part.items() if isinstance(part, dict) else enumerate(part):
+            if isinstance(item, (dict, list)):
+                part[key] = item.copy()
+                parts.append(part[key])
+    return result
+
+
 def stored_key(key: Any) -> Any:
     """A key of `ctx.data` as it's stored, see stored_form(). Anything but a string stays, it's never among them"""
 
@@ -101,8 +120,7 @@ class Data:
         """
 
         key = stored_key(key)
-        # not copy.deepcopy(), which fails for values nested deeper than about 450 levels, as versions up to 1.0.0 have stored them
-        return json.loads(json.dumps(self.__values[key])) if key in self.__values else default
+        return copied(self.__values[key]) if key in self.__values else default
 
     async def set(self, key: str, value: Any) -> None:
         """
