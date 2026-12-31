@@ -100,7 +100,7 @@ in the required versions, and the release tests pass on both. Ubuntu 24.04's Pyt
 `python3-aiohttp`, are in `universe`, whose security updates are mostly part of Ubuntu Pro. Minimal installations, e.g. in
 containers, leave out `/usr/share/doc`: download the sample configuration instead of copying it:
 ```
-curl -fsSL https://code.pack.rocks/alturiak/nio-smith/raw/tag/v1.0.0/sample.config.yaml -o /etc/nio-smith/config.yaml
+curl -fsSL https://code.pack.rocks/alturiak/nio-smith/raw/tag/v1.0.1/sample.config.yaml -o /etc/nio-smith/config.yaml
 ```
 
 ### Upgrading
@@ -131,7 +131,7 @@ configuration. Add the flake and its module to the system's `flake.nix`:
 ```nix
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-  inputs.nio-smith.url = "git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v1.0.0";
+  inputs.nio-smith.url = "git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v1.0.1";
 
   outputs = { nixpkgs, nio-smith, ... }: {
     nixosConfigurations.heart-of-gold = nixpkgs.lib.nixosSystem {
@@ -166,7 +166,7 @@ the bot's releases. To get them with those of the system, add
 `inputs.nio-smith.inputs.nixpkgs.follows = "nixpkgs";`: NixOS 26.11 or later is needed then.
 
 Without NixOS, the package runs with Nix on other Linux systems, using the working directory like when
-[running from source](#running): `nix run "git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v1.0.0"`.
+[running from source](#running): `nix run "git+https://code.pack.rocks/alturiak/nio-smith?ref=refs/tags/v1.0.1"`.
 
 ### Upgrading
 Coming from a release before 1.0.0, see [Upgrade paths](#upgrade-paths) first, and read [BREAKING.md](BREAKING.md). Back up
@@ -188,7 +188,7 @@ systemctl start nio-smith
 Clone the repository to a path of your choice, e.g. `nio-smith`. For a more stable experience, it's recommended to check
 out the latest tag:
 ```
-git clone --branch v1.0.0 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
+git clone --branch v1.0.1 https://code.pack.rocks/alturiak/nio-smith.git nio-smith
 ```
 
 If you really want the latest development commits, e.g. to submit PRs, check out HEAD:
@@ -296,7 +296,7 @@ See [Upgrade paths](#upgrade-paths) for the releases to run in between when comi
 store and the plugins' data. If you've checked out a tag, switch to the latest one:
 ```
 git fetch
-git checkout v1.0.0
+git checkout v1.0.1
 ```
 
 If you've checked out HEAD, just do
