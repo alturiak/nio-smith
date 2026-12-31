@@ -13,6 +13,7 @@ import datetime
 import gc
 import os
 import sys
+import time
 from collections.abc import Callable
 
 sys.path.insert(0, os.getcwd())
@@ -108,7 +109,51 @@ async def test_changes() -> None:
     check("nor with the next check", not posted, posted)
 
 
+async def test_long_texts() -> None:
+    bot = await bot_with()
+    long: str = "mo,1:1," * 8000
+    read: list[int] = []
+    get_date_data = dates.DateDataParser.get_date_data
+
+    def reading(self, text: str, *args):
+        read.append(len(text))
+        return get_date_data(self, text, *args)
+
+    dates.DateDataParser.get_date_data = reading
+    try:
+        for text in (long, f"{long} a b c d e", f'"{long}"', f"“{long}”"):
+            await bot.command(f"!date x {text}", room_id=ROOM, sender=MARTY)
+            check("long texts aren't dates", "as a date" in bot.sent[-1].text and not dates.room_entries(await dates.read_rooms(bot)), bot.sent[-1].text[:200])
+        await bot.command(f"!date flux_capacitor tomorrow 19:30 {long}", room_id=ROOM, sender=MARTY)
+        await bot.command(f"!date_edit flux_capacitor {long}", room_id=ROOM, sender=MARTY)
+    finally:
+        dates.DateDataParser.get_date_data = get_date_data
+    check("dateparser gets no long texts", read and max(read) <= 100, read)
+    entries: list = dates.room_entries(await dates.read_rooms(bot))
+    check("a long description", len(entries) == 1 and entries[0].has_time and entries[0].description == long, str(entries)[:200])
+    longest: str = "Wednesday, 25 September 2030 at 07:30:15 pm UTC+02:00"
+    check("a long date", dates.read_date(dates.words_of([f'"{longest}"']), False, None) is not None)
+
+
+def test_words() -> None:
+    for text, expected in (
+        ('"launch day" "in 3 days" 42', ["*launch day", "*in 3 days", "42"]),
+        ("“launch day” „in 3 days“ „42”", ["*launch day", "*in 3 days", "*42"]),
+        ("„flux capacitor", ["flux", "capacitor"]),
+        ("Don't „panic” „now", ["Don't", "*panic", "now"]),
+        ('"" a"b c" " "x"y', ["*", 'a"b', "c", "* ", 'x"y']),
+        ('„a“b „ “ "', ["*a", "b", "* "]),
+    ):
+        words: list[str] = [f"{'*' if word.quoted else ''}{word.text}" for word in dates.words_of(text.split(" "))]
+        check(f"words of {text}", words == expected, words)
+    started: float = time.perf_counter()
+    dates.words_of(["„"] * 16000)
+    check("many quotes that aren't closed are read at once", time.perf_counter() - started < 0.5, time.perf_counter() - started)
+
+
 async def main() -> None:
+    await test_long_texts()
+    test_words()
     await test_reads()
     await test_changes()
 

@@ -96,9 +96,13 @@ REPEATS: list[str] = ["yearly", "monthly", "weekly"]
 # options of date and date_edit: how a date recurs, "once" for a single date. Phones often replace -- with a dash
 OPTION: re.Pattern = re.compile(r"^(?:--|—|–)(yearly|monthly|weekly|once)$")
 # a word of a command, or text in double quotes, also as phones and German keyboards write them
-WORD: re.Pattern = re.compile(r'"([^"]*)"|“([^”]*)”|„([^“”]*)[“”]|(\S+)')
+WORD: re.Pattern = re.compile(r"\S+")
+# the quotes text with spaces may be enclosed in, and those that end it
+QUOTES: dict[str, str] = {'"': '"', "“": "”", "„": "“”"}
 # the most words read as a date: "nächsten Freitag um 19:30 Uhr"
 MAX_DATE_WORDS: int = 6
+# the most characters read as a date. The bot does nothing else while dateparser reads one, for seconds with long texts
+MAX_DATE_LENGTH: int = 100
 # names of months in English and German, and their abbreviations: the words a day of the month may follow ("September 22")
 MONTH_WORDS: set[str] = {
     name
@@ -545,9 +549,11 @@ def parse_date(text: str, prefer_future: bool = True) -> tuple[datetime.date | d
     :param text: the date: numeric in the configured order (date_order) or in any format dateparser understands
     :param prefer_future: whether to choose the next occurrence of dates without a year, e.g. "June 12"
     :return: a date for dates without a time of day, a datetime with time zone otherwise: entered without one in local
-             time; and whether the year has been given. None if the text isn't a date.
+             time; and whether the year has been given. None if the text isn't a date, or longer than MAX_DATE_LENGTH.
     """
 
+    if len(text) > MAX_DATE_LENGTH:
+        return None
     year_given: bool | None = None
     for pattern, replacement in PHRASES:
         text = pattern.sub(replacement, text)
@@ -957,10 +963,21 @@ def words_of(args: tuple[str, ...] | list[str]) -> list[Word]:
              Single quotes are apostrophes, as in "Don't".
     """
 
+    text: str = " ".join(args)
+    # where a quote can still be closed: looking for the end of each one that isn't would take seconds for long texts
+    last_end: dict[str, int] = {quote: max(text.rfind(end) for end in ends) for quote, ends in QUOTES.items()}
     words: list[Word] = []
-    for match in WORD.finditer(" ".join(args)):
-        quoted: str | None = next((group for group in match.groups()[:3] if group is not None), None)
-        words.append(Word(quoted, True) if quoted is not None else Word(match[4].strip('"“”„')))
+    position: int = 0
+    while match := WORD.search(text, position):
+        start: int = match.start()
+        quote: str = text[start]
+        if last_end.get(quote, -1) > start:
+            end: int = next(index for index in range(start + 1, len(text)) if text[index] in QUOTES[quote])
+            words.append(Word(text[start + 1 : end], True))
+            position = end + 1
+        else:
+            words.append(Word(match.group().strip('"“”„')))
+            position = match.end()
     return [word for word in words if word.text or word.quoted]
 
 
