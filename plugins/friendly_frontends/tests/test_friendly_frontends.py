@@ -137,6 +137,12 @@ def check_links() -> None:
         find_links(text)
         found(text)
         check(f"64000 characters, {name}: searched at once", time.monotonic() - begin < 1, time.monotonic() - begin)
+    # marks behind links are looked up in the text in front of them once: Ъ has the last byte of a star
+    stars: str = "Ъ" * 15000 + "*" + (" https://a" + "*" * 1900) * 15
+    begin = time.process_time()
+    links: list[str] = find_links(stars)
+    check("many marks behind links in a long text: searched at once", time.process_time() - begin < 0.08, time.process_time() - begin)
+    check("and found without them", links == ["https://a"], links)
 
 
 async def main() -> None:
