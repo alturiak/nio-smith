@@ -9,8 +9,8 @@ uvloop>=0.21.0; platform_system != "Windows"
 markdown-it-py>=4.4.0
 # the Matrix client, the module smith_matrix on matrix-rust-sdk: the wheels attached to the release, for Linux x86_64
 # and aarch64, other platforms build it from source, see docs/SETUP.md. tools/release.py sets the lines with each release.
-smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.1/smith_matrix-1.0.1-cp313-abi3-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64"
-smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.1/smith_matrix-1.0.1-cp313-abi3-manylinux_2_28_aarch64.whl ; sys_platform == "linux" and platform_machine == "aarch64"
+smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.1/smith_matrix-1.0.1-cp313-abi3-manylinux_2_28_x86_64.whl#sha256=13dbeb6b7b4149f44047758d22a9795c212f2cb982b07c8fbbdc6a74bde5e103 ; sys_platform == "linux" and platform_machine == "x86_64"
+smith_matrix @ https://code.pack.rocks/alturiak/nio-smith/releases/download/v1.0.1/smith_matrix-1.0.1-cp313-abi3-manylinux_2_28_aarch64.whl#sha256=084ef91a2320a4ae9e3e1e59346119cd9b28e141da498aface333717c637f348 ; sys_platform == "linux" and platform_machine == "aarch64"
 
 # minimum versions of indirect dependencies with fixed security issues
 certifi>=2026.10.18
