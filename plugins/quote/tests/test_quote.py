@@ -1,7 +1,7 @@
 """
 Checks of the quote plugin without a homeserver: when replacing nicknames makes a copy of the plugin's data,
 quotes that are too long aren't added, and those stored by earlier versions are shown shortened,
-how many quotes and earlier versions of them are kept.
+how many quotes and earlier versions of them are kept, and that searches don't keep the bot from answering.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/quote/tests/test_quote.py
@@ -176,11 +176,50 @@ async def test_amount() -> None:
     quote.MAX_TOTAL_CHARACTERS = limit
 
 
+async def test_searches() -> None:
+    bot = await bot_storing([message("Ripley", "I came here to drink milk")], [message("Ash", "Übung"), message("Kane", "MILK it")], [message("Kane", "no")])
+    check("each term may be in another line or nickname", "2: " in await answer(bot, "!quote_search milk ash ÜBUNG"))
+    check("terms aren't found across lines", "No quote found" in await answer(bot, '!quote_search "übung milk"'))
+    check("the order is kept", "1: &lt;Ripley&gt; I came here to drink milk  \n2: &lt;Kane&gt; MILK it" in await answer(bot, "!quote_search milk"))
+    check("a match by its number", "Match 2 of 2" in await answer(bot, "!quote milk 2"))
+    check("a term given again counts once", "**2 quotes match** milk:" in await answer(bot, "!quote_search" + " milk MILK" * 1000))
+    check("as many characters as possible", "No quote found" in await answer(bot, "!quote " + "x" * 500))
+    for command in ("quote", "quote_search"):
+        shown = await answer(bot, f"!{command} " + "x" * (500 + 1))
+        check(f"{command}: one more is refused", "too much to search for: 501 characters, at most 500" in shown, shown)
+
+    lines = [message("Ripley", "a" * 4900 + "b")]
+    store = await bot.data.get("store")
+    store["rooms"][ROOM]["quotes"] = {str(number): {"lines": lines} for number in range(1, 1001)}
+    await bot.data.set("store", store)
+    turns = 0
+
+    async def others() -> None:
+        nonlocal turns
+        while True:
+            await asyncio.sleep(0.001)
+            turns += 1
+
+    task = asyncio.create_task(others())
+    words = " ".join("a" * number + "b" for number in range(12, 32))
+    check("a search of 1000 long quotes finds them", "1000 quotes match" in await answer(bot, f"!quote_search {words}"))
+    task.cancel()
+    check("the bot goes on during a search", turns > 5, turns)
+
+
+async def test_stats() -> None:
+    bot = await bot_storing([message("Ripley", "a"), message("Ripley", "b"), message("Ash", "c")], [message("Ripley", "d")])
+    shown = await answer(bot, "!quote_stats")
+    check("a quote counts once for a nickname", "Ripley: 2 (1, 2)" in shown and "Ash: 1 (1)" in shown, shown)
+
+
 async def main() -> None:
     await test_replace_nick()
     await test_limits()
     await test_stored_long_ones()
     await test_amount()
+    await test_searches()
+    await test_stats()
 
 
 asyncio.run(main())

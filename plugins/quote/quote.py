@@ -1,3 +1,4 @@
+import asyncio
 import bisect
 import datetime
 import html
@@ -44,6 +45,9 @@ MAX_QUOTES_PER_USER: int = 1000
 MAX_TOTAL_CHARACTERS: int = 10_000_000
 """most characters of all quotes together, earlier versions included: they're all kept in memory"""
 
+MAX_SEARCH_CHARACTERS: int = 500
+"""most characters to search for: the time of a search grows with them and with the size of all quotes"""
+
 CHARACTERS_PER_QUOTE: int = 200
 """what a quote counts in addition to its lines, towards MAX_TOTAL_CHARACTERS"""
 
@@ -55,6 +59,9 @@ logger = logging.getLogger("plugins.quote")
 
 # the day it was last logged that there's no room for more quotes
 full_logged: datetime.date | None = None
+
+# one search at a time: each one has a copy of all quotes in memory
+search_lock: asyncio.Lock = asyncio.Lock()
 
 
 @dataclass
@@ -176,6 +183,22 @@ def split_terms(text: str) -> list[str]:
         return split(text)
     except ValueError:
         return text.split()
+
+
+def search_terms(words: tuple[str, ...]) -> list[str]:
+    """
+    :return: the terms to search for, each different one once, as first given
+    :raises UserError: if they're too long
+    """
+
+    different: dict[str, str] = {}
+    for term in split_terms(" ".join(words)):
+        different.setdefault(term.lower(), term)
+    terms: list[str] = list(different.values())
+    characters: int = len(" ".join(terms))
+    if characters > MAX_SEARCH_CHARACTERS:
+        raise UserError(f"That's too much to search for: {characters} characters, at most {MAX_SEARCH_CHARACTERS} are possible.")
+    return terms
 
 
 def now() -> str:
@@ -654,10 +677,37 @@ async def display_text(ctx: CommandContext, quote_id: str, quote: dict, settings
 def matches(quote: dict, search_terms: list[str]) -> bool:
     """
     Check if each of the search terms is contained, case-insensitive, in a nickname or text of the quote's lines
+    :param search_terms: the terms in lower case, without line breaks
     """
 
-    texts: list[str] = [text.lower() for line in quote["lines"] for text in (line.get("nick") or "", line["text"])]
-    return all(any(term.lower() in text for text in texts) for term in search_terms)
+    # line breaks keep terms from being found across nicknames and texts
+    text: str = "\n".join([text for line in quote["lines"] for text in (line.get("nick") or "", line["text"])]).lower()
+    return all(term in text for term in search_terms)
+
+
+def matching_quotes(quotes: dict[str, dict], terms: list[str]) -> list[str]:
+    """:return: the ids of the quotes containing all terms, in the order of the quotes"""
+
+    lowered: list[str] = [term.lower() for term in terms]
+    return [quote_id for quote_id, quote in quotes.items() if matches(quote, lowered)]
+
+
+async def search_quotes(ctx: CommandContext, terms: list[str]) -> tuple[dict, dict[str, dict], list[str]]:
+    """
+    Search the quotes shown in the room, in a thread, so that the bot goes on meanwhile
+    :return: the store, the quotes shown in the room, and the ids of those containing all terms
+    :raises UserError: if there are none
+    """
+
+    async with search_lock:
+        store: dict = await read_store(ctx)
+        quotes: dict[str, dict] = visible_quotes(store, ctx.room.id)
+        if not quotes:
+            raise UserError("Error: no quotes stored")
+        matching: list[str] = await asyncio.to_thread(matching_quotes, quotes, terms)
+    if not matching:
+        raise UserError(f"No quote found matching {escape(str(terms))}")
+    return store, quotes, matching
 
 
 def reaction_counts(quote: dict) -> dict[str, int]:
@@ -759,9 +809,11 @@ def snippet(quote: dict, terms: list[str] | None = None) -> str:
     """
 
     lines: list[dict] = quote["lines"]
+    lowered: list[str] = [term.lower() for term in terms or []]
 
     def contains(line: dict) -> bool:
-        return any(term.lower() in text.lower() for term in terms or [] for text in (line.get("nick") or "", line["text"]))
+        texts: list[str] = [(line.get("nick") or "").lower(), line["text"].lower()]
+        return any(term in text for term in lowered for text in texts)
 
     line: dict | None = next((line for line in lines if contains(line)), None) if terms else None
     line = line or next((line for line in lines if line["type"] != "annotation"), None) or (lines[0] if lines else None)
@@ -785,6 +837,10 @@ async def quote_command(ctx: CommandContext, *search: str):
     after or before the one posted last in the room.
     """
 
+    if len(search) > 1 or (search and not search[0].isdigit() and search[0] not in ("next", "prev")):
+        await post_match(ctx, search)
+        return
+
     store: dict = await read_store(ctx)
     quotes: dict[str, dict] = visible_quotes(store, ctx.room.id)
     settings: dict = room_settings(store, ctx.room.id)
@@ -796,12 +852,12 @@ async def quote_command(ctx: CommandContext, *search: str):
         quote_id: str = random.choice(list(quotes))
         await post_quote(ctx, quote_id, quotes[quote_id], settings)
 
-    elif len(search) == 1 and search[0].isdigit():
+    elif search[0].isdigit():
         if search[0] not in quotes:
             raise UserError(f"Quote {search[0]} not found{nearest(quotes, int(search[0]))}")
         await post_quote(ctx, search[0], quotes[search[0]], settings)
 
-    elif len(search) == 1 and search[0] in ("next", "prev"):
+    else:
         ids: list[int] = numbers(quotes)
         room: dict = store["rooms"].get(ctx.room.id, {})
         last: str | None = room.get("last") or next((posted["quote"] for posted in room.get("posted", [])), None)
@@ -817,22 +873,19 @@ async def quote_command(ctx: CommandContext, *search: str):
             raise UserError(f"No quote {'after' if search[0] == 'next' else 'before'} {last}")
         await post_quote(ctx, str(following), quotes[str(following)], settings)
 
-    else:
-        terms: list[str]
-        match_id: int = 0
-        if search[-1].isdigit():
-            # a specific match is requested
-            terms = split_terms(" ".join(search[:-1]))
-            match_id = int(search[-1])
-        else:
-            terms = split_terms(" ".join(search))
 
-        matching: list[str] = [quote_id for quote_id, quote in quotes.items() if matches(quote, terms)]
-        if not matching:
-            raise UserError(f"No quote found matching {escape(str(terms))}")
-        match_index: int = match_id if 0 < match_id <= len(matching) else random.randint(1, len(matching))
-        quote_id = matching[match_index - 1]
-        await post_quote(ctx, quote_id, quotes[quote_id], settings, match_index, len(matching))
+async def post_match(ctx: CommandContext, search: tuple[str, ...]):
+    """Post one of the quotes matching search terms, either the one with the number given at the end, or a random one"""
+
+    match_id: int = 0
+    if search[-1].isdigit():
+        # a specific match is requested
+        match_id = int(search[-1])
+        search = search[:-1]
+    store, quotes, matching = await search_quotes(ctx, search_terms(search))
+    match_index: int = match_id if 0 < match_id <= len(matching) else random.randint(1, len(matching))
+    quote_id: str = matching[match_index - 1]
+    await post_quote(ctx, quote_id, quotes[quote_id], room_settings(store, ctx.room.id), match_index, len(matching))
 
 
 @plugin.command("quote_add")
@@ -898,15 +951,11 @@ async def quote_search_command(ctx: CommandContext, *search: str):
     prefix: str = ctx.bot.command_prefix
     if not search:
         raise UserError(f"Usage: `{prefix}quote_search <search terms>`")
-    quotes: dict[str, dict] = visible_quotes(await read_store(ctx), ctx.room.id)
-    if not quotes:
-        raise UserError("Error: no quotes stored")
-    terms: list[str] = split_terms(" ".join(search))
-    matching: list[str] = [quote_id for quote_id, quote in quotes.items() if matches(quote, terms)]
-    if not matching:
-        raise UserError(f"No quote found matching {escape(str(terms))}")
+    terms: list[str] = search_terms(search)
+    _, quotes, matching = await search_quotes(ctx, terms)
+    snippets: list[str] = await asyncio.to_thread(lambda: [snippet(quotes[quote_id], terms) for quote_id in matching[:LISTED]])
     message: str = f"**{len(matching)} {'quote matches' if len(matching) == 1 else 'quotes match'}** {escape(' '.join(terms))}:  \n"
-    message += "".join(f"{quote_id}: {snippet(quotes[quote_id], terms)}  \n" for quote_id in matching[:LISTED])
+    message += "".join(f"{quote_id}: {text}  \n" for quote_id, text in zip(matching, snippets))
     if len(matching) > LISTED:
         message += f"… and {len(matching) - LISTED} more  \n"
     await ctx.reply(f"{message}\n`{prefix}quote <id>` posts one of them.")
@@ -921,7 +970,7 @@ async def quote_stats_command(ctx: CommandContext, full: str = ""):
         raise UserError("Error: no quotes stored")
 
     full_output: bool = full == "full"
-    quote_nicks: dict[str, list[str]] = {}
+    quote_nicks: dict[str, dict[str, None]] = {}  # the ids of each nickname's quotes, in ascending order
     lengths: dict[str, int] = {}
     reactions: dict[str, int] = {}
     ranks: dict[str, int] = {}
@@ -930,8 +979,8 @@ async def quote_stats_command(ctx: CommandContext, full: str = ""):
         reactions[quote_id] = sum(reaction_counts(quote).values())
         ranks[quote_id] = quote.get("legacy", {}).get("rank", 0)
         for line in quote["lines"]:
-            if line.get("nick") is not None and quote_id not in quote_nicks.setdefault(line["nick"], []):
-                quote_nicks[line["nick"]].append(quote_id)
+            if line.get("nick") is not None:
+                quote_nicks.setdefault(line["nick"], {})[quote_id] = None
 
     # the first quote of the most, shortest, ... ones
     shortest: str = min(lengths, key=lambda quote_id: lengths[quote_id])

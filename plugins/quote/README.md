@@ -97,6 +97,9 @@ Example: `!quote_search milk`
 
 Search terms are matched like those of `quote`. Up to 5 quotes are listed, followed by e.g. `… and 12 more`.
 
+`quote` and `quote_search` look for at most 500 characters, each different word counted once, otherwise the bot answers e.g.
+`That's too much to search for: 700 characters, at most 500 are possible.`
+
 
 ### quote_add
 Add a quote, using either matrix- or irc-style formatting.  
