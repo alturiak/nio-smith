@@ -19,7 +19,7 @@ import yaml
 from core import paths, roommap
 from core.oldstate import holds_dynamic_registrations, read_old_state
 from core.loadedplugin import DEFAULT_REPLACE_LIFETIME, ButtonCall, Call, CommandInfo, EditCall, LoadedPlugin
-from core.files import preserve_damaged_file, write_file_atomically
+from core.files import preserve_damaged_file, read_text, write_file_atomically
 from core.smith_data import JsonFileStore, check_migrations
 from core.backend import Backend
 from core.smith_host import BackendHost
@@ -29,7 +29,7 @@ from core.scheduler import Daily, Interval, Job, Schedule, time_of_day, weekday
 from smith_api import config as smith_config
 from smith_api.arguments import ArgumentError, parameters, parse, resolve_arguments
 from smith_api.context import ButtonContext, CommandContext, Context, EventContext, RoomContext, TimerContext, UpgradeContext
-from smith_api.data import Data
+from smith_api.data import Data, stored_form
 from smith_api.errors import ConfigError, DeclarationError, MatrixRequestError, UserError
 from smith_api.host import DynamicCommand, ScheduledCall, Watch, later
 from smith_api.oldstate import OldState
@@ -508,8 +508,7 @@ class SmithPlugin(LoadedPlugin):
     def __load_state(self) -> None:
         source: str = paths.existing(self.__state_filename, self.name)
         try:
-            with open(source) as file:
-                state: Any = json.load(file)
+            state: Any = json.loads(read_text(source))
         except FileNotFoundError:
             return
         except (OSError, ValueError) as err:
@@ -521,16 +520,14 @@ class SmithPlugin(LoadedPlugin):
             # at the start, see start_calls(), the state is set aside afterwards
             if self.plugin.old_state_handlers:
                 try:
-                    with open(source) as file:
-                        self.__old_state = (read_old_state(file.read()), source)
+                    self.__old_state = (read_old_state(read_text(source)), source)
                     return
                 except (OSError, ValueError) as err:
                     logger.error(f"Could not read the dynamic registrations of the old plugin interface in {source} for plugin {self.name}: {err}")
                 self.__set_aside_old_state(source)
                 return
             try:
-                with open(source) as file:
-                    dynamic: bool = holds_dynamic_registrations(file.read())
+                dynamic: bool = holds_dynamic_registrations(read_text(source))
             except (OSError, ValueError):
                 dynamic = True
             self.__set_aside_old_state(source, timers_only=not dynamic)
@@ -593,13 +590,14 @@ class SmithPlugin(LoadedPlugin):
         registrations: dict[str, Any] = self.registry.to_json()
         if not last_runs and not any(registrations.values()) and not os.path.exists(self.__state_filename):
             return
+        state: dict[str, Any] = {"format": STATE_FORMAT, "version": STATE_VERSION, "timers": last_runs} | registrations
         try:
             os.makedirs(os.path.dirname(self.__state_filename) or ".", exist_ok=True)
             write_file_atomically(
                 self.__state_filename,
-                json.dumps({"format": STATE_FORMAT, "version": STATE_VERSION, "timers": last_runs} | registrations, indent=2, ensure_ascii=False),
+                json.dumps(stored_form(self.name, state), indent=2, ensure_ascii=False),
             )
-        except OSError as err:
+        except Exception as err:
             logger.error(f"Could not write {self.__state_filename}: {err}")
 
     def count_message(self, room_id: str, event_id: str) -> None:

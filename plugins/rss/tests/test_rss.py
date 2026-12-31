@@ -172,6 +172,25 @@ async def long_values(url: str) -> None:
             check("short keys", False, repr(key[:10]))
 
 
+async def odd_headers(url: str) -> None:
+    async def answer_latin1(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        body: bytes = feed(item(1)).encode()
+        head: str = f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nETag: "caf\u00e9"\r\nLast-Modified: Tue\r\nConnection: close\r\n\r\n'
+        writer.write(head.encode("latin-1") + body)
+        await writer.drain()
+        writer.close()
+
+    # aiohttp's server only sends headers in UTF-8
+    async with await asyncio.start_server(answer_latin1, "127.0.0.1", 0) as server:
+        odd: str = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/1"
+        bot = await subscribed(url)
+        await bot.command(f"!rss_add {odd}", room_id=ODD, sender=LEELA)
+        stored: dict = (await bot.data.get("feeds"))[ODD].get(odd, {})
+        validators = stored.get("etag", "not added"), stored.get("modified")
+        check("an ETag that isn't UTF-8 isn't kept", validators == (None, "Tue"), ascii(validators))
+
+
 async def main() -> None:
     app = web.Application()
     app.router.add_get("/{number}", answer)
@@ -183,6 +202,7 @@ async def main() -> None:
     try:
         await hostile_feeds(url)
         await long_values(url)
+        await odd_headers(url)
     finally:
         await runner.cleanup()
 

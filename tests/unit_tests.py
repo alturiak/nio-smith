@@ -13,6 +13,7 @@ import http.server
 import io
 import itertools
 import json
+import locale
 import logging
 import os
 import re
@@ -37,6 +38,7 @@ import smith_matrix  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from core import callbacks, files, images, legacydata, limits, messages, paths, pluginloader, roommap, rust_backend, smith_data, webfetch  # noqa: E402
+from core import smith_runtime  # noqa: E402
 from core.backend import RoomInfo  # noqa: E402
 from core.errors import ConfigError  # noqa: E402
 from core.smith_host import BackendHost  # noqa: E402
@@ -777,6 +779,121 @@ async def test_nested_data() -> None:
         check("a transaction that fails restores all values", (await data.get("hudson"), await data.keys()) == ({"ammo": [94]}, ["drake", "hudson"]))
 
 
+async def test_odd_characters() -> None:
+    """Half of a character, as answers of servers may have it, must not keep a plugin from saving its data, nor must the locale"""
+
+    from core.smith_data import JsonFileStore
+    from smith_api.data import Data
+
+    with tempfile.TemporaryDirectory() as folder:
+        filename: str = os.path.join(folder, "morpheus.json")
+        store = JsonFileStore(Plugin("morpheus", category="test", description=""), filename)
+        data = Data(store, await store.load())
+        try:
+            await data.set("pill", {"red\ud83d": "a \ud83d b \ude80", "blue": "\ud83d" + "\ude80 \U0001f430"})
+        except UnicodeEncodeError as err:
+            check("half a character can be stored", False, err)
+        expected: dict = {"red\ufffd": "a \ufffd b \ufffd", "blue": "\U0001f680 \U0001f430"}
+        check("half a character is replaced, two halves are one", await data.get("pill") == expected, ascii(await data.get("pill")))
+        await data.set("agent", "Smith")
+        check("other values can still be stored", await store.load() == {"pill": expected, "agent": "Smith"})
+        try:
+            await data.set("tru\ud83dman", 1)
+            found: tuple = await data.keys(), await data.get("tru\ud83dman"), await data.delete("tru\ud83dman"), await data.keys()
+        except UnicodeEncodeError as err:
+            found = (err,)
+        check("half a character in a key is replaced", found == (["pill", "agent", "tru\ufffdman"], 1, True, ["pill", "agent"]), ascii(found))
+
+        write = smith_data.write_file_atomically
+
+        def failing(name: str, content: str) -> None:
+            raise MemoryError
+
+        smith_data.write_file_atomically = failing
+        try:
+            with contextlib.suppress(MemoryError):
+                await data.set("agent", "Brown")
+            with contextlib.suppress(MemoryError):
+                await data.delete("agent")
+            with contextlib.suppress(MemoryError):
+                async with data.transaction():
+                    await data.set("agent", "Jones")
+        finally:
+            smith_data.write_file_atomically = write
+        check("a change that can't be written is undone, whatever the reason", await data.get("agent") == "Smith", await data.get("agent"))
+
+        # as stored by versions up to 0.0.14
+        with open(filename, "wb") as file:
+            file.write(b'{"pill": "a \\ud83d b"}')
+        try:
+            loaded: object = await store.load()
+        except UnicodeEncodeError as err:
+            loaded = err
+        check("half a character stored by the old plugin interface can be read", loaded == {"pill": "a \ufffd b"}, ascii(loaded))
+
+        # as other programs write it, e.g. `jq -a`
+        with open(filename, "wb") as file:
+            file.write(b'{"format": "smith_api", "version": 1, "data": {"pill": "a \\uD83d b"}}')
+        data = Data(store, await store.load())
+        try:
+            await data.set("agent", "Smith")
+        except UnicodeEncodeError as err:
+            check("data with half a character written by another program can be changed", False, err)
+        check("half a character written by another program is replaced", await data.get("pill") == "a \ufffd b", ascii(await data.get("pill")))
+
+        # with the locale de_DE.ISO-8859-1, versions up to 1.0.0 have written the files in that encoding
+        encoding = locale.getencoding
+        locale.getencoding = lambda: "ISO-8859-1"
+        try:
+            with open(filename, "wb") as file:
+                file.write('{"format": "smith_api", "version": 1, "data": {"steak": "K\u00e4se"}}'.encode("latin-1"))
+            try:
+                data = Data(store, await store.load())
+                await data.set("spoon", "\U0001f944")
+            except (smith_data.DataLoadError, ValueError) as err:
+                check("data written in the locale's encoding can be read", False, err)
+        finally:
+            locale.getencoding = encoding
+        with open(filename, "rb") as file:
+            stored: bytes = file.read()
+        check("data written in the locale's encoding is read and written as UTF-8", "K\u00e4se".encode() in stored and "\U0001f944".encode() in stored, stored)
+        try:
+            files.read_text(filename.replace("morpheus", "nobody"))
+        except FileNotFoundError:
+            check("a file that isn't there is reported as such", True)
+        with open(filename, "wb") as file:
+            file.write(b"K\xe4se")
+        check("without such a locale, other files are still refused", refused(files.read_text, filename))
+
+        folders = paths.config_dir, paths.data_dir
+        paths.configure(folder, folder)
+        contexts: dict = {"egg": "a \ud83d b", "cat": "K\u00e4se"}
+        restored: list[dict] = []
+        for start in range(2):
+            plugin = Plugin("kane", category="test", description="")
+
+            @plugin.handler
+            async def report(ctx: Context) -> None:
+                pass
+
+            loaded_plugin = SmithPlugin(plugin, FakeBackend(), "!")
+            await loaded_plugin.load_data()
+            loaded_plugin.load_state()
+            restored.append({call.key: call.context for call in loaded_plugin.registry.scheduled})
+            for key, context in contexts.items() if start == 0 else ():
+                with contextlib.suppress(UnicodeEncodeError):
+                    Context(loaded_plugin.host).schedule.at(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1), report, key=key, context=context)
+        check("scheduled calls with half a character are kept", restored == [{}, {"egg": "a \ufffd b", "cat": "K\u00e4se"}], ascii(restored))
+        smith_runtime.write_file_atomically = failing
+        try:
+            loaded_plugin.save_state()
+        except MemoryError:
+            check("a state that can't be written is only logged, whatever the reason", False)
+        finally:
+            smith_runtime.write_file_atomically = write
+            paths.config_dir, paths.data_dir = folders
+
+
 def test_backups() -> None:
     """Copies of a plugin's data must not fill the disk, and making many must not push out all of those from before"""
 
@@ -1428,6 +1545,7 @@ async def main() -> None:
     await test_exiting_plugins()
     await test_intervals()
     await test_nested_data()
+    await test_odd_characters()
     test_backups()
     await test_backend()
     await test_ended_session()
@@ -1445,6 +1563,7 @@ DIRECT_CHAT_LIMIT: str = r"they have 2 direct chats with the bot \(limits\.direc
 EXPECTED: list[Expected] = [
     Expected(r"core\.smith_data \[WARNING\] Plugin delorean has (11|21) MB of data \([^\n]*delorean\.json\)\. [^\n]*", 2),
     Expected(r"core\.scheduler \[ERROR\] bishop is due at [^\n]* again and again, though it has run at [^\n]*: running it every 30 s only"),
+    Expected(r"core\.smith_runtime \[ERROR\] Could not write [^\n]*kane[^\n]*: "),
     Expected(r"core\.homeserver \[WARNING\] matrix\.homeserver_url redirects to http://127\.0\.0\.1:\d+, [^\n]*"),
     Expected(r"core\.messages \[WARNING\] Not converting a text of (42000|69000) characters from Markdown, the limit is 10000", 2),
     Expected(r"py\.warnings \[WARNING\] \S+: DeprecationWarning: keys will default to True in jsonpickle 5\.0\.0\n[^\n]*jsonpickle\.(en|de)code\([^\n]*", 3),
