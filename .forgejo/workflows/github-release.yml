@@ -94,6 +94,8 @@ jobs:
           for asset in release["assets"]:
               if asset.get("type") == "external":
                   sys.exit(f"{asset['name']} is only a link to a file elsewhere, attach the file itself to the release.")
+              if not asset["browser_download_url"].startswith(("https://", "http://")):
+                  sys.exit(f"The address of {asset['name']} isn't a web address.")
           status, forgejo_tag = forgejo(f"/tags/{tag_q}")
           if status == 404:
               sys.exit(f"There's no tag {tag} on code.pack.rocks.")
