@@ -220,25 +220,52 @@ def lock() -> None:
 
 
 def token() -> str:
-    if os.environ.get("CODE_PACK_ROCKS_TOKEN"):
-        return os.environ["CODE_PACK_ROCKS_TOKEN"]
-    try:
-        return TOKEN_FILE.read_text().strip()
-    except OSError:
-        sys.exit(f"No token: set CODE_PACK_ROCKS_TOKEN, or put it in {TOKEN_FILE}")
+    """The token, only if it's a single word: http.client's error for a header with a line break would show it"""
+
+    source, value = "CODE_PACK_ROCKS_TOKEN", os.environ.get("CODE_PACK_ROCKS_TOKEN")
+    if not value:
+        try:
+            source, value = str(TOKEN_FILE), TOKEN_FILE.read_text(errors="replace")
+        except OSError:
+            sys.exit(f"No token: set CODE_PACK_ROCKS_TOKEN, or put it in {TOKEN_FILE}")
+    value = value.strip()
+    if not re.fullmatch(r"[!-~]+", value):
+        sys.exit(f"The token in {source} isn't a single word, save it again as one line (not shown here)")
+    return value
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Makes a redirect an error, as urllib would send the token on, to other servers and without encryption as well"""
+
+    def redirect_request(self, *_: object) -> None:
+        return None
+
+
+def send(request: urllib.request.Request, timeout: int) -> bytes:
+    """Send a request with the token, only to the server it's for. :return: the answer"""
+
+    request.add_header("Authorization", f"token {token()}")
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+        return response.read()
+
+
+def reason(e: urllib.error.HTTPError) -> str:
+    """What the server says about an error, with the address if it's a redirect, which send() doesn't follow"""
+
+    moved = f" (redirected to {e.headers['Location']}, not followed)" if e.code in (301, 302, 303, 307, 308) else ""
+    return f"{e.code}{moved} {e.read().decode(errors='replace')[:500]}"
 
 
 def call(method: str, path: str, data: bytes | None = None, content_type: str | None = None) -> object:
-    headers = {"Authorization": f"token {token()}", "Accept": "application/json"}
+    headers = {"Accept": "application/json"}
     if content_type:
         headers["Content-Type"] = content_type
     request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
-            body = response.read()
-            return json.loads(body) if body else None
+        body = send(request, timeout=300)
     except urllib.error.HTTPError as e:
-        sys.exit(f"{method} {path} failed: {e.code} {e.read().decode(errors='replace')[:500]}")
+        sys.exit(f"{method} {path} failed: {reason(e)}")
+    return json.loads(body) if body else None
 
 
 def upload(tag: str) -> None:
