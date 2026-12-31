@@ -84,11 +84,13 @@ def find_song_urls(config: Config, body: str) -> list[str]:
     for url in find_links(message):
         try:
             parsed_url: URL = URL(url)
+            # only decoded here, fails for names like xn--a
+            host: str | None = parsed_url.host
         except ValueError:
             continue
         # check url for supported service
-        if parsed_url.scheme == "https" and parsed_url.host in config.allowed_domains:
-            pattern: str | None = config.patterns.get(config.allowed_domains[parsed_url.host])
+        if parsed_url.scheme == "https" and host in config.allowed_domains:
+            pattern: str | None = config.patterns.get(config.allowed_domains[host])
             if pattern and re.match(pattern, parsed_url.path):
                 urls.append(url)
     return urls
