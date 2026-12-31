@@ -325,6 +325,7 @@ def test_workflow_servers() -> None:
         copy.asset["browser_download_url"] = local.as_uri()
         done, said = copy.run()
         check("workflow: files of the runner aren't published", not done and not copy.copied() and "isn't a web address" in said, said)
+        check("workflow: an address that isn't on the web ends it before anything is changed", not github.requests, github.requests)
 
         for name, server, request, status in (
             ("a download", forgejo, ("GET", "/files/a.whl"), 302),
