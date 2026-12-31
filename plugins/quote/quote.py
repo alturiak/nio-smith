@@ -1,7 +1,11 @@
+import bisect
 import datetime
+import html
+import json
 import logging
 import random
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from shlex import split
 from typing import Any
@@ -19,7 +23,17 @@ LISTED: int = 5
 """number of quotes quote_list and quote_search list with a line each"""
 
 SNIPPET_LENGTH: int = 80
-"""number of characters of a quote's line quote_list and quote_search show"""
+"""number of characters of a quote's line quote_list and quote_search show, and of a nickname in quote_stats"""
+
+MAX_LINES: int = 100
+"""most lines of a quote, and most shown of longer ones stored by earlier versions"""
+
+MAX_CHARACTERS: int = 5000
+"""most characters of a quote, nicknames included"""
+
+MAX_BYTES: int = 62000
+MAX_ENCRYPTED_BYTES: int = 46000
+"""most bytes of a message: homeservers refuse events of more than 64 KiB, and encrypted ones take a third more"""
 
 # the logger of the plugin, as ctx.log, for the migration, which gets no context
 logger = logging.getLogger("plugins.quote")
@@ -107,6 +121,30 @@ def escape(text: str) -> str:
 
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return re.sub(r"([\\`*_\[\]])", r"\\\1", text)
+
+
+def short_line(text: str, length: int = SNIPPET_LENGTH) -> str:
+    """:return: a text on a single line, with at most `length` characters"""
+
+    text = " ".join(text.split())
+    return text if len(text) <= length else text[: length - 1].rstrip() + "…"
+
+
+def shown_bytes(text: str) -> int:
+    """
+    :param text: a line of a message in Markdown
+    :return: how many bytes it takes in the message at most, as homeservers count: it's sent as HTML and as plain text
+    """
+
+    parts: list[str] = [text.replace('"', "&quot;"), html.unescape(re.sub(r"<[^>]*>", "", text))]
+    # 20: the line breaks
+    return len(json.dumps(parts, ensure_ascii=False).encode(errors="replace")) + 20
+
+
+def max_bytes(ctx: CommandContext) -> int:
+    """:return: how many bytes the lines of a message to the room may take, leaving some for what else it consists of"""
+
+    return (MAX_ENCRYPTED_BYTES if ctx.room.encrypted else MAX_BYTES) - 1000
 
 
 def split_terms(text: str) -> list[str]:
@@ -212,6 +250,16 @@ def parse_quote(ctx: CommandContext, words: tuple[str, ...], quote_id: int | Non
         else:
             raise ParseError(f"Error: the nickname in line {index + 1} has no message, quote not {'replaced' if quote_id is not None else 'added'}")
     return quote_lines
+
+
+def check_length(lines: list[dict]):
+    """:raises UserError: if a quote is too long"""
+
+    if len(lines) > MAX_LINES:
+        raise UserError(f"That's too long for a quote: {len(lines)} lines, at most {MAX_LINES} are possible.")
+    characters: int = sum(len(line.get("nick") or "") + len(line["text"]) for line in lines)
+    if characters > MAX_CHARACTERS:
+        raise UserError(f"That's too long for a quote: {characters} characters, at most {MAX_CHARACTERS} are possible.")
 
 
 async def identify_users(ctx: CommandContext, lines: list[dict]):
@@ -432,45 +480,81 @@ async def migrate_room(ctx: UpgradeContext, old_room_id: str, new_room_id: str) 
     return []
 
 
-async def display_text(ctx: CommandContext, quote_id: str, quote: dict, settings: dict) -> str:
+async def nick_link(ctx: CommandContext, line: dict, settings: dict) -> Callable[[str], str] | None:
     """
-    Build the textual representation of a quote
+    :param line: a line of a quote as stored
+    :param settings: the settings of the room
+    :return: what links the line's nickname to a user of the room, None if it isn't linked
+    """
+
+    nick: str = line.get("nick") or ""
+    if not settings.get("nick_links") or line["type"] == "annotation":
+        return None
+    if line.get("user_id"):
+        # linked with the nickname of the quote, even if the user's display name has changed
+        return lambda name: f'<a href="https://matrix.to/#/{url_quote(line["user_id"], safe="@:")}">{escape(name)}</a>'
+    if nick:
+        fuzzy: dict = {"strictness": "fuzzy", "fuzziness": 80} if settings.get("nick_links_fuzzy") else {}
+        if member := await ctx.users.find(ctx.room.id, nick, **fuzzy):
+            return lambda name: member.link()
+    return None
+
+
+def display_line(line: dict, link: Callable[[str], str] | None, length: int | None = None) -> str:
+    """
+    :param line: a line of a quote as stored
+    :param link: what links its nickname, None to show it without a link
+    :param length: show only this many characters of the nickname and the text
+    :return: the line, to be converted with markdown
+    """
+
+    nick: str = line.get("nick") or ""
+    text: str = line["text"]
+    if length is not None:
+        text = text[: max(length - len(nick), 0)] + "…"
+        nick = nick[:length]
+    if line["type"] == "annotation":
+        # escaped brackets inside keep it from becoming a link
+        return f"[{escape(text)}]  \n"
+    shown_nick: str = link(nick) if link else escape(nick)
+    if line["type"] == "action":
+        return f"\\* {shown_nick} {escape(text)}  \n"
+    return f"{shown_nick if link else f'&lt;{shown_nick}&gt;'} {escape(text)}  \n"
+
+
+async def display_text(ctx: CommandContext, quote_id: str, quote: dict, settings: dict, versions: int = 1) -> str:
+    """
+    Build the textual representation of a quote, shortened if it's too long for a message, as those stored by earlier
+    versions may be
     :param ctx:
     :param quote_id:
     :param quote: the quote as stored
     :param settings: the settings of the room
+    :param versions: how many versions of the quote the message shows
     :return: the quote, to be converted with markdown
     """
 
-    nick_links: bool = bool(settings.get("nick_links"))
-    nick_links_fuzzy: bool = bool(settings.get("nick_links_fuzzy"))
+    left: int = max_bytes(ctx) // versions
+    shown: int = 0
     quote_text: str = ""
-    for line in quote["lines"]:
-        if line["type"] == "annotation":
-            # escaped brackets inside keep it from becoming a link
-            quote_text += f"[{escape(line['text'])}]  \n"
-            continue
+    for line in quote["lines"][:MAX_LINES]:
+        link: Callable[[str], str] | None = await nick_link(ctx, line, settings)
+        text: str = display_line(line, link)
+        size: int = shown_bytes(text)
+        if size > left:
+            # as much of the line as fits, each character takes at least 2 bytes
+            lengths: range = range(min(len(line.get("nick") or "") + len(line["text"]), left // 2))
+            length: int = bisect.bisect_right(lengths, left, key=lambda n: shown_bytes(display_line(line, link, n))) - 1
+            if length > 0:
+                quote_text += display_line(line, link, length)
+                shown += 1
+            break
+        quote_text += text
+        left -= size
+        shown += 1
 
-        message: str = escape(line["text"])
-        line_nick: str = line.get("nick") or ""
-        nick: str = escape(line_nick)
-        linked: bool = False
-        if nick_links and line.get("user_id"):
-            # linked with the nickname of the quote, even if the user's display name has changed
-            nick = f'<a href="https://matrix.to/#/{url_quote(line["user_id"], safe="@:")}">{nick}</a>'
-            linked = True
-        elif nick_links and line_nick:
-            fuzzy: dict = {"strictness": "fuzzy", "fuzziness": 80} if nick_links_fuzzy else {}
-            if member := await ctx.users.find(ctx.room.id, line_nick, **fuzzy):
-                nick, linked = member.link(), True
-
-        if line["type"] == "action":
-            quote_text += f"\\* {nick} {message}  \n"
-        elif linked:
-            quote_text += f"{nick} {message}  \n"
-        else:
-            quote_text += f"&lt;{nick}&gt; {message}  \n"
-
+    if len(quote["lines"]) > shown:
+        quote_text += f"… and {len(quote['lines']) - shown} more line{'s' if len(quote['lines']) - shown > 1 else ''}  \n"
     return f"**Quote {quote_id}**:  \n{quote_text}"
 
 
@@ -596,8 +680,7 @@ def snippet(quote: dict, terms: list[str] | None = None) -> str:
         text = f"* {line.get('nick') or ''} {line['text']}"
     else:
         text = f"<{line.get('nick') or ''}> {line['text']}"
-    text = " ".join(text.split())
-    return escape(text if len(text) <= SNIPPET_LENGTH else text[: SNIPPET_LENGTH - 1].rstrip() + "…")
+    return escape(short_line(text))
 
 
 @plugin.command("quote")
@@ -664,6 +747,7 @@ async def quote_add_command(ctx: CommandContext, *quote_text: str):
     """Add a quote"""
 
     lines: list[dict] = parsed_quote(ctx, quote_text)
+    check_length(lines)
     await identify_users(ctx, lines)
 
     store: dict = await read_store(ctx)
@@ -776,9 +860,15 @@ async def quote_stats_command(ctx: CommandContext, full: str = ""):
         stats_message += f"(Expand message for full stats):  \n"
 
     stats_details: str = ""
+    left: int = max_bytes(ctx)
     for count, nick in enumerate(sorted(quote_nicks, key=lambda n: len(quote_nicks[n]), reverse=True), start=1):
         ids: str = f" ({', '.join(quote_nicks[nick])})" if len(quote_nicks[nick]) < 10 else ""
-        stats_details += f"{escape(nick)}: {len(quote_nicks[nick])}{ids}  \n"
+        details: str = f"{escape(short_line(nick))}: {len(quote_nicks[nick])}{ids}  \n"
+        left -= shown_bytes(details)
+        if left < 0:
+            stats_details += f"… and {len(quote_nicks) - count + 1} more  \n"
+            break
+        stats_details += details
         if not full_output and count >= 5:
             break
 
@@ -820,6 +910,7 @@ async def quote_replace_command(ctx: CommandContext, quote_id: int, *quote_text:
     """Replace a specific quote with the supplied text (can be undone)"""
 
     lines: list[dict] = parsed_quote(ctx, quote_text, quote_id)
+    check_length(lines)
     await identify_users(ctx, lines)
     await change_lines(ctx, quote_id, lines)
 
@@ -838,8 +929,9 @@ async def quote_undo_command(ctx: CommandContext, quote_id: int):
     await store_store(ctx, store)
     settings: dict = room_settings(store, ctx.room.id)
     await ctx.reply(
-        await display_text(ctx, str(quote_id), quote, settings),
-        expanded=f"**Undone:**  \n{await display_text(ctx, str(quote_id), old_quote, settings)}  \n\n",
+        await display_text(ctx, str(quote_id), quote, settings, versions=2),
+        expanded=f"**Undone:**  \n{await display_text(ctx, str(quote_id), old_quote, settings, versions=2)}  \n\n",
+        mentions=False,
     )
 
 
@@ -1063,8 +1155,9 @@ async def change_lines(ctx: CommandContext, quote_id: int, lines: list[dict]):
     await store_store(ctx, store)
     settings: dict = room_settings(store, ctx.room.id)
     await ctx.reply(
-        await display_text(ctx, str(quote_id), quote, settings),
-        expanded=f"**Old:**  \n{await display_text(ctx, str(quote_id), old_quote, settings)}  \n\n",
+        await display_text(ctx, str(quote_id), quote, settings, versions=2),
+        expanded=f"**Old:**  \n{await display_text(ctx, str(quote_id), old_quote, settings, versions=2)}  \n\n",
+        mentions=False,
     )
 
 
