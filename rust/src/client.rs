@@ -57,6 +57,8 @@ const CLIENT_URI: &str = "https://code.pack.rocks/alturiak/nio-smith";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The largest profile the Matrix specification allows
 const MAX_PROFILE_BYTES: usize = 64 * 1024;
+/// The largest answer about a room's address, which names servers in the room, or with its summary
+const MAX_ROOM_ANSWER_BYTES: usize = 1024 * 1024;
 /// the endpoints of room summaries: the specification's (v1.15) and the one servers have offered before
 const SUMMARY_ENDPOINTS: [&str; 2] = ["/_matrix/client/v1/room_summary/", "/_matrix/client/unstable/im.nheko.summary/summary/"];
 
@@ -1071,11 +1073,11 @@ impl Client {
         })
     }
 
-    /// The room id of a room address, None if there's no such room
+    /// The room id of a room address, None if there's no such room or the answer is too large
     fn resolve_alias<'py>(&self, py: Python<'py>, alias: String) -> PyResult<Bound<'py, PyAny>> {
         run!(self, py, |inner| {
             let path = format!("/_matrix/client/v3/directory/room/{}", encode(&alias));
-            Ok(match inner.request(Method::GET, &path, None).await {
+            Ok(match inner.request_limited(Method::GET, &path, None, MAX_ROOM_ANSWER_BYTES).await {
                 Ok(response) => response.get("room_id").and_then(Value::as_str).map(str::to_owned),
                 Err(_) => None,
             })
@@ -1087,7 +1089,8 @@ impl Client {
         run!(self, py, |inner| {
             let query = via.map(|server| format!("?via={}", encode(&server))).unwrap_or_default();
             for endpoint in SUMMARY_ENDPOINTS {
-                match inner.request(Method::GET, &format!("{endpoint}{}{query}", encode(&room_id)), None).await {
+                let path = format!("{endpoint}{}{query}", encode(&room_id));
+                match inner.request_limited(Method::GET, &path, None, MAX_ROOM_ANSWER_BYTES).await {
                     Ok(summary) => return Ok(summary.get("num_joined_members").and_then(Value::as_i64)),
                     Err(e) => log::info!(target: "smith_matrix::client", "Room summary of {room_id} from {endpoint} failed: {e}"),
                 }

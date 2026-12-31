@@ -1025,6 +1025,8 @@ class FakeHomeserver:
         self.redirect: str | None = None
         # users' profiles: status and content, always packed, as it's then the unpacked size that counts
         self.profiles: dict[str, tuple[int, dict]] = {}
+        # what it answers about rooms, by the end of the path: an address or a room id
+        self.rooms: dict[str, dict] = {}
         homeserver = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -1059,6 +1061,8 @@ class FakeHomeserver:
                     body = {"chunk": members}
                 elif (user := urllib.parse.unquote(url.path.rsplit("/", 1)[1])) in homeserver.profiles:
                     status, body = homeserver.profiles[user]
+                elif user in homeserver.rooms:
+                    body = homeserver.rooms[user]
                 else:
                     status, body = 404, {"errcode": "M_NOT_FOUND", "error": "Not found"}
                 data = json.dumps(body).encode()
@@ -1193,6 +1197,32 @@ async def test_profiles() -> None:
             except smith_matrix.RequestError as err:
                 result = str(err.args[1:3])
             check("a missing profile is still an error with its status", result == "(404, 'M_NOT_FOUND')", result)
+        finally:
+            client = None
+            homeserver.close()
+
+
+async def test_room_answers() -> None:
+    """What the homeserver answers about a room's address and its summary comes from other servers: large answers are refused"""
+
+    homeserver = FakeHomeserver([])
+    servers = [f"discovery{number}.example.org" for number in range(10_000)]
+    homeserver.rooms = {
+        "#discovery:example.org": {"room_id": "!discovery:example.org", "servers": servers},
+        "#large:example.org": {"room_id": "!large:example.org", "servers": servers * 10},
+        "!discovery:example.org": {"num_joined_members": 2001, "topic": "Open the pod bay doors"},
+        "!large:example.org": {"num_joined_members": 2001, "topic": "Open the pod bay doors " * 100_000},
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            client = await smith_matrix.Client.open(homeserver.url, folder)
+            await client.login(BOT, "open the pod bay doors", "test")
+            for name, expected in (("discovery", "!discovery:example.org"), ("large", None), ("missing", None)):
+                result = await client.resolve_alias(f"#{name}:example.org")
+                check(f"the room of an address, {name}", result == expected, result)
+            for name, expected in (("discovery", 2001), ("large", None), ("missing", None)):
+                result = await client.joined_member_count(f"!{name}:example.org", None)
+                check(f"the number of a room's members, {name}", result == expected, result)
         finally:
             client = None
             homeserver.close()
@@ -1405,6 +1435,7 @@ async def main() -> None:
     await test_other_homeserver()
     await test_odd_events()
     await test_profiles()
+    await test_room_answers()
     await test_unreadable_member()
     await test_verification_requests()
 
