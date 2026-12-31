@@ -1,20 +1,21 @@
 import asyncio
-import calendar
 import datetime
-import io
 import ipaddress
+import json
 import logging
+import os
 import re
 import socket
+import sys
 import time
-from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 
 from dataclasses import dataclass
 
 import aiohttp
-import feedparser
+import feedparser  # noqa: F401  used by reader.py, the plugin isn't loaded without it
 
 from smith_api import CommandContext, Context, MatrixRequestError, Plugin, TimerContext, UpgradeContext, UserError
 
@@ -51,6 +52,12 @@ MAX_FEED_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
 # feeds fetched at the same time
 MAX_CONCURRENT_FETCHES = 5
+# reads a feed in a process of its own, with limits of time and memory
+READER = Path(__file__).with_name("reader.py")
+# feeds read at the same time, each may take the memory reader.py allows
+MAX_CONCURRENT_READS = 2
+# time to wait for the reader, longer than the CPU time it allows itself
+READ_TIMEOUT_SECONDS = 30
 # keys of seen items kept per feed (id, link, title with date), more than feeds usually contain
 MAX_SEEN_IDS = 1500
 # maximum length of a message's markdown, events are limited to 64KiB including the HTML version and encryption
@@ -66,6 +73,20 @@ MARKDOWN_LINE_START = re.compile(r"^(\s*)([#>+\-=])")
 MARKDOWN_ORDERED_LIST = re.compile(r"^(\s*\d+)([.)])")
 
 type Feed = dict[str, Any]
+
+reading = asyncio.Semaphore(MAX_CONCURRENT_READS)
+
+
+@dataclass
+class ParsedFeed:
+    """A feed as read by reader.py"""
+
+    # title and link
+    feed: dict[str, str]
+    # its items, see read_entry() of reader.py
+    entries: list[dict[str, Any]]
+    # the number of all its items, also of those left out if there are very many
+    total: int
 
 
 class FeedError(Exception):
@@ -105,61 +126,11 @@ def link(text: str, url: str | None) -> str:
     return f"[{escape(text)}](<{quote(url, safe=URL_SAFE)}>)"
 
 
-class TextExtractor(HTMLParser):
-    """Text of an HTML fragment, e.g. the summary of a feed item"""
-
-    BLOCK_TAGS = {"p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre"}
-    SKIPPED_TAGS = {"script", "style"}
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self.skipping: int = 0
-
-    def handle_starttag(self, tag: str, attrs):
-        if tag in self.SKIPPED_TAGS:
-            self.skipping += 1
-        elif tag in self.BLOCK_TAGS:
-            self.parts.append(" ")
-
-    def handle_endtag(self, tag: str):
-        if tag in self.SKIPPED_TAGS and self.skipping:
-            self.skipping -= 1
-        elif tag in self.BLOCK_TAGS:
-            self.parts.append(" ")
-
-    def handle_data(self, data: str):
-        if not self.skipping:
-            self.parts.append(data)
-
-
-def preview_text(html: str, length: int) -> str:
-    """
-    Plain text of an item's summary or content, shortened at a word boundary
-    :param html: the summary, HTML or plain text
-    :param length: maximum length of the preview
-    :return: the preview, empty if there's no text
-    """
-
-    extractor = TextExtractor()
-    try:
-        extractor.feed(html)
-        extractor.close()
-        text: str = "".join(extractor.parts)
-    except Exception:
-        text = html
-    text = " ".join(text.split())
-    if len(text) <= length:
-        return text
-    shortened: str = text[:length].rsplit(" ", 1)[0] if " " in text[:length] else text[:length]
-    return shortened.rstrip(" .,;:-") + "…"
-
-
 def entry_keys(entry: dict[str, Any]) -> list[str]:
     """
     Identify a feed's item. Some feeds change their items' ids or links, so an item counts as seen if any of its keys is
     known
-    :param entry: the item as parsed by feedparser
+    :param entry: the item, see read_entry() of reader.py
     :return: its id or guid, its link and its title with its date, if it has them
     """
 
@@ -173,7 +144,7 @@ def entry_keys(entry: dict[str, Any]) -> list[str]:
 def newest_time(entries: list[dict[str, Any]], newest: float | None = None) -> float | None:
     """
     Time of the most recent of a feed's items
-    :param entries: the items as parsed by feedparser
+    :param entries: the items, see read_entry() of reader.py
     :param newest: the time of the most recent item seen before, timestamp
     :return: the most recent time of all, timestamp, None if no item has a date
     """
@@ -187,33 +158,24 @@ def newest_time(entries: list[dict[str, Any]], newest: float | None = None) -> f
 def entry_time(entry: dict[str, Any]) -> datetime.datetime | None:
     """
     Time an item has been published or last updated
-    :param entry: the item as parsed by feedparser
+    :param entry: the item, see read_entry() of reader.py
     :return: the time in the bot's time zone, None if the feed doesn't tell
     """
 
-    parsed: time.struct_time | None = entry.get("published_parsed") or entry.get("updated_parsed")
-    if not parsed:
-        return None
-    try:
-        return datetime.datetime.fromtimestamp(calendar.timegm(parsed))
-    except (OverflowError, ValueError, OSError):
-        return None
+    return datetime.datetime.fromtimestamp(entry["time"]) if entry["time"] is not None else None
 
 
 def compose_item(config: Config, entry: dict[str, Any]) -> str:
     """
     Format a feed's item: its title as a link, a preview of its summary, its author and date
-    :param entry: the item as parsed by feedparser
+    :param entry: the item, see read_entry() of reader.py
     :return: the item's lines
     """
 
     title: str = " ".join(str(entry.get("title") or "").split()) or "(untitled)"
     lines: list[str] = [f"**{link(title, entry.get('link'))}**"]
 
-    summary: str = str(entry.get("summary") or "")
-    if not summary and entry.get("content"):
-        summary = str(entry["content"][0].get("value", ""))
-    if preview := preview_text(summary, int(config.preview_length)):
+    if preview := entry["preview"]:
         # feeds often repeat the title as summary
         if preview != title:
             lines.append(escape(preview, line_start=True))
@@ -227,7 +189,7 @@ def compose_item(config: Config, entry: dict[str, Any]) -> str:
 def item_details(entry: dict[str, Any]) -> str:
     """
     Author and date of a feed's item
-    :param entry: the item as parsed by feedparser
+    :param entry: the item, see read_entry() of reader.py
     :return: the details in italics, empty if the item has neither
     """
 
@@ -244,7 +206,7 @@ def compose_title(feed: Feed, entry: dict[str, Any]) -> str:
     Format a feed's item in one line, for feeds showing titles only: the feed's name, the item's title as a link, its author
     and date
     :param feed: the subscribed feed
-    :param entry: the item as parsed by feedparser
+    :param entry: the item, see read_entry() of reader.py
     :return: the line
     """
 
@@ -345,11 +307,11 @@ def connector(allow_private: bool) -> aiohttp.TCPConnector:
     return aiohttp.TCPConnector() if allow_private else aiohttp.TCPConnector(resolver=PublicResolver())
 
 
-async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, modified: str | None = None) -> tuple[Any, str | None, str | None] | None:
+async def fetch_feed(url: str, config: Config, etag: str | None = None, modified: str | None = None) -> tuple[ParsedFeed, str | None, str | None] | None:
     """
     Fetch and parse a feed
     :param url: the feed's url
-    :param allow_private: whether feeds on non-public addresses are allowed
+    :param config: whether feeds on non-public addresses are allowed, and the length of previews
     :param etag: ETag of the last response, to only get the feed if it has changed
     :param modified: Last-Modified of the last response, to only get the feed if it has changed
     :return: the parsed feed with the response's ETag and Last-Modified, or None if it hasn't changed
@@ -364,11 +326,11 @@ async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, mod
 
     try:
         async with aiohttp.ClientSession(
-            connector=connector(allow_private), timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers
+            connector=connector(config.allow_private_addresses), timeout=aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS), headers=headers
         ) as session:
             # redirects are followed here, so that their targets are checked as well
             for _ in range(MAX_REDIRECTS + 1):
-                await check_address(url, allow_private)
+                await check_address(url, config.allow_private_addresses)
                 async with session.get(url, allow_redirects=False) as response:
                     if response.status in (301, 302, 303, 307, 308) and "Location" in response.headers:
                         url = urljoin(url, response.headers["Location"])
@@ -396,19 +358,62 @@ async def fetch_feed(url: str, allow_private: bool, etag: str | None = None, mod
         # e.g. redirected to a malformed url
         raise FeedError(f"invalid address ({err})") from err
 
-    # as a stream: feedparser takes bytes for the name of a file or a url first, so that a server could have it read others
-    parsed = await asyncio.to_thread(feedparser.parse, io.BytesIO(body), response_headers={"content-location": url, "content-type": content_type})
-    if not parsed.get("version") and not parsed.entries:
+    return await read_feed(bytes(body), url, content_type, int(config.preview_length)), new_etag, new_modified
+
+
+async def read_feed(body: bytes, url: str, content_type: str, preview_length: int) -> ParsedFeed:
+    """
+    Read a feed in a process of its own: a crafted one could keep the whole bot from running for hours, also in a thread, or
+    take all of its memory
+    :param body: the feed
+    :param url: its address
+    :param content_type: the header its server has sent
+    :param preview_length: maximum length of the items' previews
+    :return: the feed
+    :raises FeedError: if it isn't a feed, or takes too long or too much memory
+    """
+
+    request: bytes = json.dumps({"url": url, "content_type": content_type, "preview_length": preview_length}).encode()
+    async with reading:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-B",
+            "-P",
+            str(READER),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            # the modules the bot uses, wherever they're installed
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)},
+        )
+        try:
+            async with asyncio.timeout(READ_TIMEOUT_SECONDS):
+                output, _ = await process.communicate(request + b"\n" + body)
+        except TimeoutError as err:
+            raise FeedError("it takes too long to read") from err
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+    if not output:
+        # ended by the system
+        raise FeedError("it takes too long to read" if process.returncode else "it can't be read")
+    result: dict[str, Any] = json.loads(output)
+    if result.get("error") == "MemoryError":
+        raise FeedError("it takes too much memory to read")
+    if result.get("error"):
+        raise FeedError(f"unexpected error ({result['error']})")
+    if not result["is_feed"]:
         raise FeedError("not an RSS or Atom feed")
-    return parsed, new_etag, new_modified
+    return ParsedFeed(result["feed"], result["entries"], result["total"])
 
 
-def new_entries(parsed: Any, seen: list[str], newest: float | None = None) -> list[dict[str, Any]]:
+def new_entries(parsed: ParsedFeed, seen: list[str], newest: float | None = None) -> list[dict[str, Any]]:
     """
     Items of a feed that haven't been seen yet: none of their keys is known, and they aren't older than the
     most recent item seen before, e.g. old items whose id has changed. Items as old as it are new, as feeds often give
     times in seconds or minutes only
-    :param parsed: the feed as parsed by feedparser
+    :param parsed: the feed
     :param seen: keys of the items seen before
     :param newest: time of the most recent item seen before, timestamp
     :return: the new items, newest first
@@ -426,10 +431,10 @@ def new_entries(parsed: Any, seen: list[str], newest: float | None = None) -> li
     return entries
 
 
-def remember(parsed: Any, seen: list[str]) -> list[str]:
+def remember(parsed: ParsedFeed, seen: list[str]) -> list[str]:
     """
     Keys of seen items after reading a feed: those of the feed's current items first, then those seen before
-    :param parsed: the feed as parsed by feedparser
+    :param parsed: the feed
     :param seen: keys of the items seen before
     :return: the keys to store
     """
@@ -437,11 +442,11 @@ def remember(parsed: Any, seen: list[str]) -> list[str]:
     return list(dict.fromkeys([key for entry in parsed.entries for key in entry_keys(entry)] + seen))[:MAX_SEEN_IDS]
 
 
-def update_details(feed: Feed, parsed: Any, etag: str | None, modified: str | None):
+def update_details(feed: Feed, parsed: ParsedFeed, etag: str | None, modified: str | None):
     """
     Store a feed's title, website and cache validators
     :param feed: the subscribed feed
-    :param parsed: the feed as parsed by feedparser
+    :param parsed: the feed
     :param etag:
     :param modified:
     :return:
@@ -526,7 +531,7 @@ async def rss_add(ctx: CommandContext, *args: str):
         raise UserError("The bot checks as many feeds as it may already (max_feeds_total).")
 
     try:
-        result = await fetch_feed(url, ctx.config.allow_private_addresses)
+        result = await fetch_feed(url, ctx.config)
     except FeedError as err:
         raise UserError(f"Could not subscribe to {escape(url)}: {escape(str(err))}")
     parsed, etag, modified = result
@@ -545,7 +550,7 @@ async def rss_add(ctx: CommandContext, *args: str):
     feeds.setdefault(room_id, {})[url] = feed
     await ctx.data.set("feeds", feeds)
 
-    count: int = len(parsed.entries)
+    count: int = parsed.total
     message: str = f"Subscribed to **{link(feed_name(feed), feed.get('link'))}** ({count} item{'s' if count != 1 else ''}). New items will be posted here."
     if parsed.entries:
         latest: dict[str, Any] = new_entries(parsed, [])[0]
@@ -663,12 +668,11 @@ async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[t
         return []
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
-    allow_private: bool = ctx.config.allow_private_addresses
 
-    async def fetch(url: str, etag: str | None, modified: str | None) -> tuple[Any, str | None, str | None] | None | FeedError:
+    async def fetch(url: str, etag: str | None, modified: str | None) -> tuple[ParsedFeed, str | None, str | None] | None | FeedError:
         async with semaphore:
             try:
-                return await fetch_feed(url, allow_private, etag, modified)
+                return await fetch_feed(url, ctx.config, etag, modified)
             except FeedError as err:
                 return err
             except Exception as err:
