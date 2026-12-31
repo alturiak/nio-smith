@@ -188,10 +188,3 @@ Example: `!project unshare flux #lambda:example.org`
 
 ## External Requirements
 - [aiohttp](https://pypi.org/project/aiohttp/) to query the repositories' APIs
-
-## Tests
-`plugins/projects/tests/test_projects.py` checks lists of very many ideas, the limits and the
-requests to a repository's server, without a homeserver:
-```
-.venv/bin/python plugins/projects/tests/test_projects.py
-```
