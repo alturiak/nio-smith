@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -18,11 +19,15 @@ class Config:
 
 plugin = Plugin("wiki", category="Lookup", description="Lookup keywords in various online encyclopedias", config=Config)
 
+# the only addresses taken from the list of languages
+WIKI_URL = re.compile(r"https://[a-z0-9-]+\.wikipedia\.org")
 # lists wikipedia's languages, any of its wikis does
 LANGUAGES_URL: str = "https://en.wikipedia.org"
 # wikipedia refuses requests of clients that don't say who they are
 USER_AGENT: str = "nio-smith wiki plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 TIMEOUT_SECONDS: int = 20
+# larger answers aren't read. An article's source, for its options, may have 2 MB
+MAX_ANSWER_BYTES: int = 4 * 1024 * 1024
 SENTENCES: int = 3
 MAX_OPTIONS: int = 10
 # requests refused because of too many of them or an overloaded server are tried again, after the time the server asks for
@@ -85,6 +90,10 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
                 await ctx.reply(f"Warning: invalid language specified, defaulting to {default_lang}.")
                 lang = default_lang if default_lang in wikis else "en"
             page: dict[str, Any] | None = await find_article(session, wikis[lang], query)
+        answer: str = "Error: No article found."
+        if page is not None:
+            summary: str = " ".join(page.get("extract", "").split())
+            answer = f"[{escape(page['title'])}]({article_url(wikis[lang], page['fullurl'])}): {escape(summary)}"
     except Disambiguation as err:
         await ctx.reply(f"Error: Disambiguation. You may want to try {' | '.join(escape(option) for option in err.options)}. ")
         return
@@ -98,11 +107,37 @@ async def lookup_wikipedia(ctx: CommandContext, query: str, lang: str):
         await ctx.reply("Error: Invalid response from wikipedia, try again later.")
         return
 
-    if page is None:
-        await ctx.reply("Error: No article found.")
-        return
-    summary: str = " ".join(page.get("extract", "").split())
-    await ctx.reply(f"[{escape(page['title'])}]({page['fullurl']}): {escape(summary)}")
+    await ctx.reply(answer)
+
+
+def article_url(wiki_url: str, url: str) -> str:
+    """
+    :return: the address of an article for a Markdown link
+    :raises ValueError: if it isn't one of that wiki
+    """
+
+    if not re.fullmatch(rf"{re.escape(wiki_url)}/[^\s<>\"]+", url):
+        raise ValueError("the article's address belongs to another site")
+    # brackets could end the link
+    return url.replace("(", "%28").replace(")", "%29")
+
+
+async def read_json(response: aiohttp.ClientResponse) -> dict[str, Any]:
+    """
+    :return: the JSON object a wiki answers with
+    :raises ValueError: if it's something else, or too large
+    """
+
+    body: bytearray = bytearray()
+    # counted after unpacking, as a small packed answer may become a very large one
+    async for part in response.content.iter_chunked(16 * 1024):
+        body += part
+        if len(body) > MAX_ANSWER_BYTES:
+            raise ValueError(f"more than {MAX_ANSWER_BYTES} bytes")
+    try:
+        return json.loads(body)
+    except RecursionError as err:
+        raise ValueError("JSON nested too deeply") from err
 
 
 async def request(session: aiohttp.ClientSession, wiki_url: str, **params: str | int) -> dict[str, Any]:
@@ -113,12 +148,13 @@ async def request(session: aiohttp.ClientSession, wiki_url: str, **params: str |
     """
 
     for retries_left in range(RETRIES, -1, -1):
-        async with session.get(f"{wiki_url}/w/api.php", params={"format": "json", "formatversion": 2, **params}) as response:
+        # redirects could lead into the bot's network
+        async with session.get(f"{wiki_url}/w/api.php", params={"format": "json", "formatversion": 2, **params}, allow_redirects=False) as response:
             if response.status not in RETRY_STATUS or not retries_left:
                 if response.status != 200:
                     # not raise_for_status(), whose error has the url with the keyword
-                    raise ValueError(f"HTTP status {response.status}")
-                data: dict[str, Any] = await response.json(content_type=None)
+                    raise ValueError(f"HTTP status {response.status}{', redirects are not followed' if 300 <= response.status < 400 else ''}")
+                data: dict[str, Any] = await read_json(response)
                 if "error" in data:
                     raise ValueError(f"{data['error'].get('code')}: {data['error'].get('info')}")
                 return data
@@ -135,7 +171,12 @@ async def request_wikis(session: aiohttp.ClientSession) -> dict[str, str]:
         session, LANGUAGES_URL, action="sitematrix", smtype="language", smlangprop="code|site", smsiteprop="url|code", smlimit="max"
     )
     languages: list[dict[str, Any]] = [language for key, language in data["sitematrix"].items() if key != "count"]
-    return {language["code"]: site["url"] for language in languages for site in language["site"] if site["code"] == "wiki" and not site.get("closed")}
+    return {
+        language["code"]: site["url"]
+        for language in languages
+        for site in language["site"]
+        if site["code"] == "wiki" and not site.get("closed") and WIKI_URL.fullmatch(site["url"])
+    }
 
 
 async def find_article(session: aiohttp.ClientSession, wiki_url: str, query: str) -> dict[str, Any] | None:

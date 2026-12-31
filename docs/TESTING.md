@@ -2923,7 +2923,7 @@ If the comic can't be fetched, the reply is `m.notice` `Error fetching comic.`, 
 
 #### `xkcd search`
 
-Long searches are checked by `plugins/xkcd/tests/test_xkcd.py`, without a homeserver.
+Long searches, redirects and large answers are checked by `plugins/xkcd/tests/test_xkcd.py`, without a homeserver.
 
 `!xkcd python environment` in plain
 

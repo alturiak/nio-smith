@@ -1,6 +1,7 @@
 """
 Checks of the wiki plugin against a local server answering like wikipedia's API, without a homeserver: articles,
-suggestions, ambiguous keywords, languages, and what wikipedia answers when it refuses requests.
+suggestions, ambiguous keywords, languages, what wikipedia answers when it refuses requests, large answers, redirects, and
+addresses which aren't wikipedia's.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/wiki/tests/test_wiki.py
@@ -10,8 +11,12 @@ Exits with 1 if any check failed.
 
 import asyncio
 import gc
+import gzip
+import json
 import os
+import re
 import sys
+from urllib.parse import quote
 
 from aiohttp import web
 
@@ -46,6 +51,10 @@ EXPECTED: list[Expected] = [
     Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('HTTP status 429'\)"),
     Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: JSONDecodeError\([^\n]*\)"),
     Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('too-busy: Try again later'\)"),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('JSON nested too deeply'\)"),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('HTTP status 30[12378], redirects are not followed'\)", 5),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\('more than 4194304 bytes'\)", 2),
+    Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: ValueError\(\"the article's address belongs to another site\"\)", 4),
     Expected(r"\S+ \[WARNING\] Invalid response from wikipedia: AttributeError\([^\n]*\)"),
     Expected(r"\S+ \[WARNING\] Could not connect to wikipedia: ClientConnectorError: Cannot connect to host 127\.0\.0\.1:[^\n]*"),
 ]
@@ -79,7 +88,9 @@ class Wikipedia:
                 str(i): {"code": code, "site": [{"url": f"{self.url}/{code}", "code": "wiki", **({"closed": True} if closed else {})}]}
                 for i, (code, closed) in enumerate(wikis)
             }
-            return web.json_response({"sitematrix": {"count": 3, **sites}})
+            # an address elsewhere
+            sites["3"] = {"code": "fr", "site": [{"url": f"{self.url}:80/fr", "code": "wiki"}]}
+            return web.json_response({"sitematrix": {"count": 4, **sites}})
         if query.get("list") == "search":
             found: str = {"towels": "Towel", "hitchhiker's guide": "The Hitchhiker's Guide to the Galaxy"}.get(query["srsearch"], "")
             info: dict = {"suggestion": "hitchhiker's guide"} if query["srsearch"] == "hitchikers gide" else {}
@@ -90,7 +101,7 @@ class Wikipedia:
             return web.json_response({"query": {"pages": [{"revisions": [{"slots": {"main": {"content": content}}}]}]}})
         if title == "De:Towel":
             return web.json_response({"query": {"interwiki": [{"title": "de:Towel", "iw": "de"}]}})
-        page: dict = {"title": title, "fullurl": f"{self.url}{request.path.removesuffix('/w/api.php')}/wiki/{title}"}
+        page: dict = {"title": title, "fullurl": f"{self.url}{request.path.removesuffix('/w/api.php')}/wiki/{quote(title)}"}
         if title in ("Zaphod", "Krikkit"):
             page |= {"pageid": 2, "extract": f"{title} may refer to:", "pageprops": {"disambiguation": ""}}
         elif title in ARTICLES:
@@ -98,6 +109,13 @@ class Wikipedia:
         else:
             page["missing"] = True
         return web.json_response({"query": {"pages": [page]}})
+
+
+def memory() -> int:
+    """:return: the most memory used since the last reset, in MB"""
+
+    with open("/proc/self/status") as status:
+        return next(int(line.split()[1]) // 1024 for line in status if line.startswith("VmHWM"))
 
 
 async def main() -> None:
@@ -110,6 +128,7 @@ async def main() -> None:
     await site.start()
     wikipedia.url = f"http://127.0.0.1:{runner.addresses[0][1]}"
     wiki.LANGUAGES_URL = wikipedia.url
+    wiki.WIKI_URL = re.compile(re.escape(wikipedia.url) + "/[a-z]+")
     wiki.RETRY_SECONDS = 0
 
     async def answers(command: str) -> list[str]:
@@ -136,7 +155,7 @@ async def main() -> None:
         await expect("language of a closed wiki", "!wiki aa towel", warning, towel())
         await expect("found by the search", "!w towels", towel())
         # text from wikipedia is escaped, see smith_api.escape()
-        guide = f"[The Hitchhiker&#39;s Guide to the Galaxy]({wikipedia.url}/en/wiki/The Hitchhiker's Guide to the Galaxy): Don&#39;t panic."
+        guide = f"[The Hitchhiker&#39;s Guide to the Galaxy]({wikipedia.url}/en/wiki/The%20Hitchhiker%27s%20Guide%20to%20the%20Galaxy): Don&#39;t panic."
         await expect("found with the suggested spelling", "!w hitchikers gide", guide)
         await expect("no article", "!w xyzzy", "Error: No article found.")
         await expect("title of another wiki", "!w de:towel", "Error: No article found.")
@@ -161,6 +180,37 @@ async def main() -> None:
         await expect("error of the API", "!w towel", refused)
         wikipedia.refusals = [web.json_response([])]
         await expect("unexpected JSON", "!w towel", refused)
+        wikipedia.refusals = [web.Response(text='{"query": ' + "[" * 100000)]
+        await expect("JSON nested too deeply", "!w towel", refused)
+
+        # whoever runs or has taken over the service
+        for status in (301, 302, 303, 307, 308):
+            wikipedia.requests.clear()
+            wikipedia.refusals = [web.Response(status=status, headers={"Location": f"{wikipedia.url}/de/w/api.php"})]
+            await expect(f"redirect with status {status}", "!w towel", refused)
+            check(f"which isn't followed ({status})", len(wikipedia.requests) == 1, [str(request.url) for request in wikipedia.requests])
+        found: bytes = json.dumps(
+            {"query": {"pages": [{"pageid": 1, "title": "Towel", "fullurl": wikipedia.url + "/en/wiki/Towel", "extract": "Large"}]}}
+        ).encode()
+        large = f"[Towel]({wikipedia.url}/en/wiki/Towel): Large"
+        wikipedia.refusals = [web.Response(body=found.ljust(wiki.MAX_ANSWER_BYTES))]
+        await expect("an answer of the largest size", "!w towel", large)
+        wikipedia.refusals = [web.Response(body=found.ljust(wiki.MAX_ANSWER_BYTES + 1))]
+        await expect("a larger one", "!w towel", refused)
+        wikipedia.refusals = [web.Response(body=gzip.compress(found.ljust(64 * 1024 * 1024)), headers={"Content-Encoding": "gzip"})]
+        with open("/proc/self/clear_refs", "w") as clear_refs:
+            clear_refs.write("5")
+        before: int = memory()
+        await expect("a packed one", "!w towel", refused)
+        check("which isn't unpacked", memory() - before < 20, f"{memory() - before} MB more")
+        for address in ("javascript:alert(1)", "https://evil.example/", f"{wikipedia.url}/en/wiki/a b", f"{wikipedia.url}.evil.example/"):
+            page: dict = {"pageid": 1, "title": "Towel", "fullurl": address, "extract": ""}
+            wikipedia.refusals = [web.json_response({"query": {"pages": [page]}})]
+            await expect(f"article at {address.replace(wikipedia.url, 'wikipedia')}", "!w towel", refused)
+        page["fullurl"] = f"{wikipedia.url}/en/wiki/Towel_(film)"
+        wikipedia.refusals = [web.json_response({"query": {"pages": [page]}})]
+        await expect("brackets in an address", "!w towel", f"[Towel]({wikipedia.url}/en/wiki/Towel_%28film%29): ")
+        check("only wikipedia's addresses taken from the list of languages", set(wiki.wikis) == {"en", "de"}, wiki.wikis)
     finally:
         await runner.cleanup()
     await expect("not reachable", "!w towel", "Error: Error connecting to wikipedia.")

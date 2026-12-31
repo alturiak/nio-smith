@@ -30,7 +30,7 @@ Example: a keyword without an article
 
 If wikipedia refuses a request because of too many of them, the bot tries again up to two times.
 If wikipedia can't be reached, the bot answers `Error: Error connecting to wikipedia.`, if it answers with an error,
-`Error: Invalid response from wikipedia, try again later.`
+a redirect (they aren't followed) or more than 4 MB, `Error: Invalid response from wikipedia, try again later.`
 
 ### w
 Usage: `!w <keyword>`  
