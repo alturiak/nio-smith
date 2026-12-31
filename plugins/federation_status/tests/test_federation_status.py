@@ -13,12 +13,16 @@ import asyncio
 import base64
 import copy
 import datetime
+import gzip
+import json
 import os
 import sys
 import time
 from types import SimpleNamespace
 from typing import Any
 
+import aiohttp
+from aiohttp import web
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -34,6 +38,7 @@ from federation_status.federation_status import (  # noqa: E402
     canonical_json,
     check_servers,
     keys_signed,
+    read_json,
     resolve_addresses,
 )
 
@@ -165,6 +170,47 @@ async def check_isolation() -> None:
     check("odd names have no addresses", await resolve_addresses([("a..b", 8448), ("a" * 64 + ".example", 8448), ("a\ud800.example", 8448)]) == [])
 
 
+async def check_sizes() -> None:
+    """Answers are read up to a limit, which counts what they unpack to. Asks a server on this computer only"""
+
+    limit: int = federation_status.MAX_ANSWER_BYTES
+    many_keys: bytes = json.dumps({f"ed25519:a_{number}": {"expired_ts": 1700000000000, "key": "A" * 43} for number in range(2000)}).encode()
+    answers: dict[str, bytes] = {
+        "/small": b'{"a": 1}',
+        "/many": many_keys,
+        "/exact": b" " * (limit - 2) + b"{}",
+        "/large": b" " * (limit - 1) + b"{}",
+        "/huge": b" " * 50 * limit,
+    }
+
+    async def answer(request: web.Request) -> web.Response:
+        body: bytes = answers[request.path]
+        if "gzip" in request.query:
+            return web.Response(body=gzip.compress(body), headers={"Content-Encoding": "gzip"})
+        return web.Response(body=body)
+
+    app = web.Application()
+    app.router.add_get("/{name}", answer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        url: str = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        async with aiohttp.ClientSession() as session:
+            for query in ("", "?gzip"):
+                for path, body in answers.items():
+                    async with session.get(url + path + query) as response:
+                        try:
+                            result: Any = await read_json(response)
+                        except ValueError as err:
+                            result = str(err)
+                    expected: Any = json.loads(body) if len(body) <= limit else f"answer larger than {limit // 1024} KiB"
+                    check(f"answer {path}{query}: {'read' if len(body) <= limit else 'refused'}", result == expected)
+    finally:
+        await runner.cleanup()
+
+
 def main() -> None:
     private_key = Ed25519PrivateKey.generate()
     keys = signed_keys(private_key)
@@ -219,6 +265,7 @@ def main() -> None:
     check_versions()
 
     asyncio.run(check_isolation())
+    asyncio.run(check_sizes())
 
     unexpected = log.unexpected(
         [

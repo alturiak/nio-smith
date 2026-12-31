@@ -82,6 +82,10 @@ TESTER_TIMEOUT: float = 30.0
 HOMESERVER_TIMEOUT: float = 90.0
 # servers checked at the same time
 CONCURRENT_CHECKS: int = 10
+# bytes of a server's answer, unpacked. They usually have a few KiB, keys with 2000 old ones 200 KiB
+MAX_ANSWER_BYTES: int = 256 * 1024
+# reports of the federation tester contain the keys and certificates of each address
+MAX_REPORT_BYTES: int = 1024 * 1024
 # characters kept of a server's software and version
 MAX_TEXT: int = 100
 # characters of an error shown or logged
@@ -394,7 +398,7 @@ class Server:
                 if response.status != 200:
                     logger.warning(f"Federation tester answered {response.status} for {self.server_name}")
                     return
-                federation_data: Any = await read_json(response)
+                federation_data: Any = await read_json(response, MAX_REPORT_BYTES)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeDecodeError) as err:
             logger.warning(f"Connection to federation tester failed: {err}")
             return
@@ -469,14 +473,20 @@ def has_port(address: str) -> bool:
     return address.rpartition("]")[2].startswith(":") if address.startswith("[") else ":" in address
 
 
-async def read_json(response: aiohttp.ClientResponse) -> Any:
+async def read_json(response: aiohttp.ClientResponse, max_bytes: int = MAX_ANSWER_BYTES) -> Any:
     """
+    :param max_bytes: how much is read at most. It counts unpacked, as a small compressed answer may become a huge one
     :return: a server's answer, always read as UTF-8, whatever encoding it names
-    :raise ValueError: if it isn't JSON or nested too deeply
+    :raise ValueError: if it isn't JSON, nested too deeply or too large
     """
 
+    content: bytearray = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        content += chunk
+        if len(content) > max_bytes:
+            raise ValueError(f"answer larger than {max_bytes // 1024} KiB")
     try:
-        return json.loads((await response.read()).decode())
+        return json.loads(content.decode())
     except RecursionError:
         raise ValueError("answer nested too deeply")
 
