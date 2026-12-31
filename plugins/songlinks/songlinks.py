@@ -1,8 +1,10 @@
 import html
 import asyncio
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any
 
 import requests
 from yarl import URL
@@ -12,6 +14,9 @@ from smith_api.links import find_links
 
 # how long edits of a message are followed after its songlinks have been posted, as the old plugin interface did
 EDITS_FOLLOWED: timedelta = timedelta(minutes=60)
+
+# the services' answers have a few kB
+MAX_ANSWER_BYTES: int = 1024 * 1024
 
 
 @dataclass
@@ -89,6 +94,45 @@ def find_song_urls(config: Config, body: str) -> list[str]:
     return urls
 
 
+class UnexpectedAnswer(Exception):
+    """A service answers with an error, or with something else than expected"""
+
+
+def check_status(response: requests.Response, **_: Any) -> None:
+    """
+    Called with the headers of an answer. Has to be a hook, as requests otherwise reads the whole text of a redirect, however
+    large, even if it isn't followed
+    """
+
+    if response.status_code != 200:
+        response.close()
+        raise UnexpectedAnswer(f"status {response.status_code}{', redirects are not followed' if response.is_redirect else ''}")
+
+
+def fetch_json(url: str, **kwargs: Any) -> dict[str, Any]:
+    """
+    Ask a service, in a thread, as large answers take a while to read. Redirects aren't followed
+    :raises requests.exceptions.RequestException: if it can't be reached
+    :raises UnexpectedAnswer: if it answers with an error or a redirect, with too much, or not with a JSON object, e.g. with a page
+    """
+
+    body: bytearray = bytearray()
+    with requests.get(url, allow_redirects=False, stream=True, hooks={"response": check_status}, **kwargs) as response:
+        # unpacked bit by bit, so that little data can't become a lot of it
+        for part in response.iter_content(16 * 1024):
+            body += part
+            if len(body) > MAX_ANSWER_BYTES:
+                raise UnexpectedAnswer(f"more than {MAX_ANSWER_BYTES} bytes")
+    try:
+        answer: Any = json.loads(body)
+    # wrong characters are a ValueError, too, JSON nested too deeply a RecursionError
+    except (ValueError, RecursionError) as err:
+        raise UnexpectedAnswer(type(err).__name__) from None
+    if not isinstance(answer, dict):
+        raise UnexpectedAnswer(f"{type(answer).__name__} instead of an object")
+    return answer
+
+
 async def song_message(ctx: Context, url: str) -> str | None:
     """
     :param ctx:
@@ -97,8 +141,8 @@ async def song_message(ctx: Context, url: str) -> str | None:
     """
 
     try:
-        r = await asyncio.to_thread(
-            requests.get,
+        answer: dict[str, Any] = await asyncio.to_thread(
+            fetch_json,
             "https://api.musiclink.one/v2/resolve",
             params={"q": url},
             headers={"Authorization": f"Bearer {ctx.config.api_key}"},
@@ -107,15 +151,16 @@ async def song_message(ctx: Context, url: str) -> str | None:
     except requests.exceptions.RequestException as err:
         ctx.log.warning(f"Connection to song.link failed fetching {url}: {type(err).__name__}")
         return None
-    if r.status_code != 200:
-        ctx.log.warning(f"song.link error {r.status_code} fetching {url}")
+    except UnexpectedAnswer as err:
+        ctx.log.warning(f"song.link error fetching {url}: {err}")
         return None
 
-    item = (r.json().get("data") or [{}])[0]
+    item = (answer.get("data") or [{}])[0]
     song_artist = item.get("artist")
     song_name = item.get("title")
-    song_url = item.get("url")
-    return f'Listen on your favorite streaming service: <a href="{html.escape(str(song_url))}">{escape(f"{song_artist} - {song_name}")}</a>'
+    # line breaks would end the link
+    song_url = "".join(str(item.get("url")).split())
+    return f'Listen on your favorite streaming service: <a href="{html.escape(song_url)}">{escape(f"{song_artist} - {song_name}")}</a>'
 
 
 async def update_songlinks(ctx: EventContext, body: str, posted: dict[str, str] | None = None) -> dict[str, str]:

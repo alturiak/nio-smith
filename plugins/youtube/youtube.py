@@ -1,5 +1,6 @@
 import html
 import asyncio
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -14,6 +15,9 @@ from smith_api.links import find_links
 
 # length of youtube's video ids
 VIDEO_ID_LENGTH: int = 11
+
+# the services' answers have a few kB
+MAX_ANSWER_BYTES: int = 1024 * 1024
 
 # how long edits of a message are followed after its previews have been posted, as the old plugin interface did
 EDITS_FOLLOWED: timedelta = timedelta(minutes=60)
@@ -143,6 +147,45 @@ def find_video_ids(body: str) -> list[str]:
     return list(dict.fromkeys(video_ids))
 
 
+class UnexpectedAnswer(Exception):
+    """A service answers with an error, or with something else than expected"""
+
+
+def check_status(response: requests.Response, **_: Any) -> None:
+    """
+    Called with the headers of an answer. Has to be a hook, as requests otherwise reads the whole text of a redirect, however
+    large, even if it isn't followed
+    """
+
+    if response.status_code != 200:
+        response.close()
+        raise UnexpectedAnswer(f"status {response.status_code}{', redirects are not followed' if response.is_redirect else ''}")
+
+
+def fetch_json(url: str, **kwargs: Any) -> dict[str, Any]:
+    """
+    Ask a service, in a thread, as large answers take a while to read. Redirects aren't followed
+    :raises requests.exceptions.RequestException: if it can't be reached
+    :raises UnexpectedAnswer: if it answers with an error or a redirect, with too much, or not with a JSON object, e.g. with a page
+    """
+
+    body: bytearray = bytearray()
+    with requests.get(url, allow_redirects=False, stream=True, hooks={"response": check_status}, **kwargs) as response:
+        # unpacked bit by bit, so that little data can't become a lot of it
+        for part in response.iter_content(16 * 1024):
+            body += part
+            if len(body) > MAX_ANSWER_BYTES:
+                raise UnexpectedAnswer(f"more than {MAX_ANSWER_BYTES} bytes")
+    try:
+        answer: Any = json.loads(body)
+    # wrong characters are a ValueError, too, JSON nested too deeply a RecursionError
+    except (ValueError, RecursionError) as err:
+        raise UnexpectedAnswer(type(err).__name__) from None
+    if not isinstance(answer, dict):
+        raise UnexpectedAnswer(f"{type(answer).__name__} instead of an object")
+    return answer
+
+
 async def video_message(ctx: Context, video_id: str) -> str | None:
     """
     :param ctx:
@@ -156,8 +199,8 @@ async def video_message(ctx: Context, video_id: str) -> str | None:
     # The fields parameter filters the API response to only return specific properties within the requested resource parts.
 
     try:
-        youtube_response: requests.Response = await asyncio.to_thread(
-            requests.get,
+        response_json: dict[str, Any] = await asyncio.to_thread(
+            fetch_json,
             "https://www.googleapis.com/youtube/v3/videos",
             params={"id": video_id, "fields": fields, "part": parts},
             # not in the address, which errors contain
@@ -167,12 +210,10 @@ async def video_message(ctx: Context, video_id: str) -> str | None:
     except requests.exceptions.RequestException as err:
         ctx.log.warning(f"Connection to youtube-API failed: {type(err).__name__}")
         return None
-
-    if youtube_response.status_code != 200:
-        ctx.log.warning(f"Error in youtube API response: {youtube_response.status_code}")
+    except UnexpectedAnswer as err:
+        ctx.log.warning(f"Error in youtube API response: {err}")
         return None
 
-    response_json: dict[str, Any] = youtube_response.json()
     if not response_json.get("items"):
         # e.g. a typo in the link
         ctx.log.debug(f"No youtube video with id {video_id}")
@@ -200,17 +241,20 @@ async def video_message(ctx: Context, video_id: str) -> str | None:
     youtube_dislike_dislikes: int | None = None
     if ctx.config.enable_dislikes:
         try:
-            youtube_dislike_response: requests.Response = await asyncio.to_thread(
-                requests.get, "https://returnyoutubedislikeapi.com/Votes", params={"videoId": video_id}, timeout=10
+            youtube_dislike_answer: dict[str, Any] = await asyncio.to_thread(
+                fetch_json, "https://returnyoutubedislikeapi.com/Votes", params={"videoId": video_id}, timeout=10
             )
-            if youtube_dislike_response.status_code == 200:
-                youtube_dislike_dislikes = youtube_dislike_response.json().get("dislikes")
-            else:
-                ctx.log.warning(f"Error in youtube-dislike API response: {youtube_dislike_response.status_code}")
+            # only a number, as it's posted as it is
+            if type(youtube_dislike_answer.get("dislikes")) is int:
+                youtube_dislike_dislikes = youtube_dislike_answer["dislikes"]
+        except UnexpectedAnswer as err:
+            ctx.log.warning(f"Error in youtube-dislike API response: {err}")
         except requests.exceptions.RequestException as err:
             ctx.log.warning(f"Connection to youtube-dislike-API failed: {type(err).__name__}")
 
-    if video_thumbnail != "":
+    # line breaks would end the link
+    video_thumbnail = "".join(video_thumbnail.split())
+    if video_thumbnail.startswith("https://"):
         link: str = f'<a href="{html.escape(video_thumbnail)}">-</a>'
     else:
         link: str = "-"
