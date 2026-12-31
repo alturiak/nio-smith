@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -22,6 +23,8 @@ import types
 import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
+
+import yaml
 
 REPO: Path = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent.parent).resolve()
 # in two halves, as an error may show only the part before or after a line break
@@ -228,7 +231,10 @@ release.main()
     for number in (signal.SIGTERM, signal.SIGHUP):
         # Python leaves an ignored SIGHUP (nohup) ignored, and so does the tool
         process = subprocess.Popen(
-            [sys.executable, "-c", script, str(REPO / "tools"), "push"], stdout=subprocess.PIPE, text=True, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL)
+            [sys.executable, "-c", script, str(REPO / "tools"), "push"],
+            stdout=subprocess.PIPE,
+            text=True,
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
         )
         assert process.stdout
         folder = Path(process.stdout.readline().strip())
@@ -241,7 +247,104 @@ release.main()
             folder.rmdir()
 
 
+# tokens of the workflow, made up as well
+WORKFLOW_TOKENS: dict[str, str] = {"FORGEJO_TOKEN": "MADEUPforgejo", "GH_TOKEN": TOKEN}
+COMMIT: str = "c0ffee" * 6
+
+
+def workflow_script(github: str) -> str:
+    """:return: the script of the release workflow, with the address it has for GitHub's uploads replaced"""
+
+    workflow = yaml.safe_load((REPO / ".forgejo" / "workflows" / "github-release.yml").read_text(encoding="utf-8"))
+    script = workflow["jobs"]["copy"]["steps"][0]["run"].replace("https://uploads.github.com", github)
+    if addresses := re.findall(r"https?://[^/\s\"']*\w", script.replace(github, "")):
+        sys.exit(f"The workflow has other addresses, which these tests must not reach: {addresses}")
+    return script
+
+
+class Copy:
+    """A release with one file, and what the workflow does to copy it from a made-up Forgejo to a made-up GitHub"""
+
+    def __init__(self, forgejo: Server, github: Server) -> None:
+        self.forgejo, self.github = forgejo, github
+        self.asset: dict[str, str] = {"name": "a.whl", "type": "attachment", "browser_download_url": f"{forgejo.url}/files/a.whl"}
+        release = {"name": "v1", "body": "", "draft": False, "prerelease": False, "assets": [self.asset]}
+        created = {"id": 7, "html_url": "made up", "assets": []}
+        forgejo.requests.clear()
+        github.requests.clear()
+        forgejo.answers = {
+            ("GET", "/api/releases/tags/v1"): (200, release),
+            ("GET", "/api/tags/v1"): (200, {"commit": {"sha": COMMIT}}),
+            ("GET", "/files/a.whl"): (200, b"wheel"),
+        }
+        github.answers = {
+            ("GET", "/api/git/ref/tags/v1"): (200, {"object": {"type": "commit", "sha": COMMIT}}),
+            ("GET", "/api/releases/tags/v1"): (404, {}),
+            ("POST", "/api/releases"): (201, created),
+            ("POST", "/repos/alturiak/nio-smith/releases/7/assets"): (201, {}),
+        }
+
+    def run(self, **tokens: str) -> tuple[bool, str]:
+        environment = {"PATH": os.environ["PATH"], "TAG": "v1", "FORGEJO_API": f"{self.forgejo.url}/api", "GITHUB_API": f"{self.github.url}/api"}
+        environment |= {"PYTHONIOENCODING": "utf-8"} | WORKFLOW_TOKENS | tokens
+        result = subprocess.run([sys.executable, "-c", workflow_script(self.github.url)], env=environment, capture_output=True, text=True, timeout=60)
+        return result.returncode == 0, result.stdout + result.stderr
+
+    def copied(self) -> bool:
+        return any(method == "POST" and path.endswith("/assets") for method, path, _ in self.github.requests)
+
+
+def test_workflow_servers() -> None:
+    """The release workflow sends each token only to the server it's for"""
+
+    with Server() as forgejo, Server() as github, Server("127.0.0.2") as other, tempfile.TemporaryDirectory() as folder:
+        copy = Copy(forgejo, github)
+        done, said = copy.run()
+        check("workflow: copies a release with its file", done and copy.copied(), said)
+        api = [token for _, path, token in forgejo.requests if path.startswith("/api/")]
+        check("workflow: Forgejo's API gets its token", api == [f"token {WORKFLOW_TOKENS['FORGEJO_TOKEN']}"] * 2, forgejo.requests)
+        check("workflow: GitHub gets its token", {token for _, _, token in github.requests} == {f"token {TOKEN}"}, github.requests)
+        downloads = [token for _, path, token in forgejo.requests if path.startswith("/files/")]
+        check("workflow: files are downloaded without a token", downloads == [None], downloads)
+
+        copy = Copy(forgejo, github)
+        copy.asset |= {"type": "external", "browser_download_url": f"{other.url}/a.whl"}
+        done, said = copy.run()
+        passed = not done and "only a link" in said and not other.requests and not github.requests
+        check("workflow: a link to a file elsewhere ends it before anything is changed", passed, (said, other.requests, github.requests))
+
+        other.requests.clear()
+        copy = Copy(forgejo, github)
+        copy.asset["browser_download_url"] = f"{other.url}/a.whl"
+        copy.run()
+        check("workflow: a link that isn't marked as one gets no token", len(other.requests) == 1 and not other.tokens(), other.requests)
+
+        copy = Copy(forgejo, github)
+        local = Path(folder) / "secret"
+        local.write_text("local file")
+        copy.asset["browser_download_url"] = local.as_uri()
+        done, said = copy.run()
+        check("workflow: files of the runner aren't published", not done and not copy.copied() and "isn't a web address" in said, said)
+
+        for name, server, request, status in (
+            ("a download", forgejo, ("GET", "/files/a.whl"), 302),
+            ("a download, method kept,", forgejo, ("GET", "/files/a.whl"), 307),
+            ("Forgejo's API", forgejo, ("GET", "/api/releases/tags/v1"), 301),
+            ("a request to GitHub", github, ("GET", "/api/git/ref/tags/v1"), 301),
+            ("creating the release on GitHub", github, ("POST", "/api/releases"), 302),
+            ("an upload to GitHub", github, ("POST", "/repos/alturiak/nio-smith/releases/7/assets"), 302),
+        ):
+            other.requests.clear()
+            copy = Copy(forgejo, github)
+            server.answers[request] = (status, f"{other.url}/elsewhere")
+            done, said = copy.run()
+            check(f"workflow: {name} redirected elsewhere: no token is sent on", bool(other.requests) and not other.tokens(), (said, other.requests))
+            if request[1].startswith("/files/"):
+                check(f"workflow: {name} redirected elsewhere is still copied", done and copy.copied(), said)
+
+
 def main() -> None:
+    test_workflow_servers()
     release = load_release_tool()
     test_release_token(release)
     test_release_redirects(release)

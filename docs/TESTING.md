@@ -425,7 +425,7 @@ than the one it's from, and warns if the homeserver's address redirects to anoth
 Plugins with tests of their own have them in `plugins/<plugin>/tests/`, run the same way.
 
 `.venv/bin/python tests/tool_tests.py` checks that the release tools neither show their tokens nor send them to other servers, with
-made-up tokens against local servers: `tools/release.py`. It publishes nothing. Run it after changing the tools and before every
+made-up tokens against local servers: `tools/release.py` and the script of `.forgejo/workflows/github-release.yml`. It publishes nothing. Run it after changing the tools and before every
 release, with the folder of another checkout as argument for a branch without these tests.
 
 All of them fail on [unexpected errors and warnings](#errors-and-warnings), also on Python's, e.g. about deprecated
