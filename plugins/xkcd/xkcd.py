@@ -1,12 +1,14 @@
 import asyncio
 import datetime
 import html
+import json
 import logging
 import os
 import random
 import re
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 import requests
 from PIL import Image
@@ -23,7 +25,11 @@ LATEST_URL: str = "https://xkcd.com/info.0.json"
 COMIC_URL: str = "https://xkcd.com/{number}/info.0.json"
 # all comics' numbers and titles, to search them
 ARCHIVE_URL: str = "https://xkcd.com/archive/"
-ARCHIVE_ENTRY: re.Pattern = re.compile(r'<a href="/(\d+)/"[^>]*>([^<]*)</a>')
+ARCHIVE_ENTRY: re.Pattern = re.compile(r'<a href="/(\d+)/"[^<>]*>([^<]*)</a>')
+# larger answers aren't read, the archive is the largest one
+MAX_ANSWER_BYTES: int = 1024 * 1024
+# higher numbers aren't believed
+MAX_NUMBER: int = 100_000
 # how long the archive is kept before it's fetched again
 ARCHIVE_SECONDS: int = 3600
 # how many matching comics a search lists
@@ -70,6 +76,55 @@ class ComicNotFound(Exception):
     """There's no comic with the requested number"""
 
 
+class UnexpectedAnswer(Exception):
+    """xkcd.com answers with an error, or with something else than expected"""
+
+
+def check_status(response: requests.Response, **_: Any) -> None:
+    """
+    Called with the headers of an answer. Has to be a hook, as requests otherwise reads the whole text of a redirect, however
+    large, even if it isn't followed
+    """
+
+    if response.status_code == 200:
+        return
+    response.close()
+    if response.status_code == 404:
+        raise ComicNotFound("status 404")
+    raise UnexpectedAnswer(f"status {response.status_code}{', redirects are not followed' if response.is_redirect else ''}")
+
+
+def fetch(url: str) -> bytes:
+    """
+    Ask xkcd.com, in a thread, as large answers take a while to read. Redirects aren't followed, they could lead into the bot's
+    network
+    :raises requests.exceptions.RequestException: if it can't be reached
+    :raises ComicNotFound: if there's nothing at that address
+    :raises UnexpectedAnswer: if it answers with another error, a redirect, or too much
+    """
+
+    body: bytearray = bytearray()
+    with requests.get(url, timeout=30, allow_redirects=False, stream=True, hooks={"response": check_status}) as response:
+        # unpacked bit by bit, so that little data can't become a lot of it
+        for part in response.iter_content(16 * 1024):
+            body += part
+            if len(body) > MAX_ANSWER_BYTES:
+                raise UnexpectedAnswer(f"more than {MAX_ANSWER_BYTES} bytes")
+    return bytes(body)
+
+
+def read_comic(body: bytes) -> Comic:
+    """:raises Exception: if the answer isn't a comic's data"""
+
+    data: dict[str, Any] = json.loads(body)
+    comic: Comic = Comic(int(data["num"]), data["safe_title"], data["alt"], data["img"])
+    if not 0 < comic.number <= MAX_NUMBER:
+        raise UnexpectedAnswer("impossible number of a comic")
+    if not all(isinstance(text, str) for text in (comic.title, comic.alt_text, comic.image_link)):
+        raise UnexpectedAnswer("something else than text in a comic's data")
+    return comic
+
+
 async def format_message(comic: Comic) -> str:
     """
     Format a message posting the comic's number linked to the comic, its title, the alt-text and a link to the explanation
@@ -95,15 +150,10 @@ async def get_comic(number: int | None = None) -> Comic | None:
 
     url: str = LATEST_URL if number is None else COMIC_URL.format(number=number)
     try:
-        response: requests.Response = await asyncio.to_thread(requests.get, url, timeout=30)
-        if response.status_code == 404 and number is not None:
-            raise ComicNotFound(number)
-        response.raise_for_status()
-        data: dict = response.json()
-        return Comic(int(data["num"]), data["safe_title"], data["alt"], data["img"])
-    except ComicNotFound:
-        raise
+        return read_comic(await asyncio.to_thread(fetch, url))
     except Exception as err:
+        if isinstance(err, ComicNotFound) and number is not None:
+            raise
         logger.warning(f"Unable to get xkcd-Comic {number or 'latest'}: {err}")
         return None
 
@@ -141,9 +191,8 @@ async def get_archive() -> list[tuple[int, str]]:
     if archive and time.monotonic() - archive_time < ARCHIVE_SECONDS:
         return archive
     try:
-        response: requests.Response = await asyncio.to_thread(requests.get, ARCHIVE_URL, timeout=30)
-        response.raise_for_status()
-        archive = [(int(number), html.unescape(title)) for number, title in ARCHIVE_ENTRY.findall(response.text)]
+        page: str = (await asyncio.to_thread(fetch, ARCHIVE_URL)).decode(errors="replace")
+        archive = [(int(number), html.unescape(title)) for number, title in ARCHIVE_ENTRY.findall(page)]
         archive_time = time.monotonic()
     except Exception as err:
         logger.warning(f"Unable to get the xkcd-archive: {err}")

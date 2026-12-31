@@ -29,7 +29,7 @@ Example: a keyword without an article
 > Error: No article found.
 
 If wikipedia can't be reached, the bot answers `Error: Error connecting to wikipedia.`, if it answers with an error,
-`Error: Invalid response from wikipedia, try again later.`
+a redirect (they aren't followed) or more than 4 MB, `Error: Invalid response from wikipedia, try again later.`
 
 ### w
 Usage: `!w <keyword>`  

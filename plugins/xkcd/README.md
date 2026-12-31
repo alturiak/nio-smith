@@ -19,7 +19,7 @@ Example: post comic 353
 The comic is posted in double resolution if xkcd offers it, which older comics like this one lack. With `url_only`, if
 the image can't be fetched, or for interactive comics without an image, the caption is posted on its own.
 If there's no such comic, the bot answers `There's no comic 9000, the latest is 3332.`, if the comic can't be fetched
-at all `Error fetching comic.`.
+at all `Error fetching comic.`. So it does if xkcd.com answers with a redirect (they aren't followed) or more than 1 MB.
 
 Example: search the comics' titles  
 `!xkcd python environment`  
