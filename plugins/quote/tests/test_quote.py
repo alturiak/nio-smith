@@ -317,7 +317,8 @@ unexpected: list[str] = log.unexpected(
     [
         Expected(r"\S+ \[WARNING\] quote: no more quotes are stored, all together have more than [^\n]*"),
         Expected(r"\S+ \[WARNING\] quote: no more reactions are stored[^\n]*"),
-        Expected(r"\S+ \[WARNING\] quote: (removed )?\d+ reactions [^\n]*"),
+        Expected(r"\S+ \[WARNING\] quote: \d+ reactions are too long or too many for a quote, but are kept, [^\n]*"),
+        Expected(r"\S+ \[WARNING\] quote: removed \d+ reactions which are too long or too many for a quote[^\n]*"),
         Expected(r"\S+ \[WARNING\] quote: could not back up the data before replacing nicks: [^\n]*"),
     ]
 )
