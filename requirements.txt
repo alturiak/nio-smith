@@ -1,6 +1,6 @@
 # optional: fuzzy matching of commands and display names, disabled if rapidfuzz isn't installed
 rapidfuzz>=4.0.0
-PyYAML>=6.0.1
+PyYAML>=6.0.5
 # capped because all plugin data is stored with it and 5.0 changes defaults: test loading existing data before raising the cap
 jsonpickle>=3.0.2,<5
 Pillow>=13.0.0
