@@ -136,6 +136,12 @@ class Forgejo:
         self.headers: dict[str, str] = {}
         self.more: int = 0
         """entries sent beyond those asked for"""
+        self.most: int = 50
+        """entries per page at most, whatever is asked for"""
+        self.links: bool = True
+        """whether the next page is named"""
+        self.endless: bool = False
+        """whether every page names a next one"""
         self.odd: dict[int, dict] = {}
         """parts of entries, by number, that differ from what Forgejo sends"""
 
@@ -165,8 +171,12 @@ class Forgejo:
     async def issues(self, request: web.Request) -> web.Response:
         state: str = request.query.get("state", "open")
         self.asked.append(state)
-        page, size = int(request.query.get("page", 1)), int(request.query.get("limit", 50))
+        page, size = int(request.query.get("page", 1)), min(int(request.query.get("limit", 50)), self.most)
         found: list[int] = [number for number in sorted(self.states) if state in ("all", self.states[number])]
+        links: list[str] = [f'<{self.url}/elsewhere?page={page + 1}>; rel="next"'] if self.endless or page * size < len(found) else []
+        links += [f'<{self.url}/elsewhere?page=1>; rel="first"'] if page > 1 else []
+        self.headers.pop("Link", None)
+        self.headers |= {"Link": ",".join(links)} if links and self.links else {}
         return self.answer([self.entry(number) for number in found[(page - 1) * size : page * size + self.more]])
 
     async def issue(self, request: web.Request) -> web.Response:
@@ -239,6 +249,45 @@ async def test_requests() -> None:
         kept: list[dict] = [fetched.issues for key, fetched in projects.SHARED.items() if isinstance(key[2], int)]
         ok: bool = len(kept) == 1 and len(kept[0]) <= projects.PAGE_SIZE * projects.MAX_CHANGED_PAGES and set(kept[0].values()) <= {"done", None}
         check("only what's needed of changed issues stays in memory", ok, [len(issues) for issues in kept])
+
+
+async def test_pages() -> None:
+    async def pulled(forgejo: Forgejo, **options: Any) -> tuple[FakeBot, list[int]]:
+        bot = await started_bot(made_project("Time machine") | {"repo": f"{forgejo.url}/doc/delorean"}, allow_private_addresses=True, **options)
+        await run(bot, "!project pull 1")
+        return bot, [idea["issue"] for idea in (await bot.data.get("store"))["projects"]["1"]["ideas"].values()]
+
+    async with Forgejo() as forgejo:
+        forgejo.states = {number: "open" for number in range(1, 61)}
+        forgejo.most = 20
+        bot, numbers = await pulled(forgejo)
+        check("all issues of a server sending 20 per page are pulled", numbers == list(range(1, 61)), numbers)
+        check("with three requests", (asked := forgejo.requests()) == (3, 0, 0), asked)
+        for number in range(1, 31):
+            forgejo.states[number] = "closed"
+        answer, _ = await run(bot, "!project pull 1")
+        check("and all changed ones are read", "30 closed" in answer and (asked := forgejo.requests()) == (2, 3, 0), answer)
+
+    async with Forgejo() as forgejo:
+        forgejo.states = {number: "open" for number in range(1, 11)}
+        forgejo.most, forgejo.endless = 20, True
+        _, numbers = await pulled(forgejo)
+        check("an empty page is the last one", len(numbers) == 10 and (asked := forgejo.requests()) == (2, 0, 0), (asked, numbers))
+
+    async with Forgejo() as forgejo:
+        forgejo.states = {number: "open" for number in range(1, 200)}
+        forgejo.most = 1
+        _, numbers = await pulled(forgejo)
+        check("very small pages don't lead to many requests", len(numbers) == 30 and (asked := forgejo.requests()) == (30, 0, 0), (asked, numbers))
+
+    async with Forgejo() as forgejo:
+        forgejo.states = {number: "open" for number in range(1, 71)}
+        forgejo.links = False
+        _, numbers = await pulled(forgejo)
+        check("a full page isn't the last one if the server doesn't name pages", len(numbers) == 70, numbers)
+        projects.SHARED.clear()
+        _, numbers = await pulled(forgejo, max_issues=30)
+        check("no more than max_issues are pulled", numbers == list(range(1, 31)), numbers)
 
 
 async def test_refusals() -> None:
@@ -335,12 +384,12 @@ async def test_odd_answers() -> None:
     odd_votes: list[Any] = [nested(90), "7", {"a": 1}, float("inf"), float("nan"), -5, 2.5, True, 10**400]
     answers: list[Any] = [[{"number": number, "title": f"Issue {number}", "reactions": {"+1": votes}} for number, votes in enumerate([3, *odd_votes], 1)]]
 
-    async def get_json(*_: object) -> Any:
+    async def get_answer(*_: object) -> tuple[Any, None]:
         if isinstance(answers[0], Exception):
             raise answers[0]
-        return answers[0]
+        return answers[0], None
 
-    original, projects.get_json = projects.get_json, get_json
+    original, projects.get_answer = projects.get_answer, get_answer
     known: dict = made_project("Time machine") | {"repo": "https://github.com/doc/delorean"}
     bot = await started_bot(known, made_project("Clock") | {"repo": "https://github.com/doc/clock"})
     projects.SHARED.clear()
@@ -355,7 +404,7 @@ async def test_odd_answers() -> None:
     await bot.run_timer(projects.pull_repositories)
     errors: list[Any] = [(made.get("pull") or {}).get("error") for made in (await bot.data.get("store"))["projects"].values()]
     check("after an unexpected error, the other projects are pulled as well", errors == ["unexpected error, the bot's log has the details"] * 2, errors)
-    projects.get_json = original
+    projects.get_answer = original
 
 
 async def test_repair() -> None:
@@ -383,6 +432,7 @@ async def test_repair() -> None:
 asyncio.run(test_long_lists())
 asyncio.run(test_limits())
 asyncio.run(test_requests())
+asyncio.run(test_pages())
 asyncio.run(test_refusals())
 asyncio.run(test_odd_answers())
 asyncio.run(test_repair())

@@ -50,6 +50,8 @@ plugin = Plugin(
 
 FETCH_TIMEOUT_SECONDS: int = 20
 PAGE_SIZE: int = 50
+MIN_PAGE_SIZE: int = 10
+"""servers may send fewer issues per page than asked for, those sending even fewer get no more requests than with this"""
 PARALLEL_REQUESTS: int = 5
 MAX_ASKED: int = 20
 """issues asked for one by one per pull, the others get their turn with the next ones"""
@@ -649,7 +651,13 @@ def check_limit(host: Host):
         host.remaining -= 1
 
 
-async def get_json(session: aiohttp.ClientSession, url: str, allow_private: bool):
+async def get_json(session: aiohttp.ClientSession, url: str, allow_private: bool) -> Any:
+    return (await get_answer(session, url, allow_private))[0]
+
+
+async def get_answer(session: aiohttp.ClientSession, url: str, allow_private: bool) -> tuple[Any, bool | None]:
+    """:return: the JSON answered, and whether the server names a next page, None if it doesn't name any pages"""
+
     host: Host = host_of(url, "Authorization" in session.headers)
     check_limit(host)
     await check_address(url, allow_private)
@@ -667,7 +675,9 @@ async def get_json(session: aiohttp.ClientSession, url: str, allow_private: bool
                 body += chunk
                 if len(body) > MAX_RESPONSE_BYTES:
                     raise RepoError(f"the answer is larger than {MAX_RESPONSE_BYTES // 1024 // 1024} MiB")
-            return json.loads(body)
+            # the addresses in it aren't used, they could be any
+            links: str = ",".join(response.headers.getall("Link", []))
+            return json.loads(body), bool(re.search(r';\s*rel="?next\b', links, re.IGNORECASE)) if links else None
     except TimeoutError as err:
         raise RepoError(f"no response within {FETCH_TIMEOUT_SECONDS}s") from err
     except aiohttp.ClientError as err:
@@ -751,6 +761,15 @@ def read_issues(listed: Any) -> tuple[dict[int, dict], int]:
     return issues, skipped
 
 
+def more_pages(listed: list, size: int, following: bool | None) -> bool:
+    """
+    :param size: how many issues the page was asked for, servers may send fewer
+    :param following: whether the server names a next page, see get_answer()
+    :return: whether there may be another page. If the server doesn't name any, there may be one after a full page
+    """
+    return bool(listed) and (len(listed) >= size if following is None else following)
+
+
 async def fetch_changed(config: Config, repo: str, since: float, listed_at: float) -> Fetched:
     """
     Fetch the issues of a repository changed since a time, open and closed ones, with any label
@@ -771,12 +790,12 @@ async def fetch_changed(config: Config, repo: str, since: float, listed_at: floa
         filtered += f"&per_page={size}" if kind == "github" else f"&type=issues&limit={size}"
         fetched: Fetched = Fetched(at, {}, complete=False)
         for page in range(1, MAX_CHANGED_PAGES + 1):
-            listed = await get_json(session, f"{api}/issues?state=all{filtered}&page={page}", config.allow_private_addresses)
+            listed, following = await get_answer(session, f"{api}/issues?state=all{filtered}&page={page}", config.allow_private_addresses)
             read, skipped = read_issues(listed)
             fetched.skipped += skipped
             # only what's needed is kept, as it stays in memory for a while: servers may answer with more than they were asked for
             fetched.issues |= {number: closed_as(issue) for number, issue in list(read.items())[:size]}
-            if len(listed) < size:
+            if not more_pages(listed, size, following):
                 # one that can't be read may be any of those asked about
                 fetched.complete = not fetched.skipped
                 break
@@ -855,20 +874,23 @@ async def fetch_issues(config: Config, repo: str, label: str) -> tuple[dict[int,
     skipped: int = 0
     async with session:
         page: int = 1
-        while len(issues) < config.max_issues and page <= config.max_issues // PAGE_SIZE + MAX_EXTRA_PAGES:
+        pages: int = config.max_issues // PAGE_SIZE + MAX_EXTRA_PAGES
+        while len(issues) < config.max_issues and page <= pages:
             if kind == "github":
                 url: str = f"{api}/issues?state=open&per_page={PAGE_SIZE}&page={page}{filtered}"
             else:
                 url = f"{api}/issues?state=open&type=issues&limit={PAGE_SIZE}&page={page}{filtered}"
-            listed = await get_json(session, url, config.allow_private_addresses)
+            listed, following = await get_answer(session, url, config.allow_private_addresses)
             read, odd = read_issues(listed)
             skipped += odd
             for number, issue in read.items():
                 # GitHub lists the issues with a summary of their reactions, Forgejo lists them per issue
                 votes: Any = issue["reactions"].get("+1") if isinstance(issue.get("reactions"), dict) else None
                 issues[number] = {"title": title_text(issue["title"]), "votes": whole_number(votes, 0, MAX_REPO_VOTES)}
-            if len(listed) < PAGE_SIZE:
+            if not more_pages(listed, PAGE_SIZE, following):
                 break
+            if page == 1 and len(listed) < PAGE_SIZE:
+                pages = config.max_issues // max(len(listed), MIN_PAGE_SIZE) + MAX_EXTRA_PAGES
             page += 1
         if skipped and not issues:
             raise RepoError("unexpected answer")
