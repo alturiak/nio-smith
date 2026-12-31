@@ -25,6 +25,8 @@ if `enable_dislikes` is set, the estimated dislikes, e.g. for `https://youtu.be/
 > Rick Astley [-](https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg) **Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)**  
 > 📅 Oct 25 2009 | ⌛ 4 minutes | 👀 1.7 billion | 👍 18.6 million | 👎 ~812.3 thousand
 
+Answers of YouTube and returnyoutubedislike.com that redirect elsewhere or have more than 1 MB are ignored, the log names them.
+
 The duration of live streams reads `live`, likes hidden by the uploader `❌`.
 
 When the message is edited within an hour, the details are edited along with it: those of videos no longer linked are

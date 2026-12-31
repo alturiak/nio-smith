@@ -3125,6 +3125,7 @@ alice in previews: `!youtube` twice, then `!songlinks` twice. Previews of links,
 checked, as they need API keys. `plugins/friendly_frontends/tests/test_friendly_frontends.py` checks which links are found
 in a message. `plugins/songlinks/tests/test_songlinks.py` checks the songlinks posted, that they're
 edited with the message, and that clients don't show previews of them, with a stand-in for musiclink.one.
+`plugins/youtube/tests/test_youtube.py` checks the details posted. Both check redirects, large and odd answers of the services.
 
 - Replies: `m.notice` `Automatic youtube previews enabled.`, `Automatic youtube previews disabled.`,
   `Automatic songlinks enabled.`, `Automatic songlinks disabled.`

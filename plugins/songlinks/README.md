@@ -29,6 +29,8 @@ message are replaced with those for new ones, e.g. when a typo in a link has bee
 further links are posted. Links added to a message without any before are only answered as long as no one else has
 posted a message after it. Links in the quoted text of a reply are ignored.
 
+Answers of musiclink.one that redirect elsewhere or have more than 1 MB are ignored, the log names them.
+
 ## Configuration
 
 This plugin requires configuration in `songlinks.yaml` (copy `songlinks.sample.yaml` for a working example):
