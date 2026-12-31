@@ -44,7 +44,9 @@ jobs:
 
           def call(url, token, method="GET", data=None, github=False, raw=None, parse=True):
               """Send a request, return (status, parsed json, or the bytes with parse=False); 404 is returned, other errors end the job."""
-              headers = {"Authorization": f"token {token}", "User-Agent": "nio-smith release copy"}
+              if not url.startswith(("https://", "http://")):  # urllib also opens files of this machine
+                  sys.exit(f"{url} isn't a web address.")
+              headers = {"User-Agent": "nio-smith release copy"}
               if github:
                   headers |= {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
               body = None
@@ -55,6 +57,9 @@ jobs:
                   body = raw
                   headers["Content-Type"] = "application/octet-stream"
               request = urllib.request.Request(url, data=body, method=method, headers=headers)
+              if token:
+                  # not among the headers above: urllib repeats those after a redirect, also to another server
+                  request.add_unredirected_header("Authorization", f"token {token}")
               try:
                   with urllib.request.urlopen(request, timeout=300) as response:
                       content = response.read()
@@ -81,6 +86,9 @@ jobs:
               sys.exit(f"There's no release for the tag {tag} on code.pack.rocks.")
           if release["draft"]:
               sys.exit(f"The release {tag} is a draft, publish it first.")
+          for asset in release["assets"]:
+              if asset.get("type") == "external":
+                  sys.exit(f"{asset['name']} is only a link to a file elsewhere, attach the file itself to the release.")
           status, forgejo_tag = forgejo(f"/tags/{tag_q}")
           if status == 404:
               sys.exit(f"There's no tag {tag} on code.pack.rocks.")
@@ -133,7 +141,8 @@ jobs:
           # 4. Copy the assets, e.g. the wheel of smith_matrix, replacing those of the same name
           github_assets = {asset["name"]: asset for asset in result["assets"]}
           for asset in release["assets"]:
-              status, content = call(asset["browser_download_url"], os.environ["FORGEJO_TOKEN"], parse=False)
+              # without the token: the files are public, and their address may be another server's
+              status, content = call(asset["browser_download_url"], None, parse=False)
               if status == 404:
                   sys.exit(f"Couldn't download {asset['name']} from code.pack.rocks.")
               if asset["name"] in github_assets:
