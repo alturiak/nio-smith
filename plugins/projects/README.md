@@ -46,7 +46,8 @@ Example: `!idea Needs 1.21 gigawatts #42`
 Usage: `!ideas [<project>] [resolved]`  
 List the unresolved ideas of a project, most votes first, numbered to vote on them, or its resolved ideas with
 `resolved`. Without a project, the room's default or only project, or the three ideas with the most votes of each
-project shown in the room. Lists too long for a message are cut short (`… 12 more`).
+project shown in the room. Lists too long for a message are cut short (`… 12 more`). A project can have 2000 ideas,
+resolved ones included, further issues of its repository aren't pulled then. A room can show 100 projects.
 
 Example: `!ideas heart`
 > **Ideas for Heart of Gold** (`2`):  
@@ -182,3 +183,9 @@ Example: `!project unshare flux #lambda:example.org`
 
 ## External Requirements
 - [aiohttp](https://pypi.org/project/aiohttp/) to query the repositories' APIs
+
+## Tests
+`plugins/projects/tests/test_projects.py` checks lists of very many ideas and the limits, without a homeserver:
+```
+.venv/bin/python plugins/projects/tests/test_projects.py
+```
