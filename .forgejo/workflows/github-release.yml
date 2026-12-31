@@ -34,12 +34,17 @@ jobs:
           GITHUB_API: https://api.github.com/repos/alturiak/nio-smith
           GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
         run: |
-          import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+          import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
           tag = os.environ["TAG"]
           tag_q = urllib.parse.quote(tag, safe="")
           if not os.environ.get("GH_TOKEN"):
               sys.exit("The repository secret GH_RELEASE_TOKEN is missing.")
+          for name in ("FORGEJO_TOKEN", "GH_TOKEN"):
+              os.environ[name] = os.environ[name].strip()
+              # Python's error message for e.g. a line break in a header would show the token
+              if not re.fullmatch("[!-~]+", os.environ[name]):
+                  sys.exit(f"{name} isn't a single word, save the secret again as one line (not shown here).")
 
 
           def call(url, token, method="GET", data=None, github=False, raw=None, parse=True):
