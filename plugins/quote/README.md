@@ -127,6 +127,10 @@ In matrix-style, each nickname needs a message in the following line, otherwise 
 
 Without text, the bot answers ``Usage: `!quote_add <quote_text>` ``.
 
+A quote can have at most 100 lines and 5000 characters, nicknames included, otherwise the bot answers e.g. `That's too long
+for a quote: 7000 characters, at most 5000 are possible.` Longer quotes stored by earlier versions are kept, but shown
+shortened, followed by e.g. `… and 20 more lines`.
+
 ### quote_del (Power Level: 50)
 Delete (hide) a quote by id. The quote can be restored by `quote_restore`.  
 Usage: `!quote_del 1`
@@ -279,7 +283,7 @@ Participants of fewer than 10 quotes are listed with the quotes' ids. Deleted qu
 Example: Display full quote stats:  
 `!quote_stats full`  
 The same stats, headed `**Most Participated** (Expand message for full stats):`, the message can be expanded to list all
-participants.
+participants, as far as they fit into a message (`… and 200 more`). Long nicknames are shortened to 80 characters.
 
 ## Configuration
 This plugin allows configuration in `quote.yaml`:
