@@ -127,6 +127,8 @@ def find_video_ids(body: str) -> list[str]:
     for url in find_links(actual_message):
         try:
             parsed_url: URL = URL(url)
+            # only decoded here, fails for names like xn--a
+            host: str | None = parsed_url.host
         except ValueError:
             continue
         if parsed_url.scheme != "https":
@@ -134,12 +136,12 @@ def find_video_ids(body: str) -> list[str]:
 
         video_id: str | None = None
         segments: list[str] = [segment for segment in parsed_url.path.split("/") if segment]
-        if parsed_url.host in ["www.youtube.com", "youtube.com"]:
+        if host in ["www.youtube.com", "youtube.com"]:
             if segments[:1] == ["shorts"] and len(segments) > 1:
                 video_id = segments[1]
             else:
                 video_id = parsed_url.query.get("v")
-        elif parsed_url.host == "youtu.be" and segments:
+        elif host == "youtu.be" and segments:
             video_id = segments[0]
 
         if video_id:

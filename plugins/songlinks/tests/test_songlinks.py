@@ -158,6 +158,10 @@ async def main() -> None:
         await bot.message(text, room_id=ROOM, sender=FRY)
         check(f"one songlink for {text}", len(bot.sent) == count + 1 and "https://musiclink.one/walking" in bot.sent[-1].text, bot.texts()[count:])
 
+    count = len(bot.sent)
+    await bot.message(f"https://xn--a/ https://xn--a.com/ {walking}", room_id=ROOM, sender=FRY)
+    check("a link with a name that can't be decoded doesn't hide the others", len(bot.sent) == count + 1, bot.texts()[count:])
+
     await taken_over(bot)
 
 

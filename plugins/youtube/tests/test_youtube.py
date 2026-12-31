@@ -106,6 +106,9 @@ async def main() -> None:
     check("details with dislikes", "**Walking on Sunshine**" in text and "sddefault.jpg" in text and "~23" in text, text)
     check("the key is only sent to YouTube", asked == [("video", KEY), ("dislikes", None)], asked)
 
+    found: list[str] = youtube.find_video_ids(f"https://xn--a/ https://xn--a.com/ {LINK}")
+    check("a link with a name that can't be decoded doesn't hide the others", found == ["dQw4w9WgXcQ"], found)
+
     for status in (301, 302, 303, 307, 308):
         redirect: tuple = (status, {"Location": "/elsewhere"}, b"")
         text = await posted(video=redirect)
