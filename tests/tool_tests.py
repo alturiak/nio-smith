@@ -343,8 +343,28 @@ def test_workflow_servers() -> None:
                 check(f"workflow: {name} redirected elsewhere is still copied", done and copy.copied(), said)
 
 
+def test_workflow_tokens() -> None:
+    """The release workflow never shows its tokens in its log, and only sends them as single words"""
+
+    with Server() as forgejo, Server() as github:
+        copy = Copy(forgejo, github)
+        done, said = copy.run(GH_TOKEN="")
+        check("workflow: says that the secret is missing", not done and "GH_RELEASE_TOKEN is missing" in said, said)
+        for variable, server in (("GH_TOKEN", github), ("FORGEJO_TOKEN", forgejo)):
+            for name, (value, usable) in TOKENS.items():
+                copy = Copy(forgejo, github)
+                done, said = copy.run(**{variable: value})
+                check(f"workflow: {variable} with {name} isn't shown", not shown(said), said)
+                if usable:
+                    passed = done and copy.copied() and set(server.tokens()) == {f"token {TOKEN}"}
+                else:
+                    passed = not done and f"{variable} isn't a single word" in said and not forgejo.requests and not github.requests
+                check(f"workflow: {variable} with {name} is {'used' if usable else 'refused'}", passed, (said, server.requests))
+
+
 def main() -> None:
     test_workflow_servers()
+    test_workflow_tokens()
     release = load_release_tool()
     test_release_token(release)
     test_release_redirects(release)
