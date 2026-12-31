@@ -27,11 +27,13 @@ def find_links(text: str) -> list[str]:
     """
 
     links: list[str] = []
+    # where they're first: looking for them again for each one behind a link would take long in long texts
+    first: dict[str, int] = {mark: text.find(mark) for mark in "*~"}
     match: re.Match | None = LINK_START.search(text)
     while match:
         end: int = word_end(text, match.start(), match.end())
         if end - match.start() <= MAX_LINK_LENGTH:
-            end = trimmed(text, match.start(), match.end(), end)
+            end = trimmed(text, match.start(), match.end(), end, first)
             if end > match.end():
                 links.append(text[match.start() : end])
         match = LINK_START.search(text, end)
@@ -64,7 +66,7 @@ def word_end(text: str, start: int, host: int) -> int:
     return min(len(text), start + MAX_LINK_LENGTH + 1)
 
 
-def trimmed(text: str, start: int, host: int, end: int) -> int:
+def trimmed(text: str, start: int, host: int, end: int, first: dict[str, int]) -> int:
     """
     :param text: a text
     :param start: where a link starts
@@ -84,7 +86,7 @@ def trimmed(text: str, start: int, host: int, end: int) -> int:
             underscores -= 1
         elif last in "*~":
             # Markdown if there's another one in front of the link
-            if not 0 <= text.find(last) < start:
+            if not 0 <= first[last] < start:
                 break
         elif last in OPENING:
             if text.count(last, start, end) <= text.count(OPENING[last], start, end):
