@@ -747,6 +747,13 @@ async def test_nested_data() -> None:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(filename)
         data = Data(store, await store.load())
+        # plugins may have many MB of texts and read them for each message
+        await data.set("texts", {"long": ["towel " * 100]})
+        first, second = await data.get("texts"), await data.get("texts")
+        check("texts aren't copied each time they're read", first["long"][0] is second["long"][0])
+        first["long"].append("petunias")
+        check("a changed copy changes nothing stored", second == await data.get("texts") == {"long": ["towel " * 100]}, second)
+        await data.delete("texts")
         await data.set("drake", nested(MAX_DEPTH))
         check(f"a list nested {MAX_DEPTH} levels deep is", await data.get("drake") == nested(MAX_DEPTH))
 
