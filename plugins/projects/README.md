@@ -28,6 +28,9 @@ Forgejo repository.
   issue's title, and the issues' 👍 count as votes, shown separately ("5 votes (2 here, 3 on the repo)"). Ideas whose
   issue was closed are resolved, as dropped if GitHub says it was closed as not planned, as done otherwise, and reopened
   when their issue is reopened. Ideas resolved in the room stay resolved.
+- The bot limits its requests to the servers of repositories. It waits if a server refuses more, as GitHub does after 60
+  per hour without an access token. Half of the limit is kept for the hourly pulls, which take the projects of all owners
+  in turns. A repository pulled three times by commands within five minutes isn't asked again, but the last pull is used.
 - When a room is upgraded, its projects move to the new room.
 
 ## Commands
@@ -185,7 +188,8 @@ Example: `!project unshare flux #lambda:example.org`
 - [aiohttp](https://pypi.org/project/aiohttp/) to query the repositories' APIs
 
 ## Tests
-`plugins/projects/tests/test_projects.py` checks lists of very many ideas and the limits, without a homeserver:
+`plugins/projects/tests/test_projects.py` checks lists of very many ideas, the limits and the
+requests to a repository's server, without a homeserver:
 ```
 .venv/bin/python plugins/projects/tests/test_projects.py
 ```

@@ -7,8 +7,10 @@ import asyncio
 import datetime
 import ipaddress
 import json
+import random
 import re
 import socket
+import time
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
@@ -49,9 +51,23 @@ plugin = Plugin(
 FETCH_TIMEOUT_SECONDS: int = 20
 PAGE_SIZE: int = 50
 PARALLEL_REQUESTS: int = 5
+MAX_ASKED: int = 20
+"""issues asked for one by one per pull, the others get their turn with the next ones"""
+MAX_CHANGED_PAGES: int = 5
+CHANGED_OVERLAP: int = 600
+"""seconds before the last pull from which on changed issues are asked for, as the clock of the server may differ"""
+SHARED_SECONDS: int = 300
+"""how long a pull can be used for other projects with the same repository"""
+FRESH_PULLS: int = 3
+"""pulls of a repository by commands within SHARED_SECONDS, further ones share the last one"""
+HOST_REQUESTS: int = 3000
+"""requests per hour sent to a server that doesn't tell its limit, without an access token"""
+HOUR: int = 3600
+MIN_PAUSE: int = 60
 MAX_RESPONSE_BYTES: int = 10 * 1024 * 1024
 MAX_EXTRA_PAGES: int = 20
 """pages of issues read beyond those max_issues needs: GitHub lists pull requests among them, which are left out"""
+NOT_FOUND: str = "repository not found"
 USER_AGENT: str = "nio-smith projects plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 
 VOTE_REACTION: str = "👍"
@@ -74,6 +90,38 @@ class RepoError(Exception):
     """A repository that couldn't be pulled, with the reason for the user"""
 
 
+class RepoPaused(RepoError):
+    """A repository that isn't asked for now, as its server's limit is reached"""
+
+
+@dataclass
+class Host:
+    """The requests sent to a server, and what it told about its limit"""
+
+    limit: int | None = HOST_REQUESTS
+    remaining: int = HOST_REQUESTS
+    reset: float = 0
+    paused: float = 0
+    """no requests until then"""
+
+
+@dataclass
+class Fetched:
+    """The open issues of a repository, or how the ones changed since a time were closed, shared by the projects having it"""
+
+    at: float
+    issues: dict[int, Any]
+    complete: bool = True
+
+
+# in memory only: after a restart, a server's first answer tells its limit again
+HOSTS: dict[tuple[str, bool], Host] = {}
+"""{(host:port, with a token): its limit}"""
+SHARED: dict[tuple, Fetched] = {}
+PULLS: dict[tuple[str, bool], list[float]] = {}
+"""{(url of a repository's API, with a token): when commands pulled it}"""
+
+
 # --- data
 
 
@@ -94,7 +142,9 @@ def new_store() -> dict:
                          "owner": user id, "created": {"by", "at"},
                          "repo": url or "", "repo_room": the room it was set in, if known (token_rooms),
                          "label": label filter of pulled issues or "", "next_idea": id of its next idea,
-                         "ideas": {id: idea}, "pull": {"at", "error"} after the last pull}
+                         "ideas": {id: idea},
+                         "pull": {"at", "error", "since": when its issues were read the last time (seconds),
+                                  "open": [unresolved issues known not to be closed then]} after the last pull}
              An idea: {"text", "issue": issue number or None, "by": user id, None if pulled from the repository, "at",
                        "votes": [user ids], "repo_votes": thumbs-up of its issue on the repository,
                        "resolved": {"by": user id, None if its issue was closed, "at", "as": "done" or "dropped"},
@@ -514,12 +564,70 @@ def connector(allow_private: bool) -> aiohttp.TCPConnector:
     return aiohttp.TCPConnector() if allow_private else aiohttp.TCPConnector(resolver=PublicResolver())
 
 
+def clock(ctx: Context, seconds: float) -> str:
+    return datetime.datetime.fromtimestamp(seconds, ctx.bot.timezone).strftime("%H:%M")
+
+
+def host_of(url: str, token: bool) -> Host:
+    """:return: the limit of a url's server, a new one if its time is over"""
+    parts = urlsplit(url)
+    key: tuple[str, bool] = (f"{parts.hostname}:{parts.port or (443 if parts.scheme == 'https' else 80)}", token)
+    host: Host | None = HOSTS.get(key)
+    if host is None or max(host.reset, host.paused) <= time.time():
+        for old in [old for old, known in HOSTS.items() if max(known.reset, known.paused) <= time.time()]:
+            del HOSTS[old]
+        host = HOSTS[key] = Host(limit=None if token else HOST_REQUESTS, reset=time.time() + HOUR)
+    return host
+
+
+def number_in(headers: Any, *names: str) -> int | None:
+    """:return: the number in the first of some headers that has one"""
+    return next((int(value) for name in names if re.fullmatch(r"[0-9]{1,12}", value := headers.get(name, "").strip())), None)
+
+
+def note_limit(host: Host, response: aiohttp.ClientResponse):
+    """
+    Take the limit a server tells (GitHub: X-RateLimit-*), and pause if it's reached or the server refuses with status 429 or
+    Retry-After: until the time it names, at least a minute and at most an hour, as others choose the servers
+    """
+
+    at: float = time.time()
+    remaining: int | None = number_in(response.headers, "X-RateLimit-Remaining")
+    reset: int | None = number_in(response.headers, "X-RateLimit-Reset")
+    if (limit := number_in(response.headers, "X-RateLimit-Limit")) and remaining is not None and reset is not None:
+        host.limit, host.remaining, host.reset = limit, remaining, min(max(reset, at + MIN_PAUSE), at + HOUR)
+    until: float | None = None
+    if response.status in (403, 429):
+        if wait := number_in(response.headers, "Retry-After"):
+            until = at + wait
+        elif remaining == 0 and reset is not None:
+            until = reset
+        elif response.status == 429:
+            until = at + SHARED_SECONDS
+    if until is not None:
+        host.paused = min(max(until, at + MIN_PAUSE), at + HOUR)
+
+
+def check_limit(host: Host):
+    """:raises RepoPaused: if no request may be sent to a server now"""
+    if host.paused > time.time() or host.limit is not None and host.remaining <= 0:
+        raise RepoPaused("too many requests")
+    if host.limit is not None:
+        # corrected by the server's answer, if it tells its limit
+        host.remaining -= 1
+
+
 async def get_json(session: aiohttp.ClientSession, url: str, allow_private: bool):
+    host: Host = host_of(url, "Authorization" in session.headers)
+    check_limit(host)
     await check_address(url, allow_private)
     try:
         async with session.get(url, allow_redirects=False) as response:
+            note_limit(host, response)
+            if host.paused > time.time():
+                raise RepoPaused(f"HTTP status {response.status}")
             if response.status == 404:
-                raise RepoError("repository not found")
+                raise RepoError(NOT_FOUND)
             if response.status != 200:
                 raise RepoError(f"HTTP status {response.status}")
             body: bytearray = bytearray()
@@ -570,32 +678,100 @@ def repo_session(config: Config, repo: str) -> tuple[str, str, aiohttp.ClientSes
     )
 
 
-async def fetch_closed(config: Config, repo: str, numbers: list[int]) -> dict[int, str]:
+def closed_as(issue: dict) -> str | None:
+    """:return: how an issue was closed: "done", or "dropped" if it was closed as not planned. None if it isn't closed"""
+    if issue.get("state") != "closed":
+        return None
+    # GitHub tells why an issue was closed, Forgejo doesn't
+    return "dropped" if issue.get("state_reason") == "not_planned" else "done"
+
+
+async def fetch_changed(config: Config, repo: str, since: float, listed_at: float) -> Fetched:
     """
-    Find out which of some issues are closed, e.g. those of unresolved ideas that aren't among the open issues anymore
-    :return: {number: "done", or "dropped" if it was closed as not planned} for the closed ones, leaving out those that
-             couldn't be read
+    Fetch the issues of a repository changed since a time, open and closed ones, with any label
+    :param listed_at: when its open issues were fetched, older answers aren't used
+    :return: {number: see closed_as()}, not complete if there are too many
     """
 
-    if not numbers:
-        return {}
-    _, api, session = repo_session(config, repo)
+    kind, api, session = repo_session(config, repo)
+    # full hours, so that projects with the same repository share the answer
+    start: int = int(since - CHANGED_OVERLAP) // HOUR * HOUR
+    key: tuple = (api, "Authorization" in session.headers, start)
+    at: float = time.time()
+    async with session:
+        if (shared := SHARED.get(key)) and shared.at >= listed_at:
+            return shared
+        size: int = 100 if kind == "github" else PAGE_SIZE
+        filtered: str = f"&since={datetime.datetime.fromtimestamp(start, datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        filtered += f"&per_page={size}" if kind == "github" else f"&type=issues&limit={size}"
+        fetched: Fetched = Fetched(at, {}, complete=False)
+        for page in range(1, MAX_CHANGED_PAGES + 1):
+            listed = await get_json(session, f"{api}/issues?state=all{filtered}&page={page}", config.allow_private_addresses)
+            if not isinstance(listed, list):
+                raise RepoError("unexpected answer")
+            # only what's needed is kept, as it stays in memory for a while: servers may answer with more than they were asked for
+            fetched.issues |= {issue["number"]: closed_as(issue) for issue in listed[:size] if isinstance(issue, dict) and isinstance(issue.get("number"), int)}
+            if len(listed) < size:
+                fetched.complete = True
+                break
+    SHARED[key] = fetched
+    return fetched
+
+
+async def fetch_closed(config: Config, repo: str, numbers: list[int], pull: dict, listed_at: float, ask: bool = True) -> tuple[dict[int, str], set[int], float]:
+    """
+    Find out which of some issues are closed, e.g. those of unresolved ideas that aren't among the open issues anymore: with
+    the issues changed since the last pull, and one by one, at most MAX_ASKED, for those not known yet
+    :param pull: the project's last pull
+    :param listed_at: when the open issues were fetched
+    :param ask: whether to ask one by one
+    :return: {number: "done", or "dropped" if it was closed as not planned} for the closed ones, the numbers of those that
+             aren't closed, leaving out those not known, and the time that was the case
+    """
+
+    at: float = time.time()
     closed: dict[int, str] = {}
+    still_open: set[int] = set()
+    known: set[int] = set(pull.get("open") or []) & set(numbers) if pull.get("since") else set()
+    if known:
+        changed: Fetched = await fetch_changed(config, repo, pull["since"], listed_at)
+        at = changed.at
+        for number in numbers:
+            if number in changed.issues:
+                if outcome := changed.issues[number]:
+                    closed[number] = outcome
+                else:
+                    still_open.add(number)
+            elif number in known and changed.complete:
+                still_open.add(number)
+    unknown: list[int] = [number for number in numbers if number not in closed and number not in still_open]
+    if not unknown or not ask:
+        return closed, still_open, at
+    _, api, session = repo_session(config, repo)
     semaphore = asyncio.Semaphore(PARALLEL_REQUESTS)
 
     async def state(number: int):
         try:
             async with semaphore:
                 issue = await get_json(session, f"{api}/issues/{number}", config.allow_private_addresses)
-        except RepoError:
+        except RepoPaused:
             return
-        if isinstance(issue, dict) and issue.get("state") == "closed":
-            # GitHub tells why an issue was closed, Forgejo doesn't
-            closed[number] = "dropped" if issue.get("state_reason") == "not_planned" else "done"
+        except RepoError as err:
+            if str(err) == NOT_FOUND:
+                # there's no such issue (yet)
+                still_open.add(number)
+            return
+        if not isinstance(issue, dict):
+            return
+        if outcome := closed_as(issue):
+            closed[number] = outcome
+        else:
+            still_open.add(number)
 
     async with session:
-        await asyncio.gather(*(state(number) for number in numbers))
-    return closed
+        # by chance, so that issues that can't be read don't take the turn of the others
+        await asyncio.gather(*(state(number) for number in random.sample(unknown, min(len(unknown), MAX_ASKED))))
+    return closed, still_open, at
 
 
 async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]:
@@ -657,11 +833,18 @@ class Pulled:
     changed: int = 0
     closed: int = 0
     reopened: int = 0
+    shared: str = ""
+    """the time of the pull used, if it isn't a new one"""
 
     def summary(self) -> str:
         """:return: e.g. `1 new idea, 2 updated, 1 closed`"""
         text: str = f"{plural(self.added, 'new idea')}, {self.changed} updated"
-        return text + (f", {self.closed} closed" if self.closed else "") + (f", {self.reopened} reopened" if self.reopened else "")
+        return (
+            text
+            + (f", {self.closed} closed" if self.closed else "")
+            + (f", {self.reopened} reopened" if self.reopened else "")
+            + (f", as of {self.shared}" if self.shared else "")
+        )
 
 
 def open_issues_missing(project: dict, issues: dict[int, dict]) -> list[int]:
@@ -711,6 +894,46 @@ def apply_issues(project: dict, issues: dict[int, dict], closed: dict[int, str] 
     return pulled
 
 
+async def fetch_shared(ctx: Context, config: Config, repo: str, label: str, manual: bool) -> Fetched:
+    """
+    Fetch the open issues of a repository, or take those fetched for another project just before
+    :param manual: by a command: only a few times in SHARED_SECONDS, and only while half of the server's limit is left for the
+                   automatic pulls
+    """
+
+    kind, base, _, _ = parse_repo(repo)
+    _, api, session = repo_session(config, repo)
+    await session.close()
+    token: bool = "Authorization" in session.headers
+    at: float = time.time()
+    for old in [old for old, fetched in SHARED.items() if fetched.at <= at - SHARED_SECONDS]:
+        del SHARED[old]
+    for old in [old for old, times in PULLS.items() if times[-1] <= at - SHARED_SECONDS]:
+        del PULLS[old]
+    key: tuple = (api, token, label)
+    shared: Fetched | None = SHARED.get(key)
+    # not from the last run, if check_interval is short
+    if shared and not manual and shared.at > at - ctx.config.check_interval * 60 / 2:
+        return shared
+    host: Host = host_of(api, token)
+    if manual:
+        pulls: list[float] = [when for when in PULLS.get((api, token), []) if when > at - SHARED_SECONDS]
+        reserved: bool = ctx.config.check_interval > 0 and host.limit is not None and host.remaining <= host.limit // 2
+        if len(pulls) >= FRESH_PULLS or reserved or host.paused > at:
+            if shared:
+                return shared
+            if len(pulls) >= FRESH_PULLS:
+                raise RepoPaused(f"pulled {FRESH_PULLS} times just before, try again at {clock(ctx, pulls[0] + SHARED_SECONDS + 60)}")
+            if reserved and host.paused <= at and host.remaining > 0:
+                raise RepoPaused(
+                    f"too many requests to {urlsplit(base).hostname}, the rest is kept for the automatic pulls. Try again at {clock(ctx, host.reset + 60)}"
+                )
+        PULLS[(api, token)] = [*pulls, at]
+    fetched: Fetched = Fetched(at, await fetch_issues(config, repo, label))
+    SHARED[key] = fetched
+    return fetched
+
+
 def may_use_tokens(ctx: Context, project: dict) -> bool:
     """
     Whether the repository of a project was set in one of the token_rooms. Which room that was isn't known for repositories
@@ -722,26 +945,36 @@ def may_use_tokens(ctx: Context, project: dict) -> bool:
     return all(ctx.bot.resolve_room(room_id) in allowed for room_id in rooms)
 
 
-async def pull_project(ctx: Context, pid: str, label: str | None = None) -> Pulled:
+async def pull_project(ctx: Context, pid: str, label: str | None = None, manual: bool = True) -> Pulled:
     """
     Pull the open issues of a project's repository, and find out which issues of its unresolved ideas were closed
     :param label: the label filter, the project's if None
+    :param manual: whether a command pulls it
     :raises RepoError: if the repository couldn't be pulled, also stored with the project
     """
 
+    started: float = time.time()
     store: dict = await read_store(ctx)
     project: dict = store["projects"][pid]
     config: Config = ctx.config if may_use_tokens(ctx, project) else replace(ctx.config, tokens={})
     try:
-        issues: dict[int, dict] = await fetch_issues(config, project["repo"], project["label"] if label is None else label)
+        fetched: Fetched = await fetch_shared(ctx, config, project["repo"], project["label"] if label is None else label, manual)
+        issues: dict[int, dict] = fetched.issues
         # issues missing from the open ones may be closed, or just not have the label (anymore)
-        closed: dict[int, str] = await fetch_closed(config, project["repo"], open_issues_missing(project, issues))
+        missing: list[int] = open_issues_missing(project, issues)
+        closed, still_open, since = {}, set(), fetched.at
+        if missing:
+            # commands sharing a pull send no requests for each issue
+            ask: bool = not manual or fetched.at >= started
+            closed, still_open, since = await fetch_closed(config, project["repo"], missing, project.get("pull") or {}, fetched.at, ask)
     except (RepoError, UserError) as err:
+        if isinstance(err, RepoPaused):
+            err = RepoPaused(paused_text(ctx, config, project["repo"]) or str(err))
         if ctx.config.tokens and not config.tokens:
             ctx.log.warning(f"Pulled project {pid} without a token, as its repository wasn't set in one of the token_rooms: {err}")
         store = await read_store(ctx)
         if pid in store["projects"]:
-            store["projects"][pid]["pull"] = {"at": now(), "error": str(err)}
+            store["projects"][pid]["pull"] = {**(store["projects"][pid].get("pull") or {}), "at": now(), "error": str(err)}
             await store_store(ctx, store)
         raise RepoError(str(err)) from err
     # the store may have changed while fetching
@@ -750,9 +983,42 @@ async def pull_project(ctx: Context, pid: str, label: str | None = None) -> Pull
         return Pulled(issues=len(issues))
     project = store["projects"][pid]
     pulled: Pulled = apply_issues(project, issues, closed)
-    project["pull"] = {"at": now(), "error": None}
+    if manual and fetched.at < started:
+        pulled.shared = clock(ctx, fetched.at)
+    unresolved: set[int] = {idea["issue"] for idea in project["ideas"].values() if idea.get("issue") is not None and not is_resolved(idea)}
+    project["pull"] = {"at": now(), "error": None, "since": int(min(since, fetched.at)), "open": sorted(unresolved & (still_open | set(issues)))}
     await store_store(ctx, store)
     return pulled
+
+
+def paused_text(ctx: Context, config: Config, repo: str) -> str:
+    """:return: what to tell users if a repository's server doesn't get requests now, "" if it does"""
+    kind, base, _, _ = parse_repo(repo)
+    token: bool = bool(repo_token(config, kind, base))
+    host: Host = host_of("https://api.github.com" if kind == "github" else base, token)
+    if host.paused <= time.time() and (host.limit is None or host.remaining > 0):
+        return ""
+    until: str = clock(ctx, max(host.paused, 0 if host.limit is None or host.remaining > 0 else host.reset) + 60)
+    text: str = f"the limit of {urlsplit(base).hostname} is reached until {until}"
+    return text if token else text + ", an admin of the bot can set an access token"
+
+
+def in_turns(projects: dict[str, dict], pids: list[str]) -> list[str]:
+    """
+    :return: the ids of projects in the order to pull them: one of each owner, then a second one of each and so on, those
+             pulled the longest time ago first, so that a server's limit doesn't always hit the same ones
+    """
+
+    def pulled_at(pid: str) -> float:
+        return (projects[pid].get("pull") or {}).get("since") or 0
+
+    turns: list[tuple[int, float, str]] = []
+    owners: dict[str, int] = {}
+    for pid in sorted(pids, key=pulled_at):
+        turn: int = owners.get(projects[pid]["owner"], 0)
+        owners[projects[pid]["owner"]] = turn + 1
+        turns.append((turn, pulled_at(pid), pid))
+    return [pid for _, _, pid in sorted(turns)]
 
 
 @plugin.every(lambda config: timedelta(minutes=max(config.check_interval, 1) if config.check_interval > 0 else 60))
@@ -763,9 +1029,9 @@ async def pull_repositories(ctx: TimerContext):
         return
     store: dict = await read_store(ctx)
     shown = [pid for pid, project in store["projects"].items() if project["repo"] and any(ctx.bot.is_in_room(room) for room in project["rooms"])]
-    for pid in shown:
+    for pid in in_turns(store["projects"], shown):
         try:
-            await pull_project(ctx, pid)
+            await pull_project(ctx, pid, manual=False)
         except RepoError as err:
             ctx.log.info(f"couldn't pull the repository of project {pid}: {err}")
 
