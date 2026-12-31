@@ -20,6 +20,8 @@ import aiohttp
 MAX_CPU_SECONDS = 15
 # address space
 MAX_MEMORY_BYTES = 512 * 1024 * 1024
+# of the address of the site's search, which the bot keeps: it comes from a script of the site
+MAX_SEARCH_URL_LENGTH = 200
 # the only addresses asked: the site's own pages name others, and redirects could lead into the bot's network
 HOSTS: tuple[str, ...] = ("https://howlongtobeat.com", "https://www.howlongtobeat.com")
 
@@ -54,7 +56,7 @@ async def look_up(title: str, min_similarity: float, search_url: str | None) -> 
     :param min_similarity: how similar the found game's name has to be, 0 to 1
     :param search_url: where the site's search was found by an earlier lookup, None to look for it
     :return: hours: of the most similar game for the story, with extras and for everything, each may be None, or None if there's no
-             such game. search_url: for the next lookup
+             such game. search_url: for the next lookup, None if there's none or it's too long
     """
 
     from howlongtobeatpy import HowLongToBeat, SearchModifiers
@@ -71,7 +73,8 @@ async def look_up(title: str, min_similarity: float, search_url: str | None) -> 
     if games:
         game: Any = max(games, key=lambda entry: entry.similarity)
         hours = [None if value is None else float(value) for value in (game.main_story, game.main_extra, game.completionist)]
-    return {"hours": hours, "search_url": getattr(getattr(HTMLRequests, "CACHED_SEARCH_INFO", None), "search_url", None)}
+    found: str | None = getattr(getattr(HTMLRequests, "CACHED_SEARCH_INFO", None), "search_url", None)
+    return {"hours": hours, "search_url": found if found and len(found) <= MAX_SEARCH_URL_LENGTH else None}
 
 
 def main() -> None:

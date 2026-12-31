@@ -212,6 +212,11 @@ async def main() -> None:
 
         text = await card(hltb_page=(200, {}, b'<script src="http://localhost:9/_next/static/chunks/a.js"></script>'))
         check("script of HowLongToBeat elsewhere: only the playtimes are missing", "10 h" not in text and "12,34" in text, text)
+        text = await card()
+        check("the address of HowLongToBeat's search is kept", bool(gamedetails._hltb_search), gamedetails._hltb_search)
+        text = await card(hltb_script=(200, {}, b'fetch("/api/find/site%s", {method: "POST"})' % (b"a" * 60_000)))
+        kept: int = len(gamedetails._hltb_search[0]) if gamedetails._hltb_search else 0
+        check("a very long address of HowLongToBeat's search isn't kept, the playtimes are shown", "10 h" in text and not kept, (kept, text))
         # a tree of it takes several GB, and searching it hours
         for name, page in {"page": b"<a>" * 5_000_000, "script": b"fetch('/api/a', {" * 60_000}.items():
             begin: float = time.monotonic()
