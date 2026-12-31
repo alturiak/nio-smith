@@ -34,8 +34,12 @@ DISAMBIGUATION = """{{wiktionary|Zaphod}}
 * [[Zaphod Beeblebrox#Heads|Zaphod]], president of the galaxy, see [[Galaxy]]
 ** the ship [[Heart of Gold]]
 * [[Heart of Gold]] again
+*** '''[[Zaphod (film)|Zaphod]]''', a film <!-- not [[Zarniwoop]] -->
+#* [[Trillian]] in another kind of list
 Not in the list: [[Vogon]]
 """
+# anybody may write such a page, looking it up mustn't keep the bot busy
+HOSTILE = "*" * 100_000 + "\n* [[Krikkit (planet)]]"
 
 # logged for what wikipedia answers when it refuses requests
 EXPECTED: list[Expected] = [
@@ -82,12 +86,13 @@ class Wikipedia:
             return web.json_response({"query": {"searchinfo": info, "search": [{"title": found}] if found else []}})
         title: str = query["titles"][:1].upper() + query["titles"][1:]
         if query["prop"] == "revisions":
-            return web.json_response({"query": {"pages": [{"revisions": [{"slots": {"main": {"content": DISAMBIGUATION}}}]}]}})
+            content: str = HOSTILE if title == "Krikkit" else DISAMBIGUATION
+            return web.json_response({"query": {"pages": [{"revisions": [{"slots": {"main": {"content": content}}}]}]}})
         if title == "De:Towel":
             return web.json_response({"query": {"interwiki": [{"title": "de:Towel", "iw": "de"}]}})
         page: dict = {"title": title, "fullurl": f"{self.url}{request.path.removesuffix('/w/api.php')}/wiki/{title}"}
-        if title == "Zaphod":
-            page |= {"pageid": 2, "extract": "Zaphod may refer to:", "pageprops": {"disambiguation": ""}}
+        if title in ("Zaphod", "Krikkit"):
+            page |= {"pageid": 2, "extract": f"{title} may refer to:", "pageprops": {"disambiguation": ""}}
         elif title in ARTICLES:
             page |= {"pageid": 1, "extract": ARTICLES[title]}
         else:
@@ -136,7 +141,11 @@ async def main() -> None:
         await expect("no article", "!w xyzzy", "Error: No article found.")
         await expect("title of another wiki", "!w de:towel", "Error: No article found.")
         await expect("several titles", "!w towel|zaphod", "Error: No article found.")
-        await expect("ambiguous keyword", "!w zaphod", "Error: Disambiguation. You may want to try Zaphod Beeblebrox | Heart of Gold. ")
+        await expect("ambiguous keyword", "!w zaphod", "Error: Disambiguation. You may want to try Zaphod Beeblebrox | Heart of Gold | Zaphod (film). ")
+        started: float = asyncio.get_running_loop().time()
+        await expect("ambiguous keyword, a page with a long line of asterisks", "!w krikkit", "Error: Disambiguation. You may want to try Krikkit (planet). ")
+        seconds: float = asyncio.get_running_loop().time() - started
+        check("such a page doesn't keep the bot busy", seconds < 2, f"{seconds:.1f} s")
 
         both = await asyncio.gather(answers("!w towel"), answers("!wd towel"))
         check("lookups in two languages at once", both == [[towel()], [towel("de")]], both)

@@ -2875,8 +2875,8 @@ If wikipedia still refuses a request after trying again twice, the check fails, 
 - Log: `plugins.wiki [WARNING] Invalid response from wikipedia: ValueError('HTTP status 429')`
 - Reply: `m.notice` `Error: Invalid response from wikipedia, try again later.`
 
-What the plugin does with ambiguous or misspelled keywords, unknown languages and wikipedia's errors is checked by
-`plugins/wiki/tests/test_wiki.py`, against a local server answering like wikipedia's API.
+What the plugin does with ambiguous or misspelled keywords, pages made to keep it busy, unknown languages and wikipedia's
+errors is checked by `plugins/wiki/tests/test_wiki.py`, against a local server answering like wikipedia's API.
 
 If it can't be reached at all: `plugins.wiki [WARNING] Could not connect to wikipedia: {error}` and `m.notice`
 `Error: Error connecting to wikipedia.`

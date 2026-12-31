@@ -31,8 +31,9 @@ RETRIES: int = 2
 RETRY_SECONDS: int = 2
 MAX_RETRY_SECONDS: int = 10
 
-# the first link of each list item of a disambiguation page, without links to other wikis like [[wikt:mercury]]
-OPTION = re.compile(r"^\*+[^\[\n]*\[\[(?!:?[a-z-]+:)([^\]|#\n]+)", re.MULTILINE)
+# the first link of each list item of a disambiguation page, without links to other wikis like [[wikt:mercury]].
+# Anybody may write these pages: `++` and `*+` keep what they've matched, otherwise a line of 100000 asterisks takes 10 s and more
+OPTION = re.compile(r"^\*++[^\[\n]*+\[\[(?!:?[a-z-]+:)([^\]|#\n]+)", re.MULTILINE)
 
 # the addresses of wikipedia's wikis by language, once they've been requested
 wikis: dict[str, str] = {}
