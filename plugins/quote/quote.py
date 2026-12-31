@@ -35,8 +35,26 @@ MAX_BYTES: int = 62000
 MAX_ENCRYPTED_BYTES: int = 46000
 """most bytes of a message: homeservers refuse events of more than 64 KiB, and encrypted ones take a third more"""
 
+MAX_HISTORY: int = 10
+"""most earlier versions kept per quote: they can be undone, but must not grow the data without bound"""
+
+MAX_QUOTES_PER_USER: int = 1000
+"""most quotes a user can have added, in all rooms together: a limit per room wouldn't help, as anyone can make rooms and accounts"""
+
+MAX_TOTAL_CHARACTERS: int = 10_000_000
+"""most characters of all quotes together, earlier versions included: they're all kept in memory"""
+
+CHARACTERS_PER_QUOTE: int = 200
+"""what a quote counts in addition to its lines, towards MAX_TOTAL_CHARACTERS"""
+
+CHARACTERS_PER_LINE: int = 50
+"""what a line counts in addition to its texts, towards MAX_TOTAL_CHARACTERS: empty ones take memory, too"""
+
 # the logger of the plugin, as ctx.log, for the migration, which gets no context
 logger = logging.getLogger("plugins.quote")
+
+# the day it was last logged that there's no room for more quotes
+full_logged: datetime.date | None = None
 
 
 @dataclass
@@ -260,6 +278,81 @@ def check_length(lines: list[dict]):
     characters: int = sum(len(line.get("nick") or "") + len(line["text"]) for line in lines)
     if characters > MAX_CHARACTERS:
         raise UserError(f"That's too long for a quote: {characters} characters, at most {MAX_CHARACTERS} are possible.")
+
+
+def line_characters(lines: list[dict]) -> int:
+    """:return: how much the lines of a quote count towards MAX_TOTAL_CHARACTERS"""
+    return sum(CHARACTERS_PER_LINE + sum(len(line.get(name) or "") for name in ("nick", "user_id", "text")) for line in lines)
+
+
+def quote_characters(quote: dict) -> int:
+    """:return: how much a quote counts towards MAX_TOTAL_CHARACTERS: its lines and all earlier versions kept"""
+    versions: list[list[dict]] = [quote.get("lines") or []] + [entry.get("lines") or [] for entry in quote.get("history") or []]
+    return CHARACTERS_PER_QUOTE + sum(line_characters(lines) for lines in versions)
+
+
+def room_characters(room: dict) -> int:
+    return sum(quote_characters(quote) for quote in (room.get("quotes") or {}).values())
+
+
+def total_characters(store: dict) -> int:
+    """:return: how much all quotes of all rooms count towards MAX_TOTAL_CHARACTERS"""
+    return sum(room_characters(room) for room in store["rooms"].values())
+
+
+def quotes_added_by(store: dict, user_id: str) -> int:
+    """:return: the number of quotes the user has added and not deleted, in all rooms together"""
+    return sum(
+        1
+        for room in store["rooms"].values()
+        for quote in (room.get("quotes") or {}).values()
+        if (quote.get("added") or {}).get("by") == user_id and "deleted" not in quote
+    )
+
+
+def keep_history(quote: dict, entry: dict) -> None:
+    """Keep an earlier version of a quote, at most MAX_HISTORY of them, so the data can't grow without bound"""
+    history: list[dict] = quote.setdefault("history", [])
+    history.append(entry)
+    del history[:-MAX_HISTORY]
+
+
+def log_full(ctx: Context, store: dict) -> None:
+    """Log at most once a day that there's no room for more quotes, naming the rooms with the most"""
+
+    global full_logged
+    if full_logged == datetime.date.today():
+        return
+    full_logged = datetime.date.today()
+    largest: list[str] = sorted(store["rooms"], key=lambda room_id: room_characters(store["rooms"][room_id]), reverse=True)[:5]
+    ctx.log.warning(
+        f"quote: no more quotes are stored, all together have more than {MAX_TOTAL_CHARACTERS} characters. The rooms with the most: "
+        + ", ".join(f"{room_id} ({room_characters(store['rooms'][room_id])})" for room_id in largest)
+        + '. See "Limits" in the plugin\'s README'
+    )
+
+
+def check_size(ctx: CommandContext, store: dict, before: int) -> None:
+    """
+    To be called after a change, before it's stored
+    :param before: how many characters all quotes together had before the change
+    :raises UserError: if there are too many now. What's stored already is kept, and can be changed if it doesn't grow
+    """
+
+    if total_characters(store) > max(before, MAX_TOTAL_CHARACTERS):
+        log_full(ctx, store)
+        raise UserError("There's no room for more quotes in the bot's memory. Its admin finds more about it in the log.")
+
+
+def check_amount(ctx: CommandContext, store: dict) -> None:
+    """:raises UserError: if the user has added too many quotes"""
+
+    added: int = quotes_added_by(store, ctx.sender.id)
+    if added >= MAX_QUOTES_PER_USER:
+        raise UserError(
+            f"You have added {added} quotes in all rooms, at most {MAX_QUOTES_PER_USER} are possible. "
+            f"A moderator can delete some with `{ctx.bot.command_prefix}quote_del`."
+        )
 
 
 async def identify_users(ctx: CommandContext, lines: list[dict]):
@@ -751,9 +844,12 @@ async def quote_add_command(ctx: CommandContext, *quote_text: str):
     await identify_users(ctx, lines)
 
     store: dict = await read_store(ctx)
+    check_amount(ctx, store)
+    before: int = total_characters(store)
     quote_id: str = str(store["next_id"])
     store["next_id"] += 1
     get_room(store, ctx.room.id)["quotes"][quote_id] = {"lines": lines, "added": {"by": ctx.sender.id, "at": now()}}
+    check_size(ctx, store, before)
     await store_store(ctx, store)
     await ctx.reply(f"Quote {quote_id} added")
 
@@ -955,6 +1051,7 @@ async def quote_replace_nick_command(ctx: CommandContext, *args: str):
 
     store: dict = await read_store(ctx)
     quotes: dict[str, dict] = get_room(store, ctx.room.id)["quotes"]
+    before: int = total_characters(store)
     num_nicks: int = 0
     quote_ids: list[str] = []
     for quote_id in sorted_ids(quotes):
@@ -971,13 +1068,14 @@ async def quote_replace_nick_command(ctx: CommandContext, *args: str):
         if count:
             if not no_comment:
                 lines.insert(0, new_line("annotation", f"{new_nick} as {repr(orig_nick)}"))
-            quote.setdefault("history", []).append({"by": ctx.sender.id, "at": now(), "lines": quote["lines"]})
+            keep_history(quote, {"by": ctx.sender.id, "at": now(), "lines": quote["lines"]})
             quote["lines"] = lines
             num_nicks += count
             quote_ids.append(quote_id)
 
     # only if there's something to replace: nothing is stored until here
     if quote_ids:
+        check_size(ctx, store, before)
         # create a backup file, don't replace anything unless it is successful
         try:
             await ctx.data.backup()
@@ -1150,8 +1248,10 @@ async def change_lines(ctx: CommandContext, quote_id: int, lines: list[dict]):
 
     store, quote = await find_quote(ctx, quote_id)
     old_quote: dict = dict(quote)
-    quote.setdefault("history", []).append({"by": ctx.sender.id, "at": now(), "lines": quote["lines"]})
+    before: int = total_characters(store)
+    keep_history(quote, {"by": ctx.sender.id, "at": now(), "lines": quote["lines"]})
     quote["lines"] = lines
+    check_size(ctx, store, before)
     await store_store(ctx, store)
     settings: dict = room_settings(store, ctx.room.id)
     await ctx.reply(
