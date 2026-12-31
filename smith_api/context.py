@@ -87,13 +87,16 @@ class Federation:
         :return: user ids by server, servers without members left out
         """
 
-        users: dict[str, list[str]] = {}
+        # a single name works as well
+        wanted: set[str] = {servers} if isinstance(servers, str) else set(servers)
+        # dictionaries as ordered sets: rooms can have tens of thousands of members
+        users: dict[str, dict[str, None]] = {}
         for room_id in self.__rooms(room_ids):
             for user_id in self.__host.room_user_ids(room_id):
                 server: str = user_id.split(":", 1)[1]
-                if server in servers and user_id not in users.setdefault(server, []):
-                    users[server].append(user_id)
-        return users
+                if server in wanted:
+                    users.setdefault(server, {})[user_id] = None
+        return {server: list(user_ids) for server, user_ids in users.items()}
 
     def rooms_on(self, server: str) -> list[str]:
         """The rooms the bot shares with users of a server"""
