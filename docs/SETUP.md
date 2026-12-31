@@ -495,33 +495,44 @@ The Docker image, the Debian package and the NixOS module set both folders. Plug
 with a read-only plugin folder.
 
 ## Upgrade paths
+Which releases to run on the way to the current one, by the release you come from:
+
+| From | Path |
+|---|---|
+| v0.3.0 or later, v0.2.0 without `matrix.backend: nio` | directly to v1.0.1 |
+| v0.2.0 with `matrix.backend: nio` | v0.2.0 → v0.3.1 → v1.0.1 |
+| v0.0.11 to v0.1.2 | v0.x → v0.3.1 → v1.0.1 |
+| v0.0.2 to v0.0.10 | v0.0.x → v0.0.11 → v0.3.1 → v1.0.1 |
+| v0.0.1 | v0.0.1 → v0.0.2 → v0.0.11 → v0.3.1 → v1.0.1 |
+
+A bot on v0.1.1 or v0.1.2 that already runs with `matrix.backend: rust` can skip v0.3.1, too.
+
+**Before upgrading,** back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder): earlier
+versions can't read converted data. See [BREAKING.md](BREAKING.md) for what each release changes.
+
+**On the way,** start each release of your path once and wait until the bot has logged in, before moving on to the next
+one. The Docker image, the Debian package and the Nix flake only exist since 1.0.0, earlier releases have to be
+[run from source](#running-from-source).
+
 The bot and its plugins convert their data and state when a new version first reads them, but conversions from very old
-formats are dropped after a while. Coming from an older release, run each release listed on your way at least once,
-starting the bot until it has logged in, before moving on to the next one. As the Docker
-image, the Debian package and the Nix flake only exist since 1.0.0, earlier releases have to be
-[run from source](#running-from-source):
+formats are dropped after a while. That's what each step is for:
 
-- **From v0.0.1:** run [v0.0.2](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.2), then
-  [v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11). v0.0.2 converts the plugins' pickle files
-  (`plugins/<name>.pkl`) to json, v0.0.11 moves them to `plugins/<name>/`. Later releases read neither.
-- **From v0.0.2 to v0.0.10:** run [v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11), the last
-  release converting plugin data from before v0.0.3 (`plugins/<name>/<name>.pkl`, `plugins/<name>.json`) to
-  `plugins/<name>/<name>.json` (see [BREAKING.md](BREAKING.md#plugin-data-from-before-v003)).
-- **From v0.0.11 or later:** upgrade directly. The current release converts everything since, e.g. the data of dates and
-  quote (v0.0.14) and the plugins' state of the old plugin interface (v0.1.0).
-- **On matrix-nio (before v0.2.0 without `matrix.backend: rust`, or `matrix.backend: nio` on v0.2.0):** run the latest
-  release of [v0.3](https://code.pack.rocks/alturiak/nio-smith/releases), the last one with matrix-nio, once: it always
-  moves the bot to matrix-rust-sdk (its `docs/SETUP.md`, "Switching to matrix-rust-sdk") and takes over the room keys of
-  matrix-nio's store. 1.0.0 can't anymore, and refuses to start on a matrix-nio store the bot hasn't moved from, see
-  [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk).
-
-Back up the bot's store and the plugins' data (`plugins/<name>/` in the data folder) before upgrading: earlier versions
-can't read converted data, see [BREAKING.md](BREAKING.md) for what each release changes.
+- **[v0.0.2](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.2)** converts the plugins' pickle files
+  of v0.0.1 (`plugins/<name>.pkl`) to json.
+- **[v0.0.11](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.0.11)** is the last release converting
+  plugin data from before v0.0.3 (`plugins/<name>/<name>.pkl`, `plugins/<name>.json`) to `plugins/<name>/<name>.json`
+  (see [BREAKING.md](BREAKING.md#plugin-data-from-before-v003)).
+- **[v0.3.1](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v0.3.1)** is the latest release with matrix-nio. It
+  always moves the bot to matrix-rust-sdk and takes over the room keys of matrix-nio's store (its `docs/SETUP.md`,
+  "Switching to matrix-rust-sdk"). 1.0.0 and later can't, and refuse to start on a matrix-nio store the bot hasn't moved
+  from, see [Switching to matrix-rust-sdk](#switching-to-matrix-rust-sdk).
+- **[v1.0.1](https://code.pack.rocks/alturiak/nio-smith/releases/tag/v1.0.1)** still converts everything since v0.0.11,
+  e.g. the data of dates and quote (v0.0.14) and the plugins' state of the old plugin interface (v0.1.0).
 
 ### Switching to matrix-rust-sdk
 
 Since 1.0.0, the bot always runs on matrix-rust-sdk: matrix-nio has been removed. A bot that still runs on matrix-nio,
-on a release before v0.3.0, has to run the last release with matrix-nio (v0.3) once first, see
+on a release before v0.3.0, has to run the latest release with matrix-nio (v0.3.1) once first, see
 [Upgrade paths](#upgrade-paths): it always moves the bot to matrix-rust-sdk, taking over the room keys of matrix-nio's
 store, which 1.0.0 can't. The switch is described in its `docs/SETUP.md`.
 

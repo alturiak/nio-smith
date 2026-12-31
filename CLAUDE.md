@@ -147,7 +147,8 @@
   once to have their data converted. Keep it up to date with each release: when a release drops the conversion of an
   old format of the bot's or a bundled plugin's data, state or store (e.g. matrix-nio's store with matrix-nio's
   removal), add the last release still converting it, for everyone coming from a release before the format was
-  replaced, and name what it converts.
+  replaced, and name what it converts. Its table shows each path as versions only, the newest starting version first:
+  update them with each release, also with those of v0.3, and check each path from its start to its end.
 - `docs/BREAKING.md` lists changes that require action when upgrading, newest first:
   - "Unreleased": breaking changes on `master` without a release yet, one `### <title>` each. Add an entry in the same
     commit as the breaking change. Titles of entries only concerning plugins are prefixed like commit subjects
