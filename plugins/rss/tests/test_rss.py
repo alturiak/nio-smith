@@ -191,6 +191,30 @@ async def odd_headers(url: str) -> None:
         check("an ETag that isn't UTF-8 isn't kept", validators == (None, "Tue"), ascii(validators))
 
 
+async def turns(url: str) -> None:
+    """The rest of the bot gets its turn between the feeds, also if none of them has new items"""
+
+    bot = await subscribed(url)
+    count: int = 0
+    seen: list[int] = []
+
+    async def others() -> None:
+        nonlocal count
+        while True:
+            count += 1
+            await asyncio.sleep(0)
+
+    new_entries = rss.new_entries
+    rss.new_entries = lambda *args: seen.append(count) or new_entries(*args)
+    task = asyncio.create_task(others())
+    try:
+        await bot.run_timer(rss.check_all_feeds)
+    finally:
+        task.cancel()
+        rss.new_entries = new_entries
+    check("the bot goes on between the feeds", len(set(seen)) == len(ROOMS), seen)
+
+
 async def main() -> None:
     app = web.Application()
     app.router.add_get("/{number}", answer)
@@ -203,6 +227,7 @@ async def main() -> None:
         await hostile_feeds(url)
         await long_values(url)
         await odd_headers(url)
+        await turns(url)
     finally:
         await runner.cleanup()
 

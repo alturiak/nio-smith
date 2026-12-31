@@ -761,6 +761,8 @@ async def check_feeds(ctx: Context, room_ids: list[str] | None = None) -> list[t
 
     checked: list[tuple[str, Feed, int]] = []
     for room_id, feed in subscriptions:
+        # the rest of the bot gets its turn after each feed: comparing its items with those seen before takes a while
+        await asyncio.sleep(0)
         result = by_url[feed["url"]]
         if isinstance(result, FeedError):
             error: str = str(result)[:MAX_ERROR_LENGTH]
