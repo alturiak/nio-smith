@@ -60,6 +60,12 @@ NUMBERS: list[str] = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6�
 OVERVIEW_IDEAS: int = 3
 """ideas shown per project in the overview of a room's projects"""
 
+MAX_IDEAS: int = 2000
+"""most ideas a project keeps, so that its lists render quickly and its data stays small"""
+
+MAX_PROJECTS: int = 100
+"""most projects a room shows"""
+
 MAX_MESSAGE_LENGTH: int = 16000
 """maximum length of a message's markdown, events are limited to 64KiB including the HTML version and encryption"""
 
@@ -683,6 +689,8 @@ def apply_issues(project: dict, issues: dict[int, dict], closed: dict[int, str] 
     for number, issue in sorted(issues.items()):
         idea: dict | None = by_issue.get(number)
         if idea is None:
+            if len(project["ideas"]) >= MAX_IDEAS:
+                continue
             votes: int = issue["votes"] or 0
             project["ideas"][str(project["next_idea"])] = {"text": issue["title"], "issue": number, "by": None, "at": now(), "votes": [], "repo_votes": votes}
             project["next_idea"] += 1
@@ -818,6 +826,8 @@ async def project_add(ctx: CommandContext, words: list[str]):
     store: dict = await read_store(ctx)
     if any(found["name"].lower() == name.lower() for found in visible_projects(store, ctx.room.id).values()):
         raise UserError(f"This room has a project named {escape(name)} already.")
+    if len(visible_projects(store, ctx.room.id)) >= MAX_PROJECTS:
+        raise UserError(f"This room already shows {MAX_PROJECTS} projects, the most it can.")
     if repo:
         await require_moderator_for_repo(ctx)
         repo = normalized_repo(repo)
@@ -1000,6 +1010,8 @@ async def project_share(ctx: CommandContext, words: list[str]):
         )
     if any(shown["name"].lower() == found["name"].lower() for shown in visible_projects(store, other_id).values()):
         raise UserError(f"{room_name(ctx, other_id)} has a project named {escape(found['name'])} already.")
+    if len(visible_projects(store, other_id)) >= MAX_PROJECTS:
+        raise UserError(f"{room_name(ctx, other_id)} already shows {MAX_PROJECTS} projects, the most it can.")
     found["rooms"].append(other_id)
     await store_store(ctx, store)
     await ctx.reply(f"**{escape(found['name'])}** is now shared with {room_name(ctx, other_id)}.")
@@ -1131,18 +1143,17 @@ def render_list(prefix: str, store: dict, room_id: str, posted: dict) -> str:
     resolved: bool = posted["resolved"]
     overview: bool = len(posted["projects"]) > 1
     sections: list[str] = []
-    position: int = 0
+    listed: dict[str, list[tuple[int, str]]] = {}
+    for position, (listed_pid, iid) in enumerate(posted["ideas"]):
+        listed.setdefault(listed_pid, []).append((position, iid))
     for pid in posted["projects"]:
         found: dict | None = store["projects"].get(pid)
         if found is None:
             continue
         lines: list[str] = []
-        for listed_pid, iid in posted["ideas"]:
-            if listed_pid != pid:
-                continue
+        for position, iid in listed.get(pid, []):
             idea: dict | None = found["ideas"].get(iid)
             lines.append(f"{number_label(position)} {idea_line(found, idea) if idea else '*removed*'}")
-            position += 1
         if overview:
             count: int = len(sorted_ideas(found, resolved))
             others: int = len(found["ideas"]) - count
@@ -1205,9 +1216,17 @@ async def ideas(ctx: CommandContext, *project_and_resolved: str):
     per_project: int | None = OVERVIEW_IDEAS if len(pids) > 1 else None
     entries: list[list[str]] = [[pid, iid] for pid in pids for iid, _ in sorted_ideas(shown[pid], resolved)[:per_project]]
     posted: dict = {"kind": "list", "projects": pids, "ideas": entries, "resolved": resolved}
-    # as many ideas as fit into a message
-    while len(render_list(prefix, store, ctx.room.id, posted)) > MAX_MESSAGE_LENGTH and posted["ideas"]:
-        posted["ideas"] = posted["ideas"][:-1]
+    # as many ideas as fit into a message, no idea takes fewer than 10 characters
+    entries = posted["ideas"] = entries[: MAX_MESSAGE_LENGTH // 10]
+    fits, over = 0, len(entries) + 1
+    while over - fits > 1:
+        middle: int = (fits + over) // 2 if over <= len(entries) else len(entries)
+        posted["ideas"] = entries[:middle]
+        if len(render_list(prefix, store, ctx.room.id, posted)) <= MAX_MESSAGE_LENGTH:
+            fits = middle
+        else:
+            over = middle
+    posted["ideas"] = entries[:fits]
     sent = await ctx.reply(render_list(prefix, store, ctx.room.id, posted), ref=posted)
     # the room's latest list, of all its projects and of each project listed
     latest: dict[str, str] = store["lists"].setdefault(ctx.room.id, {})
@@ -1242,6 +1261,10 @@ async def idea(ctx: CommandContext, *project_and_idea: str):
     if pid is None:
         pid = require_current_project(ctx, store, "idea <project> <idea>")
     found: dict = store["projects"][pid]
+    if len(found["ideas"]) >= MAX_IDEAS:
+        raise UserError(
+            f"**{escape(found['name'])}** has reached {MAX_IDEAS} ideas, the most it can: delete some with `{ctx.bot.command_prefix}forget <idea>`."
+        )
     if issue is not None and (known := next((other for other in found["ideas"].values() if other.get("issue") == issue), None)):
         raise UserError(f"Issue #{issue} is the idea {idea_name(found, known)} already.")
     iid: str = str(found["next_idea"])
