@@ -68,6 +68,11 @@ MAX_RESPONSE_BYTES: int = 10 * 1024 * 1024
 MAX_EXTRA_PAGES: int = 20
 """pages of issues read beyond those max_issues needs: GitHub lists pull requests among them, which are left out"""
 NOT_FOUND: str = "repository not found"
+UNEXPECTED: str = "unexpected error, the bot's log has the details"
+MAX_IDEA_LENGTH: int = 1000
+"""titles of issues are cut off there, GitHub and Forgejo allow about 255 characters"""
+MAX_ISSUE_NUMBER: int = 999_999_999
+MAX_REPO_VOTES: int = 1_000_000
 USER_AGENT: str = "nio-smith projects plugin (+https://code.pack.rocks/alturiak/nio-smith)"
 
 VOTE_REACTION: str = "👍"
@@ -112,6 +117,7 @@ class Fetched:
     at: float
     issues: dict[int, Any]
     complete: bool = True
+    skipped: int = 0
 
 
 # in memory only: after a restart, a server's first answer tells its limit again
@@ -144,7 +150,8 @@ def new_store() -> dict:
                          "label": label filter of pulled issues or "", "next_idea": id of its next idea,
                          "ideas": {id: idea},
                          "pull": {"at", "error", "since": when its issues were read the last time (seconds),
-                                  "open": [unresolved issues known not to be closed then]} after the last pull}
+                                  "open": [unresolved issues known not to be closed then],
+                                  "skipped": number of issues that couldn't be read} after the last pull}
              An idea: {"text", "issue": issue number or None, "by": user id, None if pulled from the repository, "at",
                        "votes": [user ids], "repo_votes": thumbs-up of its issue on the repository,
                        "resolved": {"by": user id, None if its issue was closed, "at", "as": "done" or "dropped"},
@@ -417,12 +424,37 @@ def resolve_rooms(store: dict, resolve) -> bool:
     return changed
 
 
+def repair_ideas(store: dict) -> bool:
+    """
+    Correct ideas with votes, issue numbers or titles that read_issues() wouldn't take, as stored by versions up to 1.0.0:
+    the lists of their rooms failed. The next pull corrects the votes.
+    :return: whether anything changed
+    """
+
+    changed: bool = False
+    for project in store["projects"].values():
+        for idea in project["ideas"].values():
+            repaired: dict = {"repo_votes": whole_number(idea.get("repo_votes", 0), 0, MAX_REPO_VOTES) or 0}
+            if idea.get("issue") is not None:
+                repaired["issue"] = whole_number(idea["issue"], 1, MAX_ISSUE_NUMBER)
+            if idea["by"] is None:
+                repaired["text"] = title_text(idea["text"])
+            # compared as text, as True == 1
+            if any(repr(idea.get(key, 0)) != repr(value) for key, value in repaired.items()):
+                idea.update(repaired)
+                changed = True
+    return changed
+
+
 @plugin.on_start
 async def move_projects(ctx: Context):
-    """Move the projects of rooms upgraded while the plugin wasn't loaded to their replacements"""
+    """
+    Move the projects of rooms upgraded while the plugin wasn't loaded to their replacements, and repair what versions up to
+    1.0.0 took from odd answers of repositories
+    """
 
     store: dict = await read_store(ctx)
-    if resolve_rooms(store, ctx.bot.resolve_room):
+    if resolve_rooms(store, ctx.bot.resolve_room) | repair_ideas(store):
         await store_store(ctx, store)
 
 
@@ -686,6 +718,39 @@ def closed_as(issue: dict) -> str | None:
     return "dropped" if issue.get("state_reason") == "not_planned" else "done"
 
 
+def whole_number(value: Any, lowest: int, highest: int) -> int | None:
+    """:return: a number of a server's answer, None if it isn't a whole number in the range"""
+    return value if type(value) is int and lowest <= value <= highest else None
+
+
+def title_text(title: str) -> str:
+    """:return: the title of an issue in one line, not too long, and without surrogates lacking their other half, which can't be stored"""
+    text: str = " ".join(title[: 10 * MAX_IDEA_LENGTH].encode("utf-16", "surrogatepass").decode("utf-16", "replace").split())
+    return text if len(text) <= MAX_IDEA_LENGTH else text[: MAX_IDEA_LENGTH - 1] + "…"
+
+
+def read_issues(listed: Any) -> tuple[dict[int, dict], int]:
+    """
+    Read a list of issues, whose server may answer anything
+    :return: {number: issue} without pull requests, and how many were skipped, as they lack a usable number or title
+    :raises RepoError: if it isn't a list
+    """
+
+    if not isinstance(listed, list):
+        raise RepoError("unexpected answer")
+    issues: dict[int, dict] = {}
+    skipped: int = 0
+    for issue in listed:
+        if isinstance(issue, dict) and issue.get("pull_request"):
+            continue
+        number: int | None = whole_number(issue.get("number"), 1, MAX_ISSUE_NUMBER) if isinstance(issue, dict) else None
+        if number is None or not isinstance(issue.get("title"), str):
+            skipped += 1
+        else:
+            issues[number] = issue
+    return issues, skipped
+
+
 async def fetch_changed(config: Config, repo: str, since: float, listed_at: float) -> Fetched:
     """
     Fetch the issues of a repository changed since a time, open and closed ones, with any label
@@ -707,12 +772,13 @@ async def fetch_changed(config: Config, repo: str, since: float, listed_at: floa
         fetched: Fetched = Fetched(at, {}, complete=False)
         for page in range(1, MAX_CHANGED_PAGES + 1):
             listed = await get_json(session, f"{api}/issues?state=all{filtered}&page={page}", config.allow_private_addresses)
-            if not isinstance(listed, list):
-                raise RepoError("unexpected answer")
+            read, skipped = read_issues(listed)
+            fetched.skipped += skipped
             # only what's needed is kept, as it stays in memory for a while: servers may answer with more than they were asked for
-            fetched.issues |= {issue["number"]: closed_as(issue) for issue in listed[:size] if isinstance(issue, dict) and isinstance(issue.get("number"), int)}
+            fetched.issues |= {number: closed_as(issue) for number, issue in list(read.items())[:size]}
             if len(listed) < size:
-                fetched.complete = True
+                # one that can't be read may be any of those asked about
+                fetched.complete = not fetched.skipped
                 break
     SHARED[key] = fetched
     return fetched
@@ -774,17 +840,19 @@ async def fetch_closed(config: Config, repo: str, numbers: list[int], pull: dict
     return closed, still_open, at
 
 
-async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]:
+async def fetch_issues(config: Config, repo: str, label: str) -> tuple[dict[int, dict], int]:
     """
     Fetch the open issues of a repository, without pull requests
     :param label: only issues with this label, all if empty
-    :return: {number: {"title", "votes": thumbs-up reactions, None if they couldn't be read}}
+    :return: {number: {"title", "votes": thumbs-up reactions, None if they couldn't be read}}, and how many issues were
+             skipped, see read_issues()
     :raises RepoError: if they couldn't be fetched
     """
 
     kind, api, session = repo_session(config, repo)
     filtered: str = f"&labels={quote(label)}" if label else ""
     issues: dict[int, dict] = {}
+    skipped: int = 0
     async with session:
         page: int = 1
         while len(issues) < config.max_issues and page <= config.max_issues // PAGE_SIZE + MAX_EXTRA_PAGES:
@@ -793,17 +861,17 @@ async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]
             else:
                 url = f"{api}/issues?state=open&type=issues&limit={PAGE_SIZE}&page={page}{filtered}"
             listed = await get_json(session, url, config.allow_private_addresses)
-            if not isinstance(listed, list):
-                raise RepoError("unexpected answer")
-            for issue in listed:
-                if not isinstance(issue, dict) or "number" not in issue or "pull_request" in issue and issue["pull_request"]:
-                    continue
+            read, odd = read_issues(listed)
+            skipped += odd
+            for number, issue in read.items():
                 # GitHub lists the issues with a summary of their reactions, Forgejo lists them per issue
-                votes: int | None = issue.get("reactions", {}).get("+1") if isinstance(issue.get("reactions"), dict) else None
-                issues[int(issue["number"])] = {"title": str(issue.get("title", "")).strip(), "votes": votes}
+                votes: Any = issue["reactions"].get("+1") if isinstance(issue.get("reactions"), dict) else None
+                issues[number] = {"title": title_text(issue["title"]), "votes": whole_number(votes, 0, MAX_REPO_VOTES)}
             if len(listed) < PAGE_SIZE:
                 break
             page += 1
+        if skipped and not issues:
+            raise RepoError("unexpected answer")
         issues = dict(list(issues.items())[: config.max_issues])
 
         if kind != "github":
@@ -821,7 +889,7 @@ async def fetch_issues(config: Config, repo: str, label: str) -> dict[int, dict]
                     issues[number]["votes"] = sum(1 for reaction in listed if isinstance(reaction, dict) and reaction.get("content") in ("+1", VOTE_REACTION))
 
             await asyncio.gather(*(reactions(number) for number in issues))
-    return issues
+    return issues, skipped
 
 
 @dataclass
@@ -835,6 +903,7 @@ class Pulled:
     reopened: int = 0
     shared: str = ""
     """the time of the pull used, if it isn't a new one"""
+    skipped: int = 0
 
     def summary(self) -> str:
         """:return: e.g. `1 new idea, 2 updated, 1 closed`"""
@@ -844,7 +913,12 @@ class Pulled:
             + (f", {self.closed} closed" if self.closed else "")
             + (f", {self.reopened} reopened" if self.reopened else "")
             + (f", as of {self.shared}" if self.shared else "")
+            + self.skipped_text()
         )
+
+    def skipped_text(self) -> str:
+        """:return: how many issues couldn't be read, empty if there are none"""
+        return f", {self.skipped} skipped as the server's answer about {'it' if self.skipped == 1 else 'them'} can't be read" if self.skipped else ""
 
 
 def open_issues_missing(project: dict, issues: dict[int, dict]) -> list[int]:
@@ -929,7 +1003,8 @@ async def fetch_shared(ctx: Context, config: Config, repo: str, label: str, manu
                     f"too many requests to {urlsplit(base).hostname}, the rest is kept for the automatic pulls. Try again at {clock(ctx, host.reset + 60)}"
                 )
         PULLS[(api, token)] = [*pulls, at]
-    fetched: Fetched = Fetched(at, await fetch_issues(config, repo, label))
+    issues, skipped = await fetch_issues(config, repo, label)
+    fetched: Fetched = Fetched(at, issues, skipped=skipped)
     SHARED[key] = fetched
     return fetched
 
@@ -977,16 +1052,31 @@ async def pull_project(ctx: Context, pid: str, label: str | None = None, manual:
             store["projects"][pid]["pull"] = {**(store["projects"][pid].get("pull") or {}), "at": now(), "error": str(err)}
             await store_store(ctx, store)
         raise RepoError(str(err)) from err
+    except Exception as err:
+        # whatever a server answers, the others are pulled, and the owner of this project gets to know
+        ctx.log.exception(f"Unexpected error pulling the repository of project {pid}:")
+        store = await read_store(ctx)
+        if pid in store["projects"]:
+            store["projects"][pid]["pull"] = {**(store["projects"][pid].get("pull") or {}), "at": now(), "error": UNEXPECTED}
+            await store_store(ctx, store)
+        raise RepoError(UNEXPECTED) from err
     # the store may have changed while fetching
     store = await read_store(ctx)
     if pid not in store["projects"]:
-        return Pulled(issues=len(issues))
+        return Pulled(issues=len(issues), skipped=fetched.skipped)
     project = store["projects"][pid]
     pulled: Pulled = apply_issues(project, issues, closed)
+    pulled.skipped = fetched.skipped
     if manual and fetched.at < started:
         pulled.shared = clock(ctx, fetched.at)
     unresolved: set[int] = {idea["issue"] for idea in project["ideas"].values() if idea.get("issue") is not None and not is_resolved(idea)}
-    project["pull"] = {"at": now(), "error": None, "since": int(min(since, fetched.at)), "open": sorted(unresolved & (still_open | set(issues)))}
+    project["pull"] = {
+        "at": now(),
+        "error": None,
+        "since": int(min(since, fetched.at)),
+        "open": sorted(unresolved & (still_open | set(issues))),
+        "skipped": fetched.skipped,
+    }
     await store_store(ctx, store)
     return pulled
 
@@ -1034,6 +1124,9 @@ async def pull_repositories(ctx: TimerContext):
             await pull_project(ctx, pid, manual=False)
         except RepoError as err:
             ctx.log.info(f"couldn't pull the repository of project {pid}: {err}")
+        except Exception:
+            # the others are still pulled
+            ctx.log.exception(f"Unexpected error pulling the repository of project {pid}:")
 
 
 # --- projects
@@ -1118,7 +1211,7 @@ async def project_add(ctx: CommandContext, words: list[str]):
         except RepoError as err:
             message += f"  \n⚠️ Couldn't pull the issues of {escape(repo)}: {escape(str(err))}"
         else:
-            message += f"  \nPulled {plural(pulled.issues, 'open issue')}{' labelled ' + escape(label) if label else ''} as ideas."
+            message += f"  \nPulled {plural(pulled.issues, 'open issue')}{' labelled ' + escape(label) if label else ''} as ideas{pulled.skipped_text()}."
     await ctx.reply(message + f"  \nAdd ideas with `{idea_hint(ctx, store, pid)}<idea>`.")
 
 
@@ -1143,6 +1236,8 @@ async def projects(ctx: CommandContext):
             line += f" · also in {', '.join(room_name(ctx, room) for room in others)}"
         if (found.get("pull") or {}).get("error"):
             line += f"  \n  ⚠️ last pull failed: {escape(found['pull']['error'])}"
+        elif skipped := (found.get("pull") or {}).get("skipped"):
+            line += f"  \n  ⚠️ last pull: {plural(skipped, 'issue')} skipped, as the server's answer can't be read"
         lines.append(line)
     await ctx.reply(limited("**Projects of this room:**  \n", lines, "  \n"))
 
