@@ -2,16 +2,14 @@ from typing import Any
 import asyncio
 import html
 import json
+import os
 import re
+import sys
 import time
 import requests
 from html.parser import HTMLParser
+from pathlib import Path
 
-try:
-    from howlongtobeatpy import HowLongToBeat, SearchModifiers
-except ImportError:  # optional dependency (pip install howlongtobeatpy): without it the HowLongToBeat cells show n/a
-    HowLongToBeat = None
-    SearchModifiers = None
 from dataclasses import dataclass, field
 import logging
 
@@ -40,6 +38,7 @@ plugin = Plugin("gamedetails", category="General", description="Displays details
 
 PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
 REQUEST_TIMEOUT = 10  # seconds; a hanging upstream must not block the bot forever
+MAX_ANSWER_BYTES = 1024 * 1024  # larger answers aren't read, the services' have up to about 200 kB
 STEAM_APPDETAILS_API = "https://store.steampowered.com/api/appdetails"
 # replaces store.steampowered.com/appreviews/<appid>?json=1, which Valve retired on 2026-10-22; no API key needed
 STEAM_REVIEWS_API = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
@@ -47,6 +46,9 @@ PRICE_COUNTRY = "DE"  # country code for Steam and ITAD prices
 ITAD_SHOP_STEAM = 61
 ITAD_SHOP_GOG = 35
 HLTB_MIN_SIMILARITY = 0.75  # name similarity (0-1); below this a HowLongToBeat hit is more likely another game than a spelling variant
+HLTB_LOOKUP = Path(__file__).with_name("playtimes.py")  # asks HowLongToBeat, in a process of its own
+HLTB_TIMEOUT = 60  # seconds for the whole lookup
+HLTB_SEARCH_SECONDS = 3600  # how long the address of HowLongToBeat's search is kept, to be found it takes several requests
 # Can You Pet the Dog? also runs a Steam curator page; its review list is the only machine-readable source and is keyed by Steam app ID.
 # The list comes as JSON (results_html = the entries as HTML), at most 50 entries per request, newest first.
 CURATOR_ID = 36690498
@@ -57,6 +59,8 @@ PETDOG_PAGE_DELAY = 0.2  # seconds between two requests of a crawl
 PETDOG_REFRESH_SECONDS = 24 * 3600  # the list is crawled again once the cache is this old
 PETDOG_RETRY_SECONDS = 15 * 60  # after a failed crawl Steam is left alone for this long
 PETDOG_MAX_TEXT = 200  # characters of the curator's blurb shown in the card
+PETDOG_MAX_ENTRIES = PETDOG_PAGE_SIZE * PETDOG_MAX_PAGES  # a longer list isn't stored
+PETDOG_MAX_STORED = 1000  # characters of a blurb stored
 
 
 proton_weight: dict[str, int] = {"platinum": 5, "gold": 4, "silver": 3, "bronze": 2, "borked": 1}
@@ -110,6 +114,48 @@ class Game:
         self.petdog_text: str | None = None  # blurb of the Can You Pet the Dog? curator for this game, None if not listed
 
 
+class UnexpectedAnswer(requests.RequestException):
+    """A service answers with an error, or with something else than expected"""
+
+
+def check_status(response: requests.Response, **_: Any) -> None:
+    """
+    Called with the headers of an answer. Has to be a hook, as requests otherwise reads the whole text of a redirect, however
+    large, even if it isn't followed
+    """
+
+    if response.status_code != 200:
+        response.close()
+        raise UnexpectedAnswer(f"status {response.status_code}{', redirects are not followed' if response.is_redirect else ''}")
+
+
+def fetch_json(url: str, request: Any = None, kind: type = dict, **kwargs: Any) -> Any:
+    """
+    Ask a service, in a thread, as large answers take a while to read. Redirects aren't followed: they could lead into the bot's
+    network, and take the password for PCGamingWiki to another host
+    :param request: the function sending the request, requests.get if None
+    :param kind: the type of the JSON expected
+    :raises requests.RequestException: if it can't be reached, UnexpectedAnswer if it answers with an error or a redirect, with too
+                                       much, or not with such JSON
+    """
+
+    body: bytearray = bytearray()
+    options: dict[str, Any] = {"timeout": REQUEST_TIMEOUT, "allow_redirects": False, "stream": True, "hooks": {"response": check_status}}
+    with (request or requests.get)(url, **options, **kwargs) as response:
+        # unpacked bit by bit, so that little data can't become a lot of it
+        for part in response.iter_content(16 * 1024):
+            body += part
+            if len(body) > MAX_ANSWER_BYTES:
+                raise UnexpectedAnswer(f"more than {MAX_ANSWER_BYTES} bytes")
+    try:
+        data: Any = json.loads(body)
+    except (ValueError, RecursionError) as err:
+        raise UnexpectedAnswer("no JSON, or nested too deeply") from err
+    if not isinstance(data, kind):
+        raise UnexpectedAnswer("other JSON than expected")
+    return data
+
+
 _pcgw_session: requests.Session | None = None
 
 
@@ -128,10 +174,11 @@ def pcgw_login(username: str, password: str) -> requests.Session | None:
     session = requests.Session()
     session.headers["User-Agent"] = "nio-smith gamedetails plugin (Matrix bot)"
     try:
-        r = session.get(PCGW_API, params={"action": "query", "meta": "tokens", "type": "login", "format": "json"}, timeout=REQUEST_TIMEOUT)
-        token = r.json()["query"]["tokens"]["logintoken"]
-        r = session.post(
+        answer = fetch_json(PCGW_API, session.get, params={"action": "query", "meta": "tokens", "type": "login", "format": "json"})
+        token = answer["query"]["tokens"]["logintoken"]
+        answer = fetch_json(
             PCGW_API,
+            session.post,
             data={
                 "action": "login",
                 "lgname": username,
@@ -139,9 +186,8 @@ def pcgw_login(username: str, password: str) -> requests.Session | None:
                 "lgtoken": token,
                 "format": "json",
             },
-            timeout=REQUEST_TIMEOUT,
         )
-        result = r.json().get("login", {})
+        result = answer.get("login", {})
     except (requests.RequestException, KeyError, ValueError) as e:
         logger.error("pcgamingwiki login failed: %r", e)
         return None
@@ -186,12 +232,12 @@ def fetch_pcgw_infobox(config: Config, page_name: str) -> dict[str, Any] | None:
         if session is None:
             return None
 
-        r = session.get(PCGW_API, params=params, timeout=REQUEST_TIMEOUT)
-        if r.status_code != 200:
-            logger.error("pcgamingwiki cargoquery HTTP %s for %r", r.status_code, page_name)
+        try:
+            data = fetch_json(PCGW_API, session.get, params=params)
+        except UnexpectedAnswer as e:
+            logger.error("pcgamingwiki cargoquery failed for %r: %s", page_name, e)
             return None
 
-        data = r.json()
         # MediaWiki reports query errors as HTTP 200 with an "error" object and no "cargoquery" key
         error = data.get("error")
         if error and error.get("code") == "permissiondenied" and attempt == 1:
@@ -212,11 +258,7 @@ def fetch_pcgw_infobox(config: Config, page_name: str) -> dict[str, Any] | None:
 async def request_is_there_any_deal(api_key: str, steam_app_id: int):
     lookup_url = "https://api.isthereanydeal.com/games/lookup/v1"
     steam_app_id = int(steam_app_id)
-    lookup_response = await asyncio.to_thread(requests.get, lookup_url, params={"key": api_key, "appid": steam_app_id}, timeout=REQUEST_TIMEOUT)
-    if lookup_response.status_code == 200:
-        lookup_data = lookup_response.json()
-    else:
-        return None
+    lookup_data = await asyncio.to_thread(fetch_json, lookup_url, params={"key": api_key, "appid": steam_app_id})
 
     # "game" is null when ITAD has no match for the app id
     game_id = (lookup_data.get("game") or {}).get("id")
@@ -227,11 +269,7 @@ async def request_is_there_any_deal(api_key: str, steam_app_id: int):
     prices_url = "https://api.isthereanydeal.com/games/prices/v3"
     # country decides the currency; all shops are loaded so the cheapest deal can be found
     prices_params = {"key": api_key, "country": PRICE_COUNTRY}
-    prices_response = await asyncio.to_thread(requests.post, prices_url, params=prices_params, json=[game_id], timeout=REQUEST_TIMEOUT)
-    if prices_response.status_code != 200:
-        return None
-
-    return prices_response.json()
+    return await asyncio.to_thread(fetch_json, prices_url, requests.post, list, params=prices_params, json=[game_id])
 
 
 async def fetch_is_there_any_deal(api_key: str, steam_app_id: int):
@@ -239,6 +277,9 @@ async def fetch_is_there_any_deal(api_key: str, steam_app_id: int):
 
     try:
         return await request_is_there_any_deal(api_key, steam_app_id)
+    except UnexpectedAnswer as err:
+        logger.warning(f"Could not get prices from IsThereAnyDeal: {err}")
+        return None
     except requests.RequestException as err:
         # the message of the error contains the address with the key
         logger.warning(f"Could not get prices from IsThereAnyDeal: {type(err).__name__}")
@@ -289,23 +330,55 @@ def itad_history_low(itad_data: list[dict[str, Any]] | None) -> tuple[float, str
     return None
 
 
-async def fetch_howlongtobeat(title: str) -> Any:
+# the address of HowLongToBeat's search and when it was found, None if it has to be looked for
+_hltb_search: tuple[str, float] | None = None
+# lookups at the same time, each may take the memory playtimes.py allows
+_hltb_lookups = asyncio.Semaphore(2)
+
+
+async def fetch_howlongtobeat(title: str) -> tuple[float | None, float | None, float | None] | None:
     """
-    Best matching HowLongToBeatEntry (times in hours: main_story, main_extra, completionist) or None.
+    Hours HowLongToBeat gives for the story, with extras and for everything, of the best matching game, or None.
     HowLongToBeat has no official API; howlongtobeatpy follows its unofficial one, so any failure there is
     logged and swallowed instead of breaking the whole reply.
     """
-    if HowLongToBeat is None:
+    global _hltb_search
+    search_url = _hltb_search[0] if _hltb_search and _now() - _hltb_search[1] < HLTB_SEARCH_SECONDS else None
+    request = json.dumps({"title": title, "min_similarity": HLTB_MIN_SIMILARITY, "search_url": search_url}).encode()
+    try:
+        async with _hltb_lookups:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-B",
+                "-P",
+                str(HLTB_LOOKUP),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                # the modules the bot uses, wherever they're installed
+                env={**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)},
+            )
+            try:
+                async with asyncio.timeout(HLTB_TIMEOUT):
+                    output, _ = await process.communicate(request)
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+        # without output, the system has ended it
+        result = json.loads(output) if output else {"error": "it takes too long"}
+    except Exception as e:
+        result = {"error": repr(e)}
+    if result.get("error") == "ModuleNotFoundError":
         logger.warning("howlongtobeat: howlongtobeatpy is not installed (pip install howlongtobeatpy)")
         return None
-    try:
-        results = await HowLongToBeat(HLTB_MIN_SIMILARITY).async_search(title, search_modifiers=SearchModifiers.HIDE_DLC, similarity_case_sensitive=False)
-    except Exception as e:
-        logger.warning("howlongtobeat lookup failed for %r: %r", title, e)
+    if result.get("error"):
+        _hltb_search = None
+        logger.warning("howlongtobeat lookup failed for %r: %s", title, result["error"])
         return None
-    if not results:
-        return None
-    return max(results, key=lambda entry: entry.similarity)
+    if result["search_url"] != search_url:
+        _hltb_search = (result["search_url"], _now()) if result["search_url"] else None
+    return tuple(result["hours"]) if result["hours"] else None
 
 
 def _now() -> float:
@@ -345,7 +418,7 @@ class _CuratorListParser(HTMLParser):
             text = " ".join(data.split())
             if len(text) >= 2 and text[0] == text[-1] == '"':  # Steam puts the blurb in quotation marks
                 text = text[1:-1].strip()
-            self.blurbs[self._app_id] = text
+            self.blurbs[self._app_id] = text[:PETDOG_MAX_STORED]
             self._in_blurb = False
 
 
@@ -382,12 +455,8 @@ def fetch_petdog_list() -> dict[int, str] | None:
             "reset": "false",
         }
         try:
-            r = requests.get(CURATOR_LIST_API, params=params, timeout=REQUEST_TIMEOUT)
-            if r.status_code != 200:
-                logger.warning("canyoupetthedog: Steam answered HTTP %s for the curator list", r.status_code)
-                return None
-            data = r.json()
-        except (requests.RequestException, ValueError) as e:
+            data = fetch_json(CURATOR_LIST_API, params=params)
+        except requests.RequestException as e:
             logger.warning("canyoupetthedog: curator list request failed: %r", e)
             return None
         if data.get("success") != 1:
@@ -397,6 +466,9 @@ def fetch_petdog_list() -> dict[int, str] | None:
         if not page:
             break  # past the end of the list
         entries.update(page)
+        if len(entries) > PETDOG_MAX_ENTRIES:
+            logger.warning("canyoupetthedog: the curator list has more than %d entries", PETDOG_MAX_ENTRIES)
+            return None
         pages += 1
         step = data.get("pagesize") if isinstance(data.get("pagesize"), int) and data["pagesize"] > 0 else len(page)
         start += step
@@ -485,12 +557,9 @@ def fetch_steam_price(steam_app_id: int) -> tuple[float, str] | None:
     (free, unreleased, not sold in that region, or the request failed).
     """
     try:
-        r = requests.get(STEAM_APPDETAILS_API, params={"appids": steam_app_id, "cc": PRICE_COUNTRY, "filters": "price_overview"}, timeout=REQUEST_TIMEOUT)
-        if r.status_code != 200:
-            logger.warning("steam appdetails HTTP %s for %s", r.status_code, steam_app_id)
-            return None
-        entry = r.json().get(str(steam_app_id)) or {}
-    except (requests.RequestException, ValueError) as e:
+        answer = fetch_json(STEAM_APPDETAILS_API, params={"appids": steam_app_id, "cc": PRICE_COUNTRY, "filters": "price_overview"})
+        entry = answer.get(str(steam_app_id)) or {}
+    except requests.RequestException as e:
         logger.warning("steam appdetails failed for %s: %r", steam_app_id, e)
         return None
 
@@ -509,12 +578,8 @@ def fetch_steam_rating(steam_app_id: int) -> int | None:
     # enums: review_type 0 = All; purchase_type 1 = All. One review per page, we only want the summary.
     input_json = {"appid": int(steam_app_id), "num_per_page": 1, "review_type": 0, "purchase_type": 1, "languages": ["all"]}
     try:
-        r = requests.get(STEAM_REVIEWS_API, params={"input_json": json.dumps(input_json)}, timeout=REQUEST_TIMEOUT)
-        if r.status_code != 200:
-            logger.warning("steam reviews HTTP %s for %s", r.status_code, steam_app_id)
-            return None
-        payload = r.json()
-    except (requests.RequestException, ValueError) as e:
+        payload = fetch_json(STEAM_REVIEWS_API, params={"input_json": json.dumps(input_json)})
+    except requests.RequestException as e:
         logger.warning("steam reviews failed for %s: %r", steam_app_id, e)
         return None
 
@@ -725,20 +790,12 @@ async def find_game(ctx: CommandContext, name: str, words: tuple[str, ...]) -> t
         raise UserError(f"Usage: {name} <game title>")
     searchstring = " ".join(words)
     # search for game title on pcgamingwiki.com
-    r = await asyncio.to_thread(
-        requests.get,
-        PCGW_API,
-        params={
-            "action": "opensearch",
-            "search": searchstring,
-            "redirects": "resolve",
-            "format": "json",
-        },
-        timeout=REQUEST_TIMEOUT,
-    )
-    if r.status_code != 200:
+    params = {"action": "opensearch", "search": searchstring, "redirects": "resolve", "format": "json"}
+    try:
+        data = await asyncio.to_thread(fetch_json, PCGW_API, kind=list, params=params)
+    except UnexpectedAnswer as err:
+        logger.warning("pcgamingwiki search failed for %r: %s", searchstring, err)
         raise UserError(f"Error searching pcgamingwiki for {escape(searchstring)}")
-    data = r.json()
     results = {page: {"description": desc, "url": url} for page, desc, url in zip(data[1], data[2], data[3])}
     if searchstring not in results:
         if results:
@@ -764,9 +821,11 @@ async def fetch_proton(game: Game, steam_ids: list[str]):
     """
     proton_games: dict[str, dict[str, Any]] = {}
     for steam_id in steam_ids:
-        r = await asyncio.to_thread(requests.get, f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json", timeout=REQUEST_TIMEOUT)
-        if r.status_code == 200:
-            proton_games[steam_id] = r.json()
+        try:
+            proton_games[steam_id] = await asyncio.to_thread(fetch_json, f"https://www.protondb.com/api/v1/reports/summaries/{steam_id}.json")
+        except UnexpectedAnswer as err:
+            # status 404 for games it doesn't know
+            logger.info("protondb: no rating for %s: %s", steam_id, err)
 
     if proton_games:
         best_entry = max(proton_games, key=lambda sid: proton_games[sid].get("total", 0))
@@ -819,7 +878,7 @@ async def gd(ctx: CommandContext, *title: str):
 
     hltb = await fetch_howlongtobeat(title)
     if hltb is not None:
-        game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb.main_story, hltb.main_extra, hltb.completionist
+        game.hltb_main, game.hltb_extra, game.hltb_completionist = hltb
 
     game.petdog_text = await fetch_canyoupetthedog(ctx, [int(s) for s in steam_ids])
     await fetch_proton(game, steam_ids)

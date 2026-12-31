@@ -3138,7 +3138,8 @@ edited with the message, and that clients don't show previews of them, with a st
 
 #### `gd without title`, `proton without title`, `deal without title`
 
-`!gd`, `!proton`, `!deal`. Looking up games isn't checked, as it needs an account.
+`!gd`, `!proton`, `!deal`. Looking up games isn't checked, as it needs an account: `plugins/gamedetails/tests/test_gamedetails.py`
+checks it with a stand-in for all services, without a homeserver.
 
 - Replies: `m.notice` `Usage: gd <game title>`, `Usage: proton <game title>`, `Usage: deal <game title>`
 - Check: these replies
