@@ -28,6 +28,8 @@ ARCHIVE_ENTRY: re.Pattern = re.compile(r'<a href="/(\d+)/"[^>]*>([^<]*)</a>')
 ARCHIVE_SECONDS: int = 3600
 # how many matching comics a search lists
 SEARCH_RESULTS: int = 10
+# longer texts aren't searched for, no title is that long
+SEARCH_LENGTH: int = 200
 
 # the plugin's logger, as ctx.log, for the functions without a context
 logger = logging.getLogger("plugins.xkcd")
@@ -160,10 +162,12 @@ async def search_comics(terms: list[str]) -> list[tuple[int, str]] | None:
     if not comics:
         return None
     query: str = " ".join(terms).casefold()
+    if len(query) > SEARCH_LENGTH:
+        return []
     exact: list[tuple[int, str]] = [comic for comic in comics if comic[1].casefold() == query]
     if exact:
         return exact[:1]
-    patterns: list[re.Pattern] = [re.compile(rf"\b{re.escape(term)}", re.IGNORECASE) for term in terms]
+    patterns: list[re.Pattern] = [re.compile(rf"\b{re.escape(term)}", re.IGNORECASE) for term in dict.fromkeys(terms)]
     return [comic for comic in comics if all(pattern.search(comic[1]) for pattern in patterns)]
 
 
