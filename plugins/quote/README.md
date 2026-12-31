@@ -129,7 +129,7 @@ Without text, the bot answers ``Usage: `!quote_add <quote_text>` ``.
 
 A quote can have at most 100 lines and 5000 characters, nicknames included, otherwise the bot answers e.g. `That's too long
 for a quote: 7000 characters, at most 5000 are possible.` Longer quotes stored by earlier versions are kept, but shown
-shortened, followed by e.g. `… and 20 more lines`.
+shortened, followed by e.g. `… and 20 more lines`. See also [Limits](#limits).
 
 ### quote_del (Power Level: 50)
 Delete (hide) a quote by id. The quote can be restored by `quote_restore`.  
@@ -286,6 +286,18 @@ Example: Display full quote stats:
 `!quote_stats full`  
 The same stats, headed `**Most Participated** (Expand message for full stats):`, the message can be expanded to list all
 participants, as far as they fit into a message (`… and 200 more`). Long nicknames are shortened to 80 characters.
+
+## Limits
+All quotes are kept in memory, so their number is limited:
+- A user can have added at most 1000 quotes, in all rooms together. The next one is answered with `You have added 1000
+  quotes in all rooms, at most 1000 are possible.` until some are deleted.
+- All quotes together can have 10 million characters. Nicknames, earlier versions and deleted quotes count as well, each
+  quote 200 and each line 50 characters more. Above that, quotes can't be added or made longer (`There's no room for more
+  quotes in the bot's memory.`), and the log names the rooms with the most, at most once a day.
+- The last 10 changes of a quote can be undone.
+
+What's stored above these limits is kept, posted, and can be deleted. To make room, the bot's admin can stop the bot and
+remove quotes from `quote.json` in the plugin's data.
 
 ## Configuration
 This plugin allows configuration in `quote.yaml`:
