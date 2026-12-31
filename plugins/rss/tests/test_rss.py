@@ -1,0 +1,151 @@
+"""
+Checks of the rss plugin with feeds served by this script, without a homeserver: a feed that takes very long or very much memory
+to read doesn't stop the bot or the other feeds.
+
+Run from nio-smith's repository, with the bot's virtualenv:
+    .venv/bin/python plugins/rss/tests/test_rss.py
+
+Exits with 1 if any check failed.
+"""
+
+import asyncio
+import gc
+import os
+import sys
+import time
+
+from aiohttp import web
+
+sys.path.insert(0, os.getcwd())
+sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
+sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+from expected_log import Expected, LogWatch  # noqa: E402
+from smith_api.testing import FakeBot  # noqa: E402
+from rss import rss  # noqa: E402
+
+LEELA = "@leela:example"
+# checked in this order
+BEFORE, ODD, AFTER = ROOMS = ("!bridge:example", "!lab:example", "!kitchen:example")
+
+failures: list[str] = []
+pages: dict[str, str | web.Response] = {}
+
+
+def check(name: str, ok: bool, details: object = "") -> None:
+    print(f"{'PASS' if ok else 'FAIL'}: {name}{'' if ok else f' {details}'}")
+    if not ok:
+        failures.append(name)
+
+
+def item(number: int) -> str:
+    link: str = f"https://planet-express.example/{number}"
+    return f"<item><title>Delivery {number}</title><guid>{link}</guid><link>{link}</link><pubDate>Tue, 0{number} Dec 2026 10:00:00 GMT</pubDate></item>"
+
+
+def feed(*items: str, head: str = "<link>https://planet-express.example/</link>") -> str:
+    return f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Good news</title>{head}{"".join(items)}</channel></rss>'
+
+
+async def answer(request: web.Request) -> web.Response:
+    page = pages[request.path]
+    return page() if callable(page) else web.Response(text=page, content_type="application/rss+xml")
+
+
+async def subscribed(url: str) -> FakeBot:
+    """:return: a bot with a feed in each room, their first items seen"""
+
+    bot = FakeBot(rss.plugin, config=rss.Config(allow_private_addresses=True), members={room: {LEELA: "Leela"} for room in ROOMS}, power_levels={LEELA: 50})
+    for number, room in enumerate(ROOMS):
+        pages[f"/{number}"] = feed(item(1))
+        await bot.command(f"!rss_add {url}/{number}", room_id=room, sender=LEELA)
+    bot.sent.clear()
+    return bot
+
+
+async def new_items(bot: FakeBot, checks: int = 2) -> dict[str, int]:
+    """:return: the number of messages by room after some checks"""
+
+    bot.sent.clear()
+    for _ in range(checks):
+        await bot.run_timer(rss.check_all_feeds)
+    return {room: len(bot.texts(room)) for room in ROOMS}
+
+
+async def error(bot: FakeBot) -> str:
+    """:return: the warning rss_list shows for the odd feed"""
+
+    await bot.command("!rss_list", room_id=ODD, sender=LEELA)
+    return bot.sent[-1].text.partition("⚠️ ")[2]
+
+
+async def longest_pause(task: asyncio.Task) -> float:
+    """:return: how long nothing else could run until the task was done, in seconds"""
+
+    longest, last = 0.0, time.monotonic()
+    while not task.done():
+        await asyncio.sleep(0.01)
+        longest, last = max(longest, time.monotonic() - last), time.monotonic()
+    return longest
+
+
+async def hostile_feeds(url: str) -> None:
+    """Feeds that take feedparser hours or many GB"""
+
+    once: dict[str, int] = dict.fromkeys(ROOMS, 1) | {ODD: 0}
+    doctype: str = f'\n<!DOCTYPE rss [\n<!ENTITY e "{"x" * 50000}">\n]>'
+    start: str = '<?xml version="1.0" encoding="utf-8"?>'
+    for name, page, seconds, expected in (
+        ("reader's own time limit", feed(item(2)).replace(start, start + "\n" * 1000000), 30, "it takes too long to read"),
+        ("time limit of the plugin", feed(f"<item><author>{'a' * 1000000}</author></item>"), 2, "it takes too long to read"),
+        ("memory", feed(f"<item><title>{'&e;' * 14000}</title></item>").replace(start, start + doctype), 30, "it takes too much memory to read"),
+        ("result", feed(f"<item><title>{'a' * 3000000}</title></item>"), 30, "it takes too much memory to read"),
+    ):
+        bot = await subscribed(url)
+        pages["/0"] = pages["/2"] = feed(item(2), item(1))
+        pages["/1"] = page
+        rss.READ_TIMEOUT_SECONDS = seconds
+        check_task = asyncio.create_task(new_items(bot, checks=1))
+        pause: float = await longest_pause(check_task)
+        check(f"hostile feed, {name}: other feeds posted once", check_task.result() == once, check_task.result())
+        check(f"hostile feed, {name}: the bot goes on meanwhile", pause < 1, pause)
+        check(f"hostile feed, {name}: named in rss_list", await error(bot) == expected, bot.texts(ODD))
+        rss.READ_TIMEOUT_SECONDS = 30
+        pages["/1"] = feed(item(2), item(1))
+        posted = await new_items(bot)
+        check(f"hostile feed, {name}: posted once it's repaired", posted == dict.fromkeys(ROOMS, 0) | {ODD: 1}, posted)
+
+    # more items than are read, with the oldest first
+    bot = await subscribed(url)
+    dated = (  # noqa: E731
+        lambda number: f"<item><guid>{number}</guid><title>Many {number}</title><pubDate>{time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime(1767225600 + number * 60))}</pubDate></item>"
+    )
+    pages["/1"] = feed(*(dated(number) for number in range(3000)))
+    await bot.command(f"!rss_add {url}/1?many", room_id=ODD, sender=LEELA)
+    check("3000 items: all counted, the newest shown", "(3000 items)" in bot.sent[-1].text and "Many 2999" in bot.sent[-1].text, bot.sent[-1].text)
+
+
+async def main() -> None:
+    app = web.Application()
+    app.router.add_get("/{number}", answer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    url: str = f"http://127.0.0.1:{runner.addresses[0][1]}"
+    try:
+        await hostile_feeds(url)
+    finally:
+        await runner.cleanup()
+
+
+log = LogWatch()
+asyncio.run(main())
+# unclosed files and connections are reported when they're deleted
+gc.collect()
+unexpected: list[str] = log.unexpected(
+    [
+        Expected(r"plugins\.rss \[WARNING\] Could not check feed .*/1 for !lab:example: it takes too (long|much memory) to read", 4),
+    ]
+)
+check("no unexpected errors or warnings", not unexpected, "\n".join(unexpected))
+sys.exit(1 if failures else 0)

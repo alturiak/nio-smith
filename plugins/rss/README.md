@@ -80,6 +80,10 @@ Usage: `!rss_list`
 List the room's feeds, numbered, with a warning for feeds that couldn't be checked the last time, and feeds posting
 titles only marked `(titles only)`.
 
+Feeds are read in a process of their own. One that needs more than 15 seconds of CPU time or 256 MiB of memory is given
+up, with the warning `it takes too long to read` or `it takes too much memory to read`, and tried again with the next check.
+Of feeds with more than 1000 items, the newest 1000 are read, or the first ones if not all of them have a date.
+
 Example: `!rss_list`
 > **Feeds of this room** (checked every 5 minutes)  
 > 1. [Black Mesa blog](https://blackmesa.example.org/): https://blackmesa.example.org/feed.xml  
