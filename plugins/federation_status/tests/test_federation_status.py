@@ -95,7 +95,7 @@ def checked(name: Any, version: Any) -> Server:
     vars(federation_status).update({function.__name__: function for function in replaced})
     try:
         server = Server(SERVER)
-        asyncio.run(server.local_test(None))
+        asyncio.run(server.local_test(None, None))
     finally:
         vars(federation_status).update(before)
     return server
@@ -124,7 +124,7 @@ class OddServer(Server):
         super().__init__(server_name)
         self.local, self.homeserver = local, homeserver
 
-    async def local_test(self, session: Any):
+    async def local_test(self, session: Any, tls: Any):
         self.last_update = datetime.datetime.now()
         await self.answer(self.local)
         self.last_alive, self.currently_alive, self.error = datetime.datetime.now(), True, None
@@ -211,6 +211,58 @@ async def check_sizes() -> None:
         await runner.cleanup()
 
 
+async def check_limits() -> None:
+    """A server's targets, addresses and time are limited, without leaving out other targets or protocols"""
+
+    def v4(target: int, count: int) -> list[tuple[str, int]]:
+        return [(f"192.0.{target}.{number}", 8448) for number in range(1, count + 1)]
+
+    def v6(target: int, count: int) -> list[tuple[str, int]]:
+        return [(f"2001:db8:{target}::{number}", 8448) for number in range(1, count + 1)]
+
+    choose = federation_status.choose_addresses
+    check("few addresses are all kept, in order", choose([v6(1, 2) + v4(1, 2), v4(2, 1)]) == v6(1, 2) + v4(1, 2) + v4(2, 1))
+    check("addresses named twice count once", choose([v4(1, 8), v4(1, 8)]) == v4(1, 8))
+    check("IPv4 and IPv6 are both kept", choose([v4(1, 100) + v6(1, 100)]) == v4(1, 4) + v6(1, 4))
+    check("a protocol with few addresses leaves room for the other one", choose([v4(1, 100) + v6(1, 1)]) == v4(1, 7) + v6(1, 1))
+    check("a target with many addresses leaves room for the others", choose([v4(1, 100), v4(2, 1), v6(3, 1)]) == v4(1, 6) + v4(2, 1) + v6(3, 1))
+    check("no addresses", choose([]) == [] and choose([[], []]) == [])
+
+    async def resolve(name: str, service: str, lifetime: float) -> list[SimpleNamespace]:
+        records = [(20, 5, "backup"), (10, 1, "second"), (10, 9, "first")] + [(30, 0, f"late{number}") for number in range(40)]
+        return [
+            SimpleNamespace(priority=priority, weight=weight, port=8448, target=SimpleNamespace(to_text=lambda omit_final_dot, target=target: target))
+            for priority, weight, target in records
+        ]
+
+    original = federation_status.dns.asyncresolver.resolve
+    federation_status.dns.asyncresolver.resolve = resolve
+    try:
+        targets = await federation_status.lookup_srv(SERVER)
+    finally:
+        federation_status.dns.asyncresolver.resolve = original
+    check("the targets with the highest priority are kept", [target for target, _ in targets[:3]] == ["first", "second", "backup"] and len(targets) == 8)
+
+    class SlowServer(Server):
+        async def query_addresses(self, session: Any, tls: Any, errors: list[str]):
+            self.cert_expiry = datetime.datetime(2030, 1, 1)
+            errors.append("192.0.2.1:8448: timeout")
+            await asyncio.sleep(30)
+
+    timeout: float = federation_status.CHECK_TIMEOUT
+    federation_status.CHECK_TIMEOUT = 0.05
+    try:
+        slow = SlowServer(SERVER)
+        await slow.local_test(None, federation_status.tls_context())
+    finally:
+        federation_status.CHECK_TIMEOUT = timeout
+    check(
+        "a slow server is offline, with the reason first",
+        not slow.currently_alive and slow.error == "check not finished within 0 seconds; 192.0.2.1:8448: timeout",
+    )
+    check("what's known about it is kept", slow.cert_expiry is not None and slow.last_update is not None)
+
+
 def main() -> None:
     private_key = Ed25519PrivateKey.generate()
     keys = signed_keys(private_key)
@@ -266,6 +318,7 @@ def main() -> None:
 
     asyncio.run(check_isolation())
     asyncio.run(check_sizes())
+    asyncio.run(check_limits())
 
     unexpected = log.unexpected(
         [

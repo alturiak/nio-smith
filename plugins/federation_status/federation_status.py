@@ -80,8 +80,13 @@ MAX_REDIRECTS: int = 5
 TESTER_TIMEOUT: float = 30.0
 # homeservers retry federation requests, give them time
 HOMESERVER_TIMEOUT: float = 90.0
+# for a server from the bot, with all its lookups, .well-known and addresses
+CHECK_TIMEOUT: float = 60.0
 # servers checked at the same time
 CONCURRENT_CHECKS: int = 10
+# targets of SRV records and addresses that are tried for a server
+MAX_TARGETS: int = 8
+MAX_ADDRESSES: int = 8
 # bytes of a server's answer, unpacked. They usually have a few KiB, keys with 2000 old ones 200 KiB
 MAX_ANSWER_BYTES: int = 256 * 1024
 # reports of the federation tester contain the keys and certificates of each address
@@ -254,19 +259,20 @@ class Server:
                     return True
             return False
 
-    async def federation_test(self, session: aiohttp.ClientSession, ctx: Context):
+    async def federation_test(self, session: aiohttp.ClientSession, ctx: Context, tls: ssl.SSLContext):
         """
         Check the server from the bot and from the bot's homeserver, and update its data. The federation tester is
         asked about the bot's homeserver, for a view from outside, and about servers the bot or its homeserver doesn't
         reach, to tell whether the problem is on their side or on ours. It doesn't learn about other servers.
         :param session: the session to make requests with
         :param ctx: the context, to check the server from the bot's homeserver
+        :param tls: the TLS context to query the server with
         """
 
         logger.debug(f"Updating {self.server_name}")
         self.is_own_server = self.server_name == ctx.bot.server_name
         # both run to their end, whatever happens to the other one. Cancelling still works, e.g. when the bot is stopped.
-        local_error, homeserver_error = await asyncio.gather(self.local_test(session), self.homeserver_test(ctx), return_exceptions=True)
+        local_error, homeserver_error = await asyncio.gather(self.local_test(session, tls), self.homeserver_test(ctx), return_exceptions=True)
         if local_error is not None:
             text: str = self.unexpected("from the bot", local_error, self.error)
             # running out of memory says nothing about the server, it keeps its status
@@ -333,16 +339,32 @@ class Server:
         logger.log(logging.DEBUG if previous == text else logging.WARNING, f"Checking {self.server_name} {where} failed: {repr(error)[:MAX_ERROR]}")
         return text
 
-    async def local_test(self, session: aiohttp.ClientSession):
+    async def local_test(self, session: aiohttp.ClientSession, tls: ssl.SSLContext):
         """
-        Check the server from the bot: resolve the addresses of its federation API, read their certificates, and query
-        the server's version and keys. It's alive if at least one of its addresses answers.
+        Check the server from the bot, for CHECK_TIMEOUT at most
         :param session: the session to make requests with
+        :param tls: the TLS context to query the server with
         """
 
         # before anything can fail, so that the server isn't checked again each time and has no outdated certificate
         self.last_update = datetime.datetime.now()
         self.cert_expiry = None
+        errors: list[str] = []
+        try:
+            async with asyncio.timeout(CHECK_TIMEOUT):
+                await self.query_addresses(session, tls, errors)
+        except TimeoutError:
+            self.mark_offline("; ".join([f"check not finished within {CHECK_TIMEOUT:.0f} seconds", *errors]))
+
+    async def query_addresses(self, session: aiohttp.ClientSession, tls: ssl.SSLContext, errors: list[str]):
+        """
+        Resolve the addresses of the server's federation API, read their certificates, and query the server's version
+        and keys. It's alive if at least one of its addresses answers.
+        :param session: the session to make requests with
+        :param tls: the TLS context to query the server with
+        :param errors: gets the errors of the addresses
+        """
+
         resolved: Resolved = await resolve_server_name(session, self.server_name)
         addresses: list[tuple[str, int]] = await resolve_addresses(resolved.targets)
         if not addresses:
@@ -355,10 +377,11 @@ class Server:
         # unknown if no certificate could be retrieved
         self.cert_expiry = min((date for date in expiry_dates if date), default=None)
 
-        errors: list[str] = []
-        for address, port in addresses:
+        # those that have shown a certificate first, so that the others don't use up the time
+        answered: dict[tuple[str, int], bool] = {address: date is not None for address, date in zip(addresses, expiry_dates)}
+        for address, port in sorted(addresses, key=lambda address: not answered[address]):
             try:
-                version: dict[str, Any] = await query_server(session, address, port, resolved, self.server_name)
+                version: dict[str, Any] = await query_server(session, address, port, resolved, self.server_name, tls)
             except FederationError as err:
                 errors.append(f"{format_address(address, port)}: {err}")
                 continue
@@ -531,7 +554,7 @@ async def fetch_well_known(session: aiohttp.ClientSession, hostname: str) -> str
 async def lookup_srv(hostname: str) -> list[tuple[str, int]]:
     """
     Look up the SRV records of a server's federation API, _matrix-fed._tcp, or the deprecated _matrix._tcp
-    :return: targets and ports, ordered by priority and weight, an empty list if there are no records
+    :return: the first MAX_TARGETS targets and ports, ordered by priority and weight, an empty list if there are no records
     """
 
     for service in ("_matrix-fed._tcp", "_matrix._tcp"):
@@ -542,7 +565,7 @@ async def lookup_srv(hostname: str) -> list[tuple[str, int]]:
         records = sorted(answer, key=lambda record: (record.priority, -record.weight))
         targets: list[tuple[str, int]] = [(record.target.to_text(omit_final_dot=True), record.port) for record in records]
         # a target of "." means that the service isn't available
-        return [(target, port) for target, port in targets if target not in ("", ".")]
+        return [(target, port) for target, port in targets if target not in ("", ".")][:MAX_TARGETS]
     return []
 
 
@@ -595,14 +618,34 @@ class PublicResolver(aiohttp.ThreadedResolver):
         return results
 
 
+def choose_addresses(targets: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
+    """
+    Choose the addresses to try, MAX_ADDRESSES at most: the first IPv4 and the first IPv6 address of each target, then
+    their second ones and so on, so that neither a target nor a protocol with many addresses leaves no room for the others
+    :param targets: the addresses and ports of each target, in the order to try them
+    :return: the chosen ones in the same order, without duplicates
+    """
+
+    ranks: dict[tuple[str, int], tuple[int, int]] = {}
+    for number, addresses in enumerate(targets):
+        counts: dict[bool, int] = {False: 0, True: 0}
+        for address in addresses:
+            if address not in ranks:
+                is_ipv6: bool = ":" in address[0]
+                ranks[address] = (counts[is_ipv6], number)
+                counts[is_ipv6] += 1
+    chosen: list[tuple[str, int]] = sorted(ranks, key=lambda address: ranks[address])[:MAX_ADDRESSES]
+    return [address for address in ranks if address in chosen]
+
+
 async def resolve_addresses(targets: list[tuple[str, int]]) -> list[tuple[str, int]]:
     """
     Resolve the targets' hostnames to their IPv4 and IPv6 addresses
-    :return: IP addresses and ports, without duplicates
+    :return: IP addresses and ports, without duplicates, MAX_ADDRESSES at most
     """
 
     loop = asyncio.get_running_loop()
-    addresses: list[tuple[str, int]] = []
+    found: list[list[tuple[str, int]]] = []
     for host, port in targets:
         try:
             infos = await asyncio.wait_for(loop.getaddrinfo(host, port, type=socket.SOCK_STREAM), REQUEST_TIMEOUT)
@@ -610,19 +653,25 @@ async def resolve_addresses(targets: list[tuple[str, int]]) -> list[tuple[str, i
             # ValueError: not a hostname, e.g. a part of it is too long
             logger.debug(f"Resolving {host!r} failed: {err}")
             continue
+        addresses: list[tuple[str, int]] = []
+        counts: dict[int, int] = {socket.AF_INET: 0, socket.AF_INET6: 0}
         for family, _, _, _, sockaddr in infos:
-            address: tuple[str, int] = (sockaddr[0], port)
+            # a name may have thousands of addresses
+            if counts.get(family, MAX_ADDRESSES) >= MAX_ADDRESSES:
+                continue
+            counts[family] += 1
             if not settings.allow_private_addresses and not is_public(sockaddr[0]):
                 logger.debug(f"{host} has the address {sockaddr[0]}, which isn't public (allow_private_addresses)")
                 continue
-            if family in (socket.AF_INET, socket.AF_INET6) and address not in addresses:
-                addresses.append(address)
-    return addresses
+            addresses.append((sockaddr[0], port))
+        found.append(addresses)
+    return choose_addresses(found)
 
 
 def tls_context() -> ssl.SSLContext:
     """
-    :return: the TLS context for requests to servers, verifying their certificates unless verify_certificates is off
+    :return: the TLS context for requests to servers, verifying their certificates unless verify_certificates is off.
+             It takes a while and about 1 MB to load the certificate authorities, so use it for all servers.
     """
 
     context: ssl.SSLContext = ssl.create_default_context()
@@ -632,7 +681,7 @@ def tls_context() -> ssl.SSLContext:
     return context
 
 
-async def query_server(session: aiohttp.ClientSession, address: str, port: int, resolved: Resolved, server_name: str) -> dict[str, Any]:
+async def query_server(session: aiohttp.ClientSession, address: str, port: int, resolved: Resolved, server_name: str, tls: ssl.SSLContext) -> dict[str, Any]:
     """
     Query a server's version and keys at one of its addresses
     :param session: the session to make requests with
@@ -640,6 +689,7 @@ async def query_server(session: aiohttp.ClientSession, address: str, port: int, 
     :param port: the port to connect to
     :param resolved: the server name's resolution, for the certificate's hostname and the Host header
     :param server_name: the server name, which its keys have to name
+    :param tls: the TLS context, see tls_context()
     :return: the server's software and version, e.g. {"name": "Synapse", "version": "1.166.0"}
     :raise FederationError: if the server can't be reached, its certificate is invalid or its answers are unexpected
     """
@@ -647,7 +697,7 @@ async def query_server(session: aiohttp.ClientSession, address: str, port: int, 
     base_url: str = f"https://{format_address(address, port)}"
     request_args: dict[str, Any] = {
         "headers": {"Host": resolved.host_header},
-        "ssl": tls_context(),
+        "ssl": tls,
         # also sent if certificates aren't verified, as some servers refuse connections without it
         "server_hostname": None if is_ip_address(resolved.tls_name) else resolved.tls_name,
         "timeout": aiohttp.ClientTimeout(total=REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT),
@@ -764,7 +814,8 @@ async def certificate_expiry(host: str, port: int = 8448, tls_name: str | None =
     :return: the certificate's expiry date in local time, None if it couldn't be retrieved
     """
 
-    context: ssl.SSLContext = ssl.create_default_context()
+    # without certificate authorities, as nothing is verified: loading them takes a while and about 1 MB each time
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     server_hostname: str | None = tls_name or host
@@ -861,17 +912,20 @@ async def check_servers(ctx: Context, servers: list[Server]):
     """
 
     semaphore = asyncio.Semaphore(CONCURRENT_CHECKS)
-    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=PublicResolver())) as session:
+    # loaded anew each time, as the system's certificate authorities may have changed
+    tls: ssl.SSLContext = tls_context()
 
-        async def check(server: Server):
-            async with semaphore:
-                try:
-                    await server.federation_test(session, ctx)
-                except Exception as err:
-                    # only concerns this server, the others' results have to be stored and posted
-                    ctx.log.warning(f"Checking {server.server_name} failed: {repr(err)[:MAX_ERROR]}")
+    async def check(server: Server):
+        async with semaphore:
+            try:
+                # a session of its own: no connection stays open longer than the check, or is used for another server at the same address
+                async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=PublicResolver())) as session:
+                    await server.federation_test(session, ctx, tls)
+            except Exception as err:
+                # only concerns this server, the others' results have to be stored and posted
+                ctx.log.warning(f"Checking {server.server_name} failed: {repr(err)[:MAX_ERROR]}")
 
-        await asyncio.gather(*(check(server) for server in servers))
+    await asyncio.gather(*(check(server) for server in servers))
 
 
 async def read_servers(ctx: Context) -> dict[str, Server]:

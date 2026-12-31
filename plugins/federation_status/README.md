@@ -10,10 +10,12 @@ The bot checks the homeservers itself:
   with a port are used as they are, otherwise the server name's `/.well-known/matrix/server` may delegate it to another
   hostname, whose SRV records (`_matrix-fed._tcp`, or the deprecated `_matrix._tcp`) name the hosts and ports, or port
   8448 is used
-- it reads the certificates of all IPv4 and IPv6 addresses of these hosts, and keeps the earliest expiry date
+- it uses up to 8 of these hosts, those with the highest priority, and up to 8 of their IPv4 and IPv6 addresses
+- it reads the certificates of these addresses, and keeps the earliest expiry date
 - it queries the server's keys (`/_matrix/key/v2/server`) and version (`/_matrix/federation/v1/version`), verifying
   the certificate like homeservers do (`verify_certificates`). The server is online if one of its addresses answers
-  with valid keys of that server, which haven't expired and are signed with one of them.
+  with valid keys of that server, which haven't expired and are signed with one of them. This may take up to 60 seconds
+  for a server, otherwise it's offline with `check not finished within 60 seconds`.
 
 As these checks are done from where the bot runs, they may differ from what its homeserver sees, e.g. if the
 homeserver runs on another machine, uses a proxy or a federation allow list. So the bot also asks its homeserver for
