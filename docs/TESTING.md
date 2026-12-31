@@ -2340,8 +2340,8 @@ alice in plain: `!quote {n}`
 
 #### `projects without projects`
 
-Lists of very many ideas, the limits of ideas and projects and the number of requests to a repository's server are checked
-by `plugins/projects/tests/test_projects.py`, without a homeserver.
+Lists of very many ideas, the limits of ideas and projects, the number of requests to a repository's server and its odd
+answers are checked by `plugins/projects/tests/test_projects.py`, without a homeserver.
 
 The checks of the projects plugin run all by alice in main unless noted. Project A has no repository, so the pull timer
 leaves it alone and the checks don't race with it. {pa} is project A's id, {pd} project D's, {pb} project B's, {pc}

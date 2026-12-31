@@ -1,6 +1,6 @@
 """
 Checks of the projects plugin without a homeserver: that lists of very many ideas don't hold up the bot, how many
-ideas and projects there may be, and how many requests a local server answering like Forgejo gets.
+ideas and projects there may be, how many requests a local server answering like Forgejo gets, and what odd answers do.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/projects/tests/test_projects.py
@@ -136,11 +136,14 @@ class Forgejo:
         self.headers: dict[str, str] = {}
         self.more: int = 0
         """entries sent beyond those asked for"""
+        self.odd: dict[int, dict] = {}
+        """parts of entries, by number, that differ from what Forgejo sends"""
 
     async def __aenter__(self) -> "Forgejo":
         app = web.Application()
         app.router.add_get("/api/v1/repos/doc/{repo}/issues", self.issues)
         app.router.add_get("/api/v1/repos/doc/{repo}/issues/{number}", self.issue)
+        app.router.add_get("/api/v1/repos/doc/{repo}/issues/{number}/reactions", self.reactions)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
@@ -154,7 +157,7 @@ class Forgejo:
         await self.runner.cleanup()
 
     def entry(self, number: int) -> dict:
-        return {"number": number, "title": f"Issue {number}", "state": self.states[number], "reactions": {"+1": 0}, "body": ["Great Scott"] * 50}
+        return {"number": number, "title": f"Issue {number}", "state": self.states[number], "body": ["Great Scott"] * 50} | self.odd.get(number, {})
 
     def answer(self, content: Any) -> web.Response:
         return web.json_response(content if self.status == 200 else {}, status=self.status, headers=self.headers)
@@ -170,6 +173,9 @@ class Forgejo:
         number = int(request.match_info["number"])
         self.asked.append(f"#{number}")
         return self.answer(self.entry(number)) if number in self.states else web.json_response({}, status=404)
+
+    async def reactions(self, request: web.Request) -> web.Response:
+        return self.answer([])
 
     def requests(self) -> tuple[int, int, int]:
         """:return: how often open issues, all changed ones and single ones were asked for since the last call"""
@@ -278,12 +284,110 @@ async def test_refusals() -> None:
     check("projects of all owners are pulled in turns", order == ["1", "9", "2", "3", "4"], order)
 
 
+def nested(depth: int) -> list:
+    made: list = []
+    for _ in range(depth):
+        made = [made]
+    return made
+
+
+async def test_odd_answers() -> None:
+    odd_numbers: list[Any] = ["abc", None, [5], float("inf"), float("nan"), True, 3.7, "5", 0, -5, 10**400]
+    async with Forgejo() as forgejo:
+        forgejo.states = {number: "open" for number in range(1, 31)}
+        forgejo.odd = {number: {"number": value} for number, value in enumerate(odd_numbers, 1)} | {12: {"title": None}, 13: {"title": {"a": 1}}}
+        forgejo.odd |= {14: {"title": "Great\nScott " * 1000}, 15: {"title": "Biff \ud83d Tannen"}}
+        bot = await pulling_bot(
+            made_project("Time machine") | {"repo": f"{forgejo.url}/doc/delorean"}, made_project("Clock") | {"repo": f"{forgejo.url}/doc/clock"}
+        )
+        await bot.run_timer(projects.pull_repositories)
+        store: dict = await bot.data.get("store")
+        numbers: list[list] = [[idea["issue"] for idea in made["ideas"].values()] for made in store["projects"].values()]
+        check("issues without a usable number or title are skipped, the others pulled", numbers == [list(range(14, 31))] * 2, numbers)
+        texts: list[str] = [idea["text"] for idea in store["projects"]["1"]["ideas"].values()][:2]
+        ok: bool = len(texts) == 2 and texts[0].startswith("Great Scott Great") and len(texts[0]) == 1000 and texts[1] == "Biff \ufffd Tannen"
+        check("titles are stored in one line, cut off and with whole characters", ok, [text[:60] for text in texts])
+        answer, _ = await run(bot, "!project pull 1")
+        check("a pull tells how many were skipped", f"{len(odd_numbers) + 2} skipped as the server's answer about them can't be read" in answer, answer)
+        answer, _ = await run(bot, "!projects")
+        check("the list of projects as well", f"last pull: {len(odd_numbers) + 2} issues skipped" in answer, answer)
+
+        # a changed issue that can't be read: the closed one is found all the same
+        forgejo.states[20] = "closed"
+        forgejo.odd[21] = {"number": "abc"}
+        projects.SHARED.clear()
+        await bot.run_timer(projects.pull_repositories)
+        ideas: list[dict] = list((await bot.data.get("store"))["projects"]["1"]["ideas"].values())
+        resolved: list[int] = [idea["issue"] for idea in ideas if "resolved" in idea]
+        check("odd issues don't keep closed ones from being noticed", resolved == [20], resolved)
+
+    async with Forgejo() as forgejo:
+        forgejo.states = {number: "open" for number in range(1, 52)}
+        forgejo.odd = {51: {"number": "abc"}}
+        bot = await pulling_bot(made_project("Time machine") | {"repo": f"{forgejo.url}/doc/delorean"})
+        answer, _ = await run(bot, "!project pull 1")
+        check("a page with nothing but odd issues doesn't stop the pull", "50 open issues" in answer and "1 skipped" in answer, answer)
+        forgejo.states, forgejo.odd = {1: "open"}, {1: {"number": "abc"}}
+        answer, _ = await run(bot, "!project pull 1")
+        check("a list with nothing but odd issues does", "unexpected answer" in answer, answer)
+
+    # like GitHub, whose lists have the votes
+    odd_votes: list[Any] = [nested(90), "7", {"a": 1}, float("inf"), float("nan"), -5, 2.5, True, 10**400]
+    answers: list[Any] = [[{"number": number, "title": f"Issue {number}", "reactions": {"+1": votes}} for number, votes in enumerate([3, *odd_votes], 1)]]
+
+    async def get_json(*_: object) -> Any:
+        if isinstance(answers[0], Exception):
+            raise answers[0]
+        return answers[0]
+
+    original, projects.get_json = projects.get_json, get_json
+    known: dict = made_project("Time machine") | {"repo": "https://github.com/doc/delorean"}
+    bot = await started_bot(known, made_project("Clock") | {"repo": "https://github.com/doc/clock"})
+    projects.SHARED.clear()
+    await run(bot, "!project pull 1")
+    votes: list[Any] = [idea["repo_votes"] for idea in (await bot.data.get("store"))["projects"]["1"]["ideas"].values()]
+    check("votes that aren't whole numbers are ignored", repr(votes) == repr([3] + [0] * len(odd_votes)), repr(votes)[:200])
+    answer, _ = await run(bot, "!ideas 1")
+    check("and the ideas are listed", "Issue 1" in answer and "Issue 10" in answer, answer[:200])
+
+    answers[0] = ZeroDivisionError("1.21 gigawatts")
+    projects.SHARED.clear()
+    await bot.run_timer(projects.pull_repositories)
+    errors: list[Any] = [(made.get("pull") or {}).get("error") for made in (await bot.data.get("store"))["projects"].values()]
+    check("after an unexpected error, the other projects are pulled as well", errors == ["unexpected error, the bot's log has the details"] * 2, errors)
+    projects.get_json = original
+
+
+async def test_repair() -> None:
+    """Data stored by versions up to 1.0.0"""
+
+    made: dict = made_project("Time machine", 9)
+    ideas: list[dict] = list(made["ideas"].values())
+    for idea, votes in zip(ideas, (nested(90), "7", float("inf"), True, -5)):
+        idea |= {"repo_votes": votes, "votes": [DOC]}
+    ideas[5] |= {"issue": -5, "by": None}
+    ideas[6] |= {"issue": 7, "by": None, "text": "Great\nScott " * 1000}
+    ideas[7] |= {"issue": 8, "text": "x" * 2000}
+    kept: dict = {"repo_votes": ideas[8]["repo_votes"]}
+    bot = await started_bot(made)
+    await bot.start()
+    ideas = list((await bot.data.get("store"))["projects"]["1"]["ideas"].values())
+    check("odd votes are repaired at the start", repr([idea["repo_votes"] for idea in ideas[:5]]) == "[0, 0, 0, 0, 0]", repr(ideas[:5])[:200])
+    check("votes of users stay", all(idea["votes"] == [DOC] for idea in ideas[:5]) and ideas[8]["repo_votes"] == kept["repo_votes"])
+    check("unusable issue numbers are removed", [idea["issue"] for idea in ideas[5:8]] == [None, 7, 8], [idea["issue"] for idea in ideas[5:8]])
+    check("only titles of issues are cut off", [len(idea["text"]) for idea in ideas[6:8]] == [1000, 2000], [len(idea["text"]) for idea in ideas[6:8]])
+    answer, _ = await run(bot, "!ideas 1")
+    check("and the ideas are listed again", "Flux capacitor 9" in answer, answer[:200])
+
+
 asyncio.run(test_long_lists())
 asyncio.run(test_limits())
 asyncio.run(test_requests())
 asyncio.run(test_refusals())
+asyncio.run(test_odd_answers())
+asyncio.run(test_repair())
 # unclosed files and connections are reported when they're deleted
 gc.collect()
-unexpected: list[str] = log.unexpected([])
+unexpected: list[str] = log.unexpected([(r".*Unexpected error pulling the repository of project \d+:.*ZeroDivisionError.*", 2)])
 check("no unexpected errors or warnings", not unexpected, "\n".join(unexpected))
 sys.exit(1 if failures else 0)

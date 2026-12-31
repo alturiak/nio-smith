@@ -31,6 +31,8 @@ Forgejo repository.
 - The bot limits its requests to the servers of repositories. It waits if a server refuses more, as GitHub does after 60
   per hour without an access token. Half of the limit is kept for the hourly pulls, which take the projects of all owners
   in turns. A repository pulled three times by commands within five minutes isn't asked again, but the last pull is used.
+- Issues without a usable number or title in the server's answer are skipped, `!project pull` and `!projects` tell how many.
+  Titles are cut off after 1000 characters. A project whose repository can't be read doesn't affect the others.
 - When a room is upgraded, its projects move to the new room.
 
 ## Commands
