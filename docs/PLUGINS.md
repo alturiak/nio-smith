@@ -246,6 +246,8 @@ await ctx.data.set("feeds", feeds)
   read back as lists. Anything else raises a `TypeError`, as do lists and dictionaries nested more than 100 levels deep.
 - Changes are written right away. `async with ctx.data.transaction():` writes several changes at once at its end, and
   restores all values if the block raises an exception.
+- All of the data is kept in memory, and written with each change. If users can add to it, limit how much and how many, per
+  user rather than per room. From 10 MB on, the bot logs a warning with its size, and again each time it has doubled.
 - `await ctx.data.backup()` keeps a copy of the data, e.g. before changing much of it. The newest five copies are kept,
   and the first one of each of the last five days with any.
 

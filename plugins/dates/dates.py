@@ -109,6 +109,14 @@ MAX_DATE_LENGTH: int = 100
 # before are shown shortened
 MAX_NAME_LENGTH: int = 100
 MAX_DESCRIPTION_LENGTH: int = 1000
+# most dates and birthdays a user can have added, in all rooms together: one per room wouldn't limit anything, as anyone can
+# invite the bot to any number of rooms, and would let a member use up the room of all others
+MAX_DATES_PER_USER: int = 1000
+# most characters of all entries together, as they're all in memory: up to 300 MB with this many. Enough for about 40000
+# ordinary dates, or 8 users with 1000 of the longest ones
+MAX_CHARACTERS: int = 10_000_000
+# what an entry counts in addition to its name and description
+CHARACTERS_PER_ENTRY: int = 200
 # most characters of a description in the list of dates
 LISTED_DESCRIPTION_LENGTH: int = 200
 # most bytes of the list of dates: homeservers refuse events of more than 64 KiB, and encrypted ones take a third more
@@ -202,6 +210,8 @@ NUMERIC_DATE: re.Pattern = re.compile(r"(?<![\w.:/-])(\d{1,4})([./-])(\d{1,2})(?
 
 # time of the last chat effect posted for a birthday, by room
 last_tada: dict[str, datetime.datetime] = {}
+# the day it has last been logged that there's no room for more dates
+full_logged: datetime.date | None = None
 # how often the reminders of today's dates are checked
 REMINDER_CHECK: datetime.timedelta = datetime.timedelta(seconds=30)
 
@@ -825,14 +835,52 @@ async def store_rooms(ctx: Context, rooms: dict[str, dict[str, dict[str, dict]]]
     await ctx.data.set("dates", {"version": STORAGE_VERSION, "rooms": {room_id: room for room_id, room in rooms.items() if room}})
 
 
-async def store_entry(ctx: Context, entry: Entry):
+def characters(room: dict[str, dict[str, dict]]) -> int:
+    """:return: how much a room's entries count towards MAX_CHARACTERS"""
+    return sum(CHARACTERS_PER_ENTRY + len(key) + len(data.get("description") or "") for entries in room.values() for key, data in entries.items())
+
+
+async def store_entry(ctx: CommandContext, entry: Entry) -> bool:
     """
-    Store an entry, replacing one of the same key
+    Store an entry, replacing one of the same key, unless its user has added too many or there are too many altogether. What's
+    stored already is kept in any case, and can be changed and deleted
+
+    :return: whether it has been stored. If not, the command has been answered
     """
 
+    global full_logged
     rooms: dict[str, dict[str, dict[str, dict]]] = await read_rooms(ctx)
-    rooms.setdefault(entry.room, {}).setdefault(entry.kind, {})[entry.key] = entry.to_dict()
+    before: int = sum(characters(room) for room in rooms.values())
+    entries: dict[str, dict] = rooms.setdefault(entry.room, {}).setdefault(entry.kind, {})
+    new: bool = entry.key not in entries
+    entries[entry.key] = entry.to_dict()
+
+    refusal: str = ""
+    if new and entry.added_by:
+        added: int = sum(data.get("added_by") == entry.added_by for room in rooms.values() for kind in room.values() for data in kind.values())
+        if added > MAX_DATES_PER_USER:
+            refusal = (
+                f"You have added {added - 1} dates in all rooms, at most {MAX_DATES_PER_USER} are possible. "
+                f"Delete some you don't need with `{ctx.bot.command_prefix}date_del`."
+            )
+    after: int = sum(characters(room) for room in rooms.values())
+    if not refusal and after > max(before, MAX_CHARACTERS):
+        refusal = "There's no room for more dates in the bot's memory. Its admin finds more about it in the log."
+        # once a day, not for each command
+        if full_logged != now().date():
+            full_logged = now().date()
+            largest: list[str] = sorted(rooms, key=lambda room_id: characters(rooms[room_id]), reverse=True)[:5]
+            ctx.log.warning(
+                f"dates: no more dates are stored, all together have more than {MAX_CHARACTERS} characters. The rooms with the most: "
+                + ", ".join(f"{room_id} ({characters(rooms[room_id])})" for room_id in largest)
+                + '. See "Limits" in the plugin\'s README'
+            )
+    if refusal:
+        await ctx.reply(refusal)
+        await react(ctx, "❌")
+        return False
     await store_rooms(ctx, rooms)
+    return True
 
 
 def room_entries(rooms: dict[str, dict[str, dict[str, dict]]], room_id: str | None = None) -> list[Entry]:
@@ -1272,7 +1320,8 @@ async def add_entry(ctx: CommandContext, words: list[Word]):
     # adding a birthday again changes it
     if existing and not await may_change(ctx, existing):
         return
-    await store_entry(ctx, entry)
+    if not await store_entry(ctx, entry):
+        return
 
     if entry.birthday:
         names: dict[str, str] = {member.id: member.display_name}
@@ -1473,7 +1522,8 @@ async def date_edit(ctx: CommandContext, *args: str):
         if await too_long(ctx, "", entry.description):
             return
 
-    await store_entry(ctx, entry)
+    if not await store_entry(ctx, entry):
+        return
     names = await display_names(ctx.room) if entry.birthday else {}
     kind: str = (
         f"Birthday of {escape(shown_name(entry, names))}"

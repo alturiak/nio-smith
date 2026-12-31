@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 # marks the data files written for plugins of the new interface
 DATA_FORMAT: str = "smith_api"
+# characters of a plugin's data from which on its size is logged, and again each time it has doubled
+LARGE_DATA: int = 10_000_000
 
 # copies made by backup() which are kept: the newest ones, and the first one of each of the last days with any, so
 # that nobody can push out all useful ones by having many made in a row
@@ -47,16 +49,31 @@ class JsonFileStore(DataStore):
     def __init__(self, plugin: Plugin, filename: str):
         self.__plugin: Plugin = plugin
         self.filename: str = filename
+        self.__log_size: int = LARGE_DATA
 
     def __content(self, values: dict[str, Any]) -> str:
         return json.dumps({"format": DATA_FORMAT, "version": self.__plugin.data_version, "data": values}, indent=2, ensure_ascii=False)
+
+    def __check_size(self, size: int) -> None:
+        """Log that the plugin has much data, as nothing else tells why the bot gets slow or runs out of memory"""
+
+        if size < self.__log_size:
+            return
+        logger.warning(
+            f"Plugin {self.__plugin.name} has {size / 1_000_000:.0f} MB of data ({self.filename}). All of it is kept in memory and written "
+            f"with each change, which may take several times as much memory and hold up the bot. Check whether it's all needed."
+        )
+        while self.__log_size <= size:
+            self.__log_size *= 2
 
     def write(self, values: dict[str, Any]) -> None:
         if not values and not os.path.exists(self.filename):
             return
         os.makedirs(os.path.dirname(self.filename) or ".", exist_ok=True)
+        content: str = self.__content(values)
+        self.__check_size(len(content))
         try:
-            write_file_atomically(self.filename, self.__content(values))
+            write_file_atomically(self.filename, content)
         except OSError as err:
             logger.critical(f"Could not write the data of plugin {self.__plugin.name} to {self.filename}: {err}")
             raise
@@ -113,6 +130,8 @@ class JsonFileStore(DataStore):
             return {}
         except OSError as err:
             raise DataLoadError(f"Could not read {source}: {err}") from err
+
+        self.__check_size(len(content))
 
         try:
             stored: Any = json.loads(content)

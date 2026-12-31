@@ -35,6 +35,18 @@ display name. Dates are shown with their weekday, as `Sa., 25.05.2030` or `Sa., 
 `Mi., 22.09.`, so that a date that has been read differently than meant stands out. Dates and birthdays of today or
 within the next 24 hours are bold, past dates grey.
 
+## Limits
+
+The bot keeps all dates in memory, past ones too. So that nobody can use it up:
+- a user can have added 1000 dates and birthdays, in all rooms together. The next one is answered with ❌ until they or a
+  moderator delete some.
+- all dates together can have 10 million characters, each date counting 200 in addition to its name and description. That's
+  about 40000 ordinary dates. Once that's reached, no more are added, and the log has a warning once a day naming the rooms
+  with the most. Either delete dates there with `!date_del`, or stop the bot, remove the rooms' ids with what belongs to
+  them from `dates.json` in the plugin's data folder, and start it again.
+
+What's stored above these limits is kept, reminded of, and can be changed and deleted.
+
 ## Commands
 
 - `!date <name> <date> [description]` adds a date without quotes: the words after the name that read as a date are the
@@ -44,6 +56,7 @@ within the next 24 hours are bold, past dates grey.
   by words the date would take: `!date "launch day" "in 3 days" 42 rockets`.
 - Names of dates have at most 100 characters, descriptions 1000. Longer ones are answered with ❌ and not stored, those
   stored by earlier versions are shown shortened, and are found by their number in `!dates`.
+- A user can have added 1000 dates and birthdays, in all rooms together. See [Limits](#limits).
 - Commands about a date (`!date <name>`, `!date_edit`, `!date_del`) find it:
   - by replying to a message showing it, e.g. the confirmation of `!date` or the answer to `!date <name>`, without the
     name: replying `!date_edit 11.01.2027 19:30` corrects a date that has been read differently than meant. Messages
