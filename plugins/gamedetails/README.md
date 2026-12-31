@@ -102,6 +102,12 @@ The curator's list (about 1000 entries) is looked up by Steam app ID. Steam offe
 ### HowLongToBeat
  
 HowLongToBeat has no official API. `howlongtobeatpy` follows the unofficial one and can break when the site changes. A failure is logged and the playtimes show `n/a`; everything else is not affected. Without `howlongtobeatpy` installed the playtimes show `n/a` as well.
+
+Each lookup runs in a process of its own with limits of time (15 s of CPU time, 60 s in all) and memory (512 MiB), at most two at the same time.
+
+### Limits
+
+Redirects of the services aren't followed, and answers of more than 1 MB aren't read. What's missing because of that shows `n/a`, the reason is logged, e.g. `status 302, redirects are not followed`.
  
 ## Configuration
  
