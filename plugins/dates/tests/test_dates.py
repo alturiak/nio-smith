@@ -150,6 +150,10 @@ def test_words() -> None:
     started: float = time.perf_counter()
     dates.words_of(["„"] * 16000)
     check("many quotes that aren't closed are read at once", time.perf_counter() - started < 0.5, time.perf_counter() - started)
+    for quotes in ('"' * 30000, '"a"' * 12000, "„“" * 10000, '""' * 10000 + "a" * 20000):
+        started = time.perf_counter()
+        words = dates.words_of([quotes])
+        check(f"so are many without a space: {quotes[:3]}", time.perf_counter() - started < 0.2, time.perf_counter() - started)
 
 
 def day(days: int) -> str:
