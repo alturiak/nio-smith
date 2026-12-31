@@ -1,7 +1,8 @@
 """
 Checks of the quote plugin without a homeserver: when replacing nicknames makes a copy of the plugin's data,
 quotes that are too long aren't added, and those stored by earlier versions are shown shortened,
-how many quotes and earlier versions of them are kept, and that searches don't keep the bot from answering.
+how many quotes and earlier versions of them are kept, and that searches don't keep the bot from answering,
+and how many reactions are stored.
 
 Run from nio-smith's repository, with the bot's virtualenv:
     .venv/bin/python plugins/quote/tests/test_quote.py
@@ -15,6 +16,7 @@ import html
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.getcwd())
 sys.path.insert(0, os.path.join(os.getcwd(), "plugins"))
@@ -213,6 +215,91 @@ async def test_stats() -> None:
     check("a quote counts once for a nickname", "Ripley: 2 (1, 2)" in shown and "Ash: 1 (1)" in shown, shown)
 
 
+async def test_reaction_limits() -> None:
+    """Reactions are stored up to limits, and those above them removed at the start"""
+
+    attic: str = "!sulaco:example"
+    bot = await bot_storing([message("Ripley", "a")])
+    await answer(bot, "!quote 1")
+    posted: str = bot.sent[-1].event_id
+
+    async def react(*keys: str, sender: str = RIPLEY) -> dict[str, list[str]]:
+        for key in keys:
+            await bot.react(posted, key, room_id=ROOM, sender=sender)
+        return (await bot.data.get("store"))["rooms"][ROOM]["quotes"]["1"].get("reactions", {})
+
+    emoji: list[str] = [chr(0x1F400 + number) for number in range(60)]
+    check("a long reaction isn't stored", await react("x" * 101, "👍" * 101, " 1") == {})
+    check("one of 100 characters is", list(await react("x" * 100)) == ["x" * 100])
+    stored = await react(*emoji[:20])
+    check("at most 10 different ones per user", list(stored) == ["x" * 100, *emoji[:9]], stored)
+    stored = await react(emoji[0], sender="@ash:example")
+    check("others can still react", stored[emoji[0]] == [RIPLEY, "@ash:example"], stored)
+    for user in range(8):
+        await react(*(f"nonsense {chr(97 + user)}{chr(97 + number)}" for number in range(10)), sender=f"@{user}:example")
+    stored = await react("👍", sender="@kane:example")
+    check("at most 50 texts, which don't keep out emoji", len(stored) == 60 and stored["👍"] == ["@kane:example"], len(stored))
+    for user in range(8):
+        await react(*emoji[user * 7 : user * 7 + 7], sender=f"@emoji{user}:example")
+    stored = await react(emoji[59], sender="@kane:example")
+    check("at most 50 emoji", len(stored) == 100 and emoji[59] not in stored, len(stored))
+    stored = await react(emoji[3], "👍", sender="@late:example")
+    check("those stored already can be used by anyone", "@late:example" in stored[emoji[3]] and "@late:example" in stored["👍"], stored)
+
+    bot = await bot_storing([message("Ripley", "a")])
+    await answer(bot, "!quote 1")
+    posted = bot.sent[-1].event_id
+    quote.reactions_minute, quote.reactions_seconds = int(time.monotonic() // 60), 9.0
+    stored = await react("👍")
+    check("reactions are stored while there's time", list(stored) == ["👍"], stored)
+    quote.reactions_minute, quote.reactions_seconds = int(time.monotonic() // 60), 10.0
+    stored = await react("🎉")
+    check("none once they've taken too long", list(stored) == ["👍"] or time.monotonic() % 60 < 1, stored)
+    quote.reactions_minute -= 1
+    stored = await react("🎉")
+    check("again in the next minute", list(stored) == ["👍", "🎉"], stored)
+
+    for name, limit in (("MAX_REACTIONS_BY_USER", 2), ("MAX_REACTION_CHARACTERS", 100)):
+        before: int = getattr(quote, name)
+        setattr(quote, name, limit)
+        check(f"{name}: no more", "😂" not in await react("😂"))
+        setattr(quote, name, before)
+        check(f"{name}: below it", "😂" in await react("😂"))
+        store: dict = await bot.data.get("store")
+        store["rooms"][ROOM]["quotes"]["1"]["reactions"].pop("😂")
+        await bot.data.set("store", store)
+
+    store = await bot.data.get("store")
+    users: list[str] = [RIPLEY, "@ash:example"]
+    many: dict = {
+        "x" * 101: users,
+        **{f"text {chr(0x4E00 + number)}": [RIPLEY] for number in range(70)},
+        **{one: [RIPLEY] for one in emoji},
+        "🎉": users,
+        "a": users,
+    }
+    store["rooms"][attic] = {"quotes": {"2": {"lines": [message("Ash", "b")], "added": {"by": RIPLEY, "at": None}, "reactions": many}}}
+    await bot.data.set("store", store)
+    for writable in (False, True):
+        backup = bot.store.backup
+        if not writable:
+
+            def full(values: dict) -> str:
+                raise OSError("No space left on device")
+
+            bot.store.backup = full
+        await bot.start()
+        bot.store.backup = backup
+        stored = (await bot.data.get("store"))["rooms"][attic]["quotes"]["2"]["reactions"]
+        if not writable:
+            check("nothing is removed without a copy", stored == many, len(stored))
+    check("surplus ones are removed at the start", len(stored) == 100 and "x" * 101 not in stored, len(stored))
+    check("the most used ones are kept", stored["🎉"] == users and stored["a"] == users, stored)
+    check("a copy is kept", len(bot.store.backups) == 1, len(bot.store.backups))
+    await bot.start()
+    check("only once", len(bot.store.backups) == 1, len(bot.store.backups))
+
+
 async def main() -> None:
     await test_replace_nick()
     await test_limits()
@@ -220,6 +307,7 @@ async def main() -> None:
     await test_amount()
     await test_searches()
     await test_stats()
+    await test_reaction_limits()
 
 
 asyncio.run(main())
@@ -228,6 +316,8 @@ gc.collect()
 unexpected: list[str] = log.unexpected(
     [
         Expected(r"\S+ \[WARNING\] quote: no more quotes are stored, all together have more than [^\n]*"),
+        Expected(r"\S+ \[WARNING\] quote: no more reactions are stored[^\n]*"),
+        Expected(r"\S+ \[WARNING\] quote: (removed )?\d+ reactions [^\n]*"),
         Expected(r"\S+ \[WARNING\] quote: could not back up the data before replacing nicks: [^\n]*"),
     ]
 )

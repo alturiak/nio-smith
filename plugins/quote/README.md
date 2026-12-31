@@ -17,7 +17,8 @@ Example: post a random quote:
 
 The bot reacts to the quote with the reactions it has received when posted before. Reactions to the quotes the bot has
 posted are stored with the quote, however old the message, each user's reaction with an emoji counts once: the message
-carries the quote's id (see [Messages showing items](../../docs/PLUGINS.md#messages-showing-items)).
+carries the quote's id (see [Messages showing items](../../docs/PLUGINS.md#messages-showing-items)). How many are stored is limited, see
+[Limits](#limits).
 
 Example: post quote 1:  
 `!quote 1`
@@ -298,8 +299,15 @@ All quotes are kept in memory, so their number is limited:
   quote 200 and each line 50 characters more. Above that, quotes can't be added or made longer (`There's no room for more
   quotes in the bot's memory.`), and the log names the rooms with the most, at most once a day.
 - The last 10 changes of a quote can be undone.
+- Reactions to quotes aren't stored, without an answer, if they have more than 100 characters, or beyond:
+  - 10 different ones of a user to a quote, and 2000 of a user in all rooms together
+  - 50 different emoji and 50 different texts or pictures per quote. Those stored already can still be used by anyone
+  - 10 seconds of the bot's time per minute, which are usually enough for hundreds of reactions
+  - 3 million characters of all reactions together, each one counting 50 more. The log names the rooms with the most then
 
-What's stored above these limits is kept, posted, and can be deleted. To make room, the bot's admin can stop the bot and
+Quotes stored above these limits are kept, posted, and can be deleted. Reactions stored by earlier versions which are too
+long or too many for a quote are removed when the bot starts, the least used ones first, after saving a copy of the data as
+`plugins/quote/quote.json.bak.{YYYYmmdd-HHMMSS}`. To make room, the bot's admin can stop the bot and
 remove quotes from `quote.json` in the plugin's data.
 
 ## Configuration
