@@ -15,6 +15,9 @@ items with older dates; these are skipped.
 Each feed is fetched once per check, also if several rooms are subscribed to it, and only downloaded again if it has
 changed (`ETag`, `Last-Modified`). Subscriptions move to the replacement of an upgraded room.
 
+What the bot remembers of a feed is stored in `rss.json`, less than 300 kB per feed, whatever the feed contains: instead of long
+ids and links (more than about 100 characters) their hash is stored. Titles and labels are cut off after 100 characters.
+
 ## Commands
 
 ### rss_add (Power Level: 50)
